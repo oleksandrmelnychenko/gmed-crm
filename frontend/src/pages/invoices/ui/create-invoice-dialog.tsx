@@ -547,7 +547,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                         const hasNotes = /[\p{L}\p{N}]/u.test(notes?.replace(/<[^>]*>/g, "") ?? "");
                         const amounts = selected ? invoiceSelectionLineAmounts(line, quantity) : null;
                         return (
-                          <InvoiceLineRow key={`${selectedQuote.id}-${index}`} name={name} muted={!selected}
+                          <InvoiceLineRow key={`${selectedQuote.id}-${index}`} name={name} serviceDate={line.service_date} muted={!selected}
                             leading={(
                               <input type="checkbox" aria-label={`${de ? "Position" : "Позиция"}: ${name}`}
                                 checked={selected} disabled={busy || available <= 0}
@@ -602,7 +602,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                         const amounts = finalServiceAmounts(extra, Number.isFinite(quantity) ? quantity : 0);
                         const name = agencyServiceNameLabel(undefined, extra.name || extra.description, t);
                         return (
-                          <InvoiceLineRow key={`extra-${extra.order_leistung_id}`} testId="invoice-interim-extra" name={name} muted={!(quantity > 0)}
+                          <InvoiceLineRow key={`extra-${extra.order_leistung_id}`} testId="invoice-interim-extra" name={name} serviceDate={extra.service_date} muted={!(quantity > 0)}
                             pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin: { kind: "added" }, money }}
                             quantity={(
                               <>

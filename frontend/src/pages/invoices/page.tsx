@@ -1,3 +1,4 @@
+import { ServiceDay } from "@/pages/invoices/ui/service-day";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { hasFormChanges } from "@/lib/form-changes";
 import { moneyInputMessage, moneyInputProblem, moneyInputText, parseMoneyInput, roundCents } from "@/lib/money";
@@ -5028,6 +5029,24 @@ function useStaffInvoicesPageContent() {
                             </span>
                           ),
                         },
+                        // The day each position was rendered, as the printed
+                        // invoice dates it; left out when no position has one.
+                        ...(detail.line_items.some((line) => line.service_date)
+                          ? [
+                              {
+                                id: "service_date",
+                                label: lang === "de" ? "Datum" : "Дата",
+                                accessor: (row: { line: InvoiceLineItem; index: number }) =>
+                                  row.line.service_date ?? "",
+                                sortable: true,
+                                width: 132,
+                                cellClassName: "h-full py-2",
+                                render: (row: { line: InvoiceLineItem; index: number }) => (
+                                  <ServiceDay date={row.line.service_date} />
+                                ),
+                              },
+                            ]
+                          : []),
                         {
                           id: "description",
                           label: text.lineItems,

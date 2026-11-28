@@ -560,7 +560,7 @@ const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
 /// A planned block whose units were delivered on lines of their own (a
 /// completed appointment, a second interpreter report) is rendered by them
 /// (QA3 B S3: an interim of delivered hours read «услуги ещё не оказаны»).
-const SERVICE_NOT_RENDERED_SQL: &str = r#"(
+pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
     (( service.status = 'planned'
        OR (service.status = 'invoiced'
            AND service.delivered_at IS NULL
@@ -1010,6 +1010,7 @@ mod tests {
         InvoicePdfLineItem {
             description: "Line".to_string(),
             comment: None,
+            service_day: None,
             quantity: "1".to_string(),
             unit_price: net.to_string(),
             vat_rate: rate.to_string(),

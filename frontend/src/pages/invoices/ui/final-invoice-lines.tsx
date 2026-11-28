@@ -1,3 +1,4 @@
+import { ServiceDay } from "./service-day";
 import { useEffect, useState, type ReactNode, type SetStateAction } from "react";
 import { LoaderCircle, Plus } from "lucide-react";
 
@@ -144,10 +145,12 @@ export const invoiceLineQuantityInputClass = cn(inputClass, "h-8 w-24 text-right
  * left, a compact quantity and the amounts in fixed columns on the right, the
  * remark under the row behind a small «+ Примечание» at the end of the pills.
  */
-export function InvoiceLineRow({ testId, leading, name, pills, details, quantity, amount, remark, muted, nested, children }: {
+export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, details, quantity, amount, remark, muted, nested, children }: {
   testId?: string;
   leading?: ReactNode;
   name: string;
+  /** The day the position was rendered, shown before its name. */
+  serviceDate?: string | null;
   pills: Omit<Parameters<typeof InvoiceLinePills>[0], "trailing">;
   details?: ReactNode;
   quantity: ReactNode;
@@ -171,7 +174,10 @@ export function InvoiceLineRow({ testId, leading, name, pills, details, quantity
     )}>
       {leading}
       <div className={cn("min-w-0", muted && "opacity-60")}>
-        <p className="break-words text-sm font-medium leading-5">{name}</p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <ServiceDay date={serviceDate} />
+          <p className="min-w-0 break-words text-sm font-medium leading-5">{name}</p>
+        </div>
         <InvoiceLinePills {...pills} trailing={remark && !showRemark ? (
           <Button type="button" variant="ghost" size="sm" disabled={remark.busy}
             aria-label={`${de ? "Anmerkung hinzufügen" : "Добавить примечание"}: ${name}`}
@@ -220,7 +226,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
     const name = agencyServiceNameLabel(undefined, extra.description || extra.name, t);
     const amounts = finalServiceAmounts(extra, quantity);
     return (
-      <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name}
+      <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name} serviceDate={extra.service_date}
         muted={!(quantity > 0)}
         pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin: { kind: "added" }, money }}
         quantity={(
@@ -265,7 +271,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
         const deviationKind = comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
         return (
           <div key={index} data-testid="final-invoice-line" className="divide-y divide-border/60">
-            <InvoiceLineRow name={name} muted={comparison.notDelivered}
+            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={comparison.notDelivered}
               pills={{
                 unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
                 origin: { kind: "estimate", quantity: unitCount(formatQuantity(comparison.estimate), line.unit) },
