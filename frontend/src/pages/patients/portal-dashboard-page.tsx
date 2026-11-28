@@ -71,6 +71,7 @@ import type {
 } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
 import { PatientPortalMobileAccess } from "@/pages/patients/ui/patient-portal-mobile-access";
+import { PortalPayOnlineButton } from "@/pages/patients/ui/portal-pay-online-button";
 import { portalRequiredDocumentProgress } from "@/pages/patients/model/portal-required-documents";
 import { portalServiceContext } from "./model/portal-service-context";
 
@@ -744,7 +745,7 @@ function usePatientDashboardPageContent() {
                       {portalStatusLabel(item.status)}
                     </StatusBadge>
                   </div>
-                  <div className="mt-2">{portalInvoiceIsThirdParty(item) ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">{portalInvoiceIsThirdParty(item) ? (
                     <StatusChip tone="neutral" data-testid="portal-dashboard-invoice-payer">
                       {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", lang)}
                     </StatusChip>
@@ -755,7 +756,9 @@ function usePatientDashboardPageContent() {
                         ? formatPortalCurrency(item.balance_due, item.currency)
                         : t.portal_invoices_hidden}
                     </StatusChip>
-                  )}</div>
+                  )}
+                  <PortalPayOnlineButton invoice={item} className="h-8 rounded-lg" />
+                  </div>
                 </ListItem>
               ))
             )}
