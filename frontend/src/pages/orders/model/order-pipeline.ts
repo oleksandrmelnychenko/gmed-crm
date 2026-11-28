@@ -146,7 +146,7 @@ const STATE_LABELS: Record<OrderPipelineStageState, Localized> = {
 const MISSING_LABELS: Record<string, Localized> = {
   case_not_linked: { de: "Medizinischer Fall ist nicht verknüpft", ru: "Медицинский кейс не привязан к заказу" },
   anamnesis_missing: { de: "Anamnese ist nicht erfasst", ru: "Анамнез не заполнен" },
-  treatment_plan_not_finalized: { de: "Behandlungsplan ist nicht finalisiert", ru: "План лечения не финализирован" },
+  treatment_plan_not_finalized: { de: "Untersuchungsplan ist nicht finalisiert", ru: "Программа обследований не финализирована" },
   provider_missing: { de: "Kein Anbieter ausgewählt", ru: "Провайдер не выбран" },
   doctor_missing: { de: "Kein Arzt ausgewählt", ru: "Врач не выбран" },
   appointment_missing: { de: "Noch kein Termin angelegt", ru: "Приёмы ещё не созданы" },

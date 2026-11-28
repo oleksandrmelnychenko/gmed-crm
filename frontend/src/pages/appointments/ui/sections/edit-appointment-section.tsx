@@ -1324,7 +1324,7 @@ function useEditAppointmentSectionContentContent({
         {/* The patient's treatment plan names neither the doctor nor the
             clinic (owner 2026-11-14): this line replaces the generated
             «Untersuchung und Beratung – <Fachrichtung>». */}
-        <Field compact label={lang === "de" ? "Text für den Patienten (Behandlungsplan)" : "Текст для пациента (план лечения)"}>
+        <Field compact label={lang === "de" ? "Text für den Patienten (Untersuchungsplan)" : "Текст для пациента (программа обследований)"}>
           <Input
             value={form.patientPlanText ?? ""}
             maxLength={300}

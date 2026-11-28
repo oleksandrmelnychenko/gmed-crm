@@ -949,7 +949,7 @@ test("planning warns about a doctor outside the quote and records the agreement 
   const agreement = page.getByTestId("order-plan-agreement");
   await expect(agreement).toContainText("Черновик");
   await agreement.getByTestId("order-plan-pdf").click();
-  const pdfHref = await agreement.getByRole("link", {name: "PDF плана лечения"}).getAttribute("href");
+  const pdfHref = await agreement.getByRole("link", {name: "PDF программы обследований"}).getAttribute("href");
   expect(pdfHref).toContain("document=plan-pdf-1");
   expect(generated).toMatchObject({
     template_id: "treatment_plan", order_id: orderId, patient_id: patientId,

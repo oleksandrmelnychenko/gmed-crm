@@ -376,7 +376,7 @@ const DOCUMENT_ART_LABELS: Record<string, string> = {
   representative_authority: "Vertretungsnachweis",
   representative_identity: "Ausweis (Vertreter/in)",
   single_order: "Einzelauftrag",
-  treatment_plan: "Behandlungsplan",
+  treatment_plan: "Untersuchungsplan",
   visa_invitation: "Einladungsschreiben (Visum)",
   visa_invitation_letter: "Einladungsschreiben (Visum)",
   // Uploads: German names instead of the humanised English codes

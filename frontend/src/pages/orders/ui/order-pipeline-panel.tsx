@@ -268,7 +268,7 @@ export function OrderPipelinePanel({
                 })}
               </div>
             ) : null}
-            <div>{openSection("medical", tx("План лечения", "Behandlungsplan"))}</div>
+            <div>{openSection("medical", tx("Программа обследований", "Untersuchungsplan"))}</div>
           </>
         )}
       </StageBlock>

@@ -1474,11 +1474,11 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
     },
     DocumentTemplateDefinition {
         id: "treatment_plan",
-        label: "Behandlungsplan",
-        description: "Druckfertiger Behandlungsplan nach Tagen mit wiederverwendbaren Hinweisblöcken.",
+        label: "Untersuchungsplan",
+        description: "Druckfertiges Programm der medizinischen Untersuchungen nach Tagen mit wiederverwendbaren Hinweisblöcken.",
         art: "treatment_plan",
         category: "treatment_plan",
-        default_auto_name: "Behandlungsplan",
+        default_auto_name: "Untersuchungsplan",
         default_status: "draft",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
@@ -7451,8 +7451,32 @@ fn translated_text_block_body(block: TextBlockDefinition, language: &str) -> &'s
     match language {
         "uk" => block.uk,
         "en" => block.en,
+        "ru" => russian_text_block_body(block.key).unwrap_or(block.de),
         _ => block.de,
     }
+}
+
+/// The notes of the patient's programme in Russian (owner 2026-11-28: the
+/// programme is written in the patient's language); other blocks stay German.
+fn russian_text_block_body(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "fasting" => {
+            "Внимание: пожалуйста, приходите натощак — не ешьте и не пейте перед приёмом, если клиника не дала других указаний."
+        }
+        "bring_documents" => {
+            "Пожалуйста, возьмите с собой паспорт, имеющиеся заключения, список лекарств, а также оригиналы подтверждения покрытия расходов или оплаты."
+        }
+        "morning_medication" => {
+            "Если по утрам вы регулярно принимаете лекарства, пожалуйста, заранее согласуйте их приём с лечащим врачом или нашей командой."
+        }
+        "payment_clearance" => {
+            "Перед приёмом мы ещё раз проверим подтверждение покрытия расходов или поступление необходимой предоплаты."
+        }
+        "interpreter_briefing" => {
+            "Если на приёме предусмотрено языковое сопровождение, переводчик или координатор отдельно проинструктирует вас перед приёмом."
+        }
+        _ => return None,
+    })
 }
 
 fn translated_label(language: &str, key: &str) -> &'static str {
@@ -8121,6 +8145,51 @@ fn treatment_plan_second_language(
     languages
         .into_iter()
         .find(|value| matches!(value.as_str(), "ru" | "uk" | "en"))
+}
+
+/// The language of the programme's lines and notes: the patient's own, else
+/// the document's (owner 2026-11-28, after the client's own sheet).
+fn treatment_plan_line_language(context: &GeneratedTreatmentPlanContext) -> &str {
+    context
+        .weekday_second_language
+        .as_deref()
+        .unwrap_or(&context.language)
+}
+
+/// «Untersuchungsplan / Программа медицинских обследований»: the German
+/// title, then the patient's language.
+fn treatment_plan_title(second_language: Option<&str>) -> &'static str {
+    match second_language {
+        Some("ru") => "Untersuchungsplan / Программа медицинских обследований",
+        Some("uk") => "Untersuchungsplan / Програма медичних обстежень",
+        Some("en") => "Untersuchungsplan / Medical examination programme",
+        _ => "Untersuchungsplan",
+    }
+}
+
+/// «Patient/Пациент», «Geb. am/дата рождения», «Datum/дата»: a label in
+/// German and in the patient's language.
+fn treatment_plan_label(key: &str, second_language: Option<&str>) -> String {
+    let german = match key {
+        "patient" => "Patient",
+        "birth_date" => "Geb. am",
+        "date" => "Datum",
+        _ => "Wichtige Hinweise",
+    };
+    let second = match (key, second_language) {
+        ("patient", Some("ru")) => "Пациент",
+        ("patient", Some("uk")) => "Пацієнт",
+        ("birth_date", Some("ru")) => "дата рождения",
+        ("birth_date", Some("uk")) => "дата народження",
+        ("birth_date", Some("en")) => "date of birth",
+        ("date", Some("ru" | "uk")) => "дата",
+        ("date", Some("en")) => "date",
+        ("notes", Some("ru")) => "Важные указания",
+        ("notes", Some("uk")) => "Важливі вказівки",
+        ("notes", Some("en")) => "Important notes",
+        _ => return german.to_string(),
+    };
+    format!("{german}/{second}")
 }
 
 #[cfg(test)]
@@ -9845,9 +9914,10 @@ fn default_generated_document_name(
         ("medication_summary", "uk") => "Медикаментозний план",
         ("medication_summary", "en") => "Medication summary",
         ("medication_summary", _) => "Medikamentenübersicht",
-        ("treatment_plan", "uk") => "План лікування",
-        ("treatment_plan", "en") => "Treatment plan",
-        ("treatment_plan", _) => "Behandlungsplan",
+        ("treatment_plan", "uk") => "Програма медичних обстежень",
+        ("treatment_plan", "ru") => "Программа медицинских обследований",
+        ("treatment_plan", "en") => "Medical examination programme",
+        ("treatment_plan", _) => "Untersuchungsplan",
         ("single_order", "en") => "Single order",
         ("single_order", _) => "Einzelauftrag",
         ("order_cost_estimate", "en") => "Cost estimate for single order",
@@ -9998,13 +10068,11 @@ async fn allocate_generated_document_number(
 fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String {
     let appointments_by_day = grouped_treatment_plan_appointments(context);
 
-    let title = context.title_override.clone().unwrap_or_else(|| {
-        format!(
-            "{} {}",
-            translated_label(&context.language, "document_title"),
-            context.patient_name
-        )
-    });
+    let second_language = context.weekday_second_language.as_deref();
+    let title = context
+        .title_override
+        .clone()
+        .unwrap_or_else(|| treatment_plan_title(second_language).to_string());
     let intro = context
         .introduction
         .as_deref()
@@ -10050,7 +10118,10 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
                 schedule_markup.push_str(&format!(
                     "<article class=\"entry\"><div class=\"time\">{}</div><div class=\"content\"><div class=\"headline\">{}</div></div></article>",
                     escape_html(&treatment_plan_time(item)),
-                    escape_html(&treatment_plan_line_text(item, &context.language)),
+                    escape_html(&treatment_plan_line_text(
+                        item,
+                        treatment_plan_line_language(context)
+                    )),
                 ));
             }
             schedule_markup.push_str("</div></section>");
@@ -10062,9 +10133,9 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
             String::new()
         } else {
             let mut markup = String::from("<section class=\"notes\"><h2>");
-            markup.push_str(&escape_html(translated_label(
-                &context.language,
-                "notes_heading",
+            markup.push_str(&escape_html(&treatment_plan_label(
+                "notes",
+                second_language,
             )));
             markup.push_str("</h2><ul>");
             for block in &context.text_blocks {
@@ -10150,35 +10221,32 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
         }}
         </style></head><body><main><div class=\"sheet\"><h1>{title}</h1><div class=\"meta-grid\">
         <div class=\"meta-card\"><span class=\"label\">{created_on}</span><strong>{created_value}</strong></div>
-        <div class=\"meta-card\"><span class=\"label\">{patient_id_label}</span><strong>{patient_pid}</strong></div>
+        <div class=\"meta-card\"><span class=\"label\">{patient_label}</span><strong>{patient_title}{patient_name}</strong></div>
         <div class=\"meta-card\"><span class=\"label\">{birth_date_label}</span><strong>{birth_date}</strong></div>
-        <div class=\"meta-card\"><span class=\"label\">{order_number_label}</span><strong>{order_number}</strong></div>
         </div>
         <div class=\"meta-grid\">
-        <div class=\"meta-card\"><span class=\"label\">Patient</span><strong>{patient_title}{patient_name}</strong></div>
-        <div class=\"meta-card\"><span class=\"label\">Template</span><strong>{auto_name}</strong></div>
+        <div class=\"meta-card\"><span class=\"label\">{patient_id_label}</span><strong>{patient_pid}</strong></div>
+        <div class=\"meta-card\"><span class=\"label\">{order_number_label}</span><strong>{order_number}</strong></div>
         </div>
         {intro_section}
-        <section class=\"day\"><h2>{program_heading}</h2></section>
         {schedule_markup}
         {note_items}
         <div class=\"footer\">{generated_footer}: {generated_at}</div>
         </div></main></body></html>",
         lang = escape_html(&context.language),
         title = escape_html(&title),
-        created_on = escape_html(translated_label(&context.language, "created_on")),
+        created_on = escape_html(&treatment_plan_label("date", second_language)),
+        patient_label = escape_html(&treatment_plan_label("patient", second_language)),
         created_value = escape_html(&crate::app_time::local(context.generated_at).format("%d.%m.%Y").to_string()),
         patient_id_label = escape_html(translated_label(&context.language, "patient_id")),
         patient_pid = escape_html(&context.patient_pid),
-        birth_date_label = escape_html(translated_label(&context.language, "birth_date")),
+        birth_date_label = escape_html(&treatment_plan_label("birth_date", second_language)),
         birth_date = escape_html(&birth_date),
         order_number_label = escape_html(translated_label(&context.language, "order_number")),
         order_number = order_number,
         patient_title = patient_title,
         patient_name = escape_html(&context.patient_name),
-        auto_name = escape_html(&context.auto_name),
         intro_section = intro_section,
-        program_heading = escape_html(translated_label(&context.language, "program_heading")),
         schedule_markup = schedule_markup,
         note_items = note_items,
         generated_footer = escape_html(translated_label(&context.language, "generated_footer")),
@@ -10193,13 +10261,11 @@ fn build_treatment_plan_pdf(
     let mut document = PdfDocument::new(&context.auto_name);
     let (regular_handle, bold_handle) = add_unicode_pdf_fonts(&mut document)?;
 
-    let title = context.title_override.clone().unwrap_or_else(|| {
-        format!(
-            "{} {}",
-            translated_label(&context.language, "document_title"),
-            context.patient_name
-        )
-    });
+    let second_language = context.weekday_second_language.as_deref();
+    let title = context
+        .title_override
+        .clone()
+        .unwrap_or_else(|| treatment_plan_title(second_language).to_string());
     let birth_date = context
         .birth_date
         .map(|value| value.format("%d.%m.%Y").to_string())
@@ -10227,19 +10293,27 @@ fn build_treatment_plan_pdf(
     );
 
     // The patient's plan: no "Arbeitsdokument" above the title (QA round 14).
+    // The two-language title keeps to one line.
+    let title_size = if second_language.is_some() {
+        16.0
+    } else {
+        22.0
+    };
     layout.text_block(
         &title,
-        22.0,
+        title_size,
         true,
         0.0,
         TreatmentPlanPdfColor::Body,
         0.0,
         6.0,
     );
+    // The client's own sheet (owner 2026-11-28): the date, the patient and
+    // the date of birth, each label in German and in the patient's language.
     layout.text_block(
         &format!(
             "{}: {}",
-            translated_label(&context.language, "created_on"),
+            treatment_plan_label("date", second_language),
             crate::app_time::local(context.generated_at).format("%d.%m.%Y")
         ),
         11.0,
@@ -10247,53 +10321,46 @@ fn build_treatment_plan_pdf(
         0.0,
         TreatmentPlanPdfColor::Muted,
         0.0,
-        1.0,
+        3.0,
     );
     layout.text_block(
         &format!(
-            "{}: {}",
-            translated_label(&context.language, "patient_id"),
-            context.patient_pid
+            "{}: {patient_line}",
+            treatment_plan_label("patient", second_language)
         ),
-        11.0,
-        false,
-        0.0,
-        TreatmentPlanPdfColor::Muted,
-        0.0,
-        1.0,
-    );
-    layout.text_block(
-        &format!(
-            "{}: {}",
-            translated_label(&context.language, "birth_date"),
-            birth_date
-        ),
-        11.0,
-        false,
-        0.0,
-        TreatmentPlanPdfColor::Muted,
-        0.0,
-        1.0,
-    );
-    layout.text_block(
-        &format!(
-            "{}: {}",
-            translated_label(&context.language, "order_number"),
-            order_number
-        ),
-        11.0,
-        false,
-        0.0,
-        TreatmentPlanPdfColor::Muted,
-        0.0,
-        4.0,
-    );
-    layout.text_block(
-        &format!("Patient: {patient_line}"),
         12.0,
         true,
         0.0,
         TreatmentPlanPdfColor::Body,
+        0.0,
+        1.0,
+    );
+    layout.text_block(
+        &format!(
+            "{}: {}",
+            treatment_plan_label("birth_date", second_language),
+            birth_date
+        ),
+        12.0,
+        true,
+        0.0,
+        TreatmentPlanPdfColor::Body,
+        0.0,
+        2.0,
+    );
+    // GMED's own references, small: the patient number and the order.
+    layout.text_block(
+        &format!(
+            "{}: {} · {}: {}",
+            translated_label(&context.language, "patient_id"),
+            context.patient_pid,
+            translated_label(&context.language, "order_number"),
+            order_number
+        ),
+        9.0,
+        false,
+        0.0,
+        TreatmentPlanPdfColor::Muted,
         0.0,
         6.0,
     );
@@ -10323,16 +10390,6 @@ fn build_treatment_plan_pdf(
             4.0,
         );
     }
-
-    layout.text_block(
-        translated_label(&context.language, "program_heading"),
-        14.0,
-        true,
-        0.0,
-        TreatmentPlanPdfColor::Body,
-        2.0,
-        4.0,
-    );
 
     for (date, items) in grouped_treatment_plan_appointments(context) {
         layout.text_block(
@@ -10364,7 +10421,7 @@ fn build_treatment_plan_pdf(
         // the doctor, the clinic or the place (owner 2026-11-14).
         for item in items {
             let time = treatment_plan_time(item);
-            let line = treatment_plan_line_text(item, &context.language);
+            let line = treatment_plan_line_text(item, treatment_plan_line_language(context));
             layout.text_block(
                 &if time.is_empty() {
                     line
@@ -10397,7 +10454,7 @@ fn build_treatment_plan_pdf(
             .is_some()
     {
         layout.text_block(
-            translated_label(&context.language, "notes_heading"),
+            &treatment_plan_label("notes", second_language),
             13.0,
             true,
             0.0,
@@ -19107,7 +19164,14 @@ async fn generate_document(
         let Some(block) = document_text_block_by_key(&key) else {
             return err(StatusCode::UNPROCESSABLE_ENTITY, "Unknown text block key");
         };
-        text_blocks.push(translated_text_block_body(block, language).to_string());
+        // The programme's notes are written in the patient's own language.
+        let block_language = if template.id == "treatment_plan" {
+            treatment_plan_second_language(language, &patient_languages)
+                .unwrap_or_else(|| language.to_string())
+        } else {
+            language.to_string()
+        };
+        text_blocks.push(translated_text_block_body(block, &block_language).to_string());
     }
 
     let generated_at = chrono::Utc::now();
@@ -19603,6 +19667,11 @@ async fn generate_document(
                 }
             };
 
+            // The lines are written in the patient's own language (owner
+            // 2026-11-28); the document itself stays German.
+            let weekday_second_language =
+                treatment_plan_second_language(language, &patient_languages);
+            let line_language = weekday_second_language.as_deref().unwrap_or(language);
             let localized_specialization = |row: &sqlx::postgres::PgRow, prefix: &str| {
                 let column = |suffix: &str| {
                     row.try_get::<Option<String>, _>(format!("{prefix}_{suffix}").as_str())
@@ -19610,7 +19679,7 @@ async fn generate_document(
                         .map(|value| value.trim().to_string())
                         .filter(|value| !value.is_empty())
                 };
-                match language {
+                match line_language {
                     "ru" => column("ru").or_else(|| column("de")),
                     "en" => column("en").or_else(|| column("de")),
                     _ => column("de"),
@@ -19735,9 +19804,6 @@ async fn generate_document(
             // a line without a time ends its day.
             appointments
                 .sort_by_key(|item| (item.date, item.time_start.is_none(), item.time_start));
-            let weekday_second_language =
-                treatment_plan_second_language(language, &patient_languages);
-
             // The planning note is the staff's agreement note (QA 2026-11-02);
             // the plan the patient receives never prints it.
             let treatment_plan_note: Option<String> = None;
