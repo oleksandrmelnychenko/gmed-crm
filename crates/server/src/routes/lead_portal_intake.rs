@@ -10893,6 +10893,7 @@ mod tests {
         }
         for blocked in [
             "/me/documents",
+            "/me/clinical",
             "/me/appointments",
             "/me/invoices",
             "/me/export",

@@ -234,6 +234,7 @@ mod tests {
             "/me/subscriptions",
             "/messages/conversations",
             "/me/recommendations",
+            "/me/clinical",
             "/notifications",
             "/me/documents-extra",
             "/patients/a/clinical",

@@ -40,7 +40,7 @@ test("without a tariff only the chat is locked, the own visits stay open", async
   const { chatReads } = await setup(page);
   await page.goto("/account");
   const nav = page.locator("nav");
-  for (const name of ["Аккаунт", "Мои документы", "Мои счета", "Мои визиты", "Мои уведомления"]) {
+  for (const name of ["Аккаунт", "Мои документы", "Мои счета", "Мои визиты", "Медицинская карта"]) {
     await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
   }
   await nav.getByRole("button", { name: /Чат/ }).click();
@@ -74,7 +74,8 @@ test("an actively subscribed patient keeps normal navigation", async ({ page }) 
 test("a guardian without a selected patient can reach the chooser before any read", async ({ page }) => {
   const { ownReads } = await setup(page, false, true);
   await page.goto("/account");
-  await page.locator("nav").getByRole("link", { name: "Мои рекомендации", exact: true }).click();
+  // Recommendations have no menu entry since 2026-11-28: the page is reached by its address.
+  await page.goto("/recommendations");
   await expect(page.getByText("Выберите, для кого открыть кабинет.", { exact: true })).toBeVisible();
   expect(ownReads).toEqual([]);
   await chooseComboboxOption(page, page.getByRole("combobox", { name: "Пациент", exact: true }), /Synthetic Child/);

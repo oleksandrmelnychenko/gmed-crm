@@ -46,6 +46,23 @@ function clinicalDate(value: Text): string {
   return text;
 }
 
+/** A sub-diagnosis follows the diagnosis it belongs to, as in the staff card's tree. */
+function diagnosisTree(items: Diagnosis[]): Diagnosis[] {
+  const ids = new Set(items.map((item) => item.id));
+  const out: Diagnosis[] = [];
+  const add = (parent: string | null) => {
+    for (const item of items) {
+      const own = item.parent_id && ids.has(item.parent_id) ? item.parent_id : null;
+      if (own === parent && !out.includes(item)) {
+        out.push(item);
+        add(item.id);
+      }
+    }
+  };
+  add(null);
+  return out;
+}
+
 function doctorLine(item: { provider_name: Text; doctor_name: Text; doctor_title: Text }): string {
   return [[item.doctor_title, item.doctor_name].filter(Boolean).join(" "), item.provider_name].filter(Boolean).join(" · ");
 }
@@ -75,6 +92,10 @@ export function PatientMedicalRecordPage() {
     verdacht: tx("Подозрение", "Verdacht"),
     bestaetigt: tx("Подтверждён", "Bestätigt"),
     zustand_nach: tx("Состояние после", "Zustand nach"),
+  };
+  const diagnosisStatus: Record<string, string> = {
+    chronic: tx("Хронический", "Chronisch"),
+    resolved: tx("Завершён", "Abgeschlossen"),
   };
   const anamnesisParts: [string, Text][] = record?.anamnesis ? [
     [tx("Текущие жалобы", "Aktuelle Anamnese"), record.anamnesis.anamnese_aktuelle],
@@ -107,12 +128,13 @@ export function PatientMedicalRecordPage() {
       {record ? (
         <>
           <section className="grid items-start gap-3 lg:grid-cols-2">
-            {list(GitFork, tx("Диагнозы", "Diagnosen"), "portal-medical-diagnoses", record.diagnoses, (item) => (
+            {list(GitFork, tx("Диагнозы", "Diagnosen"), "portal-medical-diagnoses", diagnosisTree(record.diagnoses), (item) => (
               <div className={cn(item.parent_id && "pl-4")}>
                 <p className="text-sm font-semibold text-foreground">{item.label}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {item.icd_code ? <StatusChip>{item.icd_code}</StatusChip> : null}
                   {item.certainty && certainty[item.certainty] ? <StatusChip>{certainty[item.certainty]}</StatusChip> : null}
+                  {item.status && diagnosisStatus[item.status] ? <StatusChip>{diagnosisStatus[item.status]}</StatusChip> : null}
                   {item.diagnosed_on ? <PortalDateChip>{clinicalDate(item.diagnosed_on)}</PortalDateChip> : null}
                 </div>
                 {doctorLine(item) ? <p className="mt-1 text-sm text-muted-foreground">{doctorLine(item)}</p> : null}
