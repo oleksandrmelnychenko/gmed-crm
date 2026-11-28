@@ -281,6 +281,37 @@ describe("buildAppointmentTimelineEvents", () => {
     ]);
   });
 
+  it("names the interpreter's question after the answer", () => {
+    const events = buildAppointmentTimelineEvents({
+      detail: {
+        id: "apt-question",
+        title: "Check-up",
+        date: "2026-12-01",
+        time_start: "09:00",
+        time_end: "10:30",
+        patient_pid: "PT-2",
+        patient_name: "Anna Muster",
+        provider_name: null,
+        doctor_name: null,
+        interpreter_name: "Iryna Kovalenko",
+        interpreter_response: "discussion_requested",
+        interpreter_response_comment: "Where do we meet?",
+        created_at: "2026-11-28T19:43:00+00:00",
+      },
+      checklist: [],
+      reminders: [],
+      tasks: [],
+      services: [],
+      report: null,
+      communications: [],
+    });
+    const interpreter = events.find((item) => item.id === "interpreter:apt-question");
+    expect(interpreter?.tone).toBe("warning");
+    expect(interpreter?.detail).toBe(
+      `Iryna Kovalenko · ${t(getLang()).appointment_interpreter_response_discussion} · «Where do we meet?»`,
+    );
+  });
+
   it("marks rejected review events as danger and carries reviewer notes", () => {
     const events = buildAppointmentTimelineEvents({
       detail: {

@@ -226,6 +226,8 @@ type TimelineDetail = {
   doctor_name: string | null;
   interpreter_name: string | null;
   interpreter_response: string | null;
+  /** The interpreter's question or the reason for declining. */
+  interpreter_response_comment?: string | null;
   /** When the interpreter was booked or answered last, if the server knows. */
   interpreter_state_at?: string | null;
   created_at: string;
