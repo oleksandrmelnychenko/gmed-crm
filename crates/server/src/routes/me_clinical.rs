@@ -6,6 +6,8 @@
 //! notes and red flags of an entry, the course of treatment, risk scores, the
 //! doctor's assessment, sources of an import and who recorded an entry.
 //! Recommendations have their own release rule (`/me/recommendations`).
+//! `vitals_history` carries the measured values over time for the charts of
+//! the overview.
 
 use axum::{
     Extension, Json, Router,
@@ -39,8 +41,41 @@ async fn get_my_clinical(
         .with_timezone(&chrono_tz::Europe::Berlin)
         .format("%Y-%m-%d")
         .to_string();
+    // The measurements over time for the overview's charts: the values and
+    // their day only, never the note, the source or who recorded them.
+    let vitals = match sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_build_object(
+             'measured_at', v.measured_at, 'weight_kg', v.weight_kg, 'bmi', v.bmi,
+             'bp_systolic', v.bp_systolic, 'bp_diastolic', v.bp_diastolic,
+             'heart_rate', v.heart_rate, 'temperature_c', v.temperature_c,
+             'oxygen_saturation', v.oxygen_saturation)
+         FROM patient_vital_measurements v
+         WHERE v.patient_id = $1
+         ORDER BY v.measured_at DESC, v.created_at DESC, v.id
+         LIMIT 200",
+    )
+    .bind(patient_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(mut rows) => {
+            rows.reverse();
+            rows
+        }
+        Err(error) => {
+            tracing::error!(error = %error, patient_id = %patient_id, "load my vital measurements");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load the medical record",
+            );
+        }
+    };
     match super::patients::load_clinical_report_data(&state, patient_id, &today).await {
-        Ok(Some(data)) => Json(patient_clinical_view(&data)).into_response(),
+        Ok(Some(data)) => {
+            let mut view = patient_clinical_view(&data);
+            view["vitals_history"] = json!(vitals);
+            Json(view).into_response()
+        }
         Ok(None) => err(StatusCode::NOT_FOUND, "Linked patient record not found"),
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my clinical record");

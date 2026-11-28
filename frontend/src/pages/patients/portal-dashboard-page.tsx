@@ -1,7 +1,8 @@
-import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete, PortalSummary } from "./ui/portal-page-layout";
+import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete } from "./ui/portal-page-layout";
 import { startTransition, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
   ArrowUpRight,
+  CircleAlert,
   CalendarDays,
   Download,
   FileText,
@@ -27,6 +28,7 @@ import {
   tokens,
 } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
+import { appDateKey } from "@/lib/app-time-zone";
 import { formatPluralCount, useLang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
@@ -35,7 +37,6 @@ import {
   fetchPatientPortalWorkspace,
 } from "@/pages/patients/data/portal-api";
 import {
-  appointmentStatusTone,
   conciergeServiceStatusTone,
   feedbackStatusTone,
   invoiceStatusTone,
@@ -68,6 +69,7 @@ import type {
 } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
 import { PortalPayOnlineButton } from "@/pages/patients/ui/portal-pay-online-button";
+import { PortalVitalsTrends, type PortalVitalPoint } from "@/pages/patients/ui/portal-vitals-trends";
 import { portalRequiredDocumentProgress } from "@/pages/patients/model/portal-required-documents";
 import { portalServiceContext } from "./model/portal-service-context";
 
@@ -232,13 +234,13 @@ function usePatientDashboardPageContent() {
     services,
     version,
   } = dashboardState;
-  // The numbers of the medical record for the summary line; the record itself has its own page.
-  const [medical, setMedical] = useState<{ diagnoses: unknown[]; medications: unknown[]; allergies: unknown[] } | null>(null);
+  // How the measurements changed over time; the record itself has its own page.
+  const [vitals, setVitals] = useState<PortalVitalPoint[]>([]);
   useEffect(() => {
     let cancelled = false;
-    apiFetch<{ diagnoses: unknown[]; medications: unknown[]; allergies: unknown[] }>("/me/clinical", { cache: "no-store" })
-      .then((value) => { if (!cancelled) setMedical(value); })
-      .catch(() => { if (!cancelled) setMedical(null); });
+    apiFetch<{ vitals_history?: PortalVitalPoint[] }>("/me/clinical", { cache: "no-store" })
+      .then((value) => { if (!cancelled) setVitals(value.vitals_history ?? []); })
+      .catch(() => { if (!cancelled) setVitals([]); });
     return () => { cancelled = true; };
   }, [version]);
   const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
@@ -318,12 +320,6 @@ function usePatientDashboardPageContent() {
     [appointments],
   );
   const recentFeedback = useMemo(() => feedback.slice(0, 4), [feedback]);
-  // "Upcoming visits" lists only visits still ahead: not completed,
-  // cancelled or past ones.
-  const recentAppointments = useMemo(
-    () => upcomingAppointmentItems.slice(0, 4),
-    [upcomingAppointmentItems],
-  );
   // Open services soonest first, then the closed ones (concierge QA D-9).
   const recentServices = useMemo(() => portalUpcomingServices(services, 4), [services]);
   // The overview names only what is still to pay (owner 2026-11-28).
@@ -362,6 +358,32 @@ function usePatientDashboardPageContent() {
     [recommendations],
   );
   const recentRecommendations = useMemo(() => activeRecommendations.slice(0, 4), [activeRecommendations]);
+  // What lies ahead by date: the visits and the instructions that carry a day
+  // (to remove a cast, a control X-ray). An instruction past its day stays, marked.
+  const upcomingEvents = useMemo(() => {
+    const today = appDateKey();
+    const visits = upcomingAppointmentItems.map((item) => ({
+      key: `visit-${item.id}`,
+      date: item.date.slice(0, 10),
+      time: item.time_start ?? null,
+      title: item.title,
+      detail: portalAppointmentPlaceLabel(item),
+      kindLabel: lang === "de" ? "Termin" : "Визит",
+      href: "/appointments",
+      overdue: false,
+    }));
+    const instructions = activeRecommendations.filter((item) => item.due_at).map((item) => ({
+      key: `recommendation-${item.recommendation_id || item.id}`,
+      date: (item.due_at ?? "").slice(0, 10),
+      time: null,
+      title: item.title,
+      detail: item.source_doctor_name ?? "",
+      kindLabel: lang === "de" ? "Ärztliche Empfehlung" : "Назначение врача",
+      href: "/recommendations",
+      overdue: (item.due_at ?? "").slice(0, 10) < today,
+    }));
+    return [...visits, ...instructions].toSorted((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`)).slice(0, 8);
+  }, [activeRecommendations, lang, upcomingAppointmentItems]);
   const recentRequests = useMemo(() => requests.slice(0, 4), [requests]);
 
   // An upcoming visit names its place like "Upcoming visits" does (clinic and
@@ -426,17 +448,6 @@ function usePatientDashboardPageContent() {
 
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
 
-      <PortalSummary
-        items={[
-          { label: lang === "de" ? "Diagnosen" : "Диагнозы", value: medical?.diagnoses.length ?? 0, visible: Boolean(medical) },
-          { label: lang === "de" ? "Medikamente" : "Медикаменты", value: medical?.medications.length ?? 0, visible: Boolean(medical) },
-          { label: lang === "de" ? "Allergien" : "Аллергии", value: medical?.allergies.length ?? 0, visible: Boolean(medical) },
-          { label: t.portal_dashboard_recommendations, value: activeRecommendations.length, visible: true },
-          { label: t.portal_dashboard_upcoming_visits, value: upcomingAppointmentItems.length, visible: true },
-          { label: lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета", value: openInvoices.length, visible: true },
-        ]}
-      />
-
       {/* Medicine first: what the doctors advise and the visits ahead (owner 2026-11-28). */}
       <section className="grid items-start gap-3 lg:grid-cols-2">
         <Section
@@ -482,33 +493,34 @@ function usePatientDashboardPageContent() {
           </div>
         </Section>
 
+        {/* Visits and the doctors' dated instructions in one list by date (owner 2026-11-28). */}
         <Section
           icon={CalendarDays}
-          title={t.portal_dashboard_upcoming_visits}
-          accessory={
-            <a href="/appointments" className="text-sm font-medium text-primary hover:underline">
-              {t.portal_dashboard_open_all}
-            </a>
-          }
+          title={lang === "de" ? "Anstehende Termine" : "Предстоящие события"}
+          data-testid="portal-upcoming-events"
         >
           <div className="space-y-2">
-            {recentAppointments.length === 0 ? (
-              <EmptyCell>{t.portal_dashboard_no_scheduled_visits_yet}</EmptyCell>
+            {upcomingEvents.length === 0 ? (
+              <EmptyCell>{lang === "de" ? "Keine anstehenden Termine." : "Предстоящих событий нет."}</EmptyCell>
             ) : (
-              recentAppointments.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              upcomingEvents.map((item) => (
+                <ListItem key={item.key}>
+                  <a href={item.href} className="flex flex-wrap items-start justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div className="min-w-0">
                       <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                      <p className={cn("mt-1", tokens.text.muted)}>
-                        {portalAppointmentPlaceLabel(item)}
-                      </p>
+                      {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
                     </div>
-                    <StatusBadge status={item.status} className={appointmentStatusTone(item.status)}>
-                      {portalStatusLabel(item.status)}
-                    </StatusBadge>
+                    <StatusChip>{item.kindLabel}</StatusChip>
+                  </a>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <PortalDateChip>{formatPortalDate(item.date)}{item.time ? ` · ${item.time.slice(0, 5)}` : ""}</PortalDateChip>
+                    {item.overdue ? (
+                      <StatusChip tone="warning">
+                        <CircleAlert aria-hidden="true" className="size-3.5" />
+                        {lang === "de" ? "Überfällig" : "Просрочено"}
+                      </StatusChip>
+                    ) : null}
                   </div>
-                  <div className="mt-2"><PortalDateChip>{formatPortalDate(item.date)}</PortalDateChip></div>
                 </ListItem>
               ))
             )}
@@ -566,6 +578,8 @@ function usePatientDashboardPageContent() {
         </Section>
         ) : null}
       </section>
+
+        <PortalVitalsTrends points={vitals} />
 
         <Section
           className="portal-next-actions"
