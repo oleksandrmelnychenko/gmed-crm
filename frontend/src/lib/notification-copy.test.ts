@@ -425,6 +425,48 @@ describe("document validity notices (owner 2026-11-15)", () => {
   });
 });
 
+describe("due reminders of a dated recommendation (owner 2026-11-28)", () => {
+  const params = { title: "Гипс снять", due_date: "2027-02-12" };
+
+  it("words the reminder ahead of the due day with DD.MM.YYYY", () => {
+    const item = notice("recommendation_due_soon", "Empfehlung bald fällig", "12.02.2027 · Гипс снять", params);
+    expect(notificationCopyFromFacts(item, "ru")).toEqual({
+      title: "Скоро срок рекомендации",
+      body: "Гипс снять — срок 12.02.2027",
+    });
+    expect(notificationCopyFromFacts(item, "de")).toEqual({
+      title: "Empfehlung bald fällig",
+      body: "Гипс снять – fällig am 12.02.2027",
+    });
+  });
+
+  it("words the reminder on the due day", () => {
+    const item = notice("recommendation_due_today", "Empfehlung heute fällig", "Гипс снять", params);
+    expect(notificationCopyFromFacts(item, "ru")).toEqual({ title: "Срок рекомендации сегодня", body: "Гипс снять" });
+    expect(notificationCopyFromFacts(item, "de")).toEqual({ title: "Empfehlung heute fällig", body: "Гипс снять" });
+  });
+
+  it("opens the patient's recommendations page", () => {
+    for (const kind of ["recommendation_due_soon", "recommendation_due_today"]) {
+      const notification: Notification = {
+        id: "n-1",
+        kind,
+        title: "x",
+        body: null,
+        entity_type: "recommendation",
+        entity_id: "rec-1",
+        is_read: false,
+        created_at: "2027-02-09T08:00:00Z",
+      };
+      expect(notificationHrefForRole(notification, "patient")).toBe("/recommendations");
+      // The bell words it in the viewer's language, for the patient and the staff.
+      const row = { ...notification, params: { title: "Гипс снять", due_date: "2027-02-12" } };
+      expect(localizedNotificationCopy(row, "ru", "patient").title).toMatch(CYRILLIC);
+      expect(localizedNotificationCopy(row, "de", "patient_manager").title).toMatch(/^Empfehlung /);
+    }
+  });
+});
+
 describe("a patient's consent change in the portal (owner 2026-11-16)", () => {
   it("asks for the signature once the server renewed the consent form", () => {
     const renewed = notice("patient_consent_choice_changed", "Consent choice changed", "x", {

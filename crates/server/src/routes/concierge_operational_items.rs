@@ -378,7 +378,11 @@ const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title, t.descrip
    ) viewer_scope
    WHERE t.id = $1
      AND t.task_scope IN ('general', 'concierge_operational')
-     AND t.deleted_at IS NULL"#;
+     AND t.deleted_at IS NULL
+     -- A task made from a doctor's recommendation carries its title: only the
+     -- patient manager and the CEO side read it (owner 2026-11-28).
+     AND (t.source_recommendation_id IS NULL
+          OR (SELECT role FROM users WHERE id = $2) IN ('ceo', 'ceo_assistant', 'patient_manager'))"#;
 
 const COMMENT_RESPONSE_QUERY: &str = r#"SELECT comment.id, comment.body, comment.created_by,
           author.name AS created_by_name, comment.created_at, comment.updated_at, comment.edited_at
@@ -542,6 +546,8 @@ async fn list_items(
            ) viewer_scope
            WHERE t.task_scope IN ('general', 'concierge_operational')
              AND t.deleted_at IS NULL
+             AND (t.source_recommendation_id IS NULL
+                  OR (SELECT role FROM users WHERE id = $9) IN ('ceo', 'ceo_assistant', 'patient_manager'))
              AND ($1::uuid IS NULL OR t.assigned_to = $1)
              AND ($2::text IS NULL OR t.status = $2)
              AND ($3::text IS NULL OR t.task_kind = $3)

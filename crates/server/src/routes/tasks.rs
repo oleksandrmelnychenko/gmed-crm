@@ -38,6 +38,9 @@ struct ListTasksQuery {
     appointment_id: Option<Uuid>,
     order_id: Option<Uuid>,
     mine_only: Option<bool>,
+    /// `recommendation`: only the tasks made for a dated recommendation of a
+    /// patient (`tasks.source_recommendation_id`), across all patients.
+    source: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +78,12 @@ async fn list_tasks(
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid status");
     }
 
+    let recommendation_tasks_only = match query.source.as_deref().map(str::trim) {
+        None | Some("") => false,
+        Some("recommendation") => true,
+        Some(_) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid source"),
+    };
+
     let search_pattern = format!("%{}%", query.search.unwrap_or_default());
     let mine_only = query.mine_only.unwrap_or(false);
 
@@ -82,6 +91,7 @@ async fn list_tasks(
         r#"SELECT t.id, t.title, t.description, t.assigned_to, t.assigned_by, t.patient_id,
                   t.order_id, t.appointment_id, t.due_date, t.priority, t.status,
                   t.completed_at, t.archived_at, t.created_at, t.updated_at,
+                  t.source_recommendation_id,
                   assignee.name AS assigned_to_name, assignee.role AS assigned_to_role,
                   assigner.name AS assigned_by_name, assigner.role AS assigned_by_role
            FROM tasks t
@@ -96,6 +106,8 @@ async fn list_tasks(
              AND ($5::uuid IS NULL OR t.appointment_id = $5)
              AND ($6::uuid IS NULL OR t.order_id = $6)
              AND ($7::bool = false OR t.assigned_to = $8)
+             AND ($9::bool = false OR t.source_recommendation_id IS NOT NULL)
+             AND (t.source_recommendation_id IS NULL OR $10::bool)
            ORDER BY
                CASE t.priority
                    WHEN 'urgent' THEN 0
@@ -114,6 +126,8 @@ async fn list_tasks(
     .bind(query.order_id)
     .bind(mine_only)
     .bind(auth.user_id)
+    .bind(recommendation_tasks_only)
+    .bind(may_read_recommendation_tasks(auth.role))
     .fetch_all(&state.db)
     .await
     {
@@ -159,6 +173,7 @@ async fn get_task(
         r#"SELECT t.id, t.title, t.description, t.assigned_to, t.assigned_by, t.patient_id,
                   t.order_id, t.appointment_id, t.due_date, t.priority, t.status,
                   t.completed_at, t.archived_at, t.created_at, t.updated_at,
+                  t.source_recommendation_id,
                   assignee.name AS assigned_to_name, assignee.role AS assigned_to_role,
                   assigner.name AS assigned_by_name, assigner.role AS assigned_by_role
            FROM tasks t
@@ -343,7 +358,12 @@ async fn create_task(
 }
 
 /// Sends the "New task" notification the work center sends for its tasks.
-async fn notify_new_task_assignee(state: &AppState, assignee: Uuid, title: &str, task_id: Uuid) {
+pub(crate) async fn notify_new_task_assignee(
+    state: &AppState,
+    assignee: Uuid,
+    title: &str,
+    task_id: Uuid,
+) {
     let notification_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
            VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
@@ -388,6 +408,8 @@ fn build_task_json(task_id: Uuid, row: &sqlx::postgres::PgRow) -> serde_json::Va
         "patient_id": row.try_get::<Option<Uuid>, _>("patient_id").unwrap_or_default(),
         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
         "appointment_id": row.try_get::<Option<Uuid>, _>("appointment_id").unwrap_or_default(),
+        // The dated recommendation this task tracks, if it was made for one.
+        "source_recommendation_id": row.try_get::<Option<Uuid>, _>("source_recommendation_id").unwrap_or_default(),
         "due_date": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("due_date").unwrap_or_default().map(|value| value.to_rfc3339()),
         "priority": row.try_get::<String, _>("priority").unwrap_or_default(),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -582,7 +604,22 @@ async fn ensure_assignee_has_patient_scope(
     Ok(())
 }
 
+/// A task made from a doctor's recommendation carries its title: only the
+/// patient manager and the CEO side read it (owner 2026-11-28). Interpreters
+/// and the other roles never see the clinical record.
+fn may_read_recommendation_tasks(role: Role) -> bool {
+    matches!(role, Role::Ceo | Role::CeoAssistant | Role::PatientManager)
+}
+
 async fn can_view_task(state: &AppState, auth: &AuthUser, row: &sqlx::postgres::PgRow) -> bool {
+    let from_recommendation = row
+        .try_get::<Option<Uuid>, _>("source_recommendation_id")
+        .unwrap_or_default()
+        .is_some();
+    if from_recommendation && !may_read_recommendation_tasks(auth.role) {
+        return false;
+    }
+
     // The CEO assistant reads everything the CEO reads and changes nothing
     // here (RBAC 74, QA 2026-11-01).
     if matches!(auth.role, Role::Ceo | Role::CeoAssistant) {

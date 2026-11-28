@@ -70,10 +70,56 @@ async fn get_my_clinical(
             );
         }
     };
+    // The head of the record: the patient's own master data and the doctors
+    // named in the record (the treating ones first).
+    let extras = async {
+        let patient = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('birth_date', birth_date, 'gender', gender,
+                 'phone', phone_primary, 'email', email)
+             FROM patients WHERE id = $1",
+        )
+        .bind(patient_id)
+        .fetch_optional(&state.db)
+        .await?;
+        let doctors = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id', dr.id, 'name', dr.name, 'title', dr.title,
+                 'fachbereich', dr.fachbereich, 'treating', bool_or(s.treating))
+             FROM (
+                 SELECT treating_doctor_id AS doctor_id, true AS treating
+                   FROM patient_diagnoses WHERE patient_id = $1 AND treating_doctor_id IS NOT NULL
+                 UNION ALL
+                 SELECT doctor_id, false FROM patient_diagnoses WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                 UNION ALL
+                 SELECT doctor_id, false FROM patient_procedures WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                 UNION ALL
+                 SELECT doctor_id, false FROM patient_examinations WHERE patient_id = $1 AND doctor_id IS NOT NULL
+             ) s
+             JOIN provider_doctors dr ON dr.id = s.doctor_id
+             GROUP BY dr.id, dr.name, dr.title, dr.fachbereich
+             ORDER BY bool_or(s.treating) DESC, dr.name",
+        )
+        .bind(patient_id)
+        .fetch_all(&state.db)
+        .await?;
+        Ok::<_, sqlx::Error>((patient.unwrap_or(Value::Null), doctors))
+    }
+    .await;
+    let (patient, doctors) = match extras {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, patient_id = %patient_id, "load my record head");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load the medical record",
+            );
+        }
+    };
     match super::patients::load_clinical_report_data(&state, patient_id, &today).await {
         Ok(Some(data)) => {
             let mut view = patient_clinical_view(&data);
             view["vitals_history"] = json!(vitals);
+            view["patient"] = patient;
+            view["doctors"] = json!(doctors);
             Json(view).into_response()
         }
         Ok(None) => err(StatusCode::NOT_FOUND, "Linked patient record not found"),

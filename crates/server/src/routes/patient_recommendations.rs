@@ -77,7 +77,10 @@ struct UpdateRecommendationRequest {
     source_appointment_id: Option<Uuid>,
     source_document_id: Option<Uuid>,
     source_order_id: Option<Uuid>,
-    due_at: Option<String>,
+    /// Absent: the due date stays. `null` or an empty text: the due date is
+    /// removed (the staff form sends `null` for an emptied date field).
+    #[serde(default, deserialize_with = "deserialize_sent_field")]
+    due_at: Option<Option<String>>,
     priority: Option<String>,
     status: Option<String>,
     portal_visible: Option<bool>,
@@ -90,6 +93,15 @@ struct UpdateRecommendationRequest {
     outcome_note: Option<String>,
     outcome_at: Option<String>,
     note_intern: Option<String>,
+}
+
+/// A field that tells "not sent" (`None`) from "sent as `null`"
+/// (`Some(None)`).
+fn deserialize_sent_field<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -299,6 +311,18 @@ async fn create_patient_recommendation(
         return resp;
     }
 
+    // The recommendation and its task (a dated instruction is tracked as a
+    // task, owner 2026-11-28) are written together or not at all.
+    let mut tx = match state.db.begin().await {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, "begin create recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create recommendation",
+            );
+        }
+    };
     let recommendation_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO patient_recommendations (
                 patient_id, title, description, recommendation_type,
@@ -339,7 +363,7 @@ async fn create_patient_recommendation(
     .bind(note_intern.as_deref())
     .bind(auth.user_id)
     .bind(initial_status)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
         Ok(id) => id,
@@ -351,6 +375,32 @@ async fn create_patient_recommendation(
             );
         }
     };
+    let task_change = match apply_recommendation_task_plan(
+        &mut tx,
+        recommendation_id,
+        recommendation_task_plan(None, (initial_status, due_at.map(crate::app_time::date_of))),
+        auth.user_id,
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, %recommendation_id, "create the task of a recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create recommendation",
+            );
+        }
+    };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, "commit create recommendation");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create recommendation",
+        );
+    }
+    publish_recommendation_task_change(&state, auth.user_id, true, task_change).await;
 
     state.audit_sender.try_send(audit::domain_event(
         "recommendation_created",
@@ -487,13 +537,26 @@ async fn update_patient_recommendation(
         },
         None => None,
     };
-    let due_at = match body.due_at {
-        Some(value) => match parse_due_at(Some(value)) {
-            Ok(value) => value,
+    // A sent due date replaces the stored one, also with "none"; a field
+    // that was not sent keeps it.
+    let current_due_at = current
+        .try_get::<Option<DateTime<Utc>>, _>("due_at")
+        .unwrap_or_default();
+    let (due_at_sent, due_at) = match body.due_at {
+        Some(value) => match parse_due_at(value) {
+            Ok(value) => (true, value),
             Err(resp) => return resp,
         },
-        None => None,
+        None => (false, None),
     };
+    let current_due_day = current_due_at.map(crate::app_time::date_of);
+    let next_due_day = if due_at_sent {
+        due_at.map(crate::app_time::date_of)
+    } else {
+        current_due_day
+    };
+    // A due date on another day is reminded again (the two due reminders).
+    let due_day_changed = next_due_day != current_due_day;
     let recommended_on = match validate_optional_date(body.recommended_on.as_deref()) {
         Ok(value) => value,
         Err(resp) => return resp,
@@ -552,6 +615,16 @@ async fn update_patient_recommendation(
         Err(resp) => return resp,
     };
 
+    let mut tx = match state.db.begin().await {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "begin update recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update recommendation",
+            );
+        }
+    };
     if let Err(e) = sqlx::query(
         r#"UPDATE patient_recommendations
            SET title = COALESCE($3, title),
@@ -561,7 +634,13 @@ async fn update_patient_recommendation(
                source_appointment_id = COALESCE($7, source_appointment_id),
                source_document_id = COALESCE($8, source_document_id),
                source_order_id = COALESCE($9, source_order_id),
-               due_at = COALESCE($10, due_at),
+               due_at = CASE WHEN $24::bool THEN $10::timestamptz ELSE due_at END,
+               due_lead_reminder_sent_at = CASE
+                   WHEN $25::bool THEN NULL ELSE due_lead_reminder_sent_at
+               END,
+               due_day_reminder_sent_at = CASE
+                   WHEN $25::bool THEN NULL ELSE due_day_reminder_sent_at
+               END,
                priority = COALESCE($11, priority),
                status = $12,
                portal_visible = COALESCE($13, portal_visible),
@@ -600,7 +679,9 @@ async fn update_patient_recommendation(
     .bind(outcome_at.as_deref())
     .bind(note_intern.as_deref())
     .bind(auth.user_id)
-    .execute(&state.db)
+    .bind(due_at_sent)
+    .bind(due_day_changed)
+    .execute(&mut *tx)
     .await
     {
         tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "update recommendation");
@@ -609,6 +690,39 @@ async fn update_patient_recommendation(
             "Failed to update recommendation",
         );
     }
+    // The task follows the recommendation: opened with a due date, moved
+    // with it, closed when the date goes or the recommendation is no longer
+    // open. A task the staff closed by hand is not opened again by a save
+    // that changes neither.
+    let task_change = match apply_recommendation_task_plan(
+        &mut tx,
+        recommendation_id,
+        recommendation_task_plan(
+            Some((current_status.as_str(), current_due_day)),
+            (next_status.as_str(), next_due_day),
+        ),
+        auth.user_id,
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "update the task of a recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update recommendation",
+            );
+        }
+    };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "commit update recommendation");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update recommendation",
+        );
+    }
+    publish_recommendation_task_change(&state, auth.user_id, true, task_change).await;
 
     state.audit_sender.try_send(audit::domain_event(
         "recommendation_updated",
@@ -679,13 +793,45 @@ async fn delete_patient_recommendation(
         return resp;
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "begin delete recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete recommendation",
+            );
+        }
+    };
+    // The open task of the recommendation is cancelled, not deleted: it
+    // stays in the task history, without the link to the removed row. A
+    // recommendation of another patient is not found below, and the
+    // transaction is dropped with this change.
+    let task_change = match apply_recommendation_task_plan(
+        &mut tx,
+        recommendation_id,
+        RecommendationTaskPlan::Close("cancelled"),
+        auth.user_id,
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "cancel the task of a deleted recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete recommendation",
+            );
+        }
+    };
     let deleted = match sqlx::query(
         "DELETE FROM patient_recommendations WHERE id = $1 AND patient_id = $2
          RETURNING title, portal_visible",
     )
     .bind(recommendation_id)
     .bind(patient_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     {
         Ok(deleted) => deleted,
@@ -701,6 +847,14 @@ async fn delete_patient_recommendation(
     let Some(deleted) = deleted else {
         return err(StatusCode::NOT_FOUND, "Recommendation not found");
     };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, recommendation_id = %recommendation_id, "commit delete recommendation");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete recommendation",
+        );
+    }
+    publish_recommendation_task_change(&state, auth.user_id, true, task_change).await;
     // A recommendation the patient saw in the portal is gone: told once.
     if deleted
         .try_get::<bool, _>("portal_visible")
@@ -834,6 +988,16 @@ async fn create_my_recommendation_decision(
         );
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, recommendation_id = %recommendation_id, "begin recommendation decision");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update recommendation decision",
+            );
+        }
+    };
     if let Err(e) = sqlx::query(
         r#"UPDATE patient_recommendations
            SET patient_decision = $2,
@@ -851,7 +1015,7 @@ async fn create_my_recommendation_decision(
     .bind(auth.user_id)
     .bind(patient_id)
     .bind(lifecycle_for_status(next_status))
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     {
         tracing::error!(error = %e, recommendation_id = %recommendation_id, "update recommendation decision");
@@ -860,6 +1024,42 @@ async fn create_my_recommendation_decision(
             "Failed to update recommendation decision",
         );
     }
+    // «Schon erledigt» and a refusal close the task of a dated
+    // recommendation; a patient who reopens one gets the staff a task again.
+    // The patient never becomes the author of a task.
+    let due_day = row
+        .try_get::<Option<DateTime<Utc>>, _>("due_at")
+        .unwrap_or_default()
+        .map(crate::app_time::date_of);
+    let task_change = match apply_recommendation_task_plan(
+        &mut tx,
+        recommendation_id,
+        recommendation_task_plan(
+            Some((current_status.as_str(), due_day)),
+            (next_status, due_day),
+        ),
+        auth.user_id,
+        false,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, recommendation_id = %recommendation_id, "update the task of a decided recommendation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update recommendation decision",
+            );
+        }
+    };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, recommendation_id = %recommendation_id, "commit recommendation decision");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update recommendation decision",
+        );
+    }
+    publish_recommendation_task_change(&state, auth.user_id, false, task_change).await;
 
     // A declined recommendation takes its visit request along: staff keep no
     // open request the patient no longer wants (QA 2026-11-01). The same for
@@ -1755,6 +1955,26 @@ fn patient_notice_texts(
                 body,
             ),
         ),
+        // The text is the due date and the recommendation's own title: the
+        // same in every language.
+        "recommendation_due_soon" => (
+            Texts::new(
+                "Empfehlung bald fällig",
+                "Скоро срок рекомендации",
+                "Незабаром термін рекомендації",
+                "Recommendation due soon",
+            ),
+            Texts::same(body),
+        ),
+        "recommendation_due_today" => (
+            Texts::new(
+                "Empfehlung heute fällig",
+                "Срок рекомендации сегодня",
+                "Термін рекомендації сьогодні",
+                "Recommendation due today",
+            ),
+            Texts::same(body),
+        ),
         _ => (Texts::same(title), Texts::same(body)),
     }
 }
@@ -1858,6 +2078,424 @@ async fn publish_notification_rows(state: &AppState, rows: Vec<sqlx::postgres::P
     }
 }
 
+/// What a write to a recommendation means for its task (owner 2026-11-28: a
+/// doctor's dated instruction is tracked under «Задачи»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecommendationTaskPlan {
+    /// The recommendation has no task and gets none.
+    Keep,
+    /// The recommendation needs a live task: the live one is brought up to
+    /// date, without one a new task is created.
+    Open,
+    /// The live task follows the title and priority; a task the staff closed
+    /// by hand stays closed.
+    Refresh,
+    /// The live task is closed with this task status.
+    Close(&'static str),
+}
+
+/// A recommendation is tracked by a task while it is open and has a due day.
+fn recommendation_is_tracked(status: &str, due_day: Option<NaiveDate>) -> bool {
+    status == "active" && due_day.is_some()
+}
+
+/// The task plan of a write: `before` is the stored status and due day
+/// (Europe/Berlin), `None` for a new recommendation; `after` what the write
+/// leaves. A task is opened only by a transition (new, due date set or moved
+/// to another day, open again), so re-saving an unchanged form never brings
+/// back a task that was closed by hand.
+fn recommendation_task_plan(
+    before: Option<(&str, Option<NaiveDate>)>,
+    after: (&str, Option<NaiveDate>),
+) -> RecommendationTaskPlan {
+    let was_tracked =
+        before.is_some_and(|(status, due_day)| recommendation_is_tracked(status, due_day));
+    match (was_tracked, recommendation_is_tracked(after.0, after.1)) {
+        (false, false) => RecommendationTaskPlan::Keep,
+        (true, false) => RecommendationTaskPlan::Close(if after.0 == "completed" {
+            "completed"
+        } else {
+            "cancelled"
+        }),
+        (false, true) => RecommendationTaskPlan::Open,
+        (true, true) if before.and_then(|(_, due_day)| due_day) != after.1 => {
+            RecommendationTaskPlan::Open
+        }
+        (true, true) => RecommendationTaskPlan::Refresh,
+    }
+}
+
+/// A task changed together with its recommendation, for the realtime event
+/// and the assignee's notice after the commit.
+struct RecommendationTaskChange {
+    task_id: Uuid,
+    created: bool,
+    assigned_to: Uuid,
+    title: String,
+    status: String,
+}
+
+/// Longest task title the task API accepts.
+const TASK_TITLE_MAX_CHARS: usize = 255;
+
+/// Carries out a [`RecommendationTaskPlan`] in the transaction of the
+/// recommendation write. `actor` did the write; a patient (`actor_is_staff`
+/// false) is audited but never named as the author of a task or in its
+/// history.
+///
+/// The task is an ordinary internal task of the patient (`task_scope`
+/// general, `task_kind` task, `task_audience` internal): due on the
+/// recommendation's due date, assigned to the patient's manager (the earliest
+/// active assignment), else to the recommendation's author, else to the
+/// acting staff member. It carries the recommendation's title and no
+/// description, so no further clinical text enters the task list.
+async fn apply_recommendation_task_plan(
+    conn: &mut sqlx::PgConnection,
+    recommendation_id: Uuid,
+    plan: RecommendationTaskPlan,
+    actor: Uuid,
+    actor_is_staff: bool,
+) -> Result<Option<RecommendationTaskChange>, sqlx::Error> {
+    if plan == RecommendationTaskPlan::Keep {
+        return Ok(None);
+    }
+    // The row lock serialises two writers of one recommendation, so the
+    // "one live task" index is never raced.
+    let Some(recommendation) = sqlx::query(
+        r#"SELECT patient_id, title, due_at, priority, created_by
+           FROM patient_recommendations
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(recommendation_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let patient_id: Uuid = recommendation.try_get("patient_id")?;
+    let title: String = recommendation
+        .try_get::<String, _>("title")?
+        .chars()
+        .take(TASK_TITLE_MAX_CHARS)
+        .collect();
+    let due_at: Option<DateTime<Utc>> = recommendation.try_get("due_at")?;
+    let priority: String = recommendation.try_get("priority")?;
+    let created_by: Option<Uuid> = recommendation.try_get("created_by")?;
+    let event_actor = actor_is_staff.then_some(actor);
+
+    let live = sqlx::query(
+        r#"SELECT id, title, due_date, priority, status, assigned_to, task_kind
+           FROM tasks
+           WHERE source_recommendation_id = $1
+             AND deleted_at IS NULL
+             AND status NOT IN ('completed', 'cancelled')
+           FOR UPDATE"#,
+    )
+    .bind(recommendation_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+
+    if let RecommendationTaskPlan::Close(status) = plan {
+        let Some(task) = live else {
+            return Ok(None);
+        };
+        let task_id: Uuid = task.try_get("id")?;
+        let assigned_to: Uuid = task.try_get("assigned_to")?;
+        let previous_status: String = task.try_get("status")?;
+        sqlx::query(
+            r#"UPDATE tasks
+               SET status = $2,
+                   completed_at = CASE
+                       WHEN $2 = 'completed' THEN COALESCE(completed_at, now())
+                       ELSE NULL
+                   END,
+                   updated_at = now()
+               WHERE id = $1"#,
+        )
+        .bind(task_id)
+        .bind(status)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO concierge_operational_task_events (
+                   task_id, event_type, actor_id, payload
+               ) VALUES ($1, 'status_changed', $2, $3)"#,
+        )
+        .bind(task_id)
+        .bind(event_actor)
+        .bind(json!({
+            "assigned_to": assigned_to,
+            "status": status,
+            "previous_status": previous_status,
+            "system": true,
+            "source_recommendation_id": recommendation_id,
+        }))
+        .execute(&mut *conn)
+        .await?;
+        audit::write_in_transaction(
+            &mut *conn,
+            &audit::domain_event(
+                "recommendation_task_closed",
+                Some(actor),
+                "task",
+                Some(task_id),
+                json!({
+                    "recommendation_id": recommendation_id,
+                    "patient_id": patient_id,
+                    "status": status,
+                    "previous_status": previous_status,
+                }),
+            ),
+        )
+        .await?;
+        return Ok(Some(RecommendationTaskChange {
+            task_id,
+            created: false,
+            assigned_to,
+            title,
+            status: status.to_string(),
+        }));
+    }
+
+    // The plan says "tracked"; a row without a due date has nothing to track.
+    let Some(due_at) = due_at else {
+        return Ok(None);
+    };
+
+    if let Some(task) = live {
+        let task_id: Uuid = task.try_get("id")?;
+        let assigned_to: Uuid = task.try_get("assigned_to")?;
+        let task_status: String = task.try_get("status")?;
+        let task_title: String = task.try_get("title")?;
+        let task_priority: String = task.try_get("priority")?;
+        let task_due: Option<DateTime<Utc>> = task.try_get("due_date")?;
+        // An event (a task the staff turned into a calendar entry) has no
+        // due date by the schedule rule of `tasks`; only its title follows.
+        let task_kind: String = task.try_get("task_kind")?;
+        let is_task = task_kind == "task";
+        let next_task_due = if is_task { Some(due_at) } else { task_due };
+        let due_differs = next_task_due != task_due;
+        if task_title == title && task_priority == priority && !due_differs {
+            return Ok(None);
+        }
+        // A planned start on or after the new due date would break the
+        // schedule rule of `tasks` (`due_date > starts_at`): it is dropped.
+        sqlx::query(
+            r#"UPDATE tasks
+               SET title = $2,
+                   priority = $3,
+                   due_date = CASE
+                       WHEN task_kind = 'task' THEN $4::timestamptz
+                       ELSE due_date
+                   END,
+                   starts_at = CASE
+                       WHEN task_kind = 'task' AND starts_at >= $4::timestamptz THEN NULL
+                       ELSE starts_at
+                   END,
+                   updated_at = now()
+               WHERE id = $1"#,
+        )
+        .bind(task_id)
+        .bind(&title)
+        .bind(&priority)
+        .bind(due_at)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO concierge_operational_task_events (
+                   task_id, event_type, actor_id, payload
+               ) VALUES ($1, 'updated', $2, $3)"#,
+        )
+        .bind(task_id)
+        .bind(event_actor)
+        .bind(json!({
+            "assigned_to": assigned_to,
+            "previous_assigned_to": assigned_to,
+            "kind": task_kind,
+            "status": task_status,
+            "previous_status": task_status,
+            "title": title,
+            "previous_title": task_title,
+            "due_at": next_task_due.map(|value| value.to_rfc3339()),
+            "previous_due_at": task_due.map(|value| value.to_rfc3339()),
+            "priority": priority,
+            "previous_priority": task_priority,
+            "system": true,
+            "source_recommendation_id": recommendation_id,
+        }))
+        .execute(&mut *conn)
+        .await?;
+        audit::write_in_transaction(
+            &mut *conn,
+            &audit::domain_event(
+                "recommendation_task_updated",
+                Some(actor),
+                "task",
+                Some(task_id),
+                json!({
+                    "recommendation_id": recommendation_id,
+                    "patient_id": patient_id,
+                    "due_date": due_at.to_rfc3339(),
+                }),
+            ),
+        )
+        .await?;
+        return Ok(Some(RecommendationTaskChange {
+            task_id,
+            created: false,
+            assigned_to,
+            title,
+            status: task_status,
+        }));
+    }
+
+    if plan != RecommendationTaskPlan::Open {
+        return Ok(None);
+    }
+
+    let assigned_to = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT candidate.user_id
+           FROM (
+               SELECT assignment.user_id, 0 AS pick_order, assignment.assigned_at
+               FROM patient_assignments assignment
+               JOIN users manager ON manager.id = assignment.user_id
+               WHERE assignment.patient_id = $1
+                 AND assignment.revoked_at IS NULL
+                 AND manager.is_active = true
+                 AND manager.role = 'patient_manager'
+               UNION ALL
+               SELECT author.id, 1, now()
+               FROM users author
+               WHERE author.id = $2
+                 AND author.is_active = true
+                 AND author.role <> 'patient'
+               UNION ALL
+               SELECT acting.id, 2, now()
+               FROM users acting
+               WHERE acting.id = $3
+                 AND acting.is_active = true
+                 AND acting.role <> 'patient'
+           ) candidate
+           ORDER BY candidate.pick_order, candidate.assigned_at, candidate.user_id
+           LIMIT 1"#,
+    )
+    .bind(patient_id)
+    .bind(created_by)
+    .bind(event_actor)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(assigned_to) = assigned_to else {
+        tracing::warn!(
+            %recommendation_id,
+            %patient_id,
+            "no staff member to assign the task of a dated recommendation to"
+        );
+        return Ok(None);
+    };
+    let assigned_by = event_actor.or(created_by).unwrap_or(assigned_to);
+
+    let task_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO tasks (
+                title, assigned_to, assigned_by, patient_id, due_date, priority,
+                source_recommendation_id
+           ) VALUES (
+                $1, $2, $3, $4, $5, $6, $7
+           )
+           RETURNING id"#,
+    )
+    .bind(&title)
+    .bind(assigned_to)
+    .bind(assigned_by)
+    .bind(patient_id)
+    .bind(due_at)
+    .bind(&priority)
+    .bind(recommendation_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO concierge_operational_task_events (
+               task_id, event_type, actor_id, payload
+           ) VALUES ($1, 'created', $2, $3)"#,
+    )
+    .bind(task_id)
+    .bind(event_actor)
+    .bind(json!({
+        "assigned_to": assigned_to,
+        "kind": "task",
+        "status": "open",
+        "task_audience": "internal",
+        "patient_id": patient_id,
+        "system": true,
+        "source_recommendation_id": recommendation_id,
+    }))
+    .execute(&mut *conn)
+    .await?;
+    audit::write_in_transaction(
+        &mut *conn,
+        &audit::domain_event(
+            "create_task",
+            Some(actor),
+            "task",
+            Some(task_id),
+            json!({
+                "assigned_to": assigned_to,
+                "patient_id": patient_id,
+                "source_recommendation_id": recommendation_id,
+            }),
+        ),
+    )
+    .await?;
+
+    Ok(Some(RecommendationTaskChange {
+        task_id,
+        created: true,
+        assigned_to,
+        title,
+        status: "open".to_string(),
+    }))
+}
+
+/// After the commit: the task lists refresh, and a new task is announced to
+/// its assignee like every other task (not to the staff member who caused
+/// it).
+async fn publish_recommendation_task_change(
+    state: &AppState,
+    actor: Uuid,
+    actor_is_staff: bool,
+    change: Option<RecommendationTaskChange>,
+) {
+    let Some(change) = change else {
+        return;
+    };
+    // Every account assigned to the patient hears this event: it names the
+    // task only, never the recommendation's text, and no patient as actor.
+    crate::realtime::publish_task_event(
+        state,
+        actor_is_staff.then_some(actor),
+        if change.created {
+            "task.created"
+        } else {
+            "task.status_changed"
+        },
+        change.task_id,
+        json!({
+            "assigned_to": change.assigned_to,
+            "status": change.status,
+        }),
+    )
+    .await;
+    if change.created && (!actor_is_staff || change.assigned_to != actor) {
+        super::tasks::notify_new_task_assignee(
+            state,
+            change.assigned_to,
+            &change.title,
+            change.task_id,
+        )
+        .await;
+    }
+}
+
 fn err(status: StatusCode, message: &str) -> axum::response::Response {
     (
         status,
@@ -1923,7 +2561,10 @@ async fn notify_staff_user(
 /// a reminder twice. The patient is reminded only of recommendations visible
 /// in the portal. Each row is processed independently and a per-row failure
 /// is logged without aborting the rest of the batch.
-async fn run_recommendation_reminder_scheduler_once(state: &AppState) -> i64 {
+///
+/// The same pass delivers the reminders keyed to the due date of a dated
+/// recommendation ([`deliver_due_date_reminders`]).
+pub async fn run_recommendation_reminder_scheduler_once(state: &AppState) -> i64 {
     let due = match sqlx::query(
         r#"UPDATE patient_recommendations
            SET reminder_sent_at = now()
@@ -1973,49 +2614,261 @@ async fn run_recommendation_reminder_scheduler_once(state: &AppState) -> i64 {
         let created_by: Option<Uuid> = row.try_get("created_by").ok().flatten();
         let portal_visible: bool = row.try_get("portal_visible").unwrap_or(false);
 
-        let reminder_title = "Erinnerung an Empfehlung";
         let reminder_body = format!("Erinnerung: {title}");
-        let reminder_params = json!({ "title": title });
-
-        // (a) Patient side — the patient's linked portal users, only for a
-        //     recommendation the portal shows.
-        if portal_visible {
-            notify_patient_users(
-                state,
-                patient_id,
-                id,
-                "recommendation_reminder",
-                reminder_title,
-                &reminder_body,
-                &reminder_params,
-            )
-            .await;
-        }
-
-        // (b) Staff side — the author (created_by) directly, plus the
-        //     patient's assigned managers/CEO. source_doctor_id references
-        //     provider_doctors, which has no linked login account, so there
-        //     is no staff user to resolve from it.
-        if let Some(author) = created_by {
-            notify_staff_user(
-                state,
-                author,
-                id,
-                "recommendation_reminder",
-                reminder_title,
-                &reminder_body,
-                &reminder_params,
-            )
-            .await;
-        }
-        notify_assigned_staff(
+        send_recommendation_reminder(
             state,
-            patient_id,
-            id,
+            &ReminderTarget {
+                recommendation_id: id,
+                patient_id,
+                created_by,
+                portal_visible,
+            },
             "recommendation_reminder",
-            reminder_title,
+            "Erinnerung an Empfehlung",
             &reminder_body,
-            &reminder_params,
+            &json!({ "title": title }),
+        )
+        .await;
+        delivered += 1;
+    }
+
+    delivered + deliver_due_date_reminders(state).await
+}
+
+/// Whom a reminder about a recommendation goes to.
+struct ReminderTarget {
+    recommendation_id: Uuid,
+    patient_id: Uuid,
+    created_by: Option<Uuid>,
+    portal_visible: bool,
+}
+
+/// One reminder to everybody who is reminded of a recommendation.
+async fn send_recommendation_reminder(
+    state: &AppState,
+    target: &ReminderTarget,
+    kind: &str,
+    title: &str,
+    body: &str,
+    params: &Value,
+) {
+    // (a) Patient side — the patient's linked portal users, only for a
+    //     recommendation the portal shows.
+    if target.portal_visible {
+        notify_patient_users(
+            state,
+            target.patient_id,
+            target.recommendation_id,
+            kind,
+            title,
+            body,
+            params,
+        )
+        .await;
+    }
+
+    // (b) Staff side — the author (created_by) directly, plus the
+    //     patient's assigned managers/CEO. source_doctor_id references
+    //     provider_doctors, which has no linked login account, so there
+    //     is no staff user to resolve from it.
+    if let Some(author) = target.created_by {
+        notify_staff_user(
+            state,
+            author,
+            target.recommendation_id,
+            kind,
+            title,
+            body,
+            params,
+        )
+        .await;
+    }
+    notify_assigned_staff(
+        state,
+        target.patient_id,
+        target.recommendation_id,
+        kind,
+        title,
+        body,
+        params,
+    )
+    .await;
+}
+
+/// Days ahead of the due day the "due soon" reminder goes out when the
+/// recommendation names no lead time (`reminder_lead_days` empty or 0).
+const DEFAULT_DUE_REMINDER_LEAD_DAYS: i64 = 3;
+
+/// The "due today" reminder is still delivered this many days after the due
+/// day (a scheduler that was down on the day); older due dates stay silent.
+const DUE_DAY_REMINDER_CATCH_UP_DAYS: i64 = 2;
+
+/// A reminder keyed to the due date of a recommendation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DueReminder {
+    /// Ahead of the due day (`recommendation_due_soon`).
+    Soon,
+    /// On the due day (`recommendation_due_today`).
+    Today,
+}
+
+impl DueReminder {
+    fn kind(self) -> &'static str {
+        match self {
+            DueReminder::Soon => "recommendation_due_soon",
+            DueReminder::Today => "recommendation_due_today",
+        }
+    }
+}
+
+/// Which due-date reminder of a recommendation is to be sent on `today`
+/// (both days are Europe/Berlin calendar days), if any.
+///
+/// * On the due day (and up to [`DUE_DAY_REMINDER_CATCH_UP_DAYS`] later) the
+///   "due today" reminder, once.
+/// * Before it, from `lead_days` days ahead (3 when none are set), the "due
+///   soon" reminder, once. A recommendation created inside that window is
+///   reminded at the next pass.
+fn due_reminder_for(
+    today: NaiveDate,
+    due_day: NaiveDate,
+    lead_days: Option<i32>,
+    soon_sent: bool,
+    today_sent: bool,
+) -> Option<DueReminder> {
+    let days_left = (due_day - today).num_days();
+    if days_left <= 0 {
+        return (!today_sent && days_left >= -DUE_DAY_REMINDER_CATCH_UP_DAYS)
+            .then_some(DueReminder::Today);
+    }
+    let lead = match lead_days {
+        Some(days) if days > 0 => i64::from(days),
+        _ => DEFAULT_DUE_REMINDER_LEAD_DAYS,
+    };
+    (!soon_sent && days_left <= lead).then_some(DueReminder::Soon)
+}
+
+/// Delivers the due-date reminders of the open dated recommendations: one
+/// ahead of the due day and one on it (see [`due_reminder_for`]). Each is
+/// claimed with its own "sent" mark in one statement that also re-checks the
+/// due date, so parallel passes never send it twice and a due date moved in
+/// between is not reminded by its old day. Returns the number delivered.
+async fn deliver_due_date_reminders(state: &AppState) -> i64 {
+    let candidates = match sqlx::query(
+        r#"SELECT id, due_at, reminder_lead_days,
+                  due_lead_reminder_sent_at IS NOT NULL AS soon_sent,
+                  due_day_reminder_sent_at IS NOT NULL AS today_sent
+           FROM patient_recommendations
+           WHERE status = 'active'
+             AND lifecycle_status = 'aktiv'
+             AND due_at IS NOT NULL
+             AND (due_lead_reminder_sent_at IS NULL OR due_day_reminder_sent_at IS NULL)
+             AND due_at >= now() - interval '4 days'
+             AND due_at <= now() + interval '367 days'
+           ORDER BY due_at, id"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(error = %error, "Recommendation due reminder query failed");
+            return 0;
+        }
+    };
+
+    let today = crate::app_time::today();
+    let mut delivered = 0_i64;
+    for candidate in candidates {
+        let (Ok(id), Ok(due_at)) = (
+            candidate.try_get::<Uuid, _>("id"),
+            candidate.try_get::<DateTime<Utc>, _>("due_at"),
+        ) else {
+            tracing::warn!("Skipping recommendation due reminder with an unreadable row");
+            continue;
+        };
+        let due_day = crate::app_time::date_of(due_at);
+        let Some(reminder) = due_reminder_for(
+            today,
+            due_day,
+            candidate
+                .try_get::<Option<i32>, _>("reminder_lead_days")
+                .unwrap_or_default(),
+            candidate.try_get::<bool, _>("soon_sent").unwrap_or(true),
+            candidate.try_get::<bool, _>("today_sent").unwrap_or(true),
+        ) else {
+            continue;
+        };
+
+        // On the due day the "due soon" reminder is over as well.
+        let claim_sql = match reminder {
+            DueReminder::Soon => {
+                r#"UPDATE patient_recommendations
+                   SET due_lead_reminder_sent_at = now()
+                   WHERE id = $1
+                     AND status = 'active'
+                     AND lifecycle_status = 'aktiv'
+                     AND due_at = $2
+                     AND due_lead_reminder_sent_at IS NULL
+                   RETURNING patient_id, title, created_by, portal_visible"#
+            }
+            DueReminder::Today => {
+                r#"UPDATE patient_recommendations
+                   SET due_day_reminder_sent_at = now(),
+                       due_lead_reminder_sent_at = COALESCE(due_lead_reminder_sent_at, now())
+                   WHERE id = $1
+                     AND status = 'active'
+                     AND lifecycle_status = 'aktiv'
+                     AND due_at = $2
+                     AND due_day_reminder_sent_at IS NULL
+                   RETURNING patient_id, title, created_by, portal_visible"#
+            }
+        };
+        let claimed = match sqlx::query(claim_sql)
+            .bind(id)
+            .bind(due_at)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(error = %error, recommendation_id = %id, "claim recommendation due reminder");
+                continue;
+            }
+        };
+        let Ok(patient_id) = claimed.try_get::<Uuid, _>("patient_id") else {
+            tracing::warn!(recommendation_id = %id, "Skipping recommendation due reminder with unreadable patient_id");
+            continue;
+        };
+        let title: String = claimed.try_get("title").unwrap_or_default();
+        // People read dates as DD.MM.YYYY; `params` keeps the ISO day for
+        // the UI, which words the notice in the viewer's language.
+        let due_text = due_day.format("%d.%m.%Y").to_string();
+        let (fallback_title, body) = match reminder {
+            DueReminder::Soon => ("Empfehlung bald fällig", format!("{due_text} · {title}")),
+            DueReminder::Today => ("Empfehlung heute fällig", title.clone()),
+        };
+        send_recommendation_reminder(
+            state,
+            &ReminderTarget {
+                recommendation_id: id,
+                patient_id,
+                created_by: claimed
+                    .try_get::<Option<Uuid>, _>("created_by")
+                    .ok()
+                    .flatten(),
+                portal_visible: claimed
+                    .try_get::<bool, _>("portal_visible")
+                    .unwrap_or(false),
+            },
+            reminder.kind(),
+            fallback_title,
+            &body,
+            &json!({
+                "title": title,
+                "due_date": due_day.format("%Y-%m-%d").to_string(),
+            }),
         )
         .await;
         delivered += 1;
@@ -2074,6 +2927,144 @@ mod request_text_tests {
             recommendation_request_texts("X", "something_new", None, false).2,
             "Kontrolltermin"
         );
+    }
+}
+
+#[cfg(test)]
+mod due_date_tests {
+    use super::*;
+
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn a_task_is_opened_by_a_transition_and_never_by_a_plain_save() {
+        let due = Some(day("2027-02-12"));
+        // New recommendation: only an open one with a due date gets a task.
+        assert_eq!(
+            recommendation_task_plan(None, ("active", due)),
+            RecommendationTaskPlan::Open
+        );
+        assert_eq!(
+            recommendation_task_plan(None, ("active", None)),
+            RecommendationTaskPlan::Keep
+        );
+        assert_eq!(
+            recommendation_task_plan(None, ("completed", due)),
+            RecommendationTaskPlan::Keep
+        );
+        // A due date is set, or moved to another day.
+        assert_eq!(
+            recommendation_task_plan(Some(("active", None)), ("active", due)),
+            RecommendationTaskPlan::Open
+        );
+        assert_eq!(
+            recommendation_task_plan(Some(("active", due)), ("active", Some(day("2027-03-01")))),
+            RecommendationTaskPlan::Open
+        );
+        // The form saved again without either change: the live task follows
+        // the title, a task closed by hand stays closed.
+        assert_eq!(
+            recommendation_task_plan(Some(("active", due)), ("active", due)),
+            RecommendationTaskPlan::Refresh
+        );
+        // Open again after an outcome.
+        assert_eq!(
+            recommendation_task_plan(Some(("completed", due)), ("active", due)),
+            RecommendationTaskPlan::Open
+        );
+    }
+
+    #[test]
+    fn the_task_is_closed_with_the_due_date_or_the_recommendation() {
+        let due = Some(day("2027-02-12"));
+        assert_eq!(
+            recommendation_task_plan(Some(("active", due)), ("completed", due)),
+            RecommendationTaskPlan::Close("completed")
+        );
+        for status in ["declined", "cancelled", "superseded"] {
+            assert_eq!(
+                recommendation_task_plan(Some(("active", due)), (status, due)),
+                RecommendationTaskPlan::Close("cancelled")
+            );
+        }
+        // The due date is removed from an open recommendation.
+        assert_eq!(
+            recommendation_task_plan(Some(("active", due)), ("active", None)),
+            RecommendationTaskPlan::Close("cancelled")
+        );
+        // Nothing was tracked: nothing to close.
+        assert_eq!(
+            recommendation_task_plan(Some(("declined", due)), ("cancelled", due)),
+            RecommendationTaskPlan::Keep
+        );
+    }
+
+    #[test]
+    fn the_due_reminders_fire_ahead_of_the_day_and_on_it() {
+        let due = day("2027-02-12");
+        // Too early for the default lead of three days.
+        assert_eq!(
+            due_reminder_for(day("2027-02-08"), due, None, false, false),
+            None
+        );
+        // Three days ahead by default, also for a lead of 0.
+        assert_eq!(
+            due_reminder_for(day("2027-02-09"), due, None, false, false),
+            Some(DueReminder::Soon)
+        );
+        assert_eq!(
+            due_reminder_for(day("2027-02-09"), due, Some(0), false, false),
+            Some(DueReminder::Soon)
+        );
+        // The recommendation's own lead time.
+        assert_eq!(
+            due_reminder_for(day("2027-02-02"), due, Some(10), false, false),
+            Some(DueReminder::Soon)
+        );
+        assert_eq!(
+            due_reminder_for(day("2027-02-10"), due, Some(1), false, false),
+            None
+        );
+        // Sent once.
+        assert_eq!(
+            due_reminder_for(day("2027-02-10"), due, None, true, false),
+            None
+        );
+        // The due day itself, whether or not the early reminder went out.
+        assert_eq!(
+            due_reminder_for(due, due, None, false, false),
+            Some(DueReminder::Today)
+        );
+        assert_eq!(
+            due_reminder_for(due, due, None, true, false),
+            Some(DueReminder::Today)
+        );
+        assert_eq!(due_reminder_for(due, due, None, true, true), None);
+        // A missed day is caught up for two days, an old date stays silent.
+        assert_eq!(
+            due_reminder_for(day("2027-02-14"), due, None, false, false),
+            Some(DueReminder::Today)
+        );
+        assert_eq!(
+            due_reminder_for(day("2027-02-15"), due, None, false, false),
+            None
+        );
+        assert_eq!(DueReminder::Soon.kind(), "recommendation_due_soon");
+        assert_eq!(DueReminder::Today.kind(), "recommendation_due_today");
+    }
+
+    #[test]
+    fn an_update_tells_an_absent_due_date_from_a_removed_one() {
+        let absent: UpdateRecommendationRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.due_at, None);
+        let removed: UpdateRecommendationRequest =
+            serde_json::from_str(r#"{"due_at": null}"#).unwrap();
+        assert_eq!(removed.due_at, Some(None));
+        let moved: UpdateRecommendationRequest =
+            serde_json::from_str(r#"{"due_at": "2027-02-12"}"#).unwrap();
+        assert_eq!(moved.due_at, Some(Some("2027-02-12".to_string())));
     }
 }
 

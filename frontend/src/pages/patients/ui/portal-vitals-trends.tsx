@@ -78,14 +78,14 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
             .map((series) => last[series.key as keyof typeof last])
             .filter((value): value is number => typeof value === "number")
             .map(format)
-            .join(" / ");
+            .join("/");
           return (
             <figure key={metric.id} data-testid={`portal-vitals-${metric.id}`} className="min-w-0 rounded-lg border border-border/50 bg-background px-3 py-2">
               <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <span className="text-xs font-medium text-muted-foreground">{metric.title}</span>
                 <span className="text-xs text-muted-foreground">{last.date}</span>
               </figcaption>
-              <p className="mt-0.5 text-lg font-semibold tabular-nums text-foreground">
+              <p className="mt-0.5 text-lg font-semibold tracking-normal text-foreground [font-variant-numeric:normal] [word-spacing:normal]">
                 {latest}{metric.unit ? <span className="ml-1 text-xs font-normal text-muted-foreground">{metric.unit}</span> : null}
               </p>
               {data.length > 1 ? (

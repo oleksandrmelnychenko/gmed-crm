@@ -883,3 +883,241 @@ async fn portal_translation_requests_leave_out_staff_working_data() {
         .expect("staff sees the request");
     assert_eq!(staff_row["note"], "Intern: Glossar pruefen");
 }
+
+/// Owner request 2026-11-28: a doctor's dated instruction is tracked as a
+/// task of the patient's manager and reminded on its due day.
+#[tokio::test]
+async fn dated_recommendation_is_tracked_by_a_task_and_reminded_on_its_due_day() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let app = ctx.app.clone();
+    let pool = ctx.pool.clone();
+    let admin_id = ctx.admin_id;
+    let tag = unique_tag("rec-task");
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let patient_user_id = seed_user(&pool, &tag, "patient").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    seed_patient_assignment(&pool, patient_id, patient_user_id, admin_id).await;
+    let pm_auth = auth_header_for(pm_id, "patient_manager");
+    let patient_auth = auth_header_for(patient_user_id, "patient");
+
+    let today = gmed_server::app_time::today();
+    let due_today = today.format("%Y-%m-%d").to_string();
+    let due_later = (today + chrono::Duration::days(40))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/recommendations"),
+        &pm_auth,
+        Some(json!({
+            "title": "Remove the cast",
+            "recommendation_type": "follow_up",
+            "due_at": due_today,
+            "portal_visible": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let recommendation_id =
+        Uuid::parse_str(created["id"].as_str().expect("recommendation id")).unwrap();
+    let update_path =
+        format!("/api/v1/patients/{patient_id}/recommendations/{recommendation_id}/update");
+
+    // One open task of the patient's manager, due on the due date.
+    let first_task = sqlx::query(
+        r#"SELECT id, status, assigned_to, assigned_by, title, patient_id, due_date,
+                  task_scope, task_kind, task_audience
+           FROM tasks WHERE source_recommendation_id = $1"#,
+    )
+    .bind(recommendation_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(first_task.len(), 1);
+    let first_task_id: Uuid = first_task[0].get("id");
+    assert_eq!(first_task[0].get::<String, _>("status"), "open");
+    assert_eq!(first_task[0].get::<Uuid, _>("assigned_to"), pm_id);
+    assert_eq!(first_task[0].get::<Uuid, _>("assigned_by"), pm_id);
+    assert_eq!(first_task[0].get::<String, _>("title"), "Remove the cast");
+    assert_eq!(
+        first_task[0].get::<Option<Uuid>, _>("patient_id"),
+        Some(patient_id)
+    );
+    assert_eq!(first_task[0].get::<String, _>("task_scope"), "general");
+    assert_eq!(first_task[0].get::<String, _>("task_kind"), "task");
+    assert_eq!(first_task[0].get::<String, _>("task_audience"), "internal");
+    assert_eq!(
+        gmed_server::app_time::date_of(
+            first_task[0]
+                .get::<Option<chrono::DateTime<chrono::Utc>>, _>("due_date")
+                .expect("task due date")
+        ),
+        today
+    );
+
+    // The staff list across patients names the recommendation.
+    let (status, listed) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/tasks?source=recommendation&patient_id={patient_id}"),
+        &pm_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed = listed.as_array().expect("task list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["id"], json!(first_task_id));
+    assert_eq!(
+        listed[0]["source_recommendation_id"],
+        json!(recommendation_id)
+    );
+    let (status, refused) =
+        json_request(&app, "GET", "/api/v1/tasks?source=else", &pm_auth, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+
+    // Saving the form again changes nothing; a new title reaches the task.
+    let (status, saved) = json_request(
+        &app,
+        "POST",
+        &update_path,
+        &pm_auth,
+        Some(json!({ "title": "Remove the cast (left arm)", "due_at": due_today })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM tasks WHERE source_recommendation_id = $1")
+            .bind(recommendation_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(titles, vec!["Remove the cast (left arm)".to_string()]);
+
+    // The due day: one reminder per recipient, once.
+    let reminded = |kind: &'static str, user_id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                r#"SELECT COUNT(*) FROM user_notifications
+                   WHERE entity_type = 'recommendation' AND entity_id = $1
+                     AND kind = $2 AND user_id = $3"#,
+            )
+            .bind(recommendation_id)
+            .bind(kind)
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    gmed_server::routes::patient_recommendations::run_recommendation_reminder_scheduler_once(
+        &ctx.state,
+    )
+    .await;
+    gmed_server::routes::patient_recommendations::run_recommendation_reminder_scheduler_once(
+        &ctx.state,
+    )
+    .await;
+    assert_eq!(
+        reminded("recommendation_due_today", patient_user_id).await,
+        1
+    );
+    assert!(reminded("recommendation_due_today", pm_id).await >= 1);
+    assert_eq!(
+        reminded("recommendation_due_soon", patient_user_id).await,
+        0
+    );
+
+    // The due date is removed: the task is cancelled, not deleted.
+    let (status, cleared) = json_request(
+        &app,
+        "POST",
+        &update_path,
+        &pm_auth,
+        Some(json!({ "due_at": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["due_at"].is_null(), "{cleared}");
+    let first_status: String = sqlx::query_scalar("SELECT status FROM tasks WHERE id = $1")
+        .bind(first_task_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(first_status, "cancelled");
+
+    // A new due date: a new task, and both due reminders are open again.
+    let (status, moved) = json_request(
+        &app,
+        "POST",
+        &update_path,
+        &pm_auth,
+        Some(json!({ "due_at": due_later })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let live_tasks: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT id FROM tasks
+           WHERE source_recommendation_id = $1 AND status = 'open'"#,
+    )
+    .bind(recommendation_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live_tasks.len(), 1);
+    let second_task_id = live_tasks[0];
+    assert_ne!(second_task_id, first_task_id);
+    let marks_open: bool = sqlx::query_scalar(
+        r#"SELECT due_lead_reminder_sent_at IS NULL AND due_day_reminder_sent_at IS NULL
+           FROM patient_recommendations WHERE id = $1"#,
+    )
+    .bind(recommendation_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(marks_open);
+
+    // «Schon erledigt» by the patient completes the task.
+    let (status, decision) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/me/recommendations/{recommendation_id}/decision"),
+        &patient_auth,
+        Some(json!({ "decision": "already_done" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{decision}");
+    let second =
+        sqlx::query("SELECT status, completed_at IS NOT NULL AS done FROM tasks WHERE id = $1")
+            .bind(second_task_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(second.get::<String, _>("status"), "completed");
+    assert!(second.get::<bool, _>("done"));
+
+    // Deleting the recommendation keeps both tasks as history.
+    let (status, deleted) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/recommendations/{recommendation_id}/delete"),
+        &pm_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted}");
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM tasks WHERE id = ANY($1) AND source_recommendation_id IS NULL",
+    )
+    .bind(vec![first_task_id, second_task_id])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 2);
+}

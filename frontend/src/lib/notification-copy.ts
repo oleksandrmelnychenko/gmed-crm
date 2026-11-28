@@ -824,6 +824,24 @@ function recommendation(item: NotificationFacts, lang: Lang): NotificationCopy |
         body: title ? fill({ ru: "Напоминание: {title}", de: "Erinnerung: {title}" }, lang, { title }) : null,
       };
     }
+    // A dated recommendation (owner 2026-11-28): ahead of its due day and on it.
+    case "recommendation_due_soon": {
+      const title = text(item, "title");
+      const due = day(text(item, "due_date"));
+      const heading = pick({ ru: "Скоро срок рекомендации", de: "Empfehlung bald fällig" }, lang);
+      if (!title) return { title: heading, body: item.body };
+      return {
+        title: heading,
+        body: due
+          ? fill({ ru: "{title} — срок {date}", de: "{title} – fällig am {date}" }, lang, { title, date: due })
+          : title,
+      };
+    }
+    case "recommendation_due_today":
+      return {
+        title: pick({ ru: "Срок рекомендации сегодня", de: "Empfehlung heute fällig" }, lang),
+        body: text(item, "title") ?? item.body,
+      };
     default:
       return null;
   }
@@ -1008,6 +1026,8 @@ export function notificationCopyFromFacts(
     case "recommendation_decision":
     case "recommendation_appointment_request":
     case "recommendation_reminder":
+    case "recommendation_due_soon":
+    case "recommendation_due_today":
       return recommendation(item, lang);
     case "sop_ack_request":
     case "sop_review_update":
