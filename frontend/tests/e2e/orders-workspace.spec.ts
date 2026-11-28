@@ -937,10 +937,11 @@ test("planning warns about a doctor outside the quote and records the agreement 
   await plan.getByRole("button", {name: "По дням"}).click();
   await expect(plan.getByTestId("order-planned-appointment-outside-quote")).toHaveCount(1);
   await expect(plan.locator("li", {hasText: "Ausserhalb KV"})).toContainText("Врача нет в подписанном КВ");
-  // The note explains itself and offers the action: the order's service sheet, prefilled for the doctor.
+  // The note explains itself and offers the action: the order's service sheet, opened for the visit
+  // (without the «Организация лечения» catalogue item a manual line named after the visit).
   await expect(plan.getByTestId("order-planned-appointment-outside-quote")).toHaveAttribute("title", /сверх подписанной суммы/);
   await plan.getByTestId("order-planned-appointment-add-to-estimate").click();
-  const serviceSheet = page.getByRole("dialog").filter({has: page.locator('input[value="Ausserhalb KV · Dr. Weber · Klinik Nord"], textarea:has-text("Ausserhalb KV · Dr. Weber · Klinik Nord")')});
+  const serviceSheet = page.getByRole("dialog").filter({has: page.locator('input[value="Ausserhalb KV"], textarea:has-text("Ausserhalb KV")')});
   await expect(serviceSheet).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(serviceSheet).toHaveCount(0);
@@ -1353,7 +1354,8 @@ test("a cancellation conflict shows a localized error and reloads the line", asy
 
 test("a rejected invoice-to-service link is visible on the invoice page", async ({page}) => {
   const {order} = await prepare(page);
-  order.leistungen.push({id:"service-1", description:"QA service", quantity:"1", unit_price:"100", currency:"EUR", vat_rate:"19", status:"planned", notes:null});
+  // A supplier invoice links only to a cost line: a pass-through or a service with a planned partner cost.
+  order.leistungen.push({id:"service-1", description:"QA service", quantity:"1", unit_price:"100", currency:"EUR", vat_rate:"19", status:"planned", notes:null, is_cost_passthrough:true});
   order.external_invoices.push({
     id:"external-1", external_invoice_number:"QA-INVOICE-1", status:"received", paid_by:"unpaid",
     amount_net:"100", amount_vat:"19", amount_gross:"119", currency:"EUR", service_delivered:false,
