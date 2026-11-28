@@ -1,3 +1,4 @@
+import { ScreenTranslateButton, useScreenTranslation } from "@/components/screen-translation";
 import { PortalInfoRow, PortalListItem, PortalDateChip } from "./ui/portal-page-layout";
 import { startTransition, useEffect, useMemo, useReducer, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { CalendarPlus, CheckCircle2, ClipboardPenLine, ListChecks, LoaderCircle, MessageCircle, RefreshCw, XCircle } from "lucide-react";
@@ -239,6 +240,14 @@ export function PatientRecommendationsPage() {
     }
   }
 
+  // The doctors write in German: «Перевести» shows the texts in the language
+  // of the portal, machine-made and marked so (owner 2026-11-28).
+  const translation = useScreenTranslation(
+    recommendations.flatMap((item) => [item.title, item.description]),
+    lang,
+  );
+  const { tr } = translation;
+
   if (loading) {
     return (
       <div className="min-h-[320px]">
@@ -257,6 +266,7 @@ export function PatientRecommendationsPage() {
         title={t.portal_recommendations_title}
         actions={
           <>
+            <ScreenTranslateButton translation={translation} lang={lang} />
 
             <CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge>
             <Button variant="default" className={tokens.control.primaryButton} onClick={() => dispatchRecommendationsState((current) => ({ version: current.version + 1 }))}>
@@ -300,7 +310,7 @@ export function PatientRecommendationsPage() {
                         {recommendationTypeLabel(item.recommendation_type)}
                       </CountBadge>
                     </div>
-                    <h2 className="mt-2 text-base font-semibold text-foreground">{item.title}</h2>
+                    <h2 className="mt-2 text-base font-semibold text-foreground">{tr(item.title)}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {[item.source_doctor_name, item.source_appointment_title, item.source_document_name, item.source_order_number]
                         .filter(Boolean)
@@ -320,7 +330,7 @@ export function PatientRecommendationsPage() {
 
                 {item.description ? (
                   <div className="border-l-2 border-border pl-3 text-sm leading-5 text-foreground whitespace-pre-wrap">
-                    {item.description}
+                    {tr(item.description)}
                   </div>
                 ) : null}
 

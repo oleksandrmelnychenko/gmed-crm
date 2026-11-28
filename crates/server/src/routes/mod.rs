@@ -93,6 +93,7 @@ pub mod staff_access;
 pub mod stats;
 pub mod tasks;
 pub mod tax_profiles;
+pub mod text_translations;
 pub mod totp;
 pub mod user_notifications;
 pub mod users;
@@ -108,6 +109,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(account::router())
         .merge(email_check::router())
         .merge(invoice_imports::router())
+        .merge(text_translations::router())
         .merge(auth::protected_router())
         .merge(totp::protected_router())
         .merge(users::router())

@@ -1,3 +1,4 @@
+import { ScreenTranslateButton, useScreenTranslation } from "@/components/screen-translation";
 import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete } from "./ui/portal-page-layout";
 import { startTransition, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
@@ -409,6 +410,19 @@ function usePatientDashboardPageContent() {
     }
   }
 
+  // Staff write these texts in German: «Перевести» shows them in the
+  // language of the portal, machine-made and marked so (owner 2026-11-28).
+  const translation = useScreenTranslation(
+    [
+      ...recentRecommendations.map((item) => item.title),
+      ...upcomingEvents.map((item) => item.title),
+      ...topNextActions.flatMap((item) => [item.title, item.kind === "recommendation" ? nextActionText(item) : null]),
+      ...recentServices.map((item) => item.title),
+    ],
+    lang,
+  );
+  const { tr } = translation;
+
   if (loading) {
     return (
       <div className="min-h-[320px]">
@@ -424,6 +438,7 @@ function usePatientDashboardPageContent() {
         actions={
           // Two actions only: the sections are in the side navigation.
           <>
+            <ScreenTranslateButton translation={translation} lang={lang} />
             <Button
               variant="default"
               // On a phone the label is wider than its half of the row: it wraps instead of being cut off.
@@ -467,7 +482,7 @@ function usePatientDashboardPageContent() {
                 <ListItem key={item.recommendation_id || item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       <p className={cn("mt-1", tokens.text.muted)}>
                         {[item.source_doctor_name, recommendationTypeLabel(item.recommendation_type)]
                           .filter(Boolean)
@@ -507,7 +522,7 @@ function usePatientDashboardPageContent() {
                 <ListItem key={item.key}>
                   <a href={item.href} className="flex flex-wrap items-start justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
                     </div>
                     <StatusChip>{item.kindLabel}</StatusChip>
@@ -607,9 +622,9 @@ function usePatientDashboardPageContent() {
                       </StatusBadge> : null}
                       {item.priority && item.priority !== "normal" ? <CountBadge>{recommendationPriorityLabel(item.priority)}</CountBadge> : null}
                     </div>
-                    <p className="portal-action-title text-sm font-semibold text-foreground">{item.title}</p>
+                    <p className="portal-action-title text-sm font-semibold text-foreground">{tr(item.title)}</p>
                     {nextActionText(item) ? (
-                      <p className="portal-action-description mt-1 text-sm text-muted-foreground">{nextActionText(item)}</p>
+                      <p className="portal-action-description mt-1 text-sm text-muted-foreground">{item.kind === "recommendation" ? tr(nextActionText(item)) : nextActionText(item)}</p>
                     ) : null}
                     {(item.due_at || item.amount) ? (
                       <div className="portal-action-meta mt-2 flex flex-wrap items-center gap-2">
@@ -733,7 +748,7 @@ function usePatientDashboardPageContent() {
                 <ListItem key={item.id}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       {portalServiceContext(item) ? (
                         <p className={cn("mt-1", tokens.text.muted)}>{portalServiceContext(item)}</p>
                       ) : null}
