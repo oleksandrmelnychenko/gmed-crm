@@ -60,6 +60,7 @@ import {
   Trash2,
   X,
   CircleAlert,
+  PencilLine,
 } from "lucide-react";
 import { StatusChip } from "@/components/ui/status-chip";
 
@@ -1442,9 +1443,10 @@ function useStaffInvoicesPageContent() {
               {row.invoice_number}
             </span>
           ) : (
-            <span className="text-xs italic text-muted-foreground">
+            <StatusChip className="w-fit">
+              <PencilLine aria-hidden="true" className="size-3" />
               {t.revenue_invoices_draft_number}
-            </span>
+            </StatusChip>
           ),
       },
       {
