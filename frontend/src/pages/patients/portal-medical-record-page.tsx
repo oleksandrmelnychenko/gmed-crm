@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Activity, ClipboardCheck, FlaskConical, Gauge, HeartPulse, TestTubes, Flower2, History, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
+import { Activity, ClipboardCheck, FlaskConical, Gauge, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
 import { StatusChip } from "@/components/ui/status-chip";
 import { Badge } from "@/components/ui/badge";
@@ -32,27 +32,19 @@ type Medication = {
 };
 type Procedure = { id: string; label: Text; performed_on: Text; provider_name: Text; doctor_name: Text; doctor_title: Text };
 type Examination = Procedure & { kind: Text; title: Text; status: Text; result: Text };
-type Anamnesis = {
-  anamnese_aktuelle: Text; anamnese_vorgeschichte: Text; anamnese_vegetative: Text; anamnese_sozial: Text; anamnese_familie: Text;
-  specializations: { code: Text; name_ru: Text; name_de: Text; narrative_text: Text }[];
-};
 type MedicationState = Medication & { category: Text; status: Text; on_hold: boolean; hold_from: Text; hold_until: Text };
 type LabResult = {
   id: string; measured_at: string; panel: Text; laboratory_name: Text; analyte_name: string;
   result_text: string; unit: Text; reference_text: Text; abnormal_flag: string;
 };
-type Symptom = { id: string; beschreibung: Text; fachrichtung: Text };
-type Pain = { id: string; lokalisierung: Text; seit_wann: Text; qualitaet: Text; ausstrahlung: Text; auftreten: Text; nrs_aktuell: number | null };
 type Doctor = { id: string; name: Text; title: Text; fachbereich: Text; fachbereich_ru?: Text; fachbereich_de?: Text; treating: boolean };
 type MedicalRecord = {
   diagnoses: Diagnosis[]; allergies: Allergy[]; medications: Medication[]; procedures: Procedure[];
-  examinations: Examination[]; anamnesis: Anamnesis | null; vaccination: Text;
+  examinations: Examination[]; vaccination: Text;
   patient?: { birth_date: Text; gender: Text; phone: Text; email: Text } | null;
   doctors?: Doctor[];
   medication_list?: MedicationState[];
   lab_results?: LabResult[];
-  symptoms?: Symptom[];
-  pain?: Pain[];
   vitals_history?: PortalVitalPoint[];
 };
 
@@ -127,18 +119,6 @@ export function PatientMedicalRecordPage() {
     chronic: tx("Хронический", "Chronisch"),
     resolved: tx("Завершён", "Abgeschlossen"),
   };
-  const anamnesisParts: [string, Text][] = record?.anamnesis ? [
-    [tx("Текущие жалобы", "Aktuelle Anamnese"), record.anamnesis.anamnese_aktuelle],
-    [tx("Перенесённые заболевания", "Vorgeschichte"), record.anamnesis.anamnese_vorgeschichte],
-    [tx("Вегетативный анамнез", "Vegetative Anamnese"), record.anamnesis.anamnese_vegetative],
-    [tx("Социальный анамнез", "Sozialanamnese"), record.anamnesis.anamnese_sozial],
-    [tx("Семейный анамнез", "Familienanamnese"), record.anamnesis.anamnese_familie],
-    ...record.anamnesis.specializations.map((item): [string, Text] => [
-      (lang === "de" ? item.name_de : item.name_ru) ?? item.code ?? "",
-      item.narrative_text,
-    ]),
-  ] : [];
-  const filledAnamnesis = anamnesisParts.filter(([, text]) => text?.trim());
   const empty = tx("Записей нет", "Keine Einträge");
 
   // The layout of the staff patient card (owner 2026-11-28): a framed section
@@ -196,8 +176,6 @@ export function PatientMedicalRecordPage() {
   const labFlagClass = (flag: string) => flag === "normal" ? "text-emerald-700 dark:text-emerald-400" : ["low", "high", "abnormal"].includes(flag) ? "text-rose-700 dark:text-rose-400" : "text-foreground";
   const labs = record?.lab_results ?? [];
   const vitals = [...(record?.vitals_history ?? [])].reverse();
-  const symptoms = record?.symptoms ?? [];
-  const pain = record?.pain ?? [];
   const cell = (value: unknown) => (value === null || value === undefined || value === "" ? <span aria-hidden="true" className="text-muted-foreground/35">—</span> : String(value));
   const activeRecommendations = recommendations.filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status));
   const age = ageOf(record?.patient?.birth_date ?? null);
@@ -376,17 +354,6 @@ export function PatientMedicalRecordPage() {
             </div>
           </section>
 
-          {section(History, tx("Анамнез", "Anamnese"), "portal-medical-anamnesis", null, filledAnamnesis.length === 0 ? none : (
-            <dl className="divide-y divide-border/40">
-              {filledAnamnesis.map(([label, text]) => (
-                <div key={label} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[220px_minmax(0,1fr)] sm:gap-4">
-                  <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-                  <dd className="whitespace-pre-wrap text-sm leading-snug text-foreground [overflow-wrap:anywhere]">{text}</dd>
-                </div>
-              ))}
-            </dl>
-          ))}
-
           {section(Activity, tx("Терапия / Процедуры", "Therapie / Eingriffe"), "portal-medical-procedures", record.procedures.length, rows(record.procedures, (item) => (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className={rowTitle}>{item.label}</span>
@@ -462,26 +429,6 @@ export function PatientMedicalRecordPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
-          )) : null}
-
-          {symptoms.length + pain.length > 0 ? section(HeartPulse, tx("Симптомы и боль", "Symptome und Schmerzen"), "portal-medical-symptoms", symptoms.length + pain.length, (
-            <div className="space-y-1.5 p-3">
-              {symptoms.map((item) => (
-                <div key={item.id} className="rounded-lg border border-border/50 bg-background px-3 py-2">
-                  <span className={rowTitle}>{item.beschreibung}</span>
-                  {item.fachrichtung ? <span className={cn(rowMeta, "ml-3")}>{item.fachrichtung}</span> : null}
-                </div>
-              ))}
-              {pain.map((item) => (
-                <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-background px-3 py-2">
-                  <span className={rowTitle}>{tx("Боль", "Schmerz")}: {item.lokalisierung}</span>
-                  {item.nrs_aktuell !== null && item.nrs_aktuell !== undefined ? <StatusChip>{item.nrs_aktuell}/10</StatusChip> : null}
-                  {[item.qualitaet, item.seit_wann, item.ausstrahlung, item.auftreten].filter((part) => part?.trim()).map((part) => (
-                    <span key={part} className={rowMeta}>{part}</span>
-                  ))}
-                </div>
-              ))}
             </div>
           )) : null}
 
