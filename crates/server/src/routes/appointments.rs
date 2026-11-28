@@ -533,7 +533,23 @@ fn is_valid_review_status(value: &str) -> bool {
     matches!(value, "approved" | "rejected")
 }
 
+/// The patient reads who the doctor was only for a visit that took place
+/// (owner 2026-11-28): a completed one, or one whose day has passed. A visit
+/// still ahead names the clinic, not the doctor.
+fn patient_visit_took_place(
+    status: &str,
+    date: Option<chrono::NaiveDate>,
+    today: chrono::NaiveDate,
+) -> bool {
+    status == "completed" || date.is_some_and(|day| day < today)
+}
+
 fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
+    let took_place = patient_visit_took_place(
+        &row.try_get::<String, _>("status").unwrap_or_default(),
+        row.try_get::<chrono::NaiveDate, _>("date").ok(),
+        crate::app_time::today(),
+    );
     serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
         "title": row.try_get::<String, _>("title").unwrap_or_default(),
@@ -547,7 +563,11 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
         "location": row.try_get::<Option<String>, _>("location").unwrap_or_default(),
         "category": row.try_get::<Option<String>, _>("category").unwrap_or_default(),
         "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
-        "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+        "doctor_name": if took_place {
+            row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default()
+        } else {
+            None
+        },
         // The satisfaction survey asks about the interpreter only for a visit that had one.
         "has_interpreter": row.try_get::<bool, _>("has_interpreter").unwrap_or(false),
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
@@ -14127,6 +14147,17 @@ mod tests {
 
     fn time(hour: u32, minute: u32) -> chrono::NaiveTime {
         chrono::NaiveTime::from_hms_opt(hour, minute, 0).expect("valid test time")
+    }
+
+    #[test]
+    fn the_patient_reads_the_doctor_only_of_a_visit_that_took_place() {
+        let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 11, d);
+        let today = day(28).expect("valid test day");
+        assert!(patient_visit_took_place("planned", day(27), today));
+        assert!(patient_visit_took_place("completed", day(28), today));
+        assert!(!patient_visit_took_place("planned", day(28), today));
+        assert!(!patient_visit_took_place("confirmed", day(29), today));
+        assert!(!patient_visit_took_place("planned", None, today));
     }
 
     #[test]
