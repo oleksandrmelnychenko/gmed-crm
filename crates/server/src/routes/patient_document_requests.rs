@@ -404,7 +404,8 @@ fn translation_request_task_title(document_name: &str, language: &str) -> String
 
 /// Creates the task of a translation request the patient sent from the
 /// portal: assigned to the patient's manager (the earliest active
-/// assignment), else to the CEO. The patient never authors an internal task,
+/// assignment), else to a CEO assigned to the patient, else to the first
+/// CEO. The patient never authors an internal task,
 /// so the assignee is also its author. Returns `(task id, assignee)`, or
 /// `None` when nobody can be named.
 async fn create_translation_request_task(
@@ -427,7 +428,15 @@ async fn create_translation_request_task(
                  AND manager.is_active = true
                  AND manager.role = 'patient_manager'
                UNION ALL
-               SELECT ceo.id, 1 AS priority, ceo.created_at AS since
+               SELECT assigned_ceo.id, 1 AS priority, assignment.assigned_at AS since
+               FROM patient_assignments assignment
+               JOIN users assigned_ceo ON assigned_ceo.id = assignment.user_id
+               WHERE assignment.patient_id = $1
+                 AND assignment.revoked_at IS NULL
+                 AND assigned_ceo.is_active = true
+                 AND assigned_ceo.role = 'ceo'
+               UNION ALL
+               SELECT ceo.id, 2 AS priority, ceo.created_at AS since
                FROM users ceo
                WHERE ceo.is_active = true AND ceo.role = 'ceo'
            ) candidate
@@ -607,6 +616,21 @@ async fn notify_assigned_staff(
                  AND u.is_active = true
                UNION
                SELECT $6::uuid WHERE $6::uuid IS NOT NULL
+               UNION
+               -- A patient without a manager: every CEO hears about it.
+               SELECT ceo.id
+               FROM users ceo
+               WHERE ceo.is_active = true
+                 AND ceo.role = 'ceo'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM patient_assignments pa
+                     JOIN users manager ON manager.id = pa.user_id
+                     WHERE pa.patient_id = $1
+                       AND pa.revoked_at IS NULL
+                       AND manager.is_active = true
+                       AND manager.role = 'patient_manager'
+                 )
            ) AS recipients
            RETURNING id, user_id"#,
     )

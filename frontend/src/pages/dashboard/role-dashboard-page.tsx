@@ -426,6 +426,8 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
         patient: "Patient",
         provider: "Anbieter",
         answerBooking: "Einsatz bestätigen oder ablehnen",
+        clarificationOpen: "Rückfrage offen",
+        acceptedBooking: "Zugesagter Einsatz",
         replaceInterpreter: "Dolmetscher hat abgelehnt – anderen buchen",
         interpreter: "Dolmetscher",
         patientRequest: "Serviceanfrage des Patienten",
@@ -445,6 +447,8 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
         patient: "Пациент",
         provider: "Провайдер",
         answerBooking: "Подтвердите или отклоните участие",
+        clarificationOpen: "Вы запросили уточнение",
+        acceptedBooking: "Принятое назначение",
         replaceInterpreter: "Переводчик отказался — назначьте другого",
         interpreter: "Переводчик",
         patientRequest: "Запрос услуги от пациента",
@@ -624,7 +628,13 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
                     <span
                       className={cn(
                         "mt-1.5 size-2 shrink-0 rounded-full",
-                        item.kind === "replace_interpreter" ? "bg-rose-500" : "bg-amber-500",
+                        item.kind === "replace_interpreter"
+                          ? "bg-rose-500"
+                          : item.kind === "accepted_booking"
+                            ? "bg-emerald-500"
+                            : item.kind === "clarification_open"
+                              ? "bg-sky-500"
+                              : "bg-amber-500",
                       )}
                     />
                     <span className="min-w-0 flex-1">
@@ -632,12 +642,22 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
                         <span
                           className={cn(
                             "font-medium",
-                            item.kind === "replace_interpreter" ? "text-rose-600" : "text-amber-700",
+                            item.kind === "replace_interpreter"
+                              ? "text-rose-600"
+                              : item.kind === "accepted_booking"
+                                ? "text-emerald-700"
+                                : item.kind === "clarification_open"
+                                  ? "text-sky-700"
+                                  : "text-amber-700",
                           )}
                         >
                           {item.kind === "replace_interpreter"
                             ? copy.replaceInterpreter
-                            : copy.answerBooking}
+                            : item.kind === "accepted_booking"
+                              ? copy.acceptedBooking
+                              : item.kind === "clarification_open"
+                                ? copy.clarificationOpen
+                                : copy.answerBooking}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{when}</span>

@@ -45,6 +45,26 @@ describe("role dashboard bookings", () => {
       ["first", "answer_booking"],
       ["no-answer-yet", "answer_booking"],
       ["later", "answer_booking"],
+      // The visits ahead come after what still waits for an answer.
+      ["answered", "accepted_booking"],
+    ]);
+  });
+
+  it("keeps the interpreter's question and its accepted visits in the focus", () => {
+    const rows = [
+      row({ id: "accepted", interpreter_response: "accepted", date: "2026-11-12" }),
+      row({ id: "question", interpreter_response: "discussion_requested", date: "2026-11-20" }),
+      row({ id: "declined", interpreter_response: "declined" }),
+      row({ id: "done", interpreter_response: "accepted", status: "completed" }),
+    ];
+    expect(
+      roleDashboardBookingItems(rows, "interpreter-1", "interpreter").map((item) => [
+        item.id,
+        item.kind,
+      ]),
+    ).toEqual([
+      ["question", "clarification_open"],
+      ["accepted", "accepted_booking"],
     ]);
   });
 

@@ -8,9 +8,26 @@ import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
  * - `answer_booking`: the signed-in interpreter was booked and has not
  *   answered yet (the notification says "confirm or decline");
  * - `replace_interpreter`: the booked interpreter declined and the team lead
- *   may book another one.
+ *   may book another one;
+ * - `clarification_open`: the signed-in interpreter asked a question about
+ *   its booking and waits for the coordinator;
+ * - `accepted_booking`: a visit the signed-in interpreter accepted. An
+ *   interpreter has no other tasks, so its next visits are its focus (owner
+ *   2026-11-28: the block was empty once everything was answered).
  */
-export type DashboardBookingKind = "answer_booking" | "replace_interpreter";
+export type DashboardBookingKind =
+  | "answer_booking"
+  | "replace_interpreter"
+  | "clarification_open"
+  | "accepted_booking";
+
+/** What waits for an action first, then the visits that are simply ahead. */
+const KIND_ORDER: Record<DashboardBookingKind, number> = {
+  answer_booking: 0,
+  replace_interpreter: 0,
+  clarification_open: 1,
+  accepted_booking: 2,
+};
 
 export type DashboardBookingItem = {
   id: string;
@@ -71,6 +88,10 @@ export function roleDashboardBookingItems(
     let kind: DashboardBookingKind | null = null;
     if (row.interpreter_id === userId && response === "pending") {
       kind = "answer_booking";
+    } else if (row.interpreter_id === userId && response === "discussion_requested") {
+      kind = "clarification_open";
+    } else if (row.interpreter_id === userId && response === "accepted") {
+      kind = "accepted_booking";
     } else if (
       role === "teamlead_interpreter" &&
       response === "declined" &&
@@ -90,8 +111,10 @@ export function roleDashboardBookingItems(
     });
   }
   return items
-    .sort((left, right) =>
-      `${left.date}${left.timeStart ?? ""}`.localeCompare(`${right.date}${right.timeStart ?? ""}`),
+    .sort(
+      (left, right) =>
+        KIND_ORDER[left.kind] - KIND_ORDER[right.kind]
+        || `${left.date}${left.timeStart ?? ""}`.localeCompare(`${right.date}${right.timeStart ?? ""}`),
     )
     .slice(0, Math.max(0, limit));
 }
