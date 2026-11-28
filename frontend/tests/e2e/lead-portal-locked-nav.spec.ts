@@ -180,7 +180,9 @@ test.describe("Lead portal locked menu and package interest", () => {
   test("full patient menu retains actual links and individual services", async ({ page }) => {
     const { reads, posts } = await setup(page, { mode: "patient" });
     const nav = page.locator("nav");
-    for (const path of ["/", "/appointments", "/invoices", "/services", "/subscriptions"]) await expect(nav.locator(`a[href="${path}"]`)).toBeVisible();
+    // Subscriptions are reached from the services since the shorter menu (owner 2026-11-28).
+    for (const path of ["/", "/appointments", "/invoices", "/services"]) await expect(nav.locator(`a[href="${path}"]`)).toBeVisible();
+    await expect(nav.locator('a[href="/subscriptions"]')).toHaveCount(0);
     await expect(nav.locator('[data-testid^="lead-portal-locked-"]')).toHaveCount(0);
     await expect(page.getByTestId("lead-portal-plan-dialog")).toHaveCount(0);
     expect(reads).toEqual([]);

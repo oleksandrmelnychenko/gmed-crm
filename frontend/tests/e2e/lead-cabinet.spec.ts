@@ -3200,11 +3200,13 @@ test.describe("patient portal after conversion", () => {
     // The dashboard is open without a tariff (owner 2026-11-13) and needs real data; the menu is the same on every page.
     await page.goto("/request");
     const nav = page.getByRole("navigation").filter({ has: page.getByRole("link", { name: "Ihre Anfrage", exact: true }) });
-    for (const name of ["Meine Dokumente", "Meine Rechnungen", "Datenschutz", "Konto"]) {
+    // Data protection is reached from the account since the shorter menu (owner 2026-11-28).
+    for (const name of ["Meine Dokumente", "Meine Rechnungen", "Konto"]) {
       await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
     }
-    // Without a tariff only the chat is locked (owner 2026-11-13).
-    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Datenschutz", exact: true })).toHaveCount(0);
+    // Without a tariff only the chat is locked (owner 2026-11-13); the first entry is the overview.
+    await expect(nav.getByRole("link", { name: "Übersicht", exact: true })).toBeVisible();
     await expect(nav.getByRole("button", { name: "Chat — Gesperrt", exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Ihre Anfrage" })).toBeVisible();
     await nav.getByRole("link", { name: "Ihre Anfrage" }).click();
