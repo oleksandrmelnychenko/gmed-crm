@@ -766,7 +766,7 @@ async fn get_order_budget(
     // Own services billed by issued invoices (advances are payments on
     // account; pass-through and re-billed lines are costs), less the credit
     // notes pro rata.
-    let invoiced = match sqlx::query(
+    let settled = match sqlx::query(
         r#"WITH own AS (
                SELECT invoice.id, invoice.total_gross, invoice.credited_amount,
                       COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_net', '')::NUMERIC, 0)), 0) AS net,
@@ -782,7 +782,25 @@ async fn get_order_budget(
                  AND NOT COALESCE((line.value ->> 'is_cost_passthrough')::BOOLEAN, false)
                  AND COALESCE(line.value ->> 'source', '') <> 'external_invoice'
                GROUP BY invoice.id, invoice.total_gross, invoice.credited_amount
-           ), advance_own AS (
+           )
+           SELECT id,
+                  CASE WHEN total_gross > 0
+                       THEN net * GREATEST(total_gross - credited_amount, 0) / total_gross
+                       ELSE net END AS net,
+                  CASE WHEN total_gross > 0
+                       THEN gross * GREATEST(total_gross - credited_amount, 0) / total_gross
+                       ELSE gross END AS gross
+           FROM own"#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return fail(error, order_id, "invoiced"),
+    };
+    let advance = match sqlx::query(
+        r#"WITH advance_own AS (
                -- Paid advance money on own services not set off yet: billed
                -- to the client already (QA3 B S3). An advance covers own
                -- services first (owner 2026-11-14); what a settlement
@@ -812,23 +830,15 @@ async fn get_order_budget(
                            ELSE 0 END AS net
                FROM advance_own
            )
-           SELECT
-               COALESCE(SUM(CASE WHEN total_gross > 0
-                                 THEN net * GREATEST(total_gross - credited_amount, 0) / total_gross
-                                 ELSE net END), 0)
-                   + (SELECT COALESCE(SUM(net), 0) FROM advance_billed) AS net,
-               COALESCE(SUM(CASE WHEN total_gross > 0
-                                 THEN gross * GREATEST(total_gross - credited_amount, 0) / total_gross
-                                 ELSE gross END), 0)
-                   + (SELECT COALESCE(SUM(gross), 0) FROM advance_billed) AS gross
-           FROM own"#,
+           SELECT COALESCE(SUM(net), 0) AS net, COALESCE(SUM(gross), 0) AS gross
+           FROM advance_billed"#,
     )
     .bind(order_id)
     .fetch_one(&mut *tx)
     .await
     {
         Ok(row) => row,
-        Err(error) => return fail(error, order_id, "invoiced"),
+        Err(error) => return fail(error, order_id, "invoiced advances"),
     };
     if let Err(error) = tx.commit().await {
         return fail(error, order_id, "commit");
@@ -840,16 +850,45 @@ async fn get_order_budget(
     // Pending visits stay out of the plan: whether a completed visit adds a
     // line depends on its provider, doctor and service group at completion
     // (`appointments.rs`). The estimate below only projects new grid visits.
-    let invoiced = Amounts {
-        net: invoiced
-            .try_get::<Decimal, _>("net")
-            .unwrap_or(Decimal::ZERO)
-            .round_cents(),
-        gross: invoiced
-            .try_get::<Decimal, _>("gross")
-            .unwrap_or(Decimal::ZERO)
-            .round_cents(),
+    let amounts_of = |row: &sqlx::postgres::PgRow| Amounts {
+        net: row.try_get::<Decimal, _>("net").unwrap_or(Decimal::ZERO),
+        gross: row.try_get::<Decimal, _>("gross").unwrap_or(Decimal::ZERO),
     };
+    let settled = settled
+        .iter()
+        .filter_map(|row| Some((row.try_get::<Uuid, _>("id").ok()?, amounts_of(row))))
+        .collect::<Vec<_>>();
+    // Paid advance money the issued settlement invoices take (the release of
+    // a final sets it off, an interim waits for it): billed once, not as the
+    // advance and again as the invoice it covers. An advance covers own
+    // services first (owner 2026-11-14).
+    let settled_ids = settled.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let advance_shares = match crate::routes::invoices::advance_application::advance_credit_shares(
+        &state.db,
+        &settled_ids,
+    )
+    .await
+    {
+        Ok(shares) => shares,
+        Err(error) => return fail(error, order_id, "advance shares"),
+    };
+    let covered_gross = settled
+        .iter()
+        .map(|(id, own)| {
+            advance_shares
+                .get(id)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .min(own.gross)
+                .max(Decimal::ZERO)
+        })
+        .sum::<Decimal>();
+    let mut settled_total = Amounts::default();
+    for (_, own) in &settled {
+        settled_total.add(*own);
+    }
+    let (invoiced, open_advance) =
+        invoiced_with_advances(settled_total, amounts_of(&advance), covered_gross);
     if totals_only {
         return Json(totals_payload(
             order_id,
@@ -860,7 +899,7 @@ async fn get_order_budget(
         ))
         .into_response();
     }
-    Json(budget_payload(
+    let mut payload = budget_payload(
         order_id,
         &currency,
         contract.as_ref(),
@@ -875,8 +914,38 @@ async fn get_order_budget(
             visit_fee,
             concierge_vat_rate,
         },
-    ))
-    .into_response()
+    );
+    // The part of the invoiced figure that is advance money no issued invoice
+    // takes yet: the next settlement invoice uses it up before it adds to the
+    // figure (the new-invoice dialog projects with it).
+    payload["invoiced_own_services_advance_gross"] = json!(money_value(open_advance.gross));
+    Json(payload).into_response()
+}
+
+/// Own services billed so far, and the part of that figure that is paid
+/// advance money no issued settlement invoice takes yet. `covered_gross` is
+/// the advance money the issued invoices take for their own services: it is
+/// counted with those invoices, not a second time as the advance (owner
+/// 2026-11-28: «Превышение» beside every paid advance and its interim).
+pub(crate) fn invoiced_with_advances(
+    settled: Amounts,
+    advance: Amounts,
+    covered_gross: Decimal,
+) -> (Amounts, Amounts) {
+    let open_gross = (advance.gross - covered_gross.max(Decimal::ZERO)).max(Decimal::ZERO);
+    let open_advance = Amounts {
+        net: if advance.gross > Decimal::ZERO {
+            (advance.net * open_gross / advance.gross).round_cents()
+        } else {
+            Decimal::ZERO
+        },
+        gross: open_gross.round_cents(),
+    };
+    let invoiced = Amounts {
+        net: (settled.net.round_cents() + open_advance.net).round_cents(),
+        gross: (settled.gross.round_cents() + open_advance.gross).round_cents(),
+    };
+    (invoiced, open_advance)
 }
 
 /// How the planned own-service amount is made up.
@@ -1008,6 +1077,38 @@ pub(crate) const TOTALS_FIELDS: [&str; 11] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paid_advance_and_the_invoice_it_covers_are_billed_once() {
+        let amounts = |net: i64, gross: i64| Amounts {
+            net: Decimal::from(net),
+            gross: Decimal::from(gross),
+        };
+        // No settlement invoice yet: the paid advance is what was billed.
+        assert_eq!(
+            invoiced_with_advances(Amounts::default(), amounts(1000, 1190), Decimal::ZERO),
+            (amounts(1000, 1190), amounts(1000, 1190))
+        );
+        // An interim over the whole advance: the advance is inside it.
+        assert_eq!(
+            invoiced_with_advances(
+                amounts(3000, 3570),
+                amounts(1000, 1190),
+                Decimal::from(1190)
+            ),
+            (amounts(3000, 3570), Amounts::default())
+        );
+        // A smaller interim takes a part; the rest of the advance still counts.
+        assert_eq!(
+            invoiced_with_advances(amounts(500, 595), amounts(1000, 1190), Decimal::from(595)),
+            (amounts(1000, 1190), amounts(500, 595))
+        );
+        // Never below the issued invoices, whatever the cover says.
+        assert_eq!(
+            invoiced_with_advances(amounts(500, 595), amounts(100, 119), Decimal::from(595)),
+            (amounts(500, 595), Amounts::default())
+        );
+    }
 
     fn amounts(net: i64, gross: i64) -> Amounts {
         Amounts {

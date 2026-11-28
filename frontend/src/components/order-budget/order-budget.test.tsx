@@ -100,6 +100,23 @@ describe("order budget indicator", () => {
     );
   });
 
+  it("does not bill a paid advance a second time with the invoice it covers", () => {
+    // DEV A-20261114-0004: 2.000 € advance paid, nothing set off, an interim of 1.428 €.
+    const paidAdvance = budget({ invoiced_own_services_gross: "1190", invoiced_own_services_advance_gross: "1190" });
+    const covered = orderBudgetState(paidAdvance, { basis: "invoiced", deltaGross: 1000 });
+    expect(covered.kind).toBe("ok");
+    expect(text(orderBudgetText(covered, "ru"))).toBe(
+      "По договору 2.000,00 € · выставлено 1.190,00 € · остаток 810,00 €",
+    );
+    // Only what goes beyond the advance adds to the figure.
+    const beyond = orderBudgetState(paidAdvance, { basis: "invoiced", deltaGross: 1428 });
+    expect(text(orderBudgetText(beyond, "ru"))).toBe(
+      "По договору 2.000,00 € · выставлено 1.190,00 € → 1.428,00 € · остаток 572,00 €",
+    );
+    // The plan is not touched by advances.
+    expect(orderBudgetState(paidAdvance, { deltaGross: 238 }).projected).toBe(2088);
+  });
+
   it("is muted without a signed contract", () => {
     const unset = budget({ contract: null, contract_own_services_gross: null, contract_own_services_net: null });
     const state = orderBudgetState(unset);

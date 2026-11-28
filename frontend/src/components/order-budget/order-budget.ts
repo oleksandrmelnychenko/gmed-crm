@@ -33,6 +33,11 @@ export type OrderBudget = {
   planned_own_services_gross: string;
   invoiced_own_services_net?: string;
   invoiced_own_services_gross?: string;
+  /**
+   * The part of the invoiced figure that is paid advance money no issued
+   * invoice takes yet: the next settlement invoice uses it up first.
+   */
+  invoiced_own_services_advance_gross?: string;
   remaining_net: string | null;
   remaining_gross: string | null;
   over_by_net: string | null;
@@ -82,7 +87,14 @@ export function orderBudgetState(
   const current = moneyNumber(
     basis === "invoiced" ? budget.invoiced_own_services_gross : budget.planned_own_services_gross,
   );
-  const delta = Number.isFinite(options.deltaGross) ? options.deltaGross ?? 0 : 0;
+  const billed = Number.isFinite(options.deltaGross) ? options.deltaGross ?? 0 : 0;
+  // A new settlement invoice is covered by the paid advance first: that
+  // money is in the invoiced figure already and is not billed a second time
+  // (owner 2026-11-28: «Превышение» for every invoice beside a paid advance).
+  const openAdvance = basis === "invoiced"
+    ? Math.max(0, moneyNumber(budget.invoiced_own_services_advance_gross))
+    : 0;
+  const delta = billed > 0 ? Math.max(0, roundCents(billed - openAdvance)) : billed;
   const projected = roundCents(current + delta);
   let remaining = roundCents(contract - projected);
   // Each invoice rounds its own VAT (owner rule): a line split over invoices

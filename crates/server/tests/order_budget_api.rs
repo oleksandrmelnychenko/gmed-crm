@@ -357,11 +357,12 @@ async fn budget_counts_own_services_against_the_signed_contract() {
 
     // Issued invoices: own lines count, pass-through and re-billed lines and
     // advances do not; drafts do not.
-    for (number, invoice_type, status, lines) in [
+    for (number, invoice_type, status, totals, lines) in [
         (
             "final",
             "interim",
             "sent",
+            (1550, 190, 1740),
             json!([
                 {"description": "Organisation", "line_net": "1000", "line_vat": "190",
                  "line_gross": "1190", "is_cost_passthrough": false,
@@ -376,12 +377,14 @@ async fn budget_counts_own_services_against_the_signed_contract() {
             "advance",
             "advance",
             "sent",
+            (300, 0, 300),
             json!([{"description": "Anzahlung", "line_net": "300", "line_gross": "300"}]),
         ),
         (
             "draft",
             "final",
             "draft",
+            (100, 19, 119),
             json!([{"description": "Entwurf", "line_net": "100", "line_gross": "119"}]),
         ),
     ] {
@@ -389,7 +392,7 @@ async fn budget_counts_own_services_against_the_signed_contract() {
             r#"INSERT INTO invoices (
                    order_id, patient_id, invoice_number, invoice_type, status,
                    total_net, total_vat, total_gross, line_items, created_by
-               ) VALUES ($1, $2, $3, $4, $5, 0, 0, 0, $6, $7)"#,
+               ) VALUES ($1, $2, $3, $4, $5, $8, $9, $10, $6, $7)"#,
         )
         .bind(order_id)
         .bind(patient_id)
@@ -398,6 +401,9 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         .bind(status)
         .bind(lines)
         .bind(admin_id)
+        .bind(Decimal::from(totals.0))
+        .bind(Decimal::from(totals.1))
+        .bind(Decimal::from(totals.2))
         .execute(&pool)
         .await
         .unwrap_or_else(|error| panic!("insert {number} invoice: {error}"));
@@ -410,6 +416,57 @@ async fn budget_counts_own_services_against_the_signed_contract() {
     assert_eq!(
         money(&budget["invoiced_own_services_net"]),
         Decimal::from(1000)
+    );
+    assert_eq!(
+        money(&budget["invoiced_own_services_advance_gross"]),
+        Decimal::ZERO
+    );
+
+    // The advance is paid and the interim it covers is still open: that money
+    // is billed once, with the interim (owner 2026-11-28: the budget read
+    // 1.490 and «Превышение»).
+    sqlx::query(
+        "UPDATE invoices SET paid_amount = 300, status = 'paid'
+         WHERE order_id = $1 AND invoice_type = 'advance'",
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, budget) = get_budget(&app, order_id, &ceo).await;
+    assert_eq!(
+        money(&budget["invoiced_own_services_gross"]),
+        Decimal::from(1190),
+        "{budget}"
+    );
+    assert_eq!(
+        money(&budget["invoiced_own_services_net"]),
+        Decimal::from(1000)
+    );
+    assert_eq!(
+        money(&budget["invoiced_own_services_advance_gross"]),
+        Decimal::ZERO
+    );
+
+    // The interim is paid in cash instead: the advance money is still held
+    // for the next invoice and counts beside it.
+    sqlx::query(
+        "UPDATE invoices SET paid_amount = 1740, status = 'paid'
+         WHERE order_id = $1 AND invoice_type = 'interim'",
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, budget) = get_budget(&app, order_id, &ceo).await;
+    assert_eq!(
+        money(&budget["invoiced_own_services_gross"]),
+        Decimal::from(1490),
+        "{budget}"
+    );
+    assert_eq!(
+        money(&budget["invoiced_own_services_advance_gross"]),
+        Decimal::from(300)
     );
 }
 
