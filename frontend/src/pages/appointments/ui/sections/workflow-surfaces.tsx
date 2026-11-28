@@ -891,7 +891,7 @@ function InterpreterAssignmentManagement({
   ) => void | Promise<void>;
 }) {
   const { appointmentText, responseLabel, roleLabel } = useAppointmentLabels();
-  const { t } = useLang();
+  const { t, lang } = useLang();
 
   const interpreterAssignmentColumns = useMemo<ColumnDef<AppointmentDetail>[]>(
     () => [
@@ -928,15 +928,13 @@ function InterpreterAssignmentManagement({
           );
           return response ? responseLabel(response) : "";
         },
-        width: 240,
+        width: 190,
         render: (row) => {
           const response = visibleInterpreterResponse(
             row.status,
             row.interpreter_response ?? "pending",
           );
-          return (
-          <span className="flex min-w-0 flex-col items-start gap-0.5">
-            {response ? (
+          return response ? (
             <span
               className={cn(
                 "inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
@@ -945,22 +943,28 @@ function InterpreterAssignmentManagement({
             >
               {responseLabel(response)}
             </span>
-            ) : null}
-            {row.interpreter_response_comment ? (
-              <span
-                data-testid="interpreter-response-comment"
-                className="block max-w-full truncate text-xs text-muted-foreground"
-                title={row.interpreter_response_comment}
-              >
-                {row.interpreter_response_comment}
-              </span>
-            ) : null}
-          </span>
-          );
+          ) : null;
         },
       },
+      {
+        // A column of its own: under the badge the row's fixed height cut one
+        // of the two (owner 2026-11-28: the manager did not see the comment).
+        id: "comment",
+        label: lang === "de" ? "Kommentar des Dolmetschers" : "Комментарий переводчика",
+        accessor: (row) => row.interpreter_response_comment ?? "",
+        minWidth: 320,
+        render: (row) => row.interpreter_response_comment ? (
+          <span
+            data-testid="interpreter-response-comment"
+            className="line-clamp-2 whitespace-normal break-words text-xs leading-snug text-foreground"
+            title={row.interpreter_response_comment}
+          >
+            {row.interpreter_response_comment}
+          </span>
+        ) : null,
+      },
     ],
-    [t],
+    [t, lang],
   );
 
   return (

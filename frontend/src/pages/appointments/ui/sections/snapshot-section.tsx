@@ -29,7 +29,7 @@ function AppointmentSnapshotSection({
   const tr = t as unknown as Record<string, string>;
   const summaryTitle = appointmentText("appointments_status_and_responsibilities");
   const orderLabel = appointmentText("appointments_order");
-  const snapshotCards = [
+  const snapshotCards: { label: string; value: string; meta: string; note?: string | null }[] = [
     {
       label: t.orders_phase,
       value: checklistPhaseLabel(detail.checklist_phase),
@@ -60,12 +60,9 @@ function AppointmentSnapshotSection({
     snapshotCards.push({
       label: appointmentText("appointments_interpreter"),
       value: detail.interpreter_name || tr.common_not_set,
-      meta: interpreterResponse
-        ? [
-            responseLabel(interpreterResponse),
-            detail.interpreter_response_comment,
-          ].filter(Boolean).join(" · ")
-        : tr.common_not_set,
+      meta: interpreterResponse ? responseLabel(interpreterResponse) : tr.common_not_set,
+      // The interpreter's question or reason, on a line of its own.
+      note: interpreterResponse ? detail.interpreter_response_comment : null,
     });
   } else if (detail.interpreter_needed) {
     // The visit is marked «an interpreter is needed» and has none yet.
@@ -103,6 +100,14 @@ function AppointmentSnapshotSection({
             {card.meta ? (
               <dd className="min-w-0 break-words text-xs leading-snug text-muted-foreground">
                 {card.meta}
+              </dd>
+            ) : null}
+            {card.note ? (
+              <dd
+                data-testid="appointment-interpreter-comment"
+                className="mt-1 min-w-0 whitespace-pre-wrap break-words rounded-md border-l-2 border-amber-400 bg-amber-50 px-2 py-1 text-sm leading-snug text-foreground dark:bg-amber-950/30"
+              >
+                {card.note}
               </dd>
             ) : null}
           </div>

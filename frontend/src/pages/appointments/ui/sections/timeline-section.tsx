@@ -181,21 +181,23 @@ function AppointmentTimelineSection({
                   >
                     {appointmentTimelineToneLabel(item.tone)}
                   </span>
+                  {/* The title keeps its words; the detail takes the rest of the row (owner 2026-11-28). */}
                   <span
-                    className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
-                    title={item.detail ?? undefined}
+                    className="min-w-0 flex-1 truncate text-xs font-medium text-foreground lg:max-w-[45%] lg:flex-none"
+                    title={item.title}
                   >
                     {item.title}
                   </span>
                   {item.detail ? (
                     <span
-                      className="hidden shrink-0 truncate text-xs text-muted-foreground lg:block lg:max-w-[320px]"
+                      className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-snug text-muted-foreground max-lg:hidden"
                       title={item.detail}
+                      data-testid="appointment-timeline-detail"
                     >
                       {item.detail}
                     </span>
                   ) : null}
-                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                  <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                     {formatAppointmentDateTimeLabel(item.occurredAt)}
                   </span>
                 </div>

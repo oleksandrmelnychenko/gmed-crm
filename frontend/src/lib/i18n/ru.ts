@@ -711,7 +711,7 @@ export const ru = {
   appointments_timeline_interpreter_assigned: "Переводчик назначен",
   appointments_timeline_interpreter_accepted: "Переводчик подтвердил",
   appointments_timeline_interpreter_declined: "Переводчик отказался",
-  appointments_timeline_interpreter_discussion: "Переводчик уточняет детали",
+  appointments_timeline_interpreter_discussion: "Переводчик просит уточнить",
   appointments_timeline_checklist_completed: "Чек-лист завершён",
   appointments_timeline_checklist_pending: "Чек-лист открыт",
   appointments_timeline_external_response_logged: "Внешний ответ зафиксирован",

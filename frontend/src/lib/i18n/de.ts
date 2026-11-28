@@ -713,7 +713,7 @@ export const de = {
   appointments_timeline_interpreter_assigned: "Dolmetscher zugewiesen",
   appointments_timeline_interpreter_accepted: "Dolmetscher bestätigt",
   appointments_timeline_interpreter_declined: "Dolmetscher abgelehnt",
-  appointments_timeline_interpreter_discussion: "Dolmetscher klärt Rückfragen",
+  appointments_timeline_interpreter_discussion: "Dolmetscher hat Rückfragen",
   appointments_timeline_checklist_completed: "Checkliste abgeschlossen",
   appointments_timeline_checklist_pending: "Checkliste offen",
   appointments_timeline_external_response_logged: "Externe Rückmeldung erfasst",

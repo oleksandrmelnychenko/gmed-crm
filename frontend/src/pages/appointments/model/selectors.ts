@@ -746,6 +746,9 @@ export function buildAppointmentTimelineEvents(args: {
       detail: [
         detail.interpreter_name,
         detail.interpreter_response ? responseLabel(detail.interpreter_response) : "",
+        // What the interpreter asked or why they declined (owner 2026-11-28:
+        // the manager saw the answer in the timeline, not its comment).
+        detail.interpreter_response_comment ? `«${detail.interpreter_response_comment}»` : "",
       ]
         .filter(Boolean)
         .join(" · "),
