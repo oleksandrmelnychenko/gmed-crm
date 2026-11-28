@@ -99,12 +99,27 @@ type OrderVisitPlannerProps = {
   preferredSpecialtyCodes?: readonly string[];
   /** A patient order's visits on the grid not created yet, after every change. */
   onPendingChange?: (count: number) => void;
+  /**
+   * The order's work types from the estimate («Кардиология: Обследование и
+   * консультация кардиолога»): the visit editor offers them as the title
+   * (owner 2026-11-28: «а как тут из сметы добавить?»).
+   */
+  workTypes?: readonly PlannerWorkType[];
   /** The order's visits still «Запланирован»: their card offers the confirmation. */
   plannedVisitIds?: ReadonlySet<string>;
   /** Visits being confirmed right now. */
   confirmingVisitIds?: readonly string[] | null;
   /** «Подтвердить» on a visit's card: the clinic confirmed the slot. */
   onConfirmVisit?: (appointmentId: string) => void;
+};
+
+/** A work type of the order's estimate, as the pipeline names it. */
+export type PlannerWorkType = {
+  id: string;
+  name_de: string;
+  name_ru: string;
+  specialization_de: string;
+  specialization_ru: string;
 };
 
 type DragPayload = { kind: "draft"; key: string };
@@ -135,6 +150,7 @@ export function OrderVisitPlanner({
   mode = "create",
   preferredSpecialtyCodes = [],
   onPendingChange,
+  workTypes = [],
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
@@ -567,6 +583,28 @@ export function OrderVisitPlanner({
           onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
           className="h-8 text-[13px]"
         />
+        {workTypes.length > 0 ? (
+          <NativeComboboxSelect
+            aria-label={tx("Из сметы", "Aus dem Kostenvoranschlag")}
+            data-testid="order-visit-planner-work-type"
+            value=""
+            onChange={(event) => {
+              const picked = workTypes.find((item) => item.id === event.target.value);
+              // Visit titles are written in German; the list reads in the staff language.
+              if (picked) updateDraft(activeDraft.key, { title: picked.name_de || picked.name_ru });
+            }}
+            className={appointmentSelectControlClassName}
+          >
+            <option value="">{tx("Из сметы…", "Aus dem Kostenvoranschlag…")}</option>
+            {workTypes.map((item) => (
+              <option key={item.id} value={item.id}>
+                {de
+                  ? `${item.specialization_de}: ${item.name_de}`
+                  : `${item.specialization_ru}: ${item.name_ru}`}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+        ) : null}
         <div className="flex flex-wrap gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
           {VISIT_DURATIONS.map((minutes) => (
             <Button
