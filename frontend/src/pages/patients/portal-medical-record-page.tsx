@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Activity, ClipboardCheck, FlaskConical, Flower2, History, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import { Activity, ClipboardCheck, FlaskConical, Gauge, HeartPulse, TestTubes, Flower2, History, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
 import { StatusChip } from "@/components/ui/status-chip";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import type { PortalRecommendationItem } from "./model/portal-shared";
+import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { allergySeverityLabel } from "./model/allergy-severity";
@@ -35,12 +36,24 @@ type Anamnesis = {
   anamnese_aktuelle: Text; anamnese_vorgeschichte: Text; anamnese_vegetative: Text; anamnese_sozial: Text; anamnese_familie: Text;
   specializations: { code: Text; name_ru: Text; name_de: Text; narrative_text: Text }[];
 };
-type Doctor = { id: string; name: Text; title: Text; fachbereich: Text; treating: boolean };
+type MedicationState = Medication & { category: Text; status: Text; on_hold: boolean; hold_from: Text; hold_until: Text };
+type LabResult = {
+  id: string; measured_at: string; panel: Text; laboratory_name: Text; analyte_name: string;
+  result_text: string; unit: Text; reference_text: Text; abnormal_flag: string;
+};
+type Symptom = { id: string; beschreibung: Text; fachrichtung: Text };
+type Pain = { id: string; lokalisierung: Text; seit_wann: Text; qualitaet: Text; ausstrahlung: Text; auftreten: Text; nrs_aktuell: number | null };
+type Doctor = { id: string; name: Text; title: Text; fachbereich: Text; fachbereich_ru?: Text; fachbereich_de?: Text; treating: boolean };
 type MedicalRecord = {
   diagnoses: Diagnosis[]; allergies: Allergy[]; medications: Medication[]; procedures: Procedure[];
   examinations: Examination[]; anamnesis: Anamnesis | null; vaccination: Text;
   patient?: { birth_date: Text; gender: Text; phone: Text; email: Text } | null;
   doctors?: Doctor[];
+  medication_list?: MedicationState[];
+  lab_results?: LabResult[];
+  symptoms?: Symptom[];
+  pain?: Pain[];
+  vitals_history?: PortalVitalPoint[];
 };
 
 const AGE_YEARS: PluralWords = { ru: ["год", "года", "лет"], de: ["Jahr", "Jahre"] };
@@ -161,6 +174,31 @@ export function PatientMedicalRecordPage() {
   const dose = (value: Text) => value?.trim() || <span aria-hidden="true" className="text-muted-foreground/35">—</span>;
   const diagnoses = record ? diagnosisTree(record.diagnoses) : [];
   const doctors = record?.doctors ?? [];
+  // The whole list with its state: what is taken now by group, then what is
+  // paused and what has ended (as in the staff card).
+  const today = appDateKeyOf(new Date().toISOString());
+  const medicationList: MedicationState[] = record?.medication_list
+    ?? (record?.medications ?? []).map((item) => ({ ...item, category: null, status: "aktiv", on_hold: false, hold_from: null, hold_until: null }));
+  const endedMedication = (item: MedicationState) => item.status !== "aktiv" || Boolean(item.einnahme_bis && /^\d{4}-\d{2}-\d{2}/.test(item.einnahme_bis) && item.einnahme_bis.slice(0, 10) < today);
+  const medicationGroupLabels: Record<string, string> = {
+    dauer: tx("Постоянная", "Dauermedikation"),
+    besondere: tx("В особое время", "Zu besonderen Zeiten"),
+    selbst: tx("Самолечение", "Selbstmedikation"),
+  };
+  const medicationGroups: { key: string; label: string; rows: MedicationState[] }[] = [
+    ...Object.entries(medicationGroupLabels).map(([key, label]) => ({
+      key, label, rows: medicationList.filter((item) => !endedMedication(item) && !item.on_hold && item.category === key),
+    })),
+    { key: "other", label: tx("Другое", "Weitere"), rows: medicationList.filter((item) => !endedMedication(item) && !item.on_hold && !(item.category && item.category in medicationGroupLabels)) },
+    { key: "hold", label: tx("На холд", "Auf Hold"), rows: medicationList.filter((item) => !endedMedication(item) && item.on_hold) },
+    { key: "ended", label: tx("Приём завершён", "Einnahme beendet"), rows: medicationList.filter(endedMedication) },
+  ].filter((group) => group.rows.length > 0);
+  const labFlagClass = (flag: string) => flag === "normal" ? "text-emerald-700 dark:text-emerald-400" : ["low", "high", "abnormal"].includes(flag) ? "text-rose-700 dark:text-rose-400" : "text-foreground";
+  const labs = record?.lab_results ?? [];
+  const vitals = [...(record?.vitals_history ?? [])].reverse();
+  const symptoms = record?.symptoms ?? [];
+  const pain = record?.pain ?? [];
+  const cell = (value: unknown) => (value === null || value === undefined || value === "" ? <span aria-hidden="true" className="text-muted-foreground/35">—</span> : String(value));
   const activeRecommendations = recommendations.filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status));
   const age = ageOf(record?.patient?.birth_date ?? null);
   const gender: Record<string, string> = { male: tx("Мужской", "Männlich"), female: tx("Женский", "Weiblich"), diverse: tx("Другое", "Divers") };
@@ -226,6 +264,9 @@ export function PatientMedicalRecordPage() {
                               <span className="text-[13px] font-medium text-sky-700 dark:text-sky-400">{item.label}</span>
                               {item.icd_code ? <span className="font-mono text-[10px] text-muted-foreground">{item.icd_code}</span> : null}
                               {item.status && diagnosisStatus[item.status] ? <span className="text-[10px] text-muted-foreground">{diagnosisStatus[item.status]}</span> : null}
+                              {[item.grade, item.laterality].filter((part) => part?.trim()).map((part) => (
+                                <span key={part} className="text-[11px] text-muted-foreground">{part}</span>
+                              ))}
                             </span>
                             {item.diagnosed_on ? (
                               <span className="block text-[11px] text-muted-foreground">{tx("Впервые выявлен", "Erstdiagnose")} {clinicalDate(item.diagnosed_on)}</span>
@@ -254,8 +295,8 @@ export function PatientMedicalRecordPage() {
                   </div>
                 </div>
                 <div className="min-w-0" data-testid="portal-medical-medications">
-                  {columnTitle(Pill, tx("Назначенные препараты", "Verordnete Medikamente"), record.medications.length)}
-                  {record.medications.length === 0 ? dash : (
+                  {columnTitle(Pill, tx("Назначенные препараты", "Verordnete Medikamente"), medicationList.length)}
+                  {medicationList.length === 0 ? dash : (
                     <div className="overflow-hidden rounded-lg border border-border/60">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left text-xs">
@@ -275,14 +316,24 @@ export function PatientMedicalRecordPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/30">
-                {record.medications.map((item) => (
-                  <tr key={item.id} className="even:bg-muted/20">
+                {medicationGroups.map((group) => (
+                  <Fragment key={group.key}>
+                    {medicationGroups.length > 1 || group.key === "hold" || group.key === "ended" ? (
+                      <tr><td colSpan={11} className="bg-muted/55 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">{group.label}</td></tr>
+                    ) : null}
+                    {group.rows.map((item) => (
+                  <tr key={item.id} className={cn(group.key === "ended" ? "bg-rose-50/70 dark:bg-rose-950/20" : group.key === "hold" ? "bg-amber-50/70 dark:bg-amber-950/20" : "even:bg-muted/20")}>
                     <td className={cn(bodyCell, "font-medium")}>{item.wirkstoff || "—"}</td>
                     <td className={bodyCell}>
                       {item.handelsname}
                       {item.einnahme_bis ? (
-                        <span className="mt-0.5 block text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                          {tx("Приём до", "Einnahme bis")} {clinicalDate(item.einnahme_bis)}
+                        <span className={cn("mt-0.5 block text-[10px] font-semibold", group.key === "ended" ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>
+                          {group.key === "ended" ? tx("Приём завершён", "Einnahme beendet") : tx("Приём до", "Einnahme bis")} {clinicalDate(item.einnahme_bis)}
+                        </span>
+                      ) : null}
+                      {group.key === "hold" && (item.hold_from || item.hold_until) ? (
+                        <span className="mt-0.5 block text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                          {item.hold_from ? `${tx("с", "seit")} ${clinicalDate(item.hold_from)} ` : ""}{item.hold_until ? `${tx("до", "bis")} ${clinicalDate(item.hold_until)}` : ""}
                         </span>
                       ) : null}
                     </td>
@@ -296,6 +347,8 @@ export function PatientMedicalRecordPage() {
                     <td className={cn(bodyCell, "whitespace-pre-line")}>{item.hinweis}</td>
                     <td className={bodyCell}>{item.grund}</td>
                   </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -305,12 +358,12 @@ export function PatientMedicalRecordPage() {
                 </div>
               </div>
               <aside data-testid="portal-medical-doctors" className="min-w-0 border-t border-border/60 pt-3 lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:bg-muted/30 lg:p-3">
-                {columnTitle(UsersRound, tx("Лечащие врачи", "Behandelnde Ärzte"), doctors.length)}
+                {columnTitle(UsersRound, tx("Врачи", "Ärzte"), doctors.length)}
                 {doctors.length === 0 ? dash : (
                   <ul className="space-y-1.5">
                     {doctors.map((doctor) => (
                       <li key={doctor.id} className="leading-tight">
-                        {doctor.fachbereich ? <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">{doctor.fachbereich}</p> : null}
+                        {doctor.fachbereich ? <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">{(lang === "de" ? doctor.fachbereich_de : doctor.fachbereich_ru) ?? doctor.fachbereich}</p> : null}
                         <p className="text-[13px] text-foreground">{[doctor.title, doctor.name].filter(Boolean).join(" ")}</p>
                         {doctor.treating ? (
                           <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">{tx("Лечащий", "Behandelnd")}</span>
@@ -346,12 +399,91 @@ export function PatientMedicalRecordPage() {
             <>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className={rowTitle}>{item.title}</span>
+                {item.kind?.trim() ? <StatusChip>{item.kind}</StatusChip> : null}
                 {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
                 {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
               </div>
               {item.result ? <p className="mt-1 whitespace-pre-wrap text-sm leading-snug text-foreground">{item.result}</p> : null}
             </>
           )))}
+
+          {labs.length > 0 ? section(TestTubes, tx("Анализы", "Laborwerte"), "portal-medical-labs", labs.length, (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                <thead className="border-b border-border/40">
+                  <tr>
+                    <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
+                    <th scope="col" className={headCell}>{tx("Показатель", "Parameter")}</th>
+                    <th scope="col" className={headCell}>{tx("Результат", "Ergebnis")}</th>
+                    <th scope="col" className={headCell}>{tx("Референс", "Referenz")}</th>
+                    <th scope="col" className={headCell}>{tx("Лаборатория", "Labor")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/30">
+                  {labs.map((item) => (
+                    <tr key={item.id} className="even:bg-muted/20">
+                      <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
+                      <td className={cn(bodyCell, "font-medium")}>{item.analyte_name}{item.panel ? <span className="block text-[10px] font-normal text-muted-foreground">{item.panel}</span> : null}</td>
+                      <td className={cn(bodyCell, "font-mono font-semibold", labFlagClass(item.abnormal_flag))}>{item.result_text}{item.unit ? ` ${item.unit}` : ""}</td>
+                      <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.reference_text)}</td>
+                      <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.laboratory_name)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )) : null}
+
+          {vitals.length > 0 ? section(Gauge, tx("Показатели", "Vitalwerte"), "portal-medical-vitals", vitals.length, (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                <thead className="border-b border-border/40">
+                  <tr>
+                    <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
+                    <th scope="col" className={headCell}>{tx("Давление", "Blutdruck")}</th>
+                    <th scope="col" className={headCell}>{tx("Пульс", "Puls")}</th>
+                    <th scope="col" className={headCell}>{tx("Температура, °C", "Temperatur, °C")}</th>
+                    <th scope="col" className={headCell}>SpO₂, %</th>
+                    <th scope="col" className={headCell}>{tx("Вес, кг", "Gewicht, kg")}</th>
+                    <th scope="col" className={headCell}>{tx("ИМТ", "BMI")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/30">
+                  {vitals.map((item) => (
+                    <tr key={item.measured_at} className="even:bg-muted/20">
+                      <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{item.bp_systolic && item.bp_diastolic ? `${item.bp_systolic}/${item.bp_diastolic}` : cell(null)}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{cell(item.heart_rate)}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{cell(item.temperature_c)}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{cell(item.oxygen_saturation)}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{cell(item.weight_kg)}</td>
+                      <td className={cn(bodyCell, "font-mono")}>{cell(item.bmi)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )) : null}
+
+          {symptoms.length + pain.length > 0 ? section(HeartPulse, tx("Симптомы и боль", "Symptome und Schmerzen"), "portal-medical-symptoms", symptoms.length + pain.length, (
+            <div className="space-y-1.5 p-3">
+              {symptoms.map((item) => (
+                <div key={item.id} className="rounded-lg border border-border/50 bg-background px-3 py-2">
+                  <span className={rowTitle}>{item.beschreibung}</span>
+                  {item.fachrichtung ? <span className={cn(rowMeta, "ml-3")}>{item.fachrichtung}</span> : null}
+                </div>
+              ))}
+              {pain.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-background px-3 py-2">
+                  <span className={rowTitle}>{tx("Боль", "Schmerz")}: {item.lokalisierung}</span>
+                  {item.nrs_aktuell !== null && item.nrs_aktuell !== undefined ? <StatusChip>{item.nrs_aktuell}/10</StatusChip> : null}
+                  {[item.qualitaet, item.seit_wann, item.ausstrahlung, item.auftreten].filter((part) => part?.trim()).map((part) => (
+                    <span key={part} className={rowMeta}>{part}</span>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )) : null}
 
           {record.vaccination?.trim() ? section(Syringe, tx("Статус вакцинации", "Impfstatus"), "portal-medical-vaccination", null, (
             <p className="whitespace-pre-wrap px-4 py-3 text-sm text-foreground">{record.vaccination}</p>

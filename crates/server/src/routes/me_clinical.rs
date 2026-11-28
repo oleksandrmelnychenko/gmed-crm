@@ -81,30 +81,102 @@ async fn get_my_clinical(
         .bind(patient_id)
         .fetch_optional(&state.db)
         .await?;
+        // Only doctors the patient has already been with (owner 2026-11-28):
+        // a visit that took place, or a record dated today or earlier. A
+        // doctor of a visit or an examination still ahead is not named.
         let doctors = sqlx::query_scalar::<_, Value>(
             "SELECT jsonb_build_object('id', dr.id, 'name', dr.name, 'title', dr.title,
-                 'fachbereich', dr.fachbereich, 'treating', bool_or(s.treating))
+                 'fachbereich', dr.fachbereich, 'fachbereich_ru', max(ms.name_ru),
+                 'fachbereich_de', max(ms.name_de), 'treating', bool_or(s.treating))
              FROM (
-                 SELECT treating_doctor_id AS doctor_id, true AS treating
-                   FROM patient_diagnoses WHERE patient_id = $1 AND treating_doctor_id IS NOT NULL
+                 SELECT doctor_id, false AS treating FROM appointments
+                  WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND status = 'completed' AND date <= $2::date
                  UNION ALL
-                 SELECT doctor_id, false FROM patient_diagnoses WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                 SELECT doctor_id, false FROM patient_diagnoses
+                  WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND (NULLIF(BTRIM(diagnosed_on), '') IS NULL OR LEFT(BTRIM(diagnosed_on), 10) <= $2)
                  UNION ALL
-                 SELECT doctor_id, false FROM patient_procedures WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                 SELECT doctor_id, false FROM patient_procedures
+                  WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND NULLIF(BTRIM(performed_on), '') IS NOT NULL AND LEFT(BTRIM(performed_on), 10) <= $2
                  UNION ALL
-                 SELECT doctor_id, false FROM patient_examinations WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                 SELECT doctor_id, false FROM patient_examinations
+                  WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND NULLIF(BTRIM(performed_on), '') IS NOT NULL AND LEFT(BTRIM(performed_on), 10) <= $2
              ) s
              JOIN provider_doctors dr ON dr.id = s.doctor_id
+             LEFT JOIN medical_specializations ms ON ms.code = dr.fachbereich
              GROUP BY dr.id, dr.name, dr.title, dr.fachbereich
-             ORDER BY bool_or(s.treating) DESC, dr.name",
+             ORDER BY dr.name",
+        )
+        .bind(patient_id)
+        .bind(&today)
+        .fetch_all(&state.db)
+        .await?;
+        // The whole medication list with its state (active, paused, ended),
+        // without the staff's hold note and remarks.
+        let medication_list = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id', m.id, 'category', m.category,
+                 'handelsname', m.handelsname, 'wirkstoff', m.wirkstoff, 'staerke', m.staerke,
+                 'form', m.form, 'dose_morgens', m.dose_morgens, 'dose_mittags', m.dose_mittags,
+                 'dose_abends', m.dose_abends, 'dose_nachts', m.dose_nachts, 'einheit', m.einheit,
+                 'einnahmeform', m.einnahmeform, 'hinweis', m.hinweis, 'grund', m.grund,
+                 'einnahme_von', m.einnahme_von, 'einnahme_bis', m.einnahme_bis,
+                 'status', m.status, 'on_hold', COALESCE(m.on_hold, false),
+                 'hold_from', m.hold_from, 'hold_until', m.hold_until)
+             FROM patient_medications m
+             WHERE m.patient_id = $1 AND m.superseded_at IS NULL
+             ORDER BY m.sort_order, m.created_at, m.id",
         )
         .bind(patient_id)
         .fetch_all(&state.db)
         .await?;
-        Ok::<_, sqlx::Error>((patient.unwrap_or(Value::Null), doctors))
+        let lab_results = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id', lr.id, 'measured_at', lr.measured_at,
+                 'panel', lr.panel, 'laboratory_name', lr.laboratory_name,
+                 'analyte_name', lr.analyte_name, 'result_text', lr.result_text,
+                 'unit', lr.unit, 'reference_text', lr.reference_text,
+                 'abnormal_flag', lr.abnormal_flag)
+             FROM patient_lab_results lr
+             WHERE lr.patient_id = $1 AND lr.deleted_at IS NULL
+             ORDER BY lr.measured_at DESC, lr.panel NULLS LAST, lr.created_at, lr.analyte_name
+             LIMIT 500",
+        )
+        .bind(patient_id)
+        .fetch_all(&state.db)
+        .await?;
+        let symptoms = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id', e.id, 'beschreibung', e.beschreibung,
+                 'fachrichtung', e.fachrichtung)
+             FROM symptome e WHERE e.patient_id = $1
+             ORDER BY e.sort_order, e.created_at, e.id",
+        )
+        .bind(patient_id)
+        .fetch_all(&state.db)
+        .await?;
+        let pain = sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id', e.id, 'lokalisierung', e.lokalisierung,
+                 'seit_wann', e.seit_wann, 'qualitaet', e.qualitaet,
+                 'ausstrahlung', e.ausstrahlung, 'auftreten', e.auftreten,
+                 'nrs_aktuell', e.nrs_aktuell)
+             FROM pain_records e WHERE e.patient_id = $1
+             ORDER BY e.sort_order, e.created_at, e.id",
+        )
+        .bind(patient_id)
+        .fetch_all(&state.db)
+        .await?;
+        Ok::<_, sqlx::Error>((
+            patient.unwrap_or(Value::Null),
+            doctors,
+            medication_list,
+            lab_results,
+            symptoms,
+            pain,
+        ))
     }
     .await;
-    let (patient, doctors) = match extras {
+    let (patient, doctors, medication_list, lab_results, symptoms, pain) = match extras {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my record head");
@@ -116,10 +188,14 @@ async fn get_my_clinical(
     };
     match super::patients::load_clinical_report_data(&state, patient_id, &today).await {
         Ok(Some(data)) => {
-            let mut view = patient_clinical_view(&data);
+            let mut view = patient_clinical_view(&data, &today);
             view["vitals_history"] = json!(vitals);
             view["patient"] = patient;
             view["doctors"] = json!(doctors);
+            view["medication_list"] = json!(medication_list);
+            view["lab_results"] = json!(lab_results);
+            view["symptoms"] = json!(symptoms);
+            view["pain"] = json!(pain);
             Json(view).into_response()
         }
         Ok(None) => err(StatusCode::NOT_FOUND, "Linked patient record not found"),
@@ -224,7 +300,26 @@ fn pick_list(data: &Value, key: &str, fields: &[&str]) -> Vec<Value> {
 }
 
 /// What the patient reads of the clinical record loaded for the report.
-fn patient_clinical_view(data: &Value) -> Value {
+/// A doctor is named only for what has taken place (owner 2026-11-28): a
+/// procedure or an examination dated after today, or without a day, keeps
+/// its entry but not who will do it.
+fn dated_list(data: &Value, key: &str, fields: &[&str], today: &str) -> Vec<Value> {
+    let mut rows = pick_list(data, key, fields);
+    for row in &mut rows {
+        let took_place = row
+            .get("performed_on")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|day| !day.is_empty() && day.get(..10).unwrap_or(day) <= today);
+        if !took_place {
+            row["doctor_name"] = Value::Null;
+            row["doctor_title"] = Value::Null;
+        }
+    }
+    rows
+}
+
+fn patient_clinical_view(data: &Value, today: &str) -> Value {
     let allergies = data
         .get("warnings")
         .and_then(Value::as_array)
@@ -262,8 +357,8 @@ fn patient_clinical_view(data: &Value) -> Value {
         "diagnoses": pick_list(data, "diagnoses", DIAGNOSIS_FIELDS),
         "allergies": allergies,
         "medications": pick_list(data, "medications", MEDICATION_FIELDS),
-        "procedures": pick_list(data, "procedures", PROCEDURE_FIELDS),
-        "examinations": pick_list(data, "examinations", EXAMINATION_FIELDS),
+        "procedures": dated_list(data, "procedures", PROCEDURE_FIELDS, today),
+        "examinations": dated_list(data, "examinations", EXAMINATION_FIELDS, today),
         "anamnesis": anamnesis,
         "vaccination": vaccination,
     })
@@ -314,7 +409,7 @@ mod tests {
 
     #[test]
     fn the_patient_reads_the_named_sections() {
-        let view = patient_clinical_view(&staff_record());
+        let view = patient_clinical_view(&staff_record(), "2026-11-28");
         assert_eq!(view["diagnoses"][0]["label"], "Gonarthrose");
         assert_eq!(view["diagnoses"][0]["doctor_name"], "Weber");
         assert_eq!(view["medications"][0]["handelsname"], "Ibuprofen");
@@ -330,7 +425,7 @@ mod tests {
 
     #[test]
     fn only_allergies_of_the_warnings_and_never_cave() {
-        let view = patient_clinical_view(&staff_record());
+        let view = patient_clinical_view(&staff_record(), "2026-11-28");
         let allergies = view["allergies"].as_array().unwrap();
         assert_eq!(allergies.len(), 1);
         assert_eq!(allergies[0]["label"], "Penicillin");
@@ -339,7 +434,7 @@ mod tests {
 
     #[test]
     fn nothing_staff_keep_for_themselves_leaves_the_server() {
-        let text = patient_clinical_view(&staff_record()).to_string();
+        let text = patient_clinical_view(&staff_record(), "2026-11-28").to_string();
         for hidden in [
             "staff note",
             "staff flag",
@@ -356,7 +451,7 @@ mod tests {
         ] {
             assert!(!text.contains(hidden), "{hidden} reached the patient");
         }
-        let view = patient_clinical_view(&staff_record());
+        let view = patient_clinical_view(&staff_record(), "2026-11-28");
         for absent in [
             "verlauf",
             "recommendations",
@@ -369,8 +464,34 @@ mod tests {
     }
 
     #[test]
+    fn a_doctor_is_named_only_for_what_took_place() {
+        let data = json!({
+            "examinations": [
+                {"id": "past", "title": "MRT", "performed_on": "2026-11-20", "doctor_name": "Weber"},
+                {"id": "today", "title": "EKG", "performed_on": "2026-11-28", "doctor_name": "Braun"},
+                {"id": "ahead", "title": "Sono", "performed_on": "2026-11-29", "doctor_name": "Klein"},
+                {"id": "undated", "title": "Labor", "performed_on": null, "doctor_name": "Lang"}
+            ],
+            "procedures": [
+                {"id": "ahead", "label": "OP", "performed_on": "2027-01", "doctor_name": "Klein", "doctor_title": "Dr."}
+            ]
+        });
+        let view = patient_clinical_view(&data, "2026-11-28");
+        assert_eq!(view["examinations"][0]["doctor_name"], "Weber");
+        assert_eq!(view["examinations"][1]["doctor_name"], "Braun");
+        assert_eq!(view["examinations"][2]["doctor_name"], Value::Null);
+        assert_eq!(view["examinations"][2]["title"], "Sono");
+        assert_eq!(view["examinations"][3]["doctor_name"], Value::Null);
+        assert_eq!(view["procedures"][0]["doctor_name"], Value::Null);
+        assert_eq!(view["procedures"][0]["doctor_title"], Value::Null);
+    }
+
+    #[test]
     fn an_empty_record_has_empty_sections() {
-        let view = patient_clinical_view(&json!({"narrative": null, "impfstatus": null}));
+        let view = patient_clinical_view(
+            &json!({"narrative": null, "impfstatus": null}),
+            "2026-11-28",
+        );
         assert_eq!(view["diagnoses"], json!([]));
         assert_eq!(view["allergies"], json!([]));
         assert_eq!(view["anamnesis"], Value::Null);
