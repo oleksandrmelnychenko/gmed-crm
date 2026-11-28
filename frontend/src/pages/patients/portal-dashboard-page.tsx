@@ -1,5 +1,5 @@
-import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete } from "./ui/portal-page-layout";
-import { startTransition, useCallback, useEffect, useMemo, useReducer } from "react";
+import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete, PortalSummary } from "./ui/portal-page-layout";
+import { startTransition, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -26,7 +26,7 @@ import {
   TabShell,
   tokens,
 } from "@/components/ui-shell";
-import { clearApiCache } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { formatPluralCount, useLang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
@@ -232,6 +232,15 @@ function usePatientDashboardPageContent() {
     services,
     version,
   } = dashboardState;
+  // The numbers of the medical record for the summary line; the record itself has its own page.
+  const [medical, setMedical] = useState<{ diagnoses: unknown[]; medications: unknown[]; allergies: unknown[] } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<{ diagnoses: unknown[]; medications: unknown[]; allergies: unknown[] }>("/me/clinical", { cache: "no-store" })
+      .then((value) => { if (!cancelled) setMedical(value); })
+      .catch(() => { if (!cancelled) setMedical(null); });
+    return () => { cancelled = true; };
+  }, [version]);
   const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
 
   useRealtimeSubscription(PATIENT_DASHBOARD_REALTIME_EVENTS, () => {
@@ -416,6 +425,17 @@ function usePatientDashboardPageContent() {
       />
 
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
+
+      <PortalSummary
+        items={[
+          { label: lang === "de" ? "Diagnosen" : "Диагнозы", value: medical?.diagnoses.length ?? 0, visible: Boolean(medical) },
+          { label: lang === "de" ? "Medikamente" : "Медикаменты", value: medical?.medications.length ?? 0, visible: Boolean(medical) },
+          { label: lang === "de" ? "Allergien" : "Аллергии", value: medical?.allergies.length ?? 0, visible: Boolean(medical) },
+          { label: t.portal_dashboard_recommendations, value: recentRecommendations.length, visible: true },
+          { label: t.portal_dashboard_upcoming_visits, value: upcomingAppointmentItems.length, visible: true },
+          { label: lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета", value: recentInvoices.length, visible: true },
+        ]}
+      />
 
       {/* Medicine first: what the doctors advise and the visits ahead (owner 2026-11-28). */}
       <section className="grid items-start gap-3 lg:grid-cols-2">
