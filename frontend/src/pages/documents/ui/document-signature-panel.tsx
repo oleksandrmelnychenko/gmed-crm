@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Download, Eye, Files, FileSignature, FileText, LoaderCircle, Info, Mail, Paperclip, Pencil, Plus, Send, ShieldCheck, Trash2, Inbox, FileClock, ServerCog, MailPlus, PencilLine, Briefcase, Users } from "lucide-react";
+import { Download, Eye, Files, FileSignature, FileText, LoaderCircle, Info, Mail, Paperclip, Pencil, Plus, Send, ShieldCheck, Trash2, Inbox, FileClock, ServerCog, MailPlus, PencilLine, Briefcase, Users, CircleAlert } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -659,7 +659,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
               </section>
             </div>
             <div className="border-t border-border/60 bg-muted/10 p-4">
-              {!allPreviewed ? <p className="mb-3 text-xs text-muted-foreground">{tx("Просмотрите все PDF пакета слева — без этого отправка недоступна.", "Sehen Sie alle PDFs des Pakets links an – vorher ist kein Versand möglich.")}</p> : null}
+              {!allPreviewed ? <StatusChip role="status" tone="warning" className="flex items-start mb-3"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{tx("Просмотрите все PDF пакета слева — без этого отправка недоступна.", "Sehen Sie alle PDFs des Pakets links an – vorher ist kein Versand möglich.")}</span></StatusChip> : null}
               <label className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-3 text-xs leading-5 dark:border-amber-800 dark:bg-amber-950/30"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" /><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--brand)]" /><span>{isPackage ? tx("Я проверил все PDF пакета, порядок документов и адреса. Отправить пакет выбранным подписантам через Skribble.", "Ich habe alle PDFs des Pakets, ihre Reihenfolge und die Adressen geprüft. Dieses Paket über Skribble versenden.") : tx("Я проверил сохранённый PDF и адреса. Отправить этот документ выбранным подписантам через Skribble.", "Ich habe die gespeicherte PDF und die Adressen geprüft. Dieses Dokument über Skribble an die ausgewählten Personen senden.")}</span></label>
               <div className="mt-3 flex justify-end">
                 <Button type="button" className="h-9 rounded-lg" disabled={!canSend} onClick={() => void run(async () => {

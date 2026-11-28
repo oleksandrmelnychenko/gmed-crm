@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Archive, FileX2, CalendarRange, Hourglass, LoaderCircle, Save, Trash2 } from "lucide-react";
+import { Archive, FileX2, CalendarRange, Hourglass, LoaderCircle, Save, Trash2, CircleAlert } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -352,7 +353,7 @@ export function SettingsTab({
 
       <AdminTableCard icon={Hourglass} title={t.personnel_retention_due} count={due?.documents.length ?? 0}>
         {due && !due.deletion_enabled ? (
-          <p className="px-1 text-xs text-muted-foreground">{t.personnel_retention_due_disabled}</p>
+          <StatusChip role="status" tone="warning" className="flex items-start mx-1"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{t.personnel_retention_due_disabled}</span></StatusChip>
         ) : null}
         <DataTableSurface
           rows={due?.documents ?? []}

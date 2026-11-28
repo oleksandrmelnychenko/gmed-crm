@@ -18,6 +18,7 @@ import {
   Gavel,
   UserRoundSearch,
   ScrollText,
+  CircleAlert,
 } from "lucide-react";
 
 import { DataTable } from "@/components/data-table/data-table";
@@ -283,12 +284,12 @@ export function UncountedParentRow({
       ) : (
         // The patient is not created before it (server readiness, QA 2026-11-10, C-F4):
         // who cannot confirm reads who does, and where.
-        <p className="text-muted-foreground">
+        <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
           {tx(
             "Ждёт подтверждения CEO или Sales: до него пациента создать нельзя. CEO подтверждает здесь, Sales — в карточке лида («Обзор»).",
             "Wartet auf Bestätigung durch CEO oder Sales: Vorher kann kein Patient angelegt werden. Der CEO bestätigt hier, Sales in der Lead-Karte („Überblick“).",
           )}
-        </p>
+        </span></StatusChip>
       )}
       {error ? <p className="text-destructive" role="alert">{error}</p> : null}
     </div>

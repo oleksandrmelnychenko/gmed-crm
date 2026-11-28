@@ -1293,12 +1293,12 @@ export function LeadPayerDeclarationSection({
                     />
                   </PayerField>
                   {form.organisationDetailsLocked ? (
-                    <p className="col-span-full text-xs text-muted-foreground" data-testid="lead-payer-organisation-details-locked">
+                    <StatusChip data-testid="lead-payer-organisation-details-locked" role="status" tone="warning" className="flex items-start col-span-full"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                       {tx(
                         "Правовую форму и номер реестра плательщик указал сам по своей ссылке — изменить их нельзя.",
                         "Rechtsform und Registernummer hat der Zahler selbst über seinen Link angegeben – sie sind nicht änderbar.",
                       )}
-                    </p>
+                    </span></StatusChip>
                   ) : null}
                 </>
               ) : null}

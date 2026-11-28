@@ -82,7 +82,7 @@ describe("LeadGwgStatements: moving a cabinet file (owner 2026-10-24)", () => {
     expect(html).toContain('data-testid="lead-upload-move-doc-1"');
     // A reviewed file stays where it is.
     expect(html).not.toContain('data-testid="lead-upload-move-doc-2"');
-    expect(html).toContain("Подтверждение связи с плательщиком");
+    expect(html).toContain("Переместить в…");
     expect(html).not.toContain('<option value="identity">');
     expect(render(intake)).not.toContain("lead-upload-move-");
   });

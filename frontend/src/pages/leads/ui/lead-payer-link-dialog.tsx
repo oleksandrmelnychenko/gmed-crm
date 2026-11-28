@@ -1,6 +1,6 @@
 import { portalTabTone } from "@/components/ui/portal-tab-style";
 import { useState } from "react";
-import { Check, Copy, Link as LinkIcon, LoaderCircle, Mail, AtSign, MailOpen } from "lucide-react";
+import { Check, Copy, Link as LinkIcon, LoaderCircle, Mail, AtSign, MailOpen, CircleAlert } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { Banner } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
@@ -69,7 +69,7 @@ export function LeadPayerLinkDialog({ share, language, onLanguage, busy, canSend
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Mail className="size-4" />}{tx("Отправить по e-mail", "Per E-Mail senden")}
               </Button>
             </div>
-            {!canSend && <p className="text-xs text-muted-foreground">{tx("Отправка по e-mail сейчас недоступна. Сообщение можно скопировать.", "E-Mail-Versand ist derzeit nicht verfügbar. Sie können die Nachricht kopieren.")}</p>}
+            {!canSend && <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{tx("Отправка по e-mail сейчас недоступна. Сообщение можно скопировать.", "E-Mail-Versand ist derzeit nicht verfügbar. Sie können die Nachricht kopieren.")}</span></StatusChip>}
           </section>
           {copyError && <Banner tone="error">{tx("Не удалось скопировать. Выделите и скопируйте текст вручную.", "Kopieren fehlgeschlagen. Bitte den Text markieren und manuell kopieren.")}</Banner>}
           {error && <Banner tone="error">{error}</Banner>}

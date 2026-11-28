@@ -22,7 +22,9 @@ import {
   ReceiptText,
   Undo2,
   XCircle,
+  CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { PdfPreview } from "@/components/pdf-pages-preview";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -1069,7 +1071,7 @@ export function ConciergeExpenseReviewPanel({
                         {!queue?.complete ? <ShellBanner tone="error">{text.decisionBlocked}</ShellBanner> : null}
                         <section className="rounded-lg border border-border/70 bg-card p-3">
                           <h3 className="text-sm font-semibold"><SectionHeading icon={Link2}>{text.mapping}</SectionHeading></h3>
-                          {(selected.order_id || selected.order_leistung_id) ? <p className="mt-1 text-xs text-muted-foreground">{text.lockedMapping}</p> : null}
+                          {(selected.order_id || selected.order_leistung_id) ? <StatusChip role="status" tone="warning" className="flex items-start mt-1"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{text.lockedMapping}</span></StatusChip> : null}
                           <div className="mt-3 space-y-3">
                             <label className="block text-xs font-medium">
                               <span className="flex items-center justify-between gap-2">

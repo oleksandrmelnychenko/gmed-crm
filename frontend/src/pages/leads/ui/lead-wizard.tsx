@@ -12659,10 +12659,9 @@ ${serviceCommentLines.join("\n")}`
                     ) : null}
                   </div>
                   {estimateStep === "needs_document" ? (
-                    <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground" data-testid="lead-wizard-estimate-signature-hint">
-                      <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    <StatusChip data-testid="lead-wizard-estimate-signature-hint" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                       {tx("Сначала создайте документ сметы к заказу.", "Erstellen Sie zuerst den Kostenvoranschlag zum Einzelauftrag.")}
-                    </p>
+                    </span></StatusChip>
                   ) : null}
 
                   {!acceptedQuote && estimateDocumentOutdated ? (

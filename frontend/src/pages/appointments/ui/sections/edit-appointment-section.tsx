@@ -23,7 +23,9 @@ import {
   NotebookPen,
   Pencil,
   Repeat2,
+  CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -838,9 +840,9 @@ function useEditAppointmentSectionContentContent({
           )}
         </div>
         {editLocked ? (
-          <p className="mt-2 text-xs text-muted-foreground">
+          <StatusChip role="status" tone="warning" className="flex items-start mt-2"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
             {t.uiText.appointments_edit_locked_closed}
-          </p>
+          </span></StatusChip>
         ) : null}
 
         <div className="mt-5 space-y-5">

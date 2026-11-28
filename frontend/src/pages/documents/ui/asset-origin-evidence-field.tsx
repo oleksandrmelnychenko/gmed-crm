@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { FileText, LoaderCircle, Upload, X } from "lucide-react";
+import { FileText, LoaderCircle, Upload, X, CircleAlert } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -104,9 +105,9 @@ export function AssetOriginEvidenceField({ value, subject, lang, disabled = fals
           </label>
         </span>
       </div>
-      {hasSubject ? null : <p className="text-xs leading-5 text-muted-foreground">
+      {hasSubject ? null : <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
         {tx("Сначала выберите пациента.", "Wählen Sie zuerst den Patienten aus.")}
-      </p>}
+      </span></StatusChip>}
       {value.length > 0 ? (
         <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60">
           {value.map((item) => (

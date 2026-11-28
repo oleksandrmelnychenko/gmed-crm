@@ -13,7 +13,9 @@ import {
   RefreshCw,
   ScanLine,
   TriangleAlert,
+  CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Badge } from "@/components/ui/badge";
@@ -290,12 +292,12 @@ function IdentityReview({
         ) : null}
       </div>
       {!matched ? (
-        <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+        <StatusChip role="status" tone="warning" className="flex items-start mt-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
           {tx(
             "BMP нельзя применить к этому профилю, пока идентичность пациента не будет однозначно подтверждена.",
             "Der BMP kann diesem Profil nicht zugeordnet werden, solange die Patientenidentität nicht eindeutig bestätigt ist.",
           )}
-        </p>
+        </span></StatusChip>
       ) : null}
       {preview.identity_match.fields.length > 0 ? (
         <div className="mt-3 overflow-hidden rounded-lg border bg-card">
@@ -800,7 +802,7 @@ export function MedicationBmpImportAction({
                   </span>
                 </label>
                 {!confirmable ? (
-                  <p className="text-xs leading-5 text-muted-foreground">
+                  <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                     {!preview.permissions.can_confirm
                       ? tx(
                           "Сервер не разрешает подтверждение этой версии BMP. Проверьте блокирующие пункты и права доступа.",
@@ -810,7 +812,7 @@ export function MedicationBmpImportAction({
                           "Подтверждение станет доступно только после устранения всех блокирующих пунктов. Торговое название или PZN не заменяют отсутствующее ACT-значение.",
                           "Die Bestätigung wird erst möglich, wenn alle blockierenden Punkte geklärt sind. Handelsname oder PZN ersetzen keine fehlende ACT-Bedeutung.",
                         )}
-                  </p>
+                  </span></StatusChip>
                 ) : null}
               </>
             ) : null}

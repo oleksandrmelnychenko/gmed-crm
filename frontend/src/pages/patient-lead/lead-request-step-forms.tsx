@@ -534,7 +534,7 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
 
       <Section icon={UserRound} title={childSectionTitle(text, "person", request.minor)}>
         {showNamePassportHint ? (
-          <StatusChip id="lead-request-name-passport-hint" tone="warning" className="items-start rounded-lg px-2.5 py-1.5">
+          <StatusChip id="lead-request-name-passport-hint" tone="warning" className="flex items-start rounded-lg px-2.5 py-1.5">
             <CircleAlert aria-hidden="true" className="mt-[3px]" />
             <span>{text.namePassportHint}</span>
           </StatusChip>
@@ -618,9 +618,9 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
               onChange={(event) => set("date_of_birth", event.target.value)}
             />)}
             {dobLocked ? (
-              <p id="lead-request-date_of_birth-locked" className="text-xs text-muted-foreground" data-testid="lead-request-date_of_birth-locked">
+              <StatusChip id="lead-request-date_of_birth-locked" data-testid="lead-request-date_of_birth-locked" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                 {text.dobStaffOnly}
-              </p>
+              </span></StatusChip>
             ) : null}
           </FormField>
           )}</DateRefusal>

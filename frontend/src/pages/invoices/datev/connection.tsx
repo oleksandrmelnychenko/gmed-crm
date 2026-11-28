@@ -9,10 +9,11 @@ import {
   FileOutput,
   ListChecks,
   LoaderCircle,
-  LockKeyhole,
   Save,
   Server,
+  CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -112,7 +113,7 @@ export function DatevConnectionDetails() {
                 <span className="min-w-0 break-words">{DATEV_MODULE_NAMES[id]}</span>
               </label>
               <p className="ml-7 mt-1.5 text-xs leading-5 text-muted-foreground">{copy[id]}</p>
-              <p className="ml-7 mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-muted-foreground"><LockKeyhole aria-hidden className="mt-1 size-3 shrink-0" />{copy.moduleUnavailable}</p>
+              <StatusChip tone="warning" className="flex items-start ml-7 mt-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{copy.moduleUnavailable}</span></StatusChip>
             </div>)}
           </fieldset>
         </DatevSetupSection>

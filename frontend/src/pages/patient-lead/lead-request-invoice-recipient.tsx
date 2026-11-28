@@ -1,4 +1,4 @@
-import { Circle, CircleCheck, ContactRound, Wallet, ListPlus, UserRound, UsersRound } from "lucide-react";
+import { Circle, CircleCheck, ContactRound, Wallet, ListPlus, UserRound, UsersRound, CircleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -1054,7 +1054,7 @@ function RecipientPayer({
       <div className="space-y-3" data-testid="lead-request-recipient-payer">
         {replacementPending ? <div className="space-y-3" data-testid="lead-request-payer-replacement">
           {/* A corrected name keeps what was entered; another payer replaces it. */}
-          <StatusChip tone="warning" className="items-start whitespace-normal">{kept ? text.payerRenamedHint : text.recipient.replacePayerHint}</StatusChip>
+          <StatusChip tone="warning" className="flex items-start whitespace-normal">{kept ? text.payerRenamedHint : text.recipient.replacePayerHint}</StatusChip>
           <Button type="button" disabled={!readyToReplace} aria-describedby={readyToReplace ? undefined : "lead-request-payer-replacement-needs"} onClick={() => {
             // Says who pays now and what goes with the change (release QA 2026-11-11, F2).
             if (request.payer?.payer_kind === "third_party"
@@ -1068,7 +1068,7 @@ function RecipientPayer({
             setReplacementConfirmed(true);
           }}>{text.recipient.confirmPayerChange}</Button>
           {/* Why the button cannot be pressed yet (recheck 2026-11-11 N4). */}
-          {!readyToReplace ? <p id="lead-request-payer-replacement-needs" className="text-xs text-muted-foreground" data-testid="lead-request-payer-replacement-needs">{text.recipient.confirmPayerNeedsFields}</p> : null}
+          {!readyToReplace ? <StatusChip id="lead-request-payer-replacement-needs" data-testid="lead-request-payer-replacement-needs" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{text.recipient.confirmPayerNeedsFields}</span></StatusChip> : null}
           {replacementDeclined ? <PayerKeptNotice text={text} /> : null}
         </div> : null}
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">

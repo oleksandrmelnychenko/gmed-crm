@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useEffect, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { FilePlus2, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet } from "lucide-react";
+import { FilePlus2, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet, CircleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -468,11 +468,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                       </label>
                     ))}
                     {prepaymentBlocked ? (
-                      <p role="status" data-testid="invoice-prepayment-blocked" className="text-xs leading-5 text-muted-foreground">
+                      <StatusChip data-testid="invoice-prepayment-blocked" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                         {de
                           ? "Die erforderliche Vorauszahlung übersteigt den noch nicht abgerechneten Betrag des Angebots. Die offenen Positionen sind ausgewählt."
                           : "Требуемая предоплата больше суммы, ещё не выставленной по предложению. Выбраны открытые позиции."}
-                      </p>
+                      </span></StatusChip>
                     ) : null}
                     </div>
                   </fieldset>
@@ -588,9 +588,9 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                               busy,
                               onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [String(index)]: value } })),
                             } : null}>
-                            {available <= 0 ? <p className="text-xs text-muted-foreground">{lineBlockedText(line, form.invoiceType, de) ?? (isQuoteLineInDraft(selectedQuote, index)
+                            {available <= 0 ? <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{lineBlockedText(line, form.invoiceType, de) ?? (isQuoteLineInDraft(selectedQuote, index)
                               ? (de ? "Im Rechnungsentwurf" : "В черновике счёта")
-                              : (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью"))}</p> : null}
+                              : (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью"))}</span></StatusChip> : null}
                             {invalid ? <p role="alert" className="text-xs text-destructive">{de ? `Menge muss größer als 0 und höchstens ${availableText} sein.` : `Количество должно быть больше 0 и не больше ${availableText}.`}</p> : null}
                           </InvoiceLineRow>
                         );

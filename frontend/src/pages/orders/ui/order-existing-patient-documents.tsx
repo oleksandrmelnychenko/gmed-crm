@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { FolderArchive, LoaderCircle } from "lucide-react";
+import { FolderArchive, LoaderCircle, CircleAlert } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import type { Lang } from "@/lib/i18n";
 import { useRepeatPatientReview } from "@/pages/leads/model/use-repeat-patient-review";
@@ -43,9 +44,9 @@ export function OrderExistingPatientDocuments({ patientId, lang, selectedContrac
       onRefresh={() => { void review.refresh().catch(() => undefined); }} onOpenDocuments={onOpenPatient} onSaveExpiry={review.saveExpiry} />
     <OrderWizardSection flush icon={FolderArchive} title={tx("Сохранённые договоры пациента", "Gespeicherte Patientenverträge")}>
       <OrderExistingContractsTable contracts={review.contracts} selectedId={chosen} lang={lang} busy={review.loading} onSelect={onSelectContract} />
-      {chosen ? null : <p className="border-t border-border/60 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+      {chosen ? null : <div className="border-t border-border/60 px-3 py-2.5"><StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
         {tx("Подписанного рамочного договора нет: сначала оформите и подпишите договор.", "Es gibt keinen unterzeichneten Rahmenvertrag: Erstellen und unterzeichnen Sie zuerst einen Vertrag.")}
-      </p>}
+      </span></StatusChip></div>}
     </OrderWizardSection>
   </div>;
 }

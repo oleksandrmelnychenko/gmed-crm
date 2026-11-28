@@ -31,8 +31,9 @@ import {
   Stethoscope,
   Trash2,
   XCircle,
-  type LucideIcon,
+  type LucideIcon, CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -2690,12 +2691,12 @@ export function ClinicalDocumentImportSheet({
                     {tx("Загрузить и построить черновик", "Hochladen und Entwurf erstellen")}
                   </Button>
                   {importRefused ? (
-                    <p className="text-[11px] leading-relaxed text-muted-foreground" role="status">
+                    <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                       {tx(
                         "Распознавание для этого пациента вам недоступно, поэтому файл не загружается.",
                         "Die Erkennung ist für diesen Patienten für Sie nicht verfügbar, daher wird keine Datei hochgeladen.",
                       )}
-                    </p>
+                    </span></StatusChip>
                   ) : null}
                 </section>
 
