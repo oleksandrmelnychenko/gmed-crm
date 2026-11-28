@@ -607,6 +607,7 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                         <Button
                           type="button"
                           size="sm"
+                          variant="secondary"
                           className="h-7 gap-1 rounded-lg px-2.5 text-xs bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30"
                           data-testid="order-interpreter-accept"
                           disabled={Boolean(answerBusy)}

@@ -263,10 +263,10 @@ function AppointmentOverviewSection({
         </div>
         {statusControl ? (
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/60 pt-3"
+            className="flex flex-wrap items-start gap-x-3 gap-y-2 border-t border-border/60 pt-3"
             data-testid="appointment-header-status"
           >
-            <span className="text-xs font-medium text-muted-foreground">{t.users_status}</span>
+            <span className="pt-2.5 text-xs font-medium text-muted-foreground">{t.users_status}</span>
             <div className="min-w-0 flex-1">{statusControl}</div>
           </div>
         ) : null}

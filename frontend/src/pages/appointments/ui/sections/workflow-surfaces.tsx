@@ -1133,7 +1133,9 @@ function InterpreterResponseControls({
             <Button
               key={value}
               type="button"
-              variant={value === "accepted" ? "default" : value === "declined" ? "destructive" : "outline"}
+              // The staff theme paints "default" and "outline" itself: the green
+              // button rides on "secondary".
+              variant={value === "accepted" ? "secondary" : value === "declined" ? "destructive" : "outline"}
               className={value === "accepted" ? "bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30" : undefined}
               data-testid={`interpreter-response-${value}`}
               aria-pressed={interpreterResponse === value}

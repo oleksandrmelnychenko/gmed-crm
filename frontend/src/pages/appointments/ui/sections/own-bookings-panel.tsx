@@ -150,6 +150,7 @@ export function OwnInterpreterBookingsPanel({
                       <Button
                         type="button"
                         size="sm"
+                        variant="secondary"
                         className="h-8 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30"
                         data-testid="own-booking-accept"
                         disabled={Boolean(busy)}
