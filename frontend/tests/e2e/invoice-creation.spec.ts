@@ -491,7 +491,11 @@ test("the invoice sheet shows the type and a pay-link payment as chips", async (
   await chip.scrollIntoViewIfNeeded();
   await expect(chip).toHaveText("Онлайн-оплата через Mollie (ссылка на оплату без входа)");
   await expect(chip).toHaveClass(/rounded-full/);
-  await expect(chip.locator("xpath=following-sibling::span")).toHaveText("Ivan Testov");
+  // Nobody was signed in: the chip names the payer (the invoice recipient)
+  // in full, not the invoice author the journal carries.
+  await expect(sheet.getByTestId("payment-payer-chip")).toHaveText("Плательщик: Anna Beispiel");
+  await expect(sheet.getByTestId("payment-booked-by-chip")).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Сторнировать платёж", exact: true })).toHaveClass(/border/);
   expect(fixture.errors).toEqual([]);
 });
 

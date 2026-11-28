@@ -3937,8 +3937,19 @@ function useStaffInvoicesPageContent() {
                                           {lang === "de" ? MOLLIE_PAY_LINK_NOTE : "Онлайн-оплата через Mollie (ссылка на оплату без входа)"}
                                         </StatusChip>
                                       ) : null}
-                                      {payment.created_by_name ? (
-                                        <StatusChip>{payment.created_by_name}</StatusChip>
+                                      {/* Through the pay link nobody is signed in: the journal names the
+                                          invoice author, who did not book it. The invoice recipient paid,
+                                          unless the receipt names another payer above. */}
+                                      {payment.note === MOLLIE_PAY_LINK_NOTE ? (
+                                        payment.payer_name ? null : (
+                                          <StatusChip data-testid="payment-payer-chip">
+                                            {lang === "de" ? "Zahler" : "Плательщик"}: {detail.recipient?.name?.trim() || detail.patient_name}
+                                          </StatusChip>
+                                        )
+                                      ) : payment.created_by_name ? (
+                                        <StatusChip data-testid="payment-booked-by-chip">
+                                          {lang === "de" ? "Gebucht von" : "Провёл"}: {payment.created_by_name}
+                                        </StatusChip>
                                       ) : null}
                                     </div>
                                   ) : null}
@@ -3953,35 +3964,42 @@ function useStaffInvoicesPageContent() {
                                     {isReversal ? "−" : "+"}
                                     {formatMoney(payment.amount_gross, detail?.currency)}
                                   </div>
-                                  {canEdit ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="mt-1 h-7 px-2 text-xs"
-                                      onClick={() => {
-                                        setEditingPaymentId(payment.id);
-                                        setPaymentCorrectionDirty(false);
-                                        setReversingPaymentId("");
-                                      }}
-                                    >
-                                      {lang === "de" ? "Bearbeiten" : "Редактировать"}
-                                    </Button>
-                                  ) : null}
-                                  {canReverse ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="mt-1 h-7 px-2 text-xs"
-                                      onClick={() => {
-                                        setReversingPaymentId(payment.id);
-                                        setEditingPaymentId("");
-                                        setReversalNote("");
-                                      }}
-                                    >
-                                      {text.reversePayment}
-                                    </Button>
+                                  {/* Real buttons, not text that reads like a label (owner 2026-11-28). */}
+                                  {canEdit || canReverse ? (
+                                    <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                                      {canEdit ? (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-7 gap-1.5 px-2 text-xs"
+                                          onClick={() => {
+                                            setEditingPaymentId(payment.id);
+                                            setPaymentCorrectionDirty(false);
+                                            setReversingPaymentId("");
+                                          }}
+                                        >
+                                          <Pencil aria-hidden="true" className="size-3.5" />
+                                          {lang === "de" ? "Bearbeiten" : "Редактировать"}
+                                        </Button>
+                                      ) : null}
+                                      {canReverse ? (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-7 gap-1.5 px-2 text-xs"
+                                          onClick={() => {
+                                            setReversingPaymentId(payment.id);
+                                            setEditingPaymentId("");
+                                            setReversalNote("");
+                                          }}
+                                        >
+                                          <Undo2 aria-hidden="true" className="size-3.5" />
+                                          {text.reversePayment}
+                                        </Button>
+                                      ) : null}
+                                    </div>
                                   ) : null}
                                 </div>
                               </div>
@@ -4150,7 +4168,8 @@ function useStaffInvoicesPageContent() {
                                     {lang === "de" ? "E-Rechnung XML" : "E-счёт XML"}
                                   </Button>
                                   {canReverse ? (
-                                    <Button type="button" variant="ghost" size="sm" className="mt-1 h-7 px-2 text-xs" onClick={() => { setReversingCreditNoteId(credit.id); setCreditNoteReversalReason(""); }}>
+                                    <Button type="button" variant="outline" size="sm" className="mt-1 h-7 gap-1.5 px-2 text-xs" onClick={() => { setReversingCreditNoteId(credit.id); setCreditNoteReversalReason(""); }}>
+                                      <Undo2 aria-hidden="true" className="size-3.5" />
                                       {t.finance_credit_note_reverse}
                                     </Button>
                                   ) : null}
@@ -4393,14 +4412,15 @@ function useStaffInvoicesPageContent() {
                                   {canReverse ? (
                                     <Button
                                       type="button"
-                                      variant="ghost"
+                                      variant="outline"
                                       size="sm"
-                                      className="mt-1 h-7 px-2 text-xs"
+                                      className="mt-1 h-7 gap-1.5 px-2 text-xs"
                                       onClick={() => {
                                         setReversingRefundId(refund.id);
                                         setRefundReversalReason("");
                                       }}
                                     >
+                                      <Undo2 aria-hidden="true" className="size-3.5" />
                                       {text.reverseRefund}
                                     </Button>
                                   ) : null}
