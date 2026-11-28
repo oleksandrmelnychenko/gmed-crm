@@ -1,8 +1,10 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { MapPinned, MapPinHouse } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { Copy } from "lucide-react";
 
 import { inputClass, selectClass } from "@/components/ui-shell";
+import { Button } from "@/components/ui/button";
 import { CITIZENSHIP_FIELD_LABELS, CitizenshipMultiSelect } from "@/components/ui/citizenship-multi-select";
 import { CountrySelect } from "@/components/ui/country-select";
 import { Input } from "@/components/ui/input";
@@ -28,6 +30,13 @@ import {
  * parts on their own endpoint — and only what staff changed since loading, so
  * a change made in the cabinet meanwhile stays.
  */
+export type ChildAddressPreset = {
+  street: string;
+  zip: string;
+  city: string;
+  country: string;
+};
+
 export function LeadRepresentativeDetailsForm({
   person,
   tx,
@@ -35,6 +44,7 @@ export function LeadRepresentativeDetailsForm({
   disabled,
   onDraftChange,
   prefill,
+  childAddress,
 }: {
   person: LeadRepresentative;
   tx: Tx;
@@ -52,6 +62,8 @@ export function LeadRepresentativeDetailsForm({
    * and a field still holding the previous pick's value takes the new one.
    */
   prefill?: { key: string; values: RepresentativeDetails } | null;
+  /** Optional minor's address so staff can copy it into the parent's address in one click. */
+  childAddress?: ChildAddressPreset | null;
 }) {
   const stored = representativeDetailsOf(person);
   const storedKey = JSON.stringify(stored);
@@ -107,9 +119,35 @@ export function LeadRepresentativeDetailsForm({
   const set = <K extends keyof RepresentativeDetails>(key: K, value: RepresentativeDetails[K]) => {
     setDraft({ ...draftRef.current, [key]: value });
   };
+  const hasChildAddress = Boolean(
+    childAddress
+    && (childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
+  );
   return (
     <div className="space-y-3" data-testid={`lead-representative-details-${person.id}`}>
-      <h4><SectionHeading icon={MapPinned}>{tx("Адрес и данные для анкеты GwG", "Anschrift und Angaben für den GwG-Bogen")}</SectionHeading></h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4><SectionHeading icon={MapPinned}>{tx("Адрес и данные для анкеты GwG", "Anschrift und Angaben für den GwG-Bogen")}</SectionHeading></h4>
+        {hasChildAddress && childAddress ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="h-7 gap-1 text-xs"
+            disabled={disabled}
+            data-testid="copy-child-address-button"
+            onClick={() => setDraft({
+              ...draftRef.current,
+              street: childAddress.street.trim() || draftRef.current.street,
+              zip: childAddress.zip.trim() || draftRef.current.zip,
+              city: childAddress.city.trim() || draftRef.current.city,
+              country: childAddress.country.trim() || draftRef.current.country,
+            })}
+          >
+            <Copy aria-hidden="true" className="size-3" />
+            {tx("Скопировать адрес ребёнка", "Adresse des Kindes übernehmen")}
+          </Button>
+        ) : null}
+      </div>
       <RepresentativeDetailsFields
         draft={draft}
         errors={errors}
@@ -149,17 +187,45 @@ export function PendingRepresentativeDetailsForm({
   lang,
   disabled,
   onChange,
+  childAddress,
 }: {
   value: RepresentativeDetails;
   tx: Tx;
   lang: string;
   disabled: boolean;
   onChange: (next: RepresentativeDetails) => void;
+  childAddress?: ChildAddressPreset | null;
 }) {
   const errors = representativeDetailsErrors(value, EMPTY_REPRESENTATIVE_DETAILS);
+  const hasChildAddress = Boolean(
+    childAddress
+    && (childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
+  );
   return (
     <div className="space-y-3" data-testid="lead-representative-details-pending">
-      <h4><SectionHeading icon={MapPinHouse}>{tx("Адрес и данные для анкеты GwG", "Anschrift und Angaben für den GwG-Bogen")}</SectionHeading></h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4><SectionHeading icon={MapPinHouse}>{tx("Адрес и данные для анкеты GwG", "Anschrift und Angaben für den GwG-Bogen")}</SectionHeading></h4>
+        {hasChildAddress && childAddress ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="h-7 gap-1 text-xs"
+            disabled={disabled}
+            data-testid="copy-child-address-button"
+            onClick={() => onChange({
+              ...value,
+              street: childAddress.street.trim() || value.street,
+              zip: childAddress.zip.trim() || value.zip,
+              city: childAddress.city.trim() || value.city,
+              country: childAddress.country.trim() || value.country,
+            })}
+          >
+            <Copy aria-hidden="true" className="size-3" />
+            {tx("Скопировать адрес ребёнка", "Adresse des Kindes übernehmen")}
+          </Button>
+        ) : null}
+      </div>
       <RepresentativeDetailsFields
         draft={value}
         errors={errors}

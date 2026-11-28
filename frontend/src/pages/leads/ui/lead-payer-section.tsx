@@ -987,7 +987,7 @@ export function LeadPayerDeclarationSection({
           <div className="flex flex-wrap items-center justify-end gap-2">
           {canEdit && autosave.status !== "idle" ? (
           <StatusChip
-            tone={autosave.status === "error" ? "warning" : autosave.status === "saved" ? "success" : "neutral"}
+            tone={autosave.status === "error" ? "error" : autosave.status === "saved" ? "success" : "neutral"}
             role="status"
             data-testid="lead-payer-autosave-status"
             data-status={autosave.status}
@@ -1033,6 +1033,64 @@ export function LeadPayerDeclarationSection({
               {confirmingPrefill ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Check aria-hidden="true" className="size-3.5" />}
               {tx("Данные верны", "Angaben stimmen")}
             </Button>
+          </div>
+        ) : null}
+
+        {recipientStatements.length > 0 || invoiceTaxEditable ? (
+          <div className="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-3" data-testid="lead-payer-invoice-recipient">
+            <div className="flex flex-wrap items-center gap-2">
+              <AdminSectionTitle icon={Mailbox} variant="mono">
+                {tx("Получатель счёта (из анкеты клиента)", "Rechnungsempfänger (aus dem Kundenformular)")}
+              </AdminSectionTitle>
+              {cabinetBilling?.recipient_updated_at ? (
+                <span className="inline-flex" data-testid="lead-payer-recipient-updated">
+                  <PatientFieldBadge marker={{ at: cabinetBilling.recipient_updated_at, access_kind: null }} markerKey="invoice_recipient" tx={tx} />
+                </span>
+              ) : null}
+              {/* Staff change the recipient in the client's form (owner 2026-10-29). */}
+              <ClientFormEditButton section="billing" className="ml-auto" />
+            </div>
+            {recipientStatements.length > 0 ? (
+              <dl className="grid gap-x-5 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-payer-recipient-snapshot">
+                {recipientStatements.map((row) => (
+                  <PayerReadOnlyStatement key={row.key} label={row.label} value={row.value} testId={`lead-payer-recipient-${row.key}`} />
+                ))}
+              </dl>
+            ) : null}
+            {invoiceTaxEditable ? (
+              <div className="wizard-form-grid grid gap-x-3 gap-y-2 sm:grid-cols-2">
+                <PayerField label={tx("USt-IdNr. получателя счёта", "USt-IdNr. des Rechnungsempfängers")}>
+                  <Input
+                    className={inputClass}
+                    value={form.invoiceVatId}
+                    maxLength={20}
+                    disabled={readOnly}
+                    autoComplete="off"
+                    onChange={(event) => patch("invoiceVatId", event.target.value)}
+                  />
+                  {vatIdWarning ? (
+                    <span className="block text-xs text-amber-700 dark:text-amber-300" data-testid="lead-payer-vat-id-warning">
+                      {vatIdWarning}
+                    </span>
+                  ) : null}
+                </PayerField>
+                <PayerField label={tx("Steuernummer получателя счёта", "Steuernummer des Rechnungsempfängers")}>
+                  <Input
+                    className={inputClass}
+                    value={form.invoiceTaxNumber}
+                    maxLength={30}
+                    disabled={readOnly}
+                    autoComplete="off"
+                    onChange={(event) => patch("invoiceTaxNumber", event.target.value)}
+                  />
+                  {taxNumberWarning ? (
+                    <span className="block text-xs text-amber-700 dark:text-amber-300" data-testid="lead-payer-tax-number-warning">
+                      {taxNumberWarning}
+                    </span>
+                  ) : null}
+                </PayerField>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -1444,6 +1502,7 @@ export function LeadPayerDeclarationSection({
                 errorText={errorText}
                 onSent={onPayerLinkSent}
                 packageSummary={data?.status.payer_package}
+                packageStepLabel={tx("Подписание и завершение", "Unterschrift & Abschluss")}
                 leadSubmitted={Boolean(portalIntake?.submitted_at)}
                 onOpenDocument={onOpenPayerDocument}
               />
@@ -1476,83 +1535,26 @@ export function LeadPayerDeclarationSection({
             </div>
             </div>
             ) : null}
-            {/* Staff enter or correct the payer's payment route (owner 2026-10-26); the payer's link answer replaces it.
-                Once the client's form is sent the cabinet takes no answer, so staff enter it for any payer (Z2 BUG-2). */}
-            {data?.declaration && (portalIntake?.submitted_at || (!payingParent && data.declaration.payer_kind === "third_party")) ? (
-              <LeadPayerPaymentRoute
-                leadId={leadId}
-                declaration={data.declaration}
-                canEdit={payerLinkCanEdit ?? canEdit}
-                disabled={disabled}
-                lang={lang}
-                tx={tx}
-                errorText={errorText}
-                onSaved={() => {
-                  // The declaration (and the link's view of the route) are read afresh.
-                  onPayerLinkSent?.();
-                  void payerLink?.reload();
-                }}
-              />
-            ) : null}
           </div>
         ) : null}
 
-        {recipientStatements.length > 0 || invoiceTaxEditable ? (
-          <div className="space-y-3 border-t border-border/60 pt-3" data-testid="lead-payer-invoice-recipient">
-            <div className="flex flex-wrap items-center gap-2">
-              <AdminSectionTitle icon={Mailbox} variant="mono">
-                {tx("Получатель счёта (из анкеты клиента)", "Rechnungsempfänger (aus dem Kundenformular)")}
-              </AdminSectionTitle>
-              {cabinetBilling?.recipient_updated_at ? (
-                <span className="inline-flex" data-testid="lead-payer-recipient-updated">
-                  <PatientFieldBadge marker={{ at: cabinetBilling.recipient_updated_at, access_kind: null }} markerKey="invoice_recipient" tx={tx} />
-                </span>
-              ) : null}
-              {/* Staff change the recipient in the client's form (owner 2026-10-29). */}
-              <ClientFormEditButton section="billing" className="ml-auto" />
-            </div>
-            {recipientStatements.length > 0 ? (
-              <dl className="grid gap-x-5 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-payer-recipient-snapshot">
-                {recipientStatements.map((row) => (
-                  <PayerReadOnlyStatement key={row.key} label={row.label} value={row.value} testId={`lead-payer-recipient-${row.key}`} />
-                ))}
-              </dl>
-            ) : null}
-            {invoiceTaxEditable ? (
-              <div className="wizard-form-grid grid gap-x-3 gap-y-2 sm:grid-cols-2">
-                <PayerField label={tx("USt-IdNr. получателя счёта", "USt-IdNr. des Rechnungsempfängers")}>
-                  <Input
-                    className={inputClass}
-                    value={form.invoiceVatId}
-                    maxLength={20}
-                    disabled={readOnly}
-                    autoComplete="off"
-                    onChange={(event) => patch("invoiceVatId", event.target.value)}
-                  />
-                  {vatIdWarning ? (
-                    <span className="block text-xs text-amber-700 dark:text-amber-300" data-testid="lead-payer-vat-id-warning">
-                      {vatIdWarning}
-                    </span>
-                  ) : null}
-                </PayerField>
-                <PayerField label={tx("Steuernummer получателя счёта", "Steuernummer des Rechnungsempfängers")}>
-                  <Input
-                    className={inputClass}
-                    value={form.invoiceTaxNumber}
-                    maxLength={30}
-                    disabled={readOnly}
-                    autoComplete="off"
-                    onChange={(event) => patch("invoiceTaxNumber", event.target.value)}
-                  />
-                  {taxNumberWarning ? (
-                    <span className="block text-xs text-amber-700 dark:text-amber-300" data-testid="lead-payer-tax-number-warning">
-                      {taxNumberWarning}
-                    </span>
-                  ) : null}
-                </PayerField>
-              </div>
-            ) : null}
-          </div>
+        {/* Staff enter or correct the payer's payment route (owner 2026-10-26); the payer's link answer replaces it.
+            Once the client's form is sent the cabinet takes no answer, so staff enter it for any payer (Z2 BUG-2). */}
+        {data?.declaration && (portalIntake?.submitted_at || (!payingParent && data.declaration.payer_kind === "third_party")) ? (
+          <LeadPayerPaymentRoute
+            leadId={leadId}
+            declaration={data.declaration}
+            canEdit={payerLinkCanEdit ?? canEdit}
+            disabled={disabled}
+            lang={lang}
+            tx={tx}
+            errorText={errorText}
+            onSaved={() => {
+              // The declaration (and the link's view of the route) are read afresh.
+              onPayerLinkSent?.();
+              void payerLink?.reload();
+            }}
+          />
         ) : null}
 
         {missing.length > 0 ? (
@@ -1727,6 +1729,7 @@ export function LeadPayerSignatureFlow({
   }
 
   return (
+    <div id="lead-wizard-payer-signing-flow" tabIndex={-1} className="focus:outline-none">
     <Section
       icon={ListStart}
       className="rounded-xl border border-border bg-card p-3"
@@ -1779,7 +1782,7 @@ export function LeadPayerSignatureFlow({
           </div>
         </div>
       ) : null}
-      {required && documents.length > 0 ? renderDocuments(documents) : null}
+      {required && documents.length > 0 && (!packagePanelShown || !packageState || documents.length > 1) ? renderDocuments(documents) : null}
       {packagePanelShown && packageState ? (
         <LeadPayerPackagePanel
           leadId={leadId}
@@ -1841,5 +1844,6 @@ export function LeadPayerSignatureFlow({
       ) : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
     </Section>
+    </div>
   );
 }

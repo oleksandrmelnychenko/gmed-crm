@@ -301,11 +301,14 @@ export function LeadRiskAssessmentPanel({
   controller,
   tx,
   disabled = false,
+  compactByDefault = false,
 }: {
   assessment: LeadRiskAssessment | null;
   controller: LeadRiskController;
   tx: Tx;
   disabled?: boolean;
+  /** When true, low-risk released assessments fold the detailed T1–T16 trigger table into a clean disclosure. */
+  compactByDefault?: boolean;
 }) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [blocks, setBlocks] = useState<string[]>([]);
@@ -461,7 +464,21 @@ export function LeadRiskAssessmentPanel({
           <p role="alert" className="text-xs font-medium text-destructive">{restartError}</p>
         ) : null}
 
-        <TriggerTable assessment={assessment} tx={tx} />
+        {compactByDefault && score.level <= 1 && !score.knockout && assessment.status !== "review_required" && assessment.status !== "rejected" ? (
+          <details className="rounded-lg border border-border/60 bg-muted/15 px-3 py-2">
+            <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground hover:text-foreground">
+              {tx(
+                `Детали расчёта и триггеры (${score.triggers.length})`,
+                `Berechnungsdetails und Auslöser (${score.triggers.length})`,
+              )}
+            </summary>
+            <div className="mt-2.5">
+              <TriggerTable assessment={assessment} tx={tx} />
+            </div>
+          </details>
+        ) : (
+          <TriggerTable assessment={assessment} tx={tx} />
+        )}
 
         {assessment.representatives && assessment.representatives.length > 0 ? (
           <div className="space-y-3" data-testid="lead-risk-representative-answers">

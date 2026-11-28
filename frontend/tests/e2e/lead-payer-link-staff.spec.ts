@@ -411,7 +411,7 @@ async function mount(
   await page.goto("/lead-payer-link-staff-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
   return { wizard, panel: wizard.getByTestId("lead-payer-link"), calls, state };
 }
 
@@ -456,10 +456,12 @@ test("staff prepare the invitation, copy it and mail it in the chosen language, 
   await expect(languages.getByRole("button", { name: "UA", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(dialog).toContainText(messages.uk.split("\n")[1]);
   // The panel behind says the link is ready, not sent; nobody informed the payer yet.
-  const badge = panel.getByTestId("lead-payer-link-badge");
+  // While the modal Zahler-Link dialog is open, Base UI hides the background wizard from ARIA roles, so locate the panel by testid.
+  const panelBehind = page.getByTestId("lead-payer-link");
+  const badge = panelBehind.getByTestId("lead-payer-link-badge");
   await expect(badge).toHaveAttribute("data-status", "prepared");
   await expect(badge).toHaveText("Link bereit");
-  await expect(panel.getByTestId("lead-payer-link-status")).toHaveText("Gültig bis 05.11.2026");
+  await expect(panelBehind.getByTestId("lead-payer-link-status")).toHaveText("Gültig bis 05.11.2026");
   expect(state.declaration.payer_informed_at).toBeNull();
 
   await dialog.getByRole("button", { name: "Link kopieren" }).click();
@@ -480,7 +482,7 @@ test("staff prepare the invitation, copy it and mail it in the chosen language, 
   expect(calls.prepares).toHaveLength(1);
   await expect(badge).toHaveAttribute("data-status", "sent");
   await expect(badge).toHaveText("Gesendet");
-  await expect(panel.getByTestId("lead-payer-link-status")).toHaveText(
+  await expect(panelBehind.getByTestId("lead-payer-link-status")).toHaveText(
     "Gesendet am 06.10.2026 13:00 an viktor.zahler@example.com (Intake QA) · gültig bis 05.11.2026",
   );
 
@@ -700,6 +702,7 @@ test("the payer's answers stand after invoice and payment: a PEP in amber, level
     { payer_link: { mode: "link", status: "submitted", sent_at: "2026-10-06T10:00:00Z", submitted_at: "2026-10-06T10:30:00Z", check_level: 2 } },
   );
   const block = wizard.getByTestId("lead-gwg-statements");
+  await block.getByRole("button", { name: "Patientenangaben ausklappen" }).click();
   const group = block.getByTestId("lead-gwg-payer");
 
   await expect(group).toContainText("Angaben des Zahlers");

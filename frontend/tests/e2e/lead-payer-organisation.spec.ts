@@ -199,18 +199,27 @@ async function mount(page: Page, lang: "ru" | "de", declaration: Declaration) {
   await page.goto("/lead-payer-organisation-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
+  const openDocsPack = async () => {
+    await wizard.getByRole("tab", { name: lang === "ru" ? "Заказ и документы" : "Auftrag & Dokumente", exact: false }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+  };
+  const openPayer = async () => {
+    await wizard.getByRole("tab", { name: lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
+  };
   return {
     wizard,
     section: wizard.locator("#lead-wizard-payer-declaration"),
     sheetActions: wizard.getByTestId("gwg-identification-actions"),
+    openDocsPack,
+    openPayer,
     saves,
   };
 }
 
 test("staff turn a private payer into a company: name and seat instead of the personal identity", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, section, sheetActions, saves } = await mount(page, "ru", person);
+  const { wizard, section, sheetActions, openDocsPack, openPayer, saves } = await mount(page, "ru", person);
 
   // A person: the form as before, with the type and the relationship list.
   const type = section.getByRole("combobox", { name: "Тип плательщика", exact: true });
@@ -227,9 +236,11 @@ test("staff turn a private payer into a company: name and seat instead of the pe
   const consent = section.getByTestId("lead-payer-contact-consent");
   await expect(consent).toHaveText("Согласие пациента на передачу контактов плательщику: ещё не дано");
   await expect(consent.locator("input, button")).toHaveCount(0);
-  // The GwG sheet for natural persons can be created for this payer.
+  // The GwG sheet for natural persons can be created for this payer in Step 4B Document Pack.
+  await openDocsPack();
   await expect(sheetActions.getByRole("button", { name: "Сформировать для плательщика", exact: true })).toBeVisible();
   await expect(wizard.getByTestId("gwg-identification-payer-organisation")).toHaveCount(0);
+  await openPayer();
 
   await type.click();
   for (const option of ["Частное лицо", "Компания", "Организация", "Страховая"]) {
@@ -316,6 +327,7 @@ test("staff turn a private payer into a company: name and seat instead of the pe
   await expect(type).toContainText("Компания");
   await expect(section.getByLabel(/^Название/)).toHaveValue("Beispiel GmbH");
   await expect(relationship).toContainText("Работодатель");
+  await openDocsPack();
   await expect(sheetActions.getByRole("button", { name: "Сформировать для плательщика", exact: true })).toHaveCount(0);
   await expect(sheetActions.getByRole("button", { name: "Сформировать для организации-плательщика", exact: true })).toBeEnabled();
   await expect(wizard.getByTestId("gwg-identification-payer-organisation")).toHaveCount(0);
@@ -326,7 +338,7 @@ test("staff turn a private payer into a company: name and seat instead of the pe
 
 test("a stored company with the lead's consent, in German", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, section, sheetActions, saves } = await mount(page, "de", company);
+  const { wizard, section, sheetActions, openDocsPack, openPayer, saves } = await mount(page, "de", company);
 
   await expect(section.getByRole("combobox", { name: "Art des Zahlers", exact: true })).toContainText("Unternehmen");
   await expect(section.getByLabel(/^Name/)).toHaveValue("Beispiel GmbH");
@@ -339,11 +351,13 @@ test("a stored company with the lead's consent, in German", async ({ page }, tes
   await expect(section.getByTestId("lead-payer-contact-consent")).toContainText("Einverständnis zur Weitergabe der Kontaktdaten an den Zahler:");
   await expect(section.getByTestId("lead-payer-contact-consent")).toContainText("erteilt");
   await expect(section.getByTestId("lead-payer-contact-consent")).toContainText("05.10.2026 11:30");
+  await section.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("lead-payer-company-de-desktop.png"), animations: "disabled" });
+  await openDocsPack();
   await expect(wizard.getByTestId("gwg-identification-payer-organisation")).toHaveCount(0);
   await expect(sheetActions.getByRole("button", { name: "Für zahlende Organisation erstellen", exact: true })).toBeVisible();
   await expect(sheetActions.getByRole("button", { name: "Für Zahler/in erstellen", exact: true })).toHaveCount(0);
-  await section.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: testInfo.outputPath("lead-payer-company-de-desktop.png"), animations: "disabled" });
+  await openPayer();
 
   // An insurer is an organisation as well; the consent stays out of the body.
   await section.getByRole("combobox", { name: "Art des Zahlers", exact: true }).click();
@@ -469,7 +483,7 @@ test("a lead who has not chosen where the invoice goes yet", async ({ page }) =>
 });
 
 test("an older backend keeps the form of a private person and gets none of the new keys", async ({ page }) => {
-  const { wizard, section, sheetActions, saves } = await mount(page, "ru", olderPerson);
+  const { wizard, section, sheetActions, openDocsPack, saves } = await mount(page, "ru", olderPerson);
 
   await expect(section.getByLabel(/^Имя/)).toHaveValue("Viktor");
   await expect(section.getByRole("combobox", { name: "Тип плательщика", exact: true })).toHaveCount(0);
@@ -487,7 +501,8 @@ test("an older backend keeps the form of a private person and gets none of the n
   for (const key of ["payer_type", "organisation_name", "relationship_kind", "invoice_vat_id", "invoice_tax_number"]) {
     expect(saves.at(-1)).not.toHaveProperty(key);
   }
-  // The payer is a person there: the sheet can be created.
+  // The payer is a person there: the sheet can be created in Step 4B Document Pack.
+  await openDocsPack();
   await expect(sheetActions.getByRole("button", { name: "Сформировать для плательщика", exact: true })).toBeVisible();
   await expect(wizard.getByTestId("gwg-identification-payer-organisation")).toHaveCount(0);
 });

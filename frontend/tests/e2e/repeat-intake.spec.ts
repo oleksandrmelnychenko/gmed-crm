@@ -16,7 +16,7 @@ for (const asLead of [false, true]) for (const width of [1440, 390]) test(`wizar
     await expect(wizard.getByText("Penicillin", { exact: true })).toBeVisible();
   }
   const tabs = wizard.getByRole("tab");
-  for (let index = 0; index < 6; index += 1) {
+  for (let index = 0; index < 4; index += 1) {
     await tabs.last().click();
     await expect(wizard.getByRole("button", { name: asLead ? "Создать пациента" : "Завершить обращение", exact: true })).toBeVisible();
     await wizard.getByRole("tabpanel").evaluate(panel => { panel.scrollTop = panel.scrollHeight; });
@@ -27,7 +27,7 @@ for (const asLead of [false, true]) for (const width of [1440, 390]) test(`wizar
     await expect(wizard.getByRole("heading", { name: "Anna Beispiel", exact: true })).toBeInViewport();
     expect(errors).toEqual([]);
   }
-  for (const reason of ["Укажите дату рождения", "Выберите хотя бы одну специализацию", "Подтвердите документ, удостоверяющий личность", "Подпишите рамочный договор"]) {
+  for (const reason of ["Укажите дату рождения", "Выберите хотя бы одну специализацию", "Подтвердите документ, удостоверяющий личность", "Добавьте в заказ хотя бы одну услугу"]) {
     await tabs.last().click();
     await wizard.getByTestId("completion-blockers").getByRole("button", { name: reason, exact: true }).click();
     await expect(tabs.last()).toHaveAttribute("aria-selected", "false");
@@ -67,7 +67,7 @@ async function mount(page: Page, lang: "ru" | "de" = "ru", failAt?: "attach" | "
     id: leadId, first_name: "Anna", last_name: "Beispiel", qualification_status: "in_progress",
     intake_model: "patient_first", repeat_patient_id: asLead ? null : patientId, wizard_state: withDocuments && asLead ? {framework_contract_id: "valid-contract"} : {}, services: [], attachments: [],
     ...(convertedLead || linkedPatientLifecycle ? {converted_patient_id: convertedLead ? patientId : null, prospect_patient_id: patientId, prospect_patient_lifecycle: linkedPatientLifecycle ?? "active"} : {}),
-    readiness: {conversion_ready: false, blocking_reasons: readinessNavigation ? ["Birth date is missing", "Requested specialty is missing", "Identity document is not verified", "Framework contract is not signed"] : [], steps: readinessNavigation ? ["master_data", "medical", "service", "documents", "order", "commercial", "release"].map(key => ({key, ready: false})) : [], checks: []},
+    readiness: {conversion_ready: false, blocking_reasons: readinessNavigation ? ["Birth date is missing", "Requested specialty is missing", "Identity document is not verified", "Order needs at least one valid service"] : [], steps: readinessNavigation ? ["master_data", "medical", "service", "documents", "order", "commercial", "release"].map(key => ({key, ready: false})) : [], checks: []},
   };
   let hasOrder = false;
   let passportExpiry = "2020-01-01";
@@ -209,7 +209,7 @@ for (const failAt of ["create", "clinical", "order"] as const) {
     await expect(wizard.getByText("Данные сохранены", {exact: true})).toBeVisible();
     expect(writes.filter(item => item.path === "/leads")).toHaveLength(failAt === "create" ? 2 : 1);
     expect(writes.filter(item => item.path.endsWith("/prospect"))).toHaveLength(1);
-    await wizard.getByRole("tab", {name: /Медицинская характеристика/}).click();
+    await wizard.getByRole("tab", {name: /Обращение/}).click();
     await expect(wizard.getByText("Penicillin", {exact: true})).toBeVisible();
   });
 }
@@ -227,7 +227,7 @@ for (const lang of ["ru", "de"] as const) {
     await next.dblclick();
     await expect(wizard.getByText("Penicillin", {exact: true})).toBeVisible();
     expect(writes.filter(item => item.path === "/leads")).toHaveLength(1);
-    await wizard.getByRole("tab", {name: lang === "ru" ? /Завершение обращения/ : /Anfrage abschließen/}).click();
+    await wizard.getByRole("tab", {name: lang === "ru" ? /Подписание и завершение/ : /Unterschrift & Abschluss/}).click();
     await expect(wizard.getByRole("button", {name: lang === "ru" ? "Завершить обращение" : "Anfrage abschließen", exact: true})).toBeDisabled();
     await expect(wizard.getByRole("button", {name: lang === "ru" ? "Создать пациента" : "Patient anlegen", exact: true})).toHaveCount(0);
     await page.screenshot({path: `../artifacts/design-qa/repeat-intake-${lang}-release.png`});
@@ -288,10 +288,10 @@ for (const lang of ["ru", "de"] as const) {
     const tx = (ru: string, de: string) => lang === "de" ? de : ru;
     await page.setViewportSize({width: 1440, height: 1100});
     const {writes, wizard} = await mount(page, lang, undefined, true, true);
-    await expect(wizard.getByRole("tab")).toHaveCount(7);
+    await expect(wizard.getByRole("tab")).toHaveCount(5);
     await wizard.getByRole("button", {name: tx("Далее", "Weiter"), exact: true}).click();
     await expect(wizard.getByText("Previous episode", {exact: true})).toBeVisible();
-    await wizard.getByRole("tab", {name: tx("Сервисная история", "Servicehistorie"), exact: false}).click();
+    await wizard.getByRole("tab", {name: tx("Заказ и проверка", "Auftrag & Prüfung"), exact: false}).click();
     for (const [field, day] of [["program_date_from", "01"], ["program_date_to", "15"]]) {
       const date = wizard.locator(`input[name="${field}"]`).locator("..").getByRole("spinbutton");
       await expect(date).toHaveCount(3);
@@ -300,7 +300,7 @@ for (const lang of ["ru", "de"] as const) {
       await date.nth(2).fill("2030");
       await date.nth(2).press("Tab");
     }
-    await wizard.getByRole("tab", {name: tx("Проверка документов", "Dokumentenprüfung"), exact: false}).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     await expect(wizard.getByText(tx("Паспорт просрочен", "Reisepass abgelaufen"), {exact: true}).filter({visible: true})).toBeVisible();
     // The patient's latest signed contract is preselected: framework contracts are
     // open-ended until terminated, so the new order attaches to it. Terminated and
@@ -325,21 +325,22 @@ for (const lang of ["ru", "de"] as const) {
     await page.screenshot({path: `../artifacts/design-qa/repeat-lead-documents-${lang}-desktop.png`, animations: "disabled"});
     await page.setViewportSize({width: 390, height: 844});
     expect(await wizard.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    await expect(wizard.getByRole("button", {name: tx("Далее", "Weiter"), exact: true})).toBeInViewport();
+    await expect(wizard.getByRole("button", {name: tx("К подписанию и готовности", "Zu Unterschrift & Abschluss"), exact: true})).toBeInViewport();
     await page.screenshot({path: `../artifacts/design-qa/repeat-lead-documents-${lang}-mobile.png`, animations: "disabled"});
   });
 }
 
 for (const lang of ["ru", "de"] as const) {
-  for (const lifecycle of ["new", "active", "inactive", "converted"] as const) test(`ordinary ${lifecycle} lead keeps seven stages without patient review ${lang}`, async ({page}) => {
+  for (const lifecycle of ["new", "active", "inactive", "converted"] as const) test(`ordinary ${lifecycle} lead keeps five stages without patient review ${lang}`, async ({page}) => {
     const tx = (ru: string, de: string) => lang === "de" ? de : ru;
     const {wizard, reviewReads} = await mount(page, lang, undefined, false, false, true, lifecycle === "converted", lifecycle === "active" || lifecycle === "inactive" ? lifecycle : undefined);
-    await expect(wizard.getByRole("tab")).toHaveCount(7);
-    await wizard.getByRole("tab", {name: tx("Медицинская характеристика", "Medizinische Merkmale"), exact: false}).click();
+    await expect(wizard.getByRole("tab")).toHaveCount(5);
+    await wizard.getByRole("tab", {name: tx("Обращение", "Anliegen"), exact: false}).click();
     await expect(wizard.getByRole("heading", {name: tx("Анамнез", "Anamnese"), exact: true})).toBeVisible();
-    await wizard.getByRole("tab", {name: tx("Документы", "Unterlagen"), exact: false}).click();
+    await wizard.getByRole("tab", {name: tx("Заказ и документы", "Auftrag & Dokumente"), exact: false}).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     await expect(wizard.getByText(tx("Проверка документов пациента", "Patientendokumente prüfen"), {exact: true})).toHaveCount(0);
-    await expect(wizard.getByRole("tab", {name: tx("Проверка документов", "Dokumentenprüfung"), exact: false})).toHaveCount(0);
+    await expect(wizard.getByRole("tab", {name: tx("Заказ и проверка", "Auftrag & Prüfung"), exact: false})).toHaveCount(0);
     expect(reviewReads).toEqual([]);
   });
 }
@@ -347,7 +348,8 @@ for (const lang of ["ru", "de"] as const) {
 
 test("lead entry preserves an already selected patient contract without starting document review", async ({page}) => {
   const {wizard, reviewReads, writes} = await mount(page, "ru", undefined, false, true, true, false, "active");
-  await wizard.getByRole("tab", {name: /Договор и смета/}).click();
+  await wizard.getByRole("tab", {name: /Заказ и документы/}).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   await expect(wizard.getByText(/Используется подписанный договор.*FC-PREVIOUS/)).toBeVisible();
   await expect(wizard.locator("#lead-contract-valid-from")).toHaveValue("01.01.2025");
   await expect(wizard.locator("#lead-contract-valid-from")).toBeDisabled();
@@ -368,7 +370,7 @@ test("saved repeat is resumed through the patient entry without creating another
   await page.getByRole("button",{name:"Repeat intake",exact:true}).click();
   await expect(wizard).toBeVisible();
   await expect(page.getByRole("dialog",{name:"Повторное обращение",exact:true})).toHaveCount(0);
-  await wizard.getByRole("tab",{name:/Медицинская характеристика/}).click();
+  await wizard.getByRole("tab",{name:/Обращение/}).click();
   await expect(wizard.getByText("Penicillin",{exact:true})).toBeVisible();
   expect(writes.filter(x=>x.path==="/leads")).toHaveLength(1);
 });
@@ -446,8 +448,8 @@ test("viewing completion never rewrites existing clinical data",async({page})=>{
   await wizard.getByRole("button",{name:"Далее",exact:true}).click();
   await expect(wizard.getByText("Penicillin",{exact:true})).toBeVisible();
   await wizard.locator("#lead-wizard-concern").fill("Synthetic repeat concern");
-  await wizard.getByRole("tab",{name:/Завершение обращения/}).click();
-  await expect(wizard.getByRole("tab",{name:/Завершение обращения/})).toHaveAttribute("aria-selected","true");
+  await wizard.getByRole("tab",{name:/Подписание и завершение/}).click();
+  await expect(wizard.getByRole("tab",{name:/Подписание и завершение/})).toHaveAttribute("aria-selected","true");
   expect(writes.filter(x=>x.path.startsWith(`/patients/${patientId}/`))).toEqual([]);
   expect(writes.filter(x=>x.path.endsWith("/intake"))).toEqual([]);
 });
@@ -532,8 +534,8 @@ test("a role without clinical access can continue repeat administration", async 
   await page.route(`**/api/v1/patients/${patientId}/clinical`,route=>route.fulfill({status:403,contentType:"application/json",body:'{"message":"Forbidden"}'}));
   await wizard.getByRole("button",{name:"Далее",exact:true}).click();
   await expect(wizard.getByText(/У вашей роли нет доступа к медицинской карте/)).toBeVisible();
-  await wizard.getByRole("tab",{name:/Сервисная история/}).click();
-  await expect(wizard.getByRole("tab",{name:/Сервисная история/})).toHaveAttribute("aria-selected","true");
+  await wizard.getByRole("tab",{name:/Оплата и проверки/}).click();
+  await expect(wizard.getByRole("tab",{name:/Оплата и проверки/})).toHaveAttribute("aria-selected","true");
   expect(writes.filter(item=>item.path.startsWith(`/patients/${patientId}/`))).toEqual([]);
 });
 
@@ -552,7 +554,8 @@ test("repeat intake offers earlier reasons and copies one into the required fiel
 test("document review shows that consents of this request are still missing", async ({page}) => {
   const {wizard} = await mount(page, "ru", undefined, false, true);
   await wizard.getByRole("button", {name: "Далее", exact: true}).click();
-  await wizard.getByRole("tab", {name: /Проверка документов/}).click();
+  await wizard.getByRole("tab", {name: /Заказ и проверка/}).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   await expect(wizard.getByText("Согласия в этом обращении", {exact: true}).first()).toBeVisible();
   await expect(wizard.getByText("Не отмечены: согласия из карточки не переносятся", {exact: true}).first()).toBeVisible();
   await expect(wizard.getByTestId("repeat-consent-note")).toBeVisible();

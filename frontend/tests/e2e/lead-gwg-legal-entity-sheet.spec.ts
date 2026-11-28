@@ -192,7 +192,8 @@ async function mount(page: Page, lang: "ru" | "de", documents: Json[]) {
   await page.goto("/lead-gwg-legal-entity-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: lang === "ru" ? "Заказ и документы" : "Auftrag & Dokumente", exact: false }).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   return { wizard, calls, sheetActions: wizard.getByTestId("gwg-identification-actions") };
 }
 
@@ -282,7 +283,7 @@ test("the preview names the refusal and leads to who pays, in German", async ({ 
   await jump.click();
   await expect(confirm).toHaveCount(0);
   await expect(preview).toHaveCount(0);
-  await expect(wizard.getByRole("tab", { name: "Unterlagen", exact: false })).toHaveAttribute("aria-selected", "true");
+  await expect(wizard.getByRole("tab", { name: "Zahlung & Prüfung", exact: false })).toHaveAttribute("aria-selected", "true");
   // The step scrolls to "who pays"; closing the preview hands the focus back to its row.
   await expect(wizard.locator("#lead-wizard-payer-declaration")).toBeInViewport();
 });

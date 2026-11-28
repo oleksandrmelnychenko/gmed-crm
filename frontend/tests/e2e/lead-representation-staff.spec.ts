@@ -198,8 +198,8 @@ const benSheet = {
 
 type Mock = {
   lang: "ru" | "de";
-  /** The step the test works in; the wizard opens on the master data. */
-  step?: "master" | "documents";
+  /** The step the test works in; the wizard opens on Step 1 (client). */
+  step?: "master" | "documents" | "payer_compliance" | "docs";
   /** Only the mother is on file when the wizard opens (the cabinet adds the father later). */
   motherOnly?: boolean;
   /** The server refuses to make a sheet for a representative. */
@@ -558,9 +558,22 @@ async function mount(page: Page, mock: Mock) {
   await page.goto("/lead-representation-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: mock.lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  const openDocuments = () =>
-    wizard.getByRole("tab", { name: mock.lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
-  if ((mock.step ?? "documents") === "documents") await openDocuments();
+  const openClient = () => wizard.locator('[data-step="client"]').click();
+  const openPayerCompliance = () =>
+    wizard.getByRole("tab", { name: mock.lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
+  const openDocsPack = async () => {
+    await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Заказ и документы" : "Auftrag & Dokumente", exact: false }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+  };
+  const statements = wizard.getByTestId("lead-gwg-statements");
+  const openStatements = async () => {
+    await openPayerCompliance();
+    const toggle = statements.locator('button[aria-expanded="false"]').first();
+    if (await toggle.count()) await toggle.click();
+  };
+  const initialStep = mock.step ?? "payer_compliance";
+  if (initialStep === "documents" || initialStep === "payer_compliance") await openPayerCompliance();
+  else if (initialStep === "docs") await openDocsPack();
   const identification = wizard.getByTestId("lead-identification-status");
   const row = (subject: string) => ({
     line: identification.getByTestId(`lead-identification-${subject}`),
@@ -569,8 +582,12 @@ async function mount(page: Page, mock: Mock) {
   });
   return {
     wizard,
-    openDocuments,
-    statements: wizard.getByTestId("lead-gwg-statements"),
+    openClient,
+    openPayerCompliance,
+    openDocsPack,
+    openStatements,
+    openDocuments: openPayerCompliance,
+    statements,
     identification,
     row,
     sheetActions: wizard.getByTestId("gwg-identification-actions"),
@@ -581,7 +598,8 @@ async function mount(page: Page, mock: Mock) {
 
 test("staff read who represents a minor, as the cabinet knows it", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, statements } = await mount(page, { lang: "ru" });
+  const { wizard, statements, openStatements } = await mount(page, { lang: "ru" });
+  await openStatements();
 
   const group = statements.getByTestId("lead-gwg-representation");
   await expect(group).toContainText("Законные представители");
@@ -699,7 +717,7 @@ test("each parent is identified instead of the child, and a paying parent only o
 
 test("one GwG sheet per parent, none for the child and none twice for a paying parent", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, sheetActions, calls } = await mount(page, { lang: "ru" });
+  const { wizard, sheetActions, calls } = await mount(page, { lang: "ru", step: "docs" });
 
   const forAnna = sheetActions.getByRole("button", { name: "Сформировать для Anna Muster", exact: true });
   // The father has a sheet already.
@@ -751,11 +769,12 @@ test("one GwG sheet per parent, none for the child and none twice for a paying p
 });
 
 test("a refused sheet says why, in German too", async ({ page }) => {
-  const { wizard, sheetActions, row, calls } = await mount(page, { lang: "de", refuseSheet: true });
+  const { wizard, openDocsPack, sheetActions, row, calls } = await mount(page, { lang: "de", refuseSheet: true });
 
   await expect(row(ANNA).line).toContainText("Elternteil · Zahler");
   await expect(row("payer").line).toHaveCount(0);
   await expect(row(BEN).line).toContainText("keine E-Mail – die Signatur wird nicht angerechnet");
+  await openDocsPack();
   await expect(sheetActions.getByTestId("gwg-identification-payer-same-person")).toHaveText(
     "kein eigener Bogen nötig: Zahler ist Vertreter/in Anna Muster",
   );
@@ -769,7 +788,7 @@ test("a refused sheet says why, in German too", async ({ page }) => {
 
 test("a sheet refused for a missing proof of authority leads to that upload (DEV 2026-10-28)", async ({ page }) => {
   // One parent alone (Anna, rep1): her proof of custody is asked for (as the guardian of Timur Testov).
-  const { wizard } = await mount(page, { lang: "de", custody: "sole_parent" });
+  const { wizard } = await mount(page, { lang: "de", step: "docs", custody: "sole_parent" });
   await page.route("**/api/v1/documents/doc-ben-sheet/mark-signed", (route) => route.fulfill({
     status: 422,
     contentType: "application/json",
@@ -787,7 +806,7 @@ test("a sheet refused for a missing proof of authority leads to that upload (DEV
 });
 
 test("the patient form waits until the request was sent", async ({ page }) => {
-  const { wizard, calls } = await mount(page, { lang: "de", selfDisclosureRequired: true });
+  const { wizard, calls } = await mount(page, { lang: "de", step: "docs", selfDisclosureRequired: true });
 
   const section = wizard.getByTestId("lead-wizard-self-disclosure-section");
   await expect(section).toHaveAttribute("data-available", "false");
@@ -808,7 +827,7 @@ test("the patient form waits until the request was sent", async ({ page }) => {
 });
 
 test("staff who fill the data in create the patient form from the data they recorded (owner decision 2026-10-23)", async ({ page }) => {
-  const { wizard, calls } = await mount(page, { lang: "ru", fillMode: "staff", selfDisclosureRequired: true });
+  const { wizard, calls } = await mount(page, { lang: "ru", step: "docs", fillMode: "staff", selfDisclosureRequired: true });
 
   const section = wizard.getByTestId("lead-wizard-self-disclosure-section");
   await expect(section).toHaveAttribute("data-available", "true");
@@ -823,7 +842,7 @@ test("staff who fill the data in create the patient form from the data they reco
 });
 
 test("after the request was sent staff create the patient form from the server's data", async ({ page }) => {
-  const { wizard, calls } = await mount(page, { lang: "ru", requestSentAt: "2026-10-07T08:30:00Z", selfDisclosureRequired: false });
+  const { wizard, calls } = await mount(page, { lang: "ru", step: "docs", requestSentAt: "2026-10-07T08:30:00Z", selfDisclosureRequired: false });
 
   const section = wizard.getByTestId("lead-wizard-self-disclosure-section");
   await expect(section).toHaveAttribute("data-available", "true");
@@ -845,7 +864,7 @@ test("after the request was sent staff create the patient form from the server's
 });
 
 test("the patient form waits for resubmission after the lead edits the answers", async ({ page }) => {
-  const { wizard, calls } = await mount(page, { lang: "de", requestSentAt: "2026-10-07T08:30:00Z", requestChanged: true });
+  const { wizard, calls } = await mount(page, { lang: "de", step: "docs", requestSentAt: "2026-10-07T08:30:00Z", requestChanged: true });
   const section = wizard.getByTestId("lead-wizard-self-disclosure-section");
   await expect(section).toHaveAttribute("data-available", "false");
   await expect(section.getByRole("button", { name: "Dokument erstellen", exact: true })).toBeDisabled();
@@ -857,7 +876,7 @@ test("the patient form waits for resubmission after the lead edits the answers",
 
 test("staff state who represents the child, and the block warns when it does not fit", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, openDocuments, statements, calls } = await mount(page, { lang: "ru", step: "master" });
+  const { wizard, openStatements, statements, calls } = await mount(page, { lang: "ru", step: "master" });
 
   const custody = wizard.getByTestId("lead-custody");
   const select = custody.getByRole("combobox", { name: "Кто представляет ребёнка", exact: true });
@@ -882,7 +901,7 @@ test("staff state who represents the child, and the block warns when it does not
   expect(calls.updates).toEqual([]);
 
   // One parent alone, but two are on file.
-  await openDocuments();
+  await openStatements();
   const group = statements.getByTestId("lead-gwg-representation");
   await expect(group.getByTestId("lead-gwg-custody")).toContainText("Один родитель (единоличная опека)");
   const warning = group.getByTestId("lead-gwg-representation-warning");
@@ -892,7 +911,7 @@ test("staff state who represents the child, and the block warns when it does not
 
 test("the GwG data of a contact are removed before the contact itself", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, statements, calls } = await mount(page, { lang: "ru" });
+  const { wizard, statements, openStatements, calls } = await mount(page, { lang: "ru", step: "docs" });
 
   const contacts = wizard.getByRole("list", { name: "Лица и учреждения" });
   const anna = contacts.getByRole("listitem").filter({ hasText: "Anna Muster" });
@@ -938,10 +957,11 @@ test("the GwG data of a contact are removed before the contact itself", async ({
   // The contact stays and can now be removed as usual.
   await expect(anna.getByRole("button", { name: "Удалить контакт: Anna Muster" })).toBeVisible();
   await expect(removeData).toHaveCount(0);
-  await expect(statements.getByTestId(`lead-gwg-representative-${ANNA_ID}`)).toContainText("в кабинете ещё не заполнено");
   // The father's data were not touched.
   const ben = contacts.getByRole("listitem").filter({ hasText: "Ben Muster" });
   await expect(ben.getByTestId("trusted-contact-gwg-badge")).toBeVisible();
+  await openStatements();
+  await expect(statements.getByTestId(`lead-gwg-representative-${ANNA_ID}`)).toContainText("в кабинете ещё не заполнено");
   // Nothing of it went through a wizard save.
   expect(calls.updates).toEqual([]);
 });
@@ -1087,7 +1107,7 @@ test("a failed removal keeps the parent on the first step", async ({ page }) => 
 
 test("a second parent added in the cabinet appears in the open wizard and survives its saves", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, openDocuments, statements, sheetActions, calls, state } = await mount(page, {
+  const { wizard, openStatements, openDocsPack, statements, sheetActions, calls, state } = await mount(page, {
     lang: "ru",
     step: "master",
     motherOnly: true,
@@ -1154,9 +1174,10 @@ test("a second parent added in the cabinet appears in the open wizard and surviv
     { ...benContact, email: "ben.muster@example.com", relation: "father" },
   ]);
 
-  // The documents step knows both parents as well.
-  await openDocuments();
+  // Compliance & documents steps know both parents as well.
+  await openStatements();
   await expect(statements.getByTestId(`lead-gwg-representative-${BEN_ID}`)).toContainText("Ben Muster");
+  await openDocsPack();
   await expect(sheetActions.getByRole("button", { name: "Сформировать для Anna Maria Muster", exact: true })).toBeVisible();
   await expect(sheetActions.getByRole("button", { name: "Сформировать для Ben Muster", exact: true })).toBeVisible();
 });
@@ -1425,7 +1446,7 @@ test("a parent's typed document data are saved whole and stay in the form", asyn
   // passport were typed, "Сохранить данные документа" was pressed, and the
   // form fell back to the stored type and dates; the server kept them empty.
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, calls } = await mount(page, { lang: "ru", benPartialId: true, idSaveDelayMs: 300, staleIntakeMs: 2500 });
+  const { wizard, calls } = await mount(page, { lang: "ru", step: "master", benPartialId: true, idSaveDelayMs: 300, staleIntakeMs: 2500 });
   const form = wizard.getByTestId(`lead-representative-id-data-${BEN_ID}`);
   const card = form.locator("xpath=ancestor::details[1]");
   if (!(await card.evaluate((node) => (node as HTMLDetailsElement).open))) {
@@ -1552,8 +1573,9 @@ const ID_EXITS: Array<[keyof typeof ID_FORMS, IdExit]> = [
 for (const [who, exit] of ID_EXITS) {
   test(`the ${who}'s document data typed like staff do reach the server (${exit})`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1100 });
-    const { wizard, calls, openDocuments } = await mount(page, {
+    const { wizard, calls, openClient } = await mount(page, {
       lang: "ru",
+      step: "master",
       idSaveDelayMs: 250,
       // As on DEV: Ben's passport with the dates only.
       benPartialId: true,
@@ -1561,11 +1583,14 @@ for (const [who, exit] of ID_EXITS) {
     const target = ID_FORMS[who];
     const saves = () => target.saves(calls);
     const formOf = () => wizard.getByTestId(target.testId);
-    const form = formOf();
-    if (who === "parent") {
-      const card = form.locator("xpath=ancestor::details[1]");
+    const openCard = async (currentForm: ReturnType<Page["getByTestId"]>) => {
+      const card = who === "parent"
+        ? currentForm.locator("xpath=ancestor::details[1]")
+        : wizard.getByTestId("lead-minor-child-id-disclosure");
       if (!(await card.evaluate((node) => (node as HTMLDetailsElement).open))) await card.locator("summary").click();
-    }
+    };
+    const form = formOf();
+    await openCard(form);
     await expect(form).toBeVisible();
     await fillLikeStaff(page, form);
     const status = (suffix: string) => form.getByTestId(`${target.testId}-${suffix}`);
@@ -1583,8 +1608,8 @@ for (const [who, exit] of ID_EXITS) {
       await form.locator("xpath=ancestor::details[1]").locator("summary").click();
       await expect(form).toBeHidden();
     } else if (exit === "step") {
-      await wizard.locator('[role="tab"][data-step="master_data"]').click();
-      await expect(wizard.locator('[role="tab"][data-step="master_data"]')).toHaveAttribute("aria-selected", "true");
+      await wizard.locator('[role="tab"][data-step="request"]').click();
+      await expect(wizard.locator('[role="tab"][data-step="request"]')).toHaveAttribute("aria-selected", "true");
     } else {
       await wizard.getByRole("button", { name: /^(Закрыть|Schließen|Close)$/ }).first().click();
       await expect(wizard).toBeHidden();
@@ -1597,15 +1622,11 @@ for (const [who, exit] of ID_EXITS) {
     // Back in the form, the stored values are shown.
     if (exit === "close") {
       await page.getByRole("button", { name: "Lead intake", exact: true }).click();
-      await openDocuments();
     } else if (exit === "step") {
-      await openDocuments();
+      await openClient();
     }
     const again = formOf();
-    if (who === "parent") {
-      const card = again.locator("xpath=ancestor::details[1]");
-      if (!(await card.evaluate((node) => (node as HTMLDetailsElement).open))) await card.locator("summary").click();
-    }
+    await openCard(again);
     await expectFormShows(again);
     await expect(again.getByTestId(`${target.testId}-unsaved`)).toHaveCount(0);
   });
@@ -1613,7 +1634,7 @@ for (const [who, exit] of ID_EXITS) {
 
 test("one wrong field never holds back the other document data", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, calls } = await mount(page, { lang: "ru", benPartialId: true });
+  const { wizard, calls } = await mount(page, { lang: "ru", step: "master", benPartialId: true });
   const testId = `lead-representative-id-data-${BEN_ID}`;
   const form = wizard.getByTestId(testId);
   const card = form.locator("xpath=ancestor::details[1]");
@@ -1659,6 +1680,7 @@ test("staff have a parent's scan read and take the proposed values into the form
   };
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { wizard, calls } = await mount(page, { lang: "ru", benPartialId: true, recognition: { "doc-ben-id": read } });
+  await wizard.getByRole("tab", { name: "Клиент", exact: false }).click();
   const testId = `lead-representative-id-data-${BEN_ID}`;
   const form = wizard.getByTestId(testId);
   const card = form.locator("xpath=ancestor::details[1]");
@@ -1718,6 +1740,7 @@ test("a scan read with a failed check digit ticks nothing, and one without a zon
   };
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { wizard, calls } = await mount(page, { lang: "ru", benPartialId: true, recognition: { "doc-ben-id": read } });
+  await wizard.getByRole("tab", { name: "Клиент", exact: false }).click();
   const testId = `lead-representative-id-data-${BEN_ID}`;
   const form = wizard.getByTestId(testId);
   const card = form.locator("xpath=ancestor::details[1]");

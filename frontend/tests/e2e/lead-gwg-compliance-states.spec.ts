@@ -147,7 +147,7 @@ async function mount(page: Page, mock: Mock) {
   await page.goto("/lead-gwg-compliance-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: mock.lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
   return { wizard, calls };
 }
 
@@ -226,6 +226,8 @@ test("a refused signature confirmation of the GwG sheet is said under its row", 
     documents: [sheet],
     markSigned: { status: 409, body: { error: "risk_review_required", code: "risk_review_required", message: "Risk review required" } },
   });
+  await wizard.getByRole("tab", { name: "Заказ и документы", exact: false }).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   const row = wizard.getByRole("button", { name: "Dokumentationsbogen natürliche Personen – Anna Muster.pdf" }).locator("xpath=ancestor::div[@data-document-row][1]");
   await row.scrollIntoViewIfNeeded();
   await row.getByRole("button", { name: "Подтвердить подпись" }).click();
@@ -249,6 +251,8 @@ test("the document preview names the refusal and leads to the risk assessment, i
     documents: [sheet],
     markSigned: { status: 409, body: { error: "risk_review_required", code: "risk_review_required", message: "Risk review required" } },
   });
+  await wizard.getByRole("tab", { name: "Auftrag & Dokumente", exact: false }).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   await wizard.getByRole("button", { name: "Dokumentationsbogen natürliche Personen – Anna Muster.pdf" }).click();
   const preview = page.getByRole("dialog", { name: "Dokumentationsbogen natürliche Personen – Anna Muster.pdf" });
   await preview.getByRole("button", { name: "Unterschrift bestätigen" }).click();
@@ -256,7 +260,7 @@ test("the document preview names the refusal and leads to the risk assessment, i
   await page.screenshot({ path: testInfo.outputPath("lead-gwg-preview-refused-de.png"), animations: "disabled" });
   await preview.getByTestId("lead-document-preview-jump").click();
   await expect(preview).toHaveCount(0);
-  await expect(wizard.getByRole("tab", { name: "Unterlagen", exact: false })).toHaveAttribute("aria-selected", "true");
+  await expect(wizard.getByRole("tab", { name: "Zahlung & Prüfung", exact: false })).toHaveAttribute("aria-selected", "true");
 });
 
 test("the PEP panel shows each person's own answer and staff's review per person", async ({ page }, testInfo) => {

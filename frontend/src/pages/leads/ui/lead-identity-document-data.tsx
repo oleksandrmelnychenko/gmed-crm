@@ -795,6 +795,7 @@ export function LeadIdentityDocumentData({
   patientScanConfirmed = null,
   patientHolder,
   onApplyPatientHolder,
+  minor = false,
   representativeFiles,
   onApplyRepresentativeHolder,
   today = appDateKey(),
@@ -840,6 +841,8 @@ export function LeadIdentityDocumentData({
   onApplyPatientHolder?: (patch: RecognitionHolderPatch) => void;
   /** Takes a representative's data staff ticked in the scan's proposal (owner 2026-11-10). */
   onApplyRepresentativeHolder?: (person: LeadRepresentative, patch: RecognitionHolderPatch) => void;
+  /** Minor leads are identified via their legal representatives; put representatives first and fold the optional child ID. */
+  minor?: boolean;
   /** A representative's own uploads of a kind, under that person's card. */
   representativeFiles?: (person: LeadRepresentative, kind: RepresentativeUploadKind) => ReactNode;
   today?: string;
@@ -854,9 +857,9 @@ export function LeadIdentityDocumentData({
   const listed = new Set(patientScanIds ?? []);
   const cabinetScans = (intake?.identity_documents ?? []).filter((file) => !listed.has(file.id));
   const patientScanCount = patientScanIds ? patientScanIds.length + cabinetScans.length : null;
-  return (
-    <div className="space-y-3" data-testid="lead-identity-document-data">
-      {representatives.length > 0 ? (
+  const patientSection = (
+    <div className="space-y-3">
+      {!minor && representatives.length > 0 ? (
         <h4><SectionHeading icon={IdCardLanyard}>{patientBirthDate && isMinor(patientBirthDate, new Date()) ? tx("Документ ребёнка", "Ausweis des Kindes") : tx("Документ пациента", "Ausweis des Patienten")}</SectionHeading></h4>
       ) : null}
       {patientScans ? <div data-testid="lead-id-patient-scans">{patientScans}</div> : null}
@@ -899,30 +902,76 @@ export function LeadIdentityDocumentData({
           return stored;
         }}
       />
-      {representatives.length > 0 ? (
-        <div className="space-y-2" data-testid="lead-representatives-id-data">
-          <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <SectionHeading icon={Folders}>{tx("Документы представителей", "Ausweise der Vertreter")}</SectionHeading>
-          </h4>
-          {representatives.map((person) => (
-            <RepresentativeForm
-              key={person.id}
-              leadId={leadId}
-              person={person}
-              custody={intake?.representation?.custody}
-              renderFiles={representativeFiles}
-              tx={tx}
-              lang={lang}
-              disabled={disabled}
-              today={today}
-              onSaved={onSaved}
-              onUploaded={onUploaded ?? onSaved}
-              onApplyHolder={onApplyRepresentativeHolder ? (patch) => onApplyRepresentativeHolder(person, patch) : undefined}
-              legalAnswersByStaff={intake?.marker_kinds?.representative_questions === "staff"}
-            />
-          ))}
-        </div>
-      ) : null}
+    </div>
+  );
+
+  const representativesSection = representatives.length > 0 ? (
+    <div className="space-y-2" data-testid="lead-representatives-id-data">
+      <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <SectionHeading icon={Folders}>
+          {minor
+            ? tx("Документы родителей или законных представителей", "Ausweise der Eltern bzw. gesetzlichen Vertreter")
+            : tx("Документы представителей", "Ausweise der Vertreter")}
+        </SectionHeading>
+      </h4>
+      {representatives.map((person) => (
+        <RepresentativeForm
+          key={person.id}
+          leadId={leadId}
+          person={person}
+          custody={intake?.representation?.custody}
+          renderFiles={representativeFiles}
+          tx={tx}
+          lang={lang}
+          disabled={disabled}
+          today={today}
+          onSaved={onSaved}
+          onUploaded={onUploaded ?? onSaved}
+          onApplyHolder={onApplyRepresentativeHolder ? (patch) => onApplyRepresentativeHolder(person, patch) : undefined}
+          legalAnswersByStaff={intake?.marker_kinds?.representative_questions === "staff"}
+        />
+      ))}
+    </div>
+  ) : null;
+
+  if (minor) {
+    const childHasDocumentOrData = Boolean(
+      (patientScanCount ?? 0) > 0
+      || intake?.identification?.id_document_number?.trim()
+      || intake?.identification?.id_document_type?.trim(),
+    );
+    return (
+      <div className="space-y-3" data-testid="lead-identity-document-data">
+        {representativesSection}
+        {representatives.length === 0 ? (
+          <p className="text-xs leading-5 text-muted-foreground">
+            {tx(
+              "Для несовершеннолетнего личность подтверждается по документам родителей или опекуна. Сначала добавьте представителя выше.",
+              "Bei Minderjährigen erfolgt die Identifizierung über die Ausweise der Eltern bzw. des Vormunds. Erfassen Sie zuerst oben eine Vertretung.",
+            )}
+          </p>
+        ) : null}
+        <details
+          className="rounded-xl border border-border/60 bg-muted/15 px-3 py-2.5"
+          open={childHasDocumentOrData || undefined}
+          data-testid="lead-minor-child-id-disclosure"
+        >
+          <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground hover:text-foreground">
+            {tx(
+              "Документ ребёнка (необязательно)",
+              "Ausweisdokument des Kindes (optional)",
+            )}
+          </summary>
+          <div className="mt-3">{patientSection}</div>
+        </details>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3" data-testid="lead-identity-document-data">
+      {patientSection}
+      {representativesSection}
     </div>
   );
 }

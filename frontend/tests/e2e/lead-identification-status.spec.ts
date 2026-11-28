@@ -202,18 +202,22 @@ async function mount(page: Page, mock: Mock) {
   await page.goto("/lead-identification-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: mock.lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
   const block = wizard.getByTestId("lead-identification-status");
+  const openDocsPack = async () => {
+    await wizard.getByRole("tab", { name: mock.lang === "ru" ? "Заказ и документы" : "Auftrag & Dokumente", exact: false }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+  };
   const row = (subject: Subject) => ({
     line: block.getByTestId(`lead-identification-${subject}`),
     qes: block.getByTestId(`lead-identification-qes-${subject}`),
     payment: block.getByTestId(`lead-identification-payment-${subject}`),
   });
-  return { wizard, block, row, calls, statusRequests: () => state.statusRequests };
+  return { wizard, block, row, calls, statusRequests: () => state.statusRequests, openDocsPack };
 }
 
 test("without a qualified signature the labels say so, and only the patient is listed while the patient pays", async ({ page }) => {
-  const { wizard, block, row } = await mount(page, {
+  const { wizard, block, row, openDocsPack } = await mount(page, {
     lang: "ru",
     status: { contract_partner: { qes: null, own_account_payment: null }, payer: null },
   });
@@ -232,7 +236,8 @@ test("without a qualified signature the labels say so, and only the patient is l
   await expect(block).toContainText(
     "Способ идентификации без копии документа: нужны оба шага — 1) квалифицированная электронная подпись (КЭП) и 2) платёж со счёта на имя этого человека (правило GMED, ориентир § 12 Abs. 1 GwG). Работу не блокирует.",
   );
-  // Nothing is blocked: the sheet can be created as before.
+  // Nothing is blocked: the sheet can be created in Step 4B Document Pack.
+  await openDocsPack();
   await expect(wizard.getByTestId("gwg-identification-actions").getByRole("button")).toBeEnabled();
 });
 
@@ -330,7 +335,7 @@ test("a refused change is reported and the label stays", async ({ page }) => {
 });
 
 test("a minor has no line of his own: without a parent on file the block asks for one", async ({ page }) => {
-  const { wizard, block, row, calls } = await mount(page, {
+  const { wizard, block, row, calls, openDocsPack } = await mount(page, {
     lang: "ru",
     minor: true,
     // The child neither signs nor pays; nobody represents him yet.
@@ -347,6 +352,7 @@ test("a minor has no line of his own: without a parent on file the block asks fo
   await expect(block.getByRole("listitem")).toHaveCount(0);
   await expect(block.getByRole("button")).toHaveCount(0);
   // No sheet for the child either.
+  await openDocsPack();
   const actions = wizard.getByTestId("gwg-identification-actions");
   await expect(actions.getByTestId("gwg-identification-no-representative")).toBeVisible();
   await expect(actions.getByRole("button")).toHaveCount(0);
@@ -456,10 +462,11 @@ test("a tab that still shows the child's line is told why the payment was refuse
 });
 
 test("a backend without the status does not break the documents step", async ({ page }) => {
-  const { wizard, block, statusRequests } = await mount(page, { lang: "ru", status: null });
+  const { wizard, block, statusRequests, openDocsPack } = await mount(page, { lang: "ru", status: null });
   await expect(wizard.getByTestId("lead-gwg-statements")).toBeVisible();
-  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
   // The status was asked for and the answer was not one: no block, no claim.
   await expect.poll(statusRequests).toBeGreaterThan(0);
   await expect(block).toHaveCount(0);
+  await openDocsPack();
+  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
 });

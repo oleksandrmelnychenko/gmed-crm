@@ -310,8 +310,8 @@ async function mount(page: Page, lang: "ru" | "de", initial: Json, options: { de
     calls,
     state,
     panel: wizard.getByTestId("lead-payer-package"),
-    openCommercial: () => tab("Договор и смета", "Vertrag & Angebot").click(),
-    openDocuments: () => tab("Документы", "Unterlagen").click(),
+    openCommercial: () => tab("Подписание и завершение", "Unterschrift & Abschluss").click(),
+    openDocuments: () => tab("Оплата и проверки", "Zahlung & Prüfung").click(),
   };
 }
 
@@ -335,7 +335,7 @@ test("a blocked package names the reason; 'Wer zahlt' shows the lead's cost esti
   await expect(section.getByTestId("lead-payer-cost-estimate-consent")).toHaveAttribute("data-state", "missing");
   // The payer answered: the link panel names the package and where it is made.
   await expect(section.getByTestId("lead-payer-link-package")).toContainText("noch nicht erstellt");
-  await expect(section.getByTestId("lead-payer-link-package")).toContainText("Vertrag & Angebot");
+  await expect(section.getByTestId("lead-payer-link-package")).toContainText("Unterschrift & Abschluss");
 
   await openCommercial();
   await expect(panel).toBeVisible();
@@ -422,7 +422,7 @@ test("staff prepare the four documents and send them; the payer section waits fo
   const section = wizard.locator("#lead-wizard-payer-declaration");
   await expect(section.getByTestId("lead-payer-status-badge")).toHaveText("wartet auf Unterschrift des Zahlers");
   await expect(section.getByTestId("lead-payer-link-package")).toContainText("gesendet am 06.10.2026, wartet auf Unterschrift");
-  await expect(section.getByTestId("lead-payer-link-package")).toContainText("Vertrag & Angebot");
+  await expect(section.getByTestId("lead-payer-link-package")).toContainText("Unterschrift & Abschluss");
   await expect(section.getByTestId("lead-payer-cost-estimate-consent")).toHaveText(
     "Einwilligung zur Weitergabe des Kostenvoranschlags: erteilt am 05.10.2026",
   );

@@ -63,19 +63,20 @@ import {
   Archive,
   ArrowLeft,
   ArrowRight,
+  BadgeAlert,
   CalendarDays,
   Check,
   ChevronDown,
   CircleAlert,
-  ClipboardList,
+  ContactRound,
   Download,
   Eye,
   ExternalLink,
   FileCheck2,
   FileText,
-  HeartPulse,
   History,
   Info,
+  KeyRound,
   LoaderCircle,
   Mail,
   MapPin,
@@ -83,62 +84,47 @@ import {
   Pencil,
   Phone,
   Plus,
+  Radar,
   ReceiptText,
   RefreshCw,
   ShieldCheck,
+  ShieldPlus,
   Trash2,
   Upload,
   UserRound,
   UserRoundCheck,
   UserRoundPlus,
   X,
-  type LucideIcon,
-  Files,
   UsersRound,
-  ShieldPlus,
   FolderHeart,
   ConciergeBell,
   Fingerprint,
   ScanSearch,
-  ClipboardPenLine,
-  LockKeyholeOpen,
   IdCard,
   Stethoscope,
-  FileSignature,
-  ListOrdered,
   Signature,
-  Calculator,
   Baby,
-  ClipboardCheck,
   Clock3,
   ListPlus,
   Network,
   Landmark,
   Globe,
-  BadgeAlert,
-  ContactRound,
   ListFilter,
   FolderOpen,
   SquareUserRound,
   ShieldHalf,
-  ListTree,
-  CloudUpload,
-  Gauge,
-  FolderArchive,
-  BookOpenText,
   Rows3,
   BanknoteArrowUp,
-  ReceiptEuro,
   CircleCheckBig,
   ClipboardPlus,
   TriangleAlert,
   Cable,
-  Radar,
   NotepadText,
   MessageCircleMore,
   Timer,
   ListCollapse,
   Sigma,
+  BookOpenText,
 } from "lucide-react";
 
 import { AdminSectionTitle, AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
@@ -159,10 +145,37 @@ import {
   PAYER_SECTION_ID,
   payerAmlCountries,
   payerGateErrorText,
-  payerReadinessReasonFields,
   payerReadinessReasonLabels,
-  payerReadinessReasonSteps,
 } from "../model/lead-payer";
+import {
+  WIZARD_ANCHOR_IDS,
+  WIZARD_STEPS,
+  initialOrderDocsSubtab,
+  isOrderOrSigningReason,
+  normalizeWizardStep,
+  readinessReasonOrderSubtab,
+  readinessReasonTargetFieldId,
+  readinessReasonWizardStep,
+  wizardStepLabel,
+  type OrderDocsSubtab,
+  type WizardStepId,
+} from "../model/lead-wizard-steps";
+import { computeLeadNextAction, computeWizardStepStatuses } from "../model/lead-wizard-next-action";
+import { canIssueLeadPortalPassword } from "../model/lead-portal-access";
+import { useAuth } from "@/lib/auth";
+import {
+  LeadWizardHeader,
+  LeadWizardNextActionBar,
+  LeadWizardStepNav,
+  type WizardHeaderBadge,
+} from "./wizard/lead-wizard-shell";
+import { WizardCollapsibleCard } from "./wizard/wizard-collapsible-card";
+import {
+  DocumentPackActionButton,
+  WizardDocumentsPackTable,
+  type DocumentPackRow,
+} from "./wizard/wizard-documents-table";
+import { WizardSigningTracker } from "./wizard/step-signing-tracker";
 import { useLeadPayerDeclaration } from "../model/use-lead-payer-declaration";
 import { useLeadPayerLink } from "../model/use-lead-payer-link";
 import { amlPrefillFromLeadAnswers, applyAmlLeadPrefill } from "../model/enhanced-check-prefill";
@@ -572,7 +585,7 @@ import { LeadAttachmentImportNotice } from "./lead-attachment-import-notice";
 import { nameNeedsLatinSpelling } from "@/pages/patient-lead/name-transliteration";
 
 type Tx = (ru: string, de: string) => string;
-type StepId = "master_data" | "medical" | "service" | "documents" | "order" | "commercial" | "release";
+type StepId = WizardStepId;
 type CaseListItem = { id: string };
 
 type LeadWizardProps = {
@@ -981,6 +994,7 @@ type MasterValidationErrors = Partial<Record<MasterFieldKey, string>>;
 type ValidationIssue = {
   key: string;
   step: StepId;
+  subtab?: OrderDocsSubtab;
   message: string;
   fieldId?: string;
 };
@@ -1009,6 +1023,11 @@ const MAX_DOCUMENT_FILE_SIZE = 25 * 1024 * 1024;
 const LeadMedicalIntakeForm = lazy(() =>
   import("./lead-medical-intake-form").then((module) => ({
     default: module.LeadMedicalIntakeForm,
+  })),
+);
+const WizardPortalAccessDialog = lazy(() =>
+  import("./wizard/wizard-portal-access-dialog").then((module) => ({
+    default: module.WizardPortalAccessDialog,
   })),
 );
 const SERVICE_CONCERN_ID = "lead-wizard-concern";
@@ -1055,7 +1074,7 @@ const COST_ESTIMATE_WORK_TYPES_ID = "lead-wizard-cost-estimate-work-types";
 /** Server readiness reason (crates/server/src/routes/leads.rs): the VKS lists medical work types only. */
 const COST_ESTIMATE_WORK_TYPES_REASON = "Medical work types are not selected";
 const COST_ESTIMATE_OUTDATED_REASON = "Preliminary cost calculation document is missing";
-const COST_ESTIMATE_WORK_TYPES_STEP = { ru: "Оформление заказа", de: "Auftragserfassung" };
+const COST_ESTIMATE_WORK_TYPES_STEP = { ru: "Заказ и документы", de: "Auftrag & Dokumente" };
 const DELETE_REASON_MIN_CHARS = 5;
 const WIZARD_DOCUMENT_SECTION_CLASS = "min-w-0 space-y-2 rounded-xl border border-border bg-card p-3";
 
@@ -1104,7 +1123,6 @@ const MASTER_FIELD_ORDER: MasterFieldKey[] = [
 
 /** The address country (QA2 S2-1: invoices need it, asked before the conversion). */
 const ADDRESS_COUNTRY_FIELD_ID = "lead-wizard-country";
-const ADDRESS_COUNTRY_MISSING_REASON = "Address country is missing";
 
 const MASTER_FIELD_IDS: Record<MasterFieldKey, string> = {
   referrerPatientId: "lead-wizard-referrer-patient",
@@ -1159,25 +1177,7 @@ const STEP1_PORTAL_ERROR_IDS: Record<string, string> = {
   zip: `${MASTER_FIELD_IDS.zip}-error`,
 };
 
-const STEPS: Array<{ id: StepId; ru: string; de: string }> = [
-  { id: "master_data", ru: "Данные клиента", de: "Personendaten" },
-  { id: "medical", ru: "Медицинская характеристика", de: "Medizinische Merkmale" },
-  { id: "service", ru: "Сервисная история", de: "Servicehistorie" },
-  { id: "documents", ru: "Документы", de: "Unterlagen" },
-  { id: "order", ru: "Оформление заказа", de: "Auftragserfassung" },
-  { id: "commercial", ru: "Договор и смета", de: "Vertrag & Angebot" },
-  { id: "release", ru: "Создание пациента", de: "Freigabe" },
-];
-
-const STEP_ICONS: Record<StepId, LucideIcon> = {
-  master_data: UserRound,
-  medical: HeartPulse,
-  service: History,
-  documents: Files,
-  order: ListOrdered,
-  commercial: FileSignature,
-  release: UserRoundPlus,
-};
+const STEPS = WIZARD_STEPS;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -2840,18 +2840,7 @@ function errorText(error: unknown, tx: Tx): string {
 }
 
 function readinessStepLabel(key: string, tx: Tx, repeatIntake = false) {
-  const labels: Record<string, string> = {
-    master_data: tx("Данные клиента", "Personendaten"),
-    medical: tx("Медицинская характеристика", "Medizinische Merkmale"),
-    service: tx("Сервисная история", "Servicehistorie"),
-    need: tx("Сервисная история", "Servicehistorie"),
-    documents: tx("Документы", "Unterlagen"),
-    order: tx("Оформление заказа", "Auftragserfassung"),
-    commercial: tx("Договор, заказ и смета", "Vertrag, Auftrag und Kostenvoranschlag"),
-    release: repeatIntake ? tx("Готовность к завершению обращения", "Bereit zum Abschluss der Anfrage")
-      : tx("Готовность к созданию пациента", "Bereit zur Patientenanlage"),
-  };
-  return labels[key] ?? tx("Проверка данных", "Datenprüfung");
+  return wizardStepLabel(normalizeWizardStep(key), tx, repeatIntake);
 }
 
 /** The signature was refused by the risk assessment (it waits for a decision or rejected the lead). */
@@ -2897,7 +2886,7 @@ function readinessReasonLabel(reason: string, tx: Tx, minor = false) {
     [SELF_DISCLOSURE_UNSIGNED_REASON]: tx("Анкета пациента не подписана — обязательна при первичном оформлении нового пациента", "Patientenformular nicht unterschrieben – Pflicht bei der Erstaufnahme eines neuen Patienten"),
     "Enhanced due diligence document is missing": tx("Заполните усиленную AML-проверку и создайте документ", "Verstärkte AML-Sorgfaltsprüfung ausfüllen und Dokument erstellen"),
     "Enhanced due diligence document is not signed": tx("Получите подпись на документе усиленной AML-проверки", "Unterschrift für die verstärkte AML-Sorgfaltsprüfung einholen"),
-    "Risk assessment waits for a staff decision": tx("Нужно решение по оценке риска (документы → «Оценка риска»)", "Entscheidung zur Risikobewertung nötig (Unterlagen → „Risikobewertung“)"),
+    "Risk assessment waits for a staff decision": tx("Нужно решение по оценке риска (Оплата и проверки → «Оценка риска»)", "Entscheidung zur Risikobewertung nötig (Zahlung & Prüfung → „Risikobewertung“)"),
     "Framework contract is not signed": tx("Подпишите рамочный договор", "Rahmenvertrag unterzeichnen"),
     "Framework contract was terminated; create a new contract": tx("Рамочный договор расторгнут — оформите новый договор", "Rahmenvertrag wurde gekündigt – neuen Vertrag erstellen"),
     "Framework contract document is missing": tx("Создайте документ рамочного договора", "Rahmenvertragsdokument erstellen"),
@@ -2954,55 +2943,15 @@ function readinessReasonText(reason: string, tx: Tx, minor: boolean, readiness: 
   if (!detail) return label;
   const where = representativeDocumentFieldsMissing(missing)
     ? tx(
-      "Вносится на шаге «Документы» в блоке «Документы представителей», в карточке этого лица.",
-      "Wird im Schritt „Unterlagen“ im Block „Ausweise der Vertreter“ in der Karte dieser Person erfasst.",
+      "Вносится на шаге «Клиент» в блоке «Документы, удостоверяющие личность», в карточке этого лица.",
+      "Wird im Schritt „Kunde“ im Block „Ausweisdokumente“ in der Karte dieser Person erfasst.",
     )
-    : tx("Вносится в карточке контакта в разделе «Данные клиента».", "Wird in der Kontaktkarte unter „Personendaten“ erfasst.");
+    : tx("Вносится в карточке представителя на шаге «Клиент».", "Wird in der Vertreterkarte im Schritt „Kunde“ erfasst.");
   return `${label}. ${detail} ${where}`;
 }
 
 function readinessReasonStep(reason: string): StepId {
-  const steps: Record<string, StepId> = {
-    "Lead must be qualified before conversion": "documents",
-    "Compliance is not signed yet": "documents",
-    "Payer GwG sheet is not signed": "documents",
-    "Birth date is missing": "master_data",
-    "Legal sex is missing": "master_data",
-    "Email or phone is required": "master_data",
-    "Privacy practices consent is missing": "documents",
-    "Healthcare consent is missing": "documents",
-    "Complete street, city and postal code": "master_data",
-    "Complete city and postal code": "master_data",
-    [ADDRESS_COUNTRY_MISSING_REASON]: "master_data",
-    "Requested specialty is missing": "order",
-    "Identity document is not verified": "documents",
-    "Signed DSGVO document is missing": "documents",
-    "Signed confidentiality release is missing": "documents",
-    [SELF_DISCLOSURE_UNSIGNED_REASON]: "documents",
-    "Enhanced due diligence document is missing": "documents",
-    "Enhanced due diligence document is not signed": "documents",
-    "Risk assessment waits for a staff decision": "documents",
-    "Framework contract is not signed": "commercial",
-    "Framework contract was terminated; create a new contract": "commercial",
-    "Framework contract document is missing": "commercial",
-    "Onboarding order is missing": "commercial",
-    "Order needs at least one valid service": "commercial",
-    "Order document is missing": "commercial",
-    "Order cost estimate document is missing": "commercial",
-    "Customer order signature is missing": "commercial",
-    "Agency order signature is missing": "commercial",
-    "Quote is not accepted": "commercial",
-    "Cost estimate document is missing": "commercial",
-    "Preliminary cost calculation document is missing": "commercial",
-    [COST_ESTIMATE_WORK_TYPES_REASON]: "order",
-    "Required prepayment is not complete": "commercial",
-    "Lead is already converted": "release",
-    [CONTRACT_DETAILS_MISSING_REASON]: "documents",
-    [SANCTIONS_CONFIRMED_REASON]: "documents",
-    [UNCOUNTED_PARENT_UNACKNOWLEDGED_REASON]: "documents",
-    ...payerReadinessReasonSteps(),
-  };
-  return steps[reason] ?? "release";
+  return readinessReasonWizardStep(reason);
 }
 
 export type CommercialSaveFeedback = {
@@ -3037,7 +2986,7 @@ export function commercialReadinessFeedback(
     };
   }
   const remaining = (readiness?.blocking_reasons ?? [])
-    .filter((reason) => readinessReasonStep(reason) === "commercial" || reason === COST_ESTIMATE_WORK_TYPES_REASON)
+    .filter((reason) => isOrderOrSigningReason(reason) || reason === COST_ESTIMATE_WORK_TYPES_REASON)
     .map((reason) => readinessReasonLabel(reason, tx));
   return {
     tone: "warning",
@@ -3052,52 +3001,7 @@ export function commercialReadinessFeedback(
 }
 
 function readinessReasonFieldId(reason: string, draft: Draft | null) {
-  const fields: Record<string, string> = {
-    "Birth date is missing": MASTER_FIELD_IDS.birthDate,
-    "Legal sex is missing": MASTER_FIELD_IDS.legalSex,
-    "Email or phone is required": MASTER_FIELD_IDS.email,
-    "Privacy practices consent is missing": PRIVACY_CONSENT_ID,
-    "Healthcare consent is missing": HEALTHCARE_CONSENT_ID,
-    "Requested specialty is missing": SERVICE_SPECIALTIES_ID,
-    [ADDRESS_COUNTRY_MISSING_REASON]: ADDRESS_COUNTRY_FIELD_ID,
-    "Identity document is not verified": IDENTITY_DOCUMENT_ID,
-    "Signed DSGVO document is missing": PRIVACY_DOCUMENT_ID,
-    "Compliance is not signed yet": PRIVACY_DOCUMENT_ID,
-    "Signed confidentiality release is missing": CONFIDENTIALITY_RELEASE_ID,
-    [SELF_DISCLOSURE_UNSIGNED_REASON]: SELF_DISCLOSURE_SECTION_ID,
-    "Enhanced due diligence document is missing": ENHANCED_CHECK_SECTION_ID,
-    "Enhanced due diligence document is not signed": ENHANCED_CHECK_SECTION_ID,
-    "Risk assessment waits for a staff decision": RISK_ASSESSMENT_SECTION_ID,
-    // The notice with «Принято к сведению» stands in the risk assessment.
-    [UNCOUNTED_PARENT_UNACKNOWLEDGED_REASON]: RISK_ASSESSMENT_SECTION_ID,
-    "Payer GwG sheet is not signed": GWG_SHEETS_SECTION_ID,
-    "Framework contract is not signed": FRAMEWORK_DOCUMENT_ID,
-    "Framework contract was terminated; create a new contract": FRAMEWORK_DOCUMENT_ID,
-    "Framework contract document is missing": FRAMEWORK_DOCUMENT_ID,
-    "Onboarding order is missing": ORDER_SERVICE_SELECT_ID,
-    "Order needs at least one valid service": ORDER_SERVICE_SELECT_ID,
-    "Order document is missing": ORDER_DOCUMENT_ID,
-    "Order cost estimate document is missing": ORDER_COST_ESTIMATE_DOCUMENT_ID,
-    "Customer order signature is missing": ORDER_SIGNATURES_ID,
-    "Agency order signature is missing": ORDER_SIGNATURES_ID,
-    "Quote is not accepted": QUOTE_SECTION_ID,
-    "Required prepayment is not complete": QUOTE_SECTION_ID,
-    "Cost estimate document is missing": COST_ESTIMATE_DOCUMENT_ID,
-    "Preliminary cost calculation document is missing": COST_ESTIMATE_DOCUMENT_ID,
-    // The representatives' cards sit under the identity document; address and birth data are fixed in the contact's card.
-    [CONTRACT_DETAILS_MISSING_REASON]: IDENTITY_DOCUMENT_ID,
-    ...payerReadinessReasonFields(),
-  };
-  if (reason === COST_ESTIMATE_WORK_TYPES_REASON) {
-    // The work-type list appears once a specialization is chosen.
-    return draft && draft.specialties.length === 0 ? SERVICE_SPECIALTIES_ID : COST_ESTIMATE_WORK_TYPES_ID;
-  }
-  if (reason === "Complete street, city and postal code" || reason === "Complete city and postal code") {
-    if (!draft?.street.trim() && reason !== "Complete city and postal code") return MASTER_FIELD_IDS.street;
-    if (!draft?.city.trim()) return MASTER_FIELD_IDS.city;
-    return MASTER_FIELD_IDS.zip;
-  }
-  return fields[reason];
+  return readinessReasonTargetFieldId(reason, draft, MASTER_FIELD_IDS);
 }
 
 function masterValidationIssues(errors: MasterValidationErrors, tx: Tx): ValidationIssue[] {
@@ -3128,14 +3032,14 @@ function masterValidationIssues(errors: MasterValidationErrors, tx: Tx): Validat
     if (field === "email" && sharedContactError) {
       return [{
         key: "primary-contact",
-        step: "master_data" as const,
+        step: "client" as const,
         message: sharedContactError,
         fieldId: MASTER_FIELD_IDS.email,
       }];
     }
     return [{
       key: field,
-      step: "master_data" as const,
+      step: "client" as const,
       message: `${labels[field]}: ${message}`,
       fieldId: MASTER_FIELD_IDS[field],
     }];
@@ -3148,7 +3052,7 @@ function orderValidationIssues(draft: Draft | null, tx: Tx): ValidationIssue[] {
   if (draft.specialties.length === 0) {
     issues.push({
       key: "specialties",
-      step: "order",
+      step: "request",
       message: tx("Выберите хотя бы одну специализацию", "Mindestens eine Fachrichtung auswählen"),
       fieldId: SERVICE_SPECIALTIES_ID,
     });
@@ -3156,7 +3060,8 @@ function orderValidationIssues(draft: Draft | null, tx: Tx): ValidationIssue[] {
   if (!draft.programDateFrom && draft.programDateTo) {
     issues.push({
       key: "program-date-from",
-      step: "service",
+      step: "order_docs",
+      subtab: "services",
       message: tx("Укажите дату начала программы", "Startdatum des Programms angeben"),
       fieldId: ORDER_DATE_FROM_ID,
     });
@@ -3164,7 +3069,8 @@ function orderValidationIssues(draft: Draft | null, tx: Tx): ValidationIssue[] {
   if (draft.programDateFrom && !draft.programDateTo) {
     issues.push({
       key: "program-date-to",
-      step: "service",
+      step: "order_docs",
+      subtab: "services",
       message: tx("Укажите дату окончания программы", "Enddatum des Programms angeben"),
       fieldId: ORDER_DATE_TO_ID,
     });
@@ -3175,7 +3081,8 @@ function orderValidationIssues(draft: Draft | null, tx: Tx): ValidationIssue[] {
   ) {
     issues.push({
       key: "program-date-range",
-      step: "service",
+      step: "order_docs",
+      subtab: "services",
       message: tx(
         "Дата окончания не может быть раньше даты начала",
         "Das Enddatum darf nicht vor dem Startdatum liegen",
@@ -3225,7 +3132,7 @@ function documentsValidationIssues(
   if (riskHeld) {
     issues.push({
       key: "risk-assessment",
-      step: "documents",
+      step: "payer_compliance",
       message: readinessReasonLabel("Risk assessment waits for a staff decision", tx),
       fieldId: RISK_ASSESSMENT_SECTION_ID,
     });
@@ -3233,7 +3140,8 @@ function documentsValidationIssues(
   if (!draft.privacyConsent && !cabinet.privacy) {
     issues.push({
       key: "privacy-consent",
-      step: "documents",
+      step: "order_docs",
+      subtab: "docs",
       message: readinessReasonLabel("Privacy practices consent is missing", tx),
       fieldId: PRIVACY_CONSENT_ID,
     });
@@ -3241,7 +3149,8 @@ function documentsValidationIssues(
   if (!draft.healthcareConsent && !cabinet.healthcare) {
     issues.push({
       key: "healthcare-consent",
-      step: "documents",
+      step: "order_docs",
+      subtab: "docs",
       message: readinessReasonLabel("Healthcare consent is missing", tx),
       fieldId: HEALTHCARE_CONSENT_ID,
     });
@@ -3255,7 +3164,8 @@ function documentsValidationIssues(
   ))) {
     issues.push({
       key: "confidentiality-release",
-      step: "documents",
+      step: "order_docs",
+      subtab: "docs",
       message: readinessReasonLabel("Signed confidentiality release is missing", tx),
       fieldId: CONFIDENTIALITY_RELEASE_ID,
     });
@@ -3265,7 +3175,8 @@ function documentsValidationIssues(
   ))) {
     issues.push({
       key: "privacy-document",
-      step: "documents",
+      step: "order_docs",
+      subtab: "docs",
       message: readinessReasonLabel("Signed DSGVO document is missing", tx),
       fieldId: PRIVACY_DOCUMENT_ID,
     });
@@ -3277,7 +3188,7 @@ function documentsValidationIssues(
   ))) {
     issues.push({
       key: "identity-document",
-      step: "documents",
+      step: "client",
       message: isMinor(draft.birthDate, new Date())
         ? minorIdentityReasonLabel(tx)
         : readinessReasonLabel("Identity document is not verified", tx),
@@ -3291,7 +3202,7 @@ function documentsValidationIssues(
     const documentGenerated = documents.enhanced_due_diligence.length > 0;
     issues.push({
       key: "enhanced-due-diligence-document",
-      step: "documents",
+      step: "payer_compliance",
       message: readinessReasonLabel(
         documentGenerated
           ? "Enhanced due diligence document is not signed"
@@ -3810,6 +3721,10 @@ export function LeadWizard({
     leadSourceLabel,
     leadVisitTimingLabel,
   } = useLeadLabels();
+  const { user } = useAuth();
+  const canIssuePortalAccess = canIssueLeadPortalPassword(user?.role);
+  const [portalAccessOpen, setPortalAccessOpen] = useState(false);
+  const [portalAccessVersion, setPortalAccessVersion] = useState(0);
   const { lang, t } = useLang();
   const tx: Tx = useCallback((ru, de) => (lang === "de" ? de : ru), [lang]);
   // The client's wording of the services step (cabinet), in the wizard's two languages.
@@ -3884,9 +3799,10 @@ export function LeadWizard({
   const canEditPayerLink = useCan("leads.edit");
   const payerCountries = useMemo(() => payerAmlCountries(payer.data), [payer.data]);
   const reloadPayer = payer.reload;
+  const payerSyncKey = lead ? `${lead.id}:${lead.updated_at ?? ""}` : "";
   useEffect(() => {
-    if (lead) void reloadPayer();
-  }, [lead, reloadPayer]);
+    if (payerSyncKey) void reloadPayer();
+  }, [payerSyncKey, reloadPayer]);
   // Owner rule 2026-10-07: whether the enhanced check is required is the
   // server's (black-list countries of the patient and the payer, confirmed
   // sanctions matches). Loaded again after every lead refresh, every "Кто
@@ -3956,9 +3872,10 @@ export function LeadWizard({
   const [selectedGuardianCandidate, setSelectedGuardianCandidate] = useState("");
   const [guardianPatientsLoading, setGuardianPatientsLoading] = useState(false);
   const [guardianPatientsError, setGuardianPatientsError] = useState("");
-  const [step, setStep] = useState<StepId>("master_data");
+  const [step, setStep] = useState<StepId>("client");
+  const [orderDocsSubtab, setOrderDocsSubtab] = useState<OrderDocsSubtab>("services");
   // The step "Обновить" keeps (QA 2026-10-11 C-07: refreshing jumped back to step 1).
-  const currentStepRef = useRef<StepId>("master_data");
+  const currentStepRef = useRef<StepId>("client");
   useEffect(() => {
     currentStepRef.current = step;
   }, [step]);
@@ -4322,7 +4239,7 @@ export function LeadWizard({
       setWorkTypesError("");
       return;
     }
-    if (step !== "order" && step !== "commercial") return;
+    if (step !== "order_docs") return;
 
     let active = true;
     setWorkTypesLoading(true);
@@ -4369,7 +4286,7 @@ export function LeadWizard({
       return specialtiesRequestRef.current;
     };
 
-    if (step === "medical") {
+    if (step === "request") {
       if (medicalLookupsLoadedRef.current && specialtiesLoadedRef.current) {
         setMedicalLookupsLoading(false);
         return;
@@ -4394,32 +4311,7 @@ export function LeadWizard({
       return;
     }
 
-    if (step === "order") {
-      if (specialtiesLoadedRef.current) {
-        setCommercialLookupsLoading(false);
-        return;
-      }
-      const uiRequestVersion = commercialLookupUiVersionRef.current + 1;
-      commercialLookupUiVersionRef.current = uiRequestVersion;
-      setCommercialLookupsLoading(true);
-      void loadSpecialties()
-        .then((nextSpecialties) => {
-          if (!isCurrentSession()) return;
-          setSpecialties(nextSpecialties);
-          specialtiesLoadedRef.current = true;
-        })
-        .finally(() => {
-          if (
-            isCurrentSession()
-            && commercialLookupUiVersionRef.current === uiRequestVersion
-          ) {
-            setCommercialLookupsLoading(false);
-          }
-        });
-      return;
-    }
-
-    if (step === "commercial") {
+    if (step === "order_docs") {
       if (specialtiesLoadedRef.current && agencyServicesLoadedRef.current) {
         setCommercialLookupsLoading(false);
         return;
@@ -4534,7 +4426,10 @@ export function LeadWizard({
       lastWizardErrorRef.current = readinessReasonText(firstReason, tx, false, null);
       setError("");
       setValidationContext({ kind: "server", reasons });
-      setStep(readinessReasonStep(firstReason));
+      const targetStep = readinessReasonStep(firstReason);
+      setStep(targetStep);
+      const targetSubtab = readinessReasonOrderSubtab(firstReason);
+      if (targetSubtab) setOrderDocsSubtab(targetSubtab);
       const fieldId = readinessReasonFieldId(firstReason, null);
       if (fieldId) {
         window.requestAnimationFrame(() => document.getElementById(fieldId)?.focus());
@@ -4733,7 +4628,7 @@ export function LeadWizard({
       // A refresh of the open wizard stays on its step; opening a lead starts at step 1.
       const nextStep: StepId = keepStep && hydrated.current === leadId
         ? currentStepRef.current
-        : "master_data";
+        : "client";
       const nextLines = preferPersistedCommercialLines(
         storedCommercialDraft?.lines ?? [],
         nextOrderDetail?.leistungen,
@@ -4772,6 +4667,7 @@ export function LeadWizard({
         savedMinorRef.current = isMinor(nextDraft.birthDate, new Date());
         initialServiceOptionsRef.current = nextDraft.serviceNeeds;
         setStep(nextStep);
+        if (!keepStep) setOrderDocsSubtab(initialOrderDocsSubtab(nextLead.wizard_state?.["step"]));
         setTouchedMasterFields(new Set());
         setMasterValidationAttempted(false);
         setServerMasterError(null);
@@ -4899,16 +4795,17 @@ export function LeadWizard({
   const portalMarkerKinds = useMemo(() => step1Portal.intake?.marker_kinds ?? {}, [step1Portal.intake]);
   /** The reason the lead wrote in the cabinet (trigger flow 13.1); "" without one or without medical access. */
   const patientRequestReason = step1Portal.intake?.request_reason?.text.trim() ?? "";
-  // Who signs and pays (for a minor the legal representatives): shown in the
-  // documents step and used by the buttons of the GwG identification sheet.
+  // Who signs and pays (for a minor the legal representatives): shown on Step 3
+  // and used by the GwG sheet buttons on Step 4B and signing tracker on Step 5.
+  const complianceStepActive = step === "payer_compliance" || step === "order_docs" || step === "signing_release";
   const identification = useLeadIdentificationStatus(
-    open && step === "documents" ? leadId : null,
+    open && complianceStepActive ? leadId : null,
     documents,
     payer.data?.declaration?.updated_at ?? null,
     representationVersion,
   );
   // Trigger flow 2026-10-07: points, level, blocks and staff decisions of the lead's risk assessment.
-  const risk = useLeadRiskAssessment(open && step === "documents" ? leadId : null, enhancedCheckVersion);
+  const risk = useLeadRiskAssessment(open && complianceStepActive ? leadId : null, enhancedCheckVersion);
   // The acting representatives' citizenships and residence count for the
   // enhanced check like the payer's (QA 2026-11-10: T1 fired on a Betreuerin's
   // Iranian citizenship, the EDD form said «Betroffener Drittstaat —»). A
@@ -5085,9 +4982,9 @@ export function LeadWizard({
   }, [step1Portal.mode]);
 
   // Files added from the patient card or the documents page while the wizard
-  // was open show up when the medical, documents or commercial step is opened again.
+  // was open show up when navigating across steps.
   useEffect(() => {
-    if (step !== "medical" && step !== "documents" && step !== "commercial") return;
+    if (step !== "request" && step !== "payer_compliance" && step !== "order_docs" && step !== "signing_release") return;
     void refreshDocumentsState().catch(() => {});
   }, [step, refreshDocumentsState]);
 
@@ -5160,7 +5057,7 @@ export function LeadWizard({
       paidAmount: "",
       prepayment: false,
       prepaymentAmount: "",
-      step: "master_data",
+      step: "client",
     });
 
     hydrated.current = "__new__";
@@ -5172,7 +5069,8 @@ export function LeadWizard({
     setNewLeadCustody("");
     lastSentTrustedContactsRef.current = null;
     savedMinorRef.current = false;
-    setStep("master_data");
+    setStep("client");
+    setOrderDocsSubtab("services");
     setDocuments([]);
     setCases([]);
     setContracts([]);
@@ -5354,6 +5252,14 @@ export function LeadWizard({
     setDeleteError("");
     setTrustedContactEditor(null);
     setTrustedContactEditorError("");
+    setTrustedContactRemoval(null);
+    setGwgDataRemoval(null);
+    setNotQualifiedReason(null);
+    setStaffPersonTarget(null);
+    setConversionConfirmed(false);
+    setPortalAccessOpen(false);
+    setStep("client");
+    setOrderDocsSubtab("services");
     setAmlSheetOpen(false);
     setAmlSheetError("");
     replaceDocumentPreview(null);
@@ -5678,7 +5584,6 @@ export function LeadWizard({
   const intakeType = lead ? leadIntakeTypeFromLead(lead) : null;
   const isQuestionnaireLead = intakeType === "questionnaire";
   const isExternalIntakeLead = intakeType === "questionnaire" || intakeType === "form";
-  const readiness = useMemo(() => new Map((lead?.readiness.steps ?? []).map((item) => [item.key, item.ready])), [lead?.readiness.steps]);
   const readinessChecks = useMemo(
     () => new Map((lead?.readiness.checks ?? []).map((item) => [item.key, item.passed])),
     [lead?.readiness.checks],
@@ -5803,7 +5708,7 @@ export function LeadWizard({
           </div>
           {prepaymentExceedsTotal ? (
             <Button type="button" size="sm" className="h-8 shrink-0 bg-[var(--brand)] text-primary-foreground hover:brightness-95"
-              onClick={() => openValidationIssue({ key: "prepayment-amount", step: "commercial", message: "", fieldId: PREPAYMENT_AMOUNT_ID })}>
+              onClick={() => openValidationIssue({ key: "prepayment-amount", step: "order_docs", subtab: "services", message: "", fieldId: PREPAYMENT_AMOUNT_ID })}>
               {tx("К предоплате", "Zur Vorauszahlung")}<ArrowRight aria-hidden="true" className="size-3.5" />
             </Button>
           ) : null}
@@ -5874,6 +5779,7 @@ export function LeadWizard({
     return validationContext.reasons.map((reason) => ({
       key: reason,
       step: readinessReasonStep(reason),
+      subtab: readinessReasonOrderSubtab(reason),
       message: readinessReasonText(reason, tx, Boolean(draft && isMinor(draft.birthDate, new Date())), lead?.readiness, commercialDocuments.order_cost_estimate.length > 0),
       fieldId: readinessReasonFieldId(reason, draft),
     }));
@@ -6434,6 +6340,7 @@ export function LeadWizard({
     return () => window.clearTimeout(timer);
   }, [
     autosaveSnapshot,
+    leadConverted,
     leadId,
     loading,
     open,
@@ -6912,7 +6819,7 @@ export function LeadWizard({
     } : current);
   };
 
-  const saveTrustedContact = (event: FormEvent<HTMLFormElement>) => {
+  const saveTrustedContact = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!trustedContactEditor) return;
     const name = trustedContactEditor.name.trim();
@@ -7064,13 +6971,12 @@ export function LeadWizard({
           city: typed.city,
           country: typed.country,
         };
-        void updateLeadRepresentativeDetails(leadId, trustedContactEditor.id, addressOnly, loaded)
-          .then((representation) => {
-            if (representation) step1Portal.applyRepresentation(representation);
-          })
-          .catch((cause: unknown) => {
-            setServerContactError({ contactId: trustedContactEditor.id, message: errorText(cause, tx) });
-          });
+        try {
+          const representation = await updateLeadRepresentativeDetails(leadId, trustedContactEditor.id, addressOnly, loaded);
+          if (representation) step1Portal.applyRepresentation(representation);
+        } catch (cause: unknown) {
+          setServerContactError({ contactId: trustedContactEditor.id, message: errorText(cause, tx) });
+        }
       }
     }
     // A parent not on file yet: the address and citizenships entered on the
@@ -7209,14 +7115,11 @@ export function LeadWizard({
     setDraft((current) => {
       if (!current) return current;
       const serviceNeeds = updateLeadServiceSelection(current.serviceNeeds, value, checked);
-      const selectedServices = new Set(serviceNeeds);
-      const serviceComments = Object.fromEntries(
-        Object.entries(current.serviceComments).filter(([service]) => selectedServices.has(service)),
-      );
+      // Keep any comment in local draft if unchecked & rechecked within this session;
+      // autosavePayload still persists comments only for currently checked services.
       return {
         ...current,
         serviceNeeds,
-        serviceComments,
       };
     });
   };
@@ -7270,7 +7173,7 @@ export function LeadWizard({
     setError("");
     setValidationContext({ kind: "master" });
     setMasterValidationAttempted(true);
-    setStep("master_data");
+    setStep("client");
     window.requestAnimationFrame(() => {
       document.getElementById(MASTER_FIELD_IDS[firstInvalid])?.focus();
     });
@@ -7361,7 +7264,7 @@ export function LeadWizard({
         "Ждём данные пациента: заполните данные клиента или дождитесь, пока пациент заполнит их в портале.",
         "Warten auf die Daten des Patienten: Personendaten ausfüllen oder warten, bis der Patient sie im Portal einträgt.",
       ));
-      setStep("master_data");
+      setStep("client");
       return null;
     }
     if (!ensureMasterDataReady()) return null;
@@ -7378,10 +7281,7 @@ export function LeadWizard({
     const documentIssues = qualificationDocumentIssues(documentsValidationIssues(intakeDraft, wizardDocuments, tx, isRepeatIntake ? readinessChecks : undefined, amlRequired, lead?.readiness.demo_onboarding?.credited_checks, cabinetConsents, readinessChecks.get("risk_assessment_released") === false, readinessChecks.get("identity_document_verified") === true));
     if (documentIssues.length > 0) {
       setValidationContext({ kind: "documents", scope: "qualification" });
-      setStep("documents");
-      window.requestAnimationFrame(() => {
-        document.getElementById(documentIssues[0]?.fieldId ?? "")?.focus();
-      });
+      openValidationIssue(documentIssues[0]);
       return null;
     }
     setBusy("intake");
@@ -7579,7 +7479,7 @@ export function LeadWizard({
                 label: tx("Перейти к оценке риска", "Zur Risikobewertung"),
                 onClick: () => {
                   setDocumentRowError(null);
-                  openValidationIssue({ key: "risk-assessment", step: "documents", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID });
+                  openValidationIssue({ key: "risk-assessment", step: "payer_compliance", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID });
                 },
               }
             : payerSheet
@@ -7587,7 +7487,7 @@ export function LeadWizard({
                   label: goToPayerLabel,
                   onClick: () => {
                     setDocumentRowError(null);
-                    openValidationIssue({ key: "payer-declaration", step: "documents", message: "", fieldId: PAYER_SECTION_ID });
+                    openValidationIssue({ key: "payer-declaration", step: "payer_compliance", message: "", fieldId: PAYER_SECTION_ID });
                   },
                 }
             : representativeId || slot === "patient"
@@ -7619,7 +7519,7 @@ export function LeadWizard({
     setBusy(gwgSheetBusyKey(subject));
     setError("");
     try {
-      if (!(await save("documents", false))) return;
+      if (!(await save("order_docs", false))) return;
       const targetLeadId = leadId ?? lastPersistedLeadIdRef.current;
       if (!targetLeadId) return;
       const generated = await generateDocument(
@@ -7670,7 +7570,7 @@ export function LeadWizard({
       // funds of the person who pays from that record, never a copy kept in
       // the wizard state.
       if (templateId === "enhanced_due_diligence" && !(await flushPayerAutosave())) return false;
-      if (!(await save(templateId === "enhanced_due_diligence" ? "master_data" : "documents", false))) {
+      if (!(await save(templateId === "enhanced_due_diligence" ? "payer_compliance" : "order_docs", false))) {
         return false;
       }
       const targetLeadId = leadId ?? lastPersistedLeadIdRef.current;
@@ -7819,7 +7719,7 @@ ${serviceCommentLines.join("\n")}`
     if (unreadablePrice) {
       throw new Error(unreadableAmountText(unreadablePrice.price, tx));
     }
-    if (!(await save("commercial", false, draftOverride))) throw new Error(tx("Не удалось сохранить обращение", "Lead konnte nicht gespeichert werden"));
+    if (!(await save("order_docs", false, draftOverride))) throw new Error(tx("Не удалось сохранить обращение", "Lead konnte nicht gespeichert werden"));
     if (draft.frameworkContractId && !contract) throw new Error(tx("Выбранный договор недоступен. Обновите проверку документов.", "Der gewählte Vertrag ist nicht verfügbar. Aktualisieren Sie die Dokumentenprüfung."));
     if (inheritedContract && contract && !isContractUsable(contract)) {
       throw new Error(tx("Сохранённый договор не подписан или расторгнут. Выберите подписанный договор или оформите новый.", "Der gespeicherte Vertrag ist nicht unterzeichnet oder wurde gekündigt. Wählen Sie einen unterzeichneten Vertrag oder erstellen Sie einen neuen."));
@@ -8489,9 +8389,9 @@ ${serviceCommentLines.join("\n")}`
     }
     convertInFlightRef.current = true;
     try {
-      const intakeDraft = await finishIntake("release");
+      const intakeDraft = await finishIntake("signing_release");
       if (!intakeDraft) return;
-      if (!(await finishOrder("release", intakeDraft))) return;
+      if (!(await finishOrder("signing_release", intakeDraft))) return;
       setBusy("convert");
       try {
         // The draft the intake saved (with the cabinet's reason), never this render's older one.
@@ -8579,9 +8479,9 @@ ${serviceCommentLines.join("\n")}`
       if (!leadId || !draft) return;
       if (!(await flushPayerAutosave())) return;
       setBusy("intake");
-      if (!(await save("release", false))) return;
+      if (!(await save("signing_release", false))) return;
       await refreshLeadState();
-      setStep("release");
+      setStep("signing_release");
     } finally {
       setBusy(null);
       stepNavigationInFlightRef.current = false;
@@ -8596,8 +8496,8 @@ ${serviceCommentLines.join("\n")}`
       setError("");
       setValidationContext(null);
       setOrderValidationAttempted(false);
-        if (!leadId && createMode) await createLeadAndNavigate(target);
-      else if (target === "release") await prepareReleaseAndNavigate();
+      if (!leadId && createMode) await createLeadAndNavigate(target);
+      else if (target === "signing_release") await prepareReleaseAndNavigate();
       else setStep(target);
     } catch (nextError) {
       showWizardError(nextError);
@@ -8725,8 +8625,38 @@ ${serviceCommentLines.join("\n")}`
     });
   }
 
+  function inferOrderDocsSubtab(fieldId?: string): OrderDocsSubtab | undefined {
+    if (!fieldId) return undefined;
+    if ([
+      ORDER_DATE_FROM_ID,
+      ORDER_DATE_TO_ID,
+      ORDER_SERVICE_SELECT_ID,
+      PREPAYMENT_AMOUNT_ID,
+      QUOTE_SECTION_ID,
+      COST_ESTIMATE_WORK_TYPES_ID,
+    ].includes(fieldId)) return "services";
+    if ([
+      FRAMEWORK_DOCUMENT_ID,
+      COST_THRESHOLD_ID,
+      ORDER_DOCUMENT_ID,
+      ORDER_COST_ESTIMATE_DOCUMENT_ID,
+      COST_ESTIMATE_DOCUMENT_ID,
+      PRIVACY_CONSENT_ID,
+      HEALTHCARE_CONSENT_ID,
+      PRIVACY_DOCUMENT_ID,
+      CONFIDENTIALITY_RELEASE_ID,
+      SELF_DISCLOSURE_SECTION_ID,
+      GWG_SHEETS_SECTION_ID,
+    ].includes(fieldId)) return "docs";
+    return undefined;
+  }
+
   function openValidationIssue(issue: ValidationIssue) {
     setStep(issue.step);
+    if (issue.step === "order_docs") {
+      const targetSubtab = issue.subtab ?? inferOrderDocsSubtab(issue.fieldId);
+      if (targetSubtab) setOrderDocsSubtab(targetSubtab);
+    }
     const fieldId = issue.fieldId;
     if (!fieldId) return;
     // The target step may still be mounting (lazy sections), so retry for a few frames.
@@ -8765,9 +8695,9 @@ ${serviceCommentLines.join("\n")}`
     window.requestAnimationFrame(focusField);
   }
 
-  /** The identity document data of a person who acts for the lead, in the documents step. */
+  /** The identity document data of a person who acts for the lead, on Step 1 («Клиент»). */
   function openRepresentativeIdData(representativeId: string, focus: "identity" | "authority" | null = null) {
-    setStep("documents");
+    setStep("client");
     // The person's card is a <details>: open it, then go to its first field —
     // or to the proof of authority when that is what is missing (DEV 2026-10-27).
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
@@ -8799,16 +8729,20 @@ ${serviceCommentLines.join("\n")}`
     }));
   }
 
-  const draftIsMinor = Boolean(draft && isMinor(draft.birthDate, new Date()));
+  const draftIsMinor = useMemo(
+    () => Boolean(draft && isMinor(draft.birthDate, new Date())),
+    [draft?.birthDate],
+  );
 
   function openReadinessReason(reason: string) {
     if (reason === "Lead must be qualified before conversion") {
-      void finishIntake("release");
+      void finishIntake("signing_release");
       return;
     }
     openValidationIssue({
       key: reason,
       step: readinessReasonStep(reason),
+      subtab: readinessReasonOrderSubtab(reason),
       message: readinessReasonText(reason, tx, draftIsMinor, lead?.readiness, commercialDocuments.order_cost_estimate.length > 0),
       fieldId: readinessReasonFieldId(reason, draft),
     });
@@ -8903,11 +8837,11 @@ ${serviceCommentLines.join("\n")}`
       ].join(" · "),
       action: missingConsentField ? {
         label: tx("Отметить согласия", "Einwilligungen bestätigen"),
-        onClick: () => openValidationIssue({ key: "request-consents", step: "documents", message: readinessReasonLabel(missingConsentField === PRIVACY_CONSENT_ID ? consentReasons[0] : consentReasons[1], tx), fieldId: missingConsentField }),
+        onClick: () => openValidationIssue({ key: "request-consents", step: "order_docs", subtab: "docs", message: readinessReasonLabel(missingConsentField === PRIVACY_CONSENT_ID ? consentReasons[0] : consentReasons[1], tx), fieldId: missingConsentField }),
       } : undefined,
     },
     ...leadOpenBlockingReasons(lead.readiness, lead.qualification_status)
-      .filter((reason) => readinessReasonStep(reason) === "documents" && !consentReasons.includes(reason))
+      .filter((reason) => readinessReasonStep(reason) === "order_docs" && !consentReasons.includes(reason))
       .map((reason): RequestReviewRow => ({
         key: `request:${reason}`,
         label: tx("В этом обращении", "In dieser Anfrage"),
@@ -8924,7 +8858,7 @@ ${serviceCommentLines.join("\n")}`
       // The new document verified in this request counts at once (QA final-B F-B7).
       renewedPassportExpiry={readinessChecks.get("identity_document_verified") ? step1Portal.intake?.identification?.id_valid_until ?? null : null}
       onRefresh={() => void Promise.all([patientReview.refresh(), refreshLeadState()]).catch(showWizardError)}
-      onOpenDocuments={() => { setStep("documents"); window.requestAnimationFrame(() => document.getElementById(CONFIDENTIALITY_RELEASE_ID)?.focus()); }}
+      onOpenDocuments={() => { setStep("order_docs"); setOrderDocsSubtab("docs"); window.requestAnimationFrame(() => document.getElementById(CONFIDENTIALITY_RELEASE_ID)?.focus()); }}
       onSaveExpiry={async expiry => { setBusy("passport-expiry"); setError(""); try { return await patientReview.saveExpiry(expiry); } catch (cause) { showWizardError(cause); return false; } finally { setBusy(null); } }} /> : null}
   </> : null;
   // Contracts signed in this request stay lead-owned until the request is
@@ -9042,15 +8976,9 @@ ${serviceCommentLines.join("\n")}`
       )}
     />
   ) : null;
-  const stepLabel = (item: (typeof STEPS)[number]) => item.id === "documents" && isRepeatIntake
-    ? tx("Проверка документов", "Dokumentenprüfung")
-    : item.id === "release" && isRepeatIntake
-      ? tx("Завершение обращения", "Anfrage abschließen")
-      : lang === "de" ? item.de : item.ru;
   const stepIndex = STEPS.findIndex((item) => item.id === step);
   const previousStep = STEPS[stepIndex - 1];
   const nextStep = STEPS[stepIndex + 1];
-  const commercialReady = Boolean(readiness.get("commercial")) && quoteAndPrepaymentReady;
   const demoSignatureChecks = lead?.readiness.demo_onboarding?.credited_checks ?? [];
   // The conversion qualifies the lead itself: that blocker alone keeps nothing disabled (owner decision 2026-10-23).
   const visibleCommercialSaveFeedback = commercialSaveFeedback?.followsReadiness
@@ -9072,53 +9000,99 @@ ${serviceCommentLines.join("\n")}`
     && periodIssues.length === 0;
   const conversionReady = conversionRunnable && masterDataComplete;
   // The order document carries the period: with no date at all it is not made either.
-  const orderDocumentPeriodIssues = periodIssues.length > 0 || !draft || draft.programDateFrom || draft.programDateTo
+  const orderDocumentPeriodIssues: ValidationIssue[] = periodIssues.length > 0 || !draft || draft.programDateFrom || draft.programDateTo
     ? periodIssues
     : [{
       key: "program-date-from",
-      step: "service" as StepId,
+      step: "order_docs",
+      subtab: "services",
       message: tx("Укажите период программы", "Programmzeitraum angeben"),
       fieldId: ORDER_DATE_FROM_ID,
     }];
   const completionBlockerCount = openBlockingReasons.length + periodIssues.length
     + (!quoteAndPrepaymentReady && !(lead?.readiness.blocking_reasons ?? []).some((reason) => ["Quote is not accepted", "Required prepayment is not complete"].includes(reason)) ? 1 : 0);
-  const isStepReady = (id: string) => {
-    // Date of birth and legal sex keep step 1 open even when the patient fills
-    // them in the portal (owner 2026-10-26): no tick while either is missing.
-    if (id === "master_data") return Boolean(draft && Object.keys(masterErrors).length === 0 && !waitingForPatientData);
-    // Nothing in the medical step is required: the reason of the request is
-    // optional since 2026-10-19 (owner), as in the server's readiness.
-    if (id === "medical") return readiness.get("medical") ?? true;
-    // The server's "service" step means the specialties, which staff choose in
-    // the order step; the service step itself holds only the optional program
-    // period and wishes. Each tab follows what it shows.
-    if (id === "service") return Boolean(draft && !orderIssues.some((issue) => issue.step === "service"));
-    // The program period is entered with the service history but completes the order too.
-    if (id === "order") return Boolean(draft && orderIssues.length === 0);
-    if (id === "commercial") return commercialReady;
-    if (id === "release") return conversionReady;
-    return readiness.get(id) ?? false;
+  const requestTabHasContent = Boolean(
+    draft
+    && (
+      medicalStepHasContent({
+        ...draft,
+        hasMedicalRecords,
+        medicalDocumentCount: medicalDocuments.length,
+      })
+      || serviceStepHasContent(draft)
+      || draft.specialties.length > 0
+    ),
+  );
+  const amlSigned = readinessChecks.get("enhanced_due_diligence_signed") === true
+    || wizardDocuments.enhanced_due_diligence.some((item) => Boolean(item.signed_at))
+    || demoSignatureChecks.includes("enhanced_due_diligence_signed");
+  const riskHeld = readinessChecks.get("risk_assessment_released") === false
+    || risk.assessment?.status === "review_required"
+    || risk.assessment?.status === "rejected";
+  const payerLinkWaiting = Boolean(
+    payerLink.data?.link
+    && ["prepared", "sent", "opened", "verified"].includes(payerLink.data.link.status)
+    && !payerLink.data.questionnaire?.submitted_at,
+  );
+  const wizardStatusInput = {
+    leadId,
+    leadConverted,
+    isRepeatIntake,
+    isMinor: draftIsMinor,
+    masterErrorCount: Object.keys(masterErrors).length,
+    waitingForPatientData,
+    portalSubmitted: Boolean(step1Portal.intake?.submitted_at),
+    requestHasContent: requestTabHasContent,
+    hasSpecialties: Boolean(draft && draft.specialties.length > 0),
+    riskHeld,
+    riskLevel: risk.assessment?.level ?? null,
+    riskStatus: risk.assessment?.status ?? null,
+    payerLinkWaiting,
+    amlPending: amlRequired && !amlSigned,
+    orderLinesUnsaved,
+    periodIssueCount: periodIssues.length,
+    quoteAndPrepaymentReady,
+    openBlockingReasons,
+    conversionReady,
   };
-  // The tick of the tab bar: the optional medical tab gets it only when
-  // something in it is filled (owner 2026-10-22); empty it stays neutral
-  // while the readiness above still counts it as ready.
-  const medicalTabFilled = Boolean(draft && medicalStepHasContent({
-    ...draft,
-    hasMedicalRecords,
-    medicalDocumentCount: medicalDocuments.length,
-  }));
-  // The service step is optional too: its tick needs data (a program period,
-  // a requested service, a note); a new lead shows it open (QA 2026-10-25).
-  const serviceTabFilled = Boolean(draft && serviceStepHasContent(draft));
-  // A converted lead is finished: every step stands as done and read-only, only
-  // an optional step left empty says so (QA 2026-10-25, N-3: «Договор и смета —
-  // не завершено» on a lead that already is a patient).
-  const isStepTicked = (id: StepId) => (
-    id === "medical"
-      ? medicalTabFilled && (leadConverted || isStepReady(id))
-      : id === "service"
-        ? serviceTabFilled && (leadConverted || isStepReady(id))
-        : leadConverted || isStepReady(id)
+  const wizardStepStatuses = computeWizardStepStatuses(wizardStatusInput, tx);
+  const leadNextAction = draft ? computeLeadNextAction(wizardStatusInput, tx) : null;
+  const wizardHeaderBadges: WizardHeaderBadge[] = [];
+  if (draftIsMinor) {
+    wizardHeaderBadges.push({ key: "minor", label: tx("Несовершеннолетний", "Minderjährig"), tone: "info" });
+  }
+  if (isRepeatIntake) {
+    wizardHeaderBadges.push({
+      key: "repeat",
+      label: repeatPatientNumber ? `${tx("Повторное", "Erneut")} · ${repeatPatientNumber}` : tx("Повторное обращение", "Erneute Anfrage"),
+      tone: "info",
+    });
+  }
+  if (payer.data?.declaration?.payer_kind === "third_party" && payer.data?.status.paying_parent !== true) {
+    wizardHeaderBadges.push({
+      key: "payer",
+      label: payer.data.declaration.payer_type === "organisation"
+        ? tx("Плательщик: организация", "Zahler: Organisation")
+        : tx("Сторонний плательщик", "Dritter Zahler"),
+      tone: "neutral",
+    });
+  }
+  if (risk.assessment && (risk.assessment.level >= 2 || risk.assessment.status === "rejected" || risk.assessment.status === "review_required")) {
+    wizardHeaderBadges.push({
+      key: "risk",
+      label: risk.assessment.status === "rejected"
+        ? tx("Риск: отклонён", "Risiko: abgelehnt")
+        : tx(`Риск: уровень ${risk.assessment.level}`, `Risiko: Stufe ${risk.assessment.level}`),
+      tone: risk.assessment.status === "rejected" || risk.assessment.level >= 3 ? "error" : "warning",
+    });
+  }
+  const orderServicesAttentionCount = periodIssues.length
+    + (orderLinesUnsaved ? 1 : 0)
+    + openBlockingReasons.filter((reason) => readinessReasonOrderSubtab(reason) === "services").length
+    + (!quoteAndPrepaymentReady && !openBlockingReasons.some((reason) => ["Quote is not accepted", "Required prepayment is not complete"].includes(reason)) ? 1 : 0);
+  const orderDocsAttentionCount = openBlockingReasons.filter((reason) => readinessReasonOrderSubtab(reason) === "docs").length;
+  const nonMedicalPatientUploads = patientUploadDocuments.filter(
+    (item) => !medicalDocuments.some((medical) => medical.id === item.id),
   );
   // Why «Подписано на бумаге» would be refused now (409 `*_document_outdated`
   // of the paper signature): the button waits and the reason stands beside
@@ -9322,7 +9296,7 @@ ${serviceCommentLines.join("\n")}`
       if (reasons.length === 1 && reasons[0] === "client_order_signature_missing") return null;
       return {
         label: goToPayerLabel,
-        onClick: () => openValidationIssue({ key: "payer-declaration", step: "documents", message: "", fieldId: PAYER_SECTION_ID }),
+        onClick: () => openValidationIssue({ key: "payer-declaration", step: "payer_compliance", message: "", fieldId: PAYER_SECTION_ID }),
       };
     }
     if (isGwgPayerSheetIncomplete(error)) {
@@ -9332,13 +9306,13 @@ ${serviceCommentLines.join("\n")}`
         : PAYER_SECTION_ID;
       return {
         label: goToPayerLabel,
-        onClick: () => openValidationIssue({ key: "payer-declaration", step: "documents", message: "", fieldId }),
+        onClick: () => openValidationIssue({ key: "payer-declaration", step: "payer_compliance", message: "", fieldId }),
       };
     }
     if (riskGateRefusal(error)) {
       return {
         label: tx("Перейти к оценке риска", "Zur Risikobewertung"),
-        onClick: () => openValidationIssue({ key: "risk-assessment", step: "documents", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID }),
+        onClick: () => openValidationIssue({ key: "risk-assessment", step: "payer_compliance", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID }),
       };
     }
     const slot = representativeDocumentSlot(error);
@@ -9443,178 +9417,98 @@ ${serviceCommentLines.join("\n")}`
         className="flex h-[94vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-clip rounded-lg p-0 [&_dt]:font-mono [&_[data-wizard-field-label]]:font-mono sm:h-[min(96vh,68rem)] sm:w-[91vw] sm:max-w-[91vw] sm:pb-0"
       >
         <DialogTitle className="sr-only">{tx("Оформление обращения", "Lead-Aufnahme")}</DialogTitle>
-        <header className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-3 pr-14 sm:gap-4 sm:px-5 sm:pr-14">
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              {(() => {
-                const headerName = lead
-                  ? leadDisplayName(lead, tx)
-                  : existingPatient
-                    ? [existingPatient.first_name, existingPatient.last_name].filter(Boolean).join(" ")
-                  : createMode
-                    ? tx("Новый лид", "Neuer Lead")
-                    : tx("Оформление обращения", "Lead-Aufnahme");
-                // A long name is cut: the whole name on hover (QA 2026-11-11, B-10/B-15).
-                return (
-                  <h2 className="max-w-full truncate text-base font-semibold text-foreground" title={headerName}>
-                    {headerName}
-                  </h2>
-                );
-              })()}
-              {/* The countdown sits after the name: date, days left and what stops it (2026-10-23); the rule is in the tooltip. */}
-              {retentionDays != null && retentionDeadline ? (
-                <StatusChip
-                  role="status"
-                  data-lead-retention-countdown
-                  title={retentionCountdownHint(lang)}
-                  tone={retentionDays <= 3 ? "error" : "warning"}
-                  className="shrink-0"
-                >
-                  <CircleAlert aria-hidden="true" className="size-3.5" />
-                  {withFinalPeriod(retentionDeadlineNotice(retentionDeadline, retentionDays, lang))}
-                </StatusChip>
-              ) : null}
-            </div>
-            {isRepeatIntake ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {tx("Повторное обращение", "Erneute Anfrage")}
-                {repeatPatientNumber ? ` · ${repeatPatientNumber}` : ""}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {leadId && lead && ["new", "in_progress", "qualified"].includes(lead.qualification_status) ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 rounded-lg border-destructive/35 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
-                disabled={loading || isBusy}
-                onClick={openNotQualified}
+        <LeadWizardHeader
+          title={
+            lead
+              ? leadDisplayName(lead, tx)
+              : existingPatient
+                ? [existingPatient.first_name, existingPatient.last_name].filter(Boolean).join(" ")
+                : createMode
+                  ? tx("Новый лид", "Neuer Lead")
+                  : tx("Оформление обращения", "Lead-Aufnahme")
+          }
+          badges={wizardHeaderBadges}
+          retentionChip={
+            retentionDays != null && retentionDeadline ? (
+              <StatusChip
+                role="status"
+                data-lead-retention-countdown
+                title={retentionCountdownHint(lang)}
+                tone={retentionDays <= 3 ? "error" : "warning"}
+                className="shrink-0"
               >
-                {tx("Не подходит", "Nicht geeignet")}
-              </Button>
-            ) : null}
-            {leadId && lead && ["not_qualified", "archived"].includes(lead.qualification_status) ? (
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                className="h-8"
-                disabled={loading || isBusy}
-                onClick={() => {
-                  if (!leadId) return;
-                  void updateLeadStatus(leadId, "in_progress")
-                    .then(() => refreshLeadState())
-                    .catch((error) => setError(errorText(error, tx)));
-                }}
-              >
-                {tx("Вернуть в работу", "Zurück in Bearbeitung")}
-              </Button>
-            ) : null}
-            {/* An archived or deleted lead cannot be archived again (QA 2026-10-11, N-17). */}
-            {leadId && !(lead && (
+                <CircleAlert aria-hidden="true" className="size-3.5" />
+                {withFinalPeriod(retentionDeadlineNotice(retentionDeadline, retentionDays, lang))}
+              </StatusChip>
+            ) : null
+          }
+          canMarkNotQualified={Boolean(leadId && lead && ["new", "in_progress", "qualified"].includes(lead.qualification_status))}
+          canReopen={Boolean(leadId && lead && ["not_qualified", "archived"].includes(lead.qualification_status))}
+          canArchive={Boolean(
+            leadId && !(lead && (
               ["archived", "deleted"].includes(lead.qualification_status)
               || (lead.failed_outcome?.status ?? "none") !== "none"
               || isConvertedLead(lead)
-            )) ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-destructive hover:text-destructive"
-                title={tx("Архивировать обращение", "Lead archivieren")}
-                aria-label={tx("Архивировать обращение", "Lead archivieren")}
-                disabled={loading || isBusy}
-                onClick={() => setArchiveConfirmOpen(true)}
-              >
-                <Archive aria-hidden="true" className="size-3.5" />
-              </Button>
-            ) : null}
-            {onShowDetails && leadId ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={tx("Подробности обращения", "Lead-Details")}
-                aria-label={tx("Подробности обращения", "Lead-Details")}
-                disabled={loading || isBusy}
-                onClick={() => void flushLeadAutosaveRef.current().then(() => onShowDetails(leadId)).catch(showWizardError)}
-              >
-                <Eye aria-hidden="true" className="size-3.5" />
-              </Button>
-            ) : null}
-            {leadId ? (
-              <Button type="button" variant="outline" size="icon-sm" title={tx("Обновить", "Aktualisieren")} aria-label={tx("Обновить", "Aktualisieren")} disabled={loading || isBusy} onClick={() => void flushLeadAutosaveRef.current().then(() => Promise.all([reload(true, false, false, true), patientReview.refresh()])).catch(showWizardError)}>
-                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-              </Button>
-            ) : null}
-          </div>
-        </header>
+            )),
+          )}
+          canShowDetails={Boolean(onShowDetails && leadId)}
+          canRefresh={Boolean(leadId)}
+          loading={loading}
+          disabled={isBusy}
+          tx={tx}
+          onNotQualified={openNotQualified}
+          onReopen={() => {
+            if (!leadId) return;
+            void updateLeadStatus(leadId, "in_progress")
+              .then(() => refreshLeadState())
+              .catch((nextError) => setError(errorText(nextError, tx)));
+          }}
+          onArchive={() => setArchiveConfirmOpen(true)}
+          onShowDetails={() => {
+            if (!onShowDetails || !leadId) return;
+            void flushLeadAutosaveRef.current().then(() => onShowDetails(leadId)).catch(showWizardError);
+          }}
+          onRefresh={() => {
+            void flushLeadAutosaveRef.current()
+              .then(() => Promise.all([reload(true, false, false, true), patientReview.refresh()]))
+              .catch(showWizardError);
+          }}
+        />
 
-        <nav
-          ref={stepNavRef}
-          // A thin scrollbar shows only when steps lie outside (1024 px): the
-          // hint that more steps exist (QA 2026-11-11, B-09).
-          className="shrink-0 overflow-x-auto overscroll-x-contain border-b border-border bg-card [scrollbar-width:thin]"
-          aria-label={tx("Этапы оформления", "Schritte der Lead-Aufnahme")}
-        >
-          <div className="flex w-max min-w-full justify-center px-3 py-2 max-sm:w-full max-sm:px-2">
-            <div ref={stepTabsRef} className="t-tabs lead-wizard-step-tabs" role="tablist">
-              <span ref={stepPillRef} className="t-tabs-pill lead-wizard-step-pill" aria-hidden="true" />
-              {STEPS.map((item, itemIndex) => {
-                const selected = item.id === step;
-                const done = isStepTicked(item.id);
-                const optionalEmpty = (item.id === "medical" || item.id === "service") && !done && (leadConverted || isStepReady(item.id));
-                const StepIcon = isRepeatIntake && item.id === "release" ? ClipboardCheck : STEP_ICONS[item.id];
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    id={`lead-wizard-tab-${item.id}`}
-                    aria-controls="lead-wizard-step-panel"
-                    tabIndex={selected ? 0 : -1}
-                    data-step={item.id}
-                    title={stepLabel(item)}
-                    disabled={loading || isBusy}
-                    onClick={() => navigateToStep(item.id)}
-                    onKeyDown={(event) => {
-                      const targetIndex = event.key === "ArrowRight" ? (itemIndex + 1) % STEPS.length
-                        : event.key === "ArrowLeft" ? (itemIndex + STEPS.length - 1) % STEPS.length
-                          : event.key === "Home" ? 0
-                            : event.key === "End" ? STEPS.length - 1
-                              : null;
-                      if (targetIndex === null) return;
-                      event.preventDefault();
-                      stepTabsRef.current?.querySelector<HTMLElement>(`[data-step="${STEPS[targetIndex].id}"]`)?.focus();
-                    }}
-                    aria-selected={selected}
-                    aria-current={selected ? "step" : undefined}
-                    className="t-tab lead-wizard-step-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <StepIcon aria-hidden="true" className="size-4 shrink-0" />
-                    <span className="whitespace-nowrap max-sm:sr-only">{stepLabel(item)}</span>
-                    <span
-                      aria-hidden="true"
-                      data-count
-                      data-state={done ? "complete" : "pending"}
-                      className="lead-wizard-step-state"
-                    >
-                      {done ? <Check aria-hidden="true" className="size-3" /> : itemIndex + 1}
-                    </span>
-                    <span className="sr-only">{done
-                      ? tx(" — выполнено", " — erledigt")
-                      : optionalEmpty
-                        ? tx(" — необязательно, не заполнено", " — optional, nicht ausgefüllt")
-                        : tx(" — не завершено", " — noch offen")}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <p aria-hidden="true" className="pb-2 text-center text-xs font-medium text-foreground sm:hidden">{stepLabel(STEPS[stepIndex])}</p>
-        </nav>
+        <LeadWizardNextActionBar
+          action={leadNextAction}
+          currentStep={step}
+          disabled={loading || isBusy}
+          onJump={(targetStep, targetSubtab, targetFieldId) => {
+            if (targetStep === "signing_release" && step !== "signing_release" && !targetFieldId) {
+              void navigateToStep("signing_release");
+              return;
+            }
+            if (targetStep !== step && !leadId && createMode) {
+              void navigateToStep(targetStep);
+              return;
+            }
+            openValidationIssue({
+              key: "next-action",
+              step: targetStep,
+              subtab: targetSubtab,
+              message: "",
+              fieldId: targetFieldId,
+            });
+          }}
+        />
+
+        <LeadWizardStepNav
+          step={step}
+          statuses={wizardStepStatuses}
+          isRepeatIntake={isRepeatIntake}
+          disabled={loading || isBusy}
+          tx={tx}
+          stepNavRef={stepNavRef}
+          stepTabsRef={stepTabsRef}
+          stepPillRef={stepPillRef}
+          onSelect={(target) => void navigateToStep(target)}
+        />
 
         <main ref={stepPanelRef} id="lead-wizard-step-panel" role="tabpanel" aria-labelledby={`lead-wizard-tab-${step}`} tabIndex={-1} aria-busy={loading || isBusy} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-scroll overscroll-contain bg-muted p-3 outline-none [scrollbar-gutter:stable]">
           <SanctionsLeadBanner leadId={leadId} refreshKey={lead} className="mb-2" />
@@ -9649,8 +9543,8 @@ ${serviceCommentLines.join("\n")}`
               ) : null}
             </div>
           ) : null}
-          {/* Read-only for a converted lead: every control inside is off, the tabs above stay (QA 2026-10-25). */}
-          <fieldset disabled={leadConverted} aria-readonly={leadConverted || undefined} data-readonly={leadConverted ? "true" : undefined} className="m-0 min-w-0 border-0 p-0">
+          {/* Read-only for a converted lead: every control inside is off, the tabs and Step 4 subtab switcher stay usable (QA 2026-10-25). */}
+          <fieldset disabled={leadConverted && step !== "order_docs"} aria-readonly={leadConverted || undefined} data-readonly={leadConverted ? "true" : undefined} className="m-0 min-w-0 border-0 p-0">
           {/* The fieldset turns native controls off; the scope turns off the shared
               ones it cannot reach (date pickers, lists in portals) — QA 2026-10-25, F-W8. */}
           <ClientFormEditContext.Provider value={clientFormEdit}>
@@ -9682,8 +9576,8 @@ ${serviceCommentLines.join("\n")}`
           ) : null}
           {loading && !lead ? <div role="status" aria-live="polite" className="flex items-center gap-2 py-12 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{tx("Загрузка…", "Wird geladen…")}</div> : null}
 
-          {draft && step === "master_data" ? (
-            <section className="min-w-0 space-y-2">
+          {draft && step === "client" ? (
+            <section className="min-w-0 space-y-2.5">
               {sessionPrefill?.notice || showSourcePepHint ? (
                 <div
                   data-testid="lead-prefilled-from-source"
@@ -9702,46 +9596,55 @@ ${serviceCommentLines.join("\n")}`
                   ) : null}
                 </div>
               ) : null}
+              {lead?.message ? (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs leading-5 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100" data-testid="lead-wizard-client-message">
+                  <MessageSquareText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-[11px] font-medium opacity-80">
+                      <span>{tx("Комментарий клиента", "Kundennachricht")}</span>:
+                    </span>{" "}
+                    <span className="whitespace-pre-wrap break-words">{lead.message}</span>
+                  </div>
+                </div>
+              ) : null}
               {lead ? (
-                <Section icon={ClipboardList} title={tx("Данные опросника", "Fragebogendaten")}>
-                <LeadQuestionnaireFacts
-                  items={[
-                    { label: tx("Тип", "Typ"), value: <StatusBadge tone={intakeTypeTone(lead)}>{intakeTypeLabel(lead, tx)}</StatusBadge> },
-                    { label: tx("Канал поступления", "Eingangskanal"), value: lead.source ? leadSourceLabel(lead.source, t) : tx("Не указано", "Nicht angegeben") },
-                    { label: tx("Тип формы", "Formulartyp"), value: intakeFlowLabel(lead.flow, tx) },
-                    ...(isExternalIntakeLead ? [{
-                      label: tx("Язык заполнения", "Eingabesprache"),
-                      value: normalizedLanguageCode(lead.locale)
-                        ? languageLabel(normalizedLanguageCode(lead.locale), lang)
-                        : lead.locale || tx("Не указано", "Nicht angegeben"),
-                    }] : []),
-                    ...(isExternalIntakeLead ? [
-                      { label: tx("Тип основного телефона", "Typ der Hauptnummer"), value: phoneTypeLabel(lead.primary_phone_type, tx) },
-                      ...(lead.phones?.length
-                        ? lead.phones.map((item, index, all) => ({
-                            label: all.length > 1
-                              ? `${tx("Телефон из опросника", "Telefon aus dem Fragebogen")} ${index + 1}`
-                              : tx("Телефон из опросника", "Telefon aus dem Fragebogen"),
-                            value: `${item.number} · ${phoneTypeLabel(item.type, tx)}`,
-                          }))
-                        : [{
-                            label: tx("Телефоны из опросника", "Telefonnummern aus dem Fragebogen"),
-                            value: tx("Не указано", "Nicht angegeben"),
-                          }]),
-                    ] : []),
-                    ...(lead.message ? [{
-                      label: tx("Комментарий клиента", "Kundennachricht"),
-                      value: (
-                        <span className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 font-normal text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
-                          <MessageSquareText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <span className="min-w-0 whitespace-pre-wrap break-words">{lead.message}</span>
-                        </span>
-                      ),
-                      wide: true,
-                    }] : []),
-                  ]}
-                />
-                </Section>
+                <WizardCollapsibleCard
+                  testId="lead-wizard-questionnaire-facts"
+                  title={tx("Данные опросника", "Fragebogendaten")}
+                  badge={<StatusBadge tone={intakeTypeTone(lead)}>{intakeTypeLabel(lead, tx)}</StatusBadge>}
+                  summary={[
+                    lead.source ? leadSourceLabel(lead.source, t) : null,
+                    intakeFlowLabel(lead.flow, tx),
+                  ].filter(Boolean).join(" · ")}
+                  defaultOpen={false}
+                >
+                  <LeadQuestionnaireFacts
+                    items={[
+                      { label: tx("Канал поступления", "Eingangskanal"), value: lead.source ? leadSourceLabel(lead.source, t) : tx("Не указано", "Nicht angegeben") },
+                      { label: tx("Тип формы", "Formulartyp"), value: intakeFlowLabel(lead.flow, tx) },
+                      ...(isExternalIntakeLead ? [{
+                        label: tx("Язык заполнения", "Eingabesprache"),
+                        value: normalizedLanguageCode(lead.locale)
+                          ? languageLabel(normalizedLanguageCode(lead.locale), lang)
+                          : lead.locale || tx("Не указано", "Nicht angegeben"),
+                      }] : []),
+                      ...(isExternalIntakeLead ? [
+                        { label: tx("Тип основного телефона", "Typ der Hauptnummer"), value: phoneTypeLabel(lead.primary_phone_type, tx) },
+                        ...(lead.phones?.length
+                          ? lead.phones.map((item, index, all) => ({
+                              label: all.length > 1
+                                ? `${tx("Телефон из опросника", "Telefon aus dem Fragebogen")} ${index + 1}`
+                                : tx("Телефон из опросника", "Telefon aus dem Fragebogen"),
+                              value: `${item.number} · ${phoneTypeLabel(item.type, tx)}`,
+                            }))
+                          : [{
+                              label: tx("Телефоны из опросника", "Telefonnummern aus dem Fragebogen"),
+                              value: tx("Не указано", "Nicht angegeben"),
+                            }]),
+                      ] : []),
+                    ]}
+                  />
+                </WizardCollapsibleCard>
               ) : null}
               <Step1PortalProvider
                 mode={step1Portal.mode}
@@ -9753,21 +9656,32 @@ ${serviceCommentLines.join("\n")}`
                 tx={tx}
               >
               <Section
-                icon={isMinor(draft.birthDate, new Date()) ? Baby : SquareUserRound}
-                title={isMinor(draft.birthDate, new Date()) ? tx("Личные данные ребёнка", "Persönliche Daten des Kindes") : tx("Личные данные", "Persönliche Daten")}
+                icon={draftIsMinor ? Baby : SquareUserRound}
+                title={draftIsMinor ? tx("Личные данные ребёнка", "Persönliche Daten des Kindes") : tx("Личные данные", "Persönliche Daten")}
                 accessory={isRepeatIntake ? null : (
                   <div className="flex flex-wrap items-center justify-end gap-2">
+                    {leadId && !leadConverted ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 gap-1.5"
+                        data-testid="lead-wizard-portal-access"
+                        disabled={isBusy}
+                        onClick={() => setPortalAccessOpen(true)}
+                      >
+                        <KeyRound aria-hidden="true" className="size-3.5" />
+                        {tx("Доступ к кабинету", "Zugang zum Kabinett")}
+                      </Button>
+                    ) : null}
                     <Step1FillModeSwitch mode={step1Portal.mode} onChange={step1Portal.setMode} disabled={isBusy} tx={tx} />
                     {/* Everything the client fills in, staff fill in too: the client's own form (owner 2026-10-29). */}
                     {canEditClientForm || (!leadId && canEditPayerLink) ? (
-                      // Shown from the start (owner 2026-10-30): the form needs the lead, so on a new
-                      // lead it waits for the first «Далее» and says so.
-                      // A disabled button shows no tooltip: the wrapper carries it.
                       <span className="inline-flex" data-testid="lead-wizard-client-form-wrapper" title={canEditClientForm ? undefined : tx(
                         "Сначала заполните имя, дату рождения, пол и e-mail и нажмите «Далее» — после создания обращения анкету можно заполнить за клиента",
                         "Zuerst Name, Geburtsdatum, Geschlecht und E-Mail ausfüllen und «Weiter» klicken – danach kann das Formular für den Kunden ausgefüllt werden",
                       )}>
-                        <Button type="button" size="sm" className="gap-1.5" data-testid="lead-wizard-client-form"
+                        <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" data-testid="lead-wizard-client-form"
                           aria-label={tx("Заполнить анкету за клиента", "Formular für den Kunden ausfüllen")}
                           disabled={!canEditClientForm} onClick={() => openClientForm("person")}>
                           <FileText className="size-3.5" />
@@ -10251,7 +10165,12 @@ ${serviceCommentLines.join("\n")}`
                           ))}
                         </NativeComboboxSelect>
                       </label>
-                    ) : null}
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" data-testid="lead-custody-loading">
+                        <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+                        <span>{tx("Загружается статус опеки и представителей…", "Sorgerecht und Vertreter werden geladen…")}</span>
+                      </div>
+                    )}
                     {draft.trustedContacts.filter((contact) => isParentOrGuardianRelation(contact.relation)).length === 0 ? (
                       <EmptyCell>{tx("Представитель не указан", "Kein Vertreter angegeben")}</EmptyCell>
                     ) : (
@@ -10323,6 +10242,167 @@ ${serviceCommentLines.join("\n")}`
                   </div>
                 </Section>
               ) : null}
+              {leadId ? (
+                <div id={IDENTITY_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
+                  <Section
+                    icon={IdCard}
+                    className={WIZARD_DOCUMENT_SECTION_CLASS}
+                    title={draftIsMinor
+                      ? tx("Документы, удостоверяющие личность (представители и ребёнок)", "Ausweisdokumente (Vertreter und Kind)")
+                      : tx("Документ, удостоверяющий личность", "Ausweisdokument")}
+                    accessory={(
+                      <span className="inline-flex flex-wrap items-center justify-end gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {tx("PDF, JPG или PNG · до 25 МБ", "PDF, JPG oder PNG · bis 25 MB")}
+                        </span>
+                        <input
+                          id="lead-file-identity"
+                          type="file"
+                          className="peer sr-only"
+                          accept={LEAD_UPLOAD_ACCEPT}
+                          disabled={isBusy}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            if (file) {
+                              void upload("identity", [file]);
+                              event.currentTarget.value = "";
+                            }
+                          }}
+                        />
+                        <label
+                          htmlFor="lead-file-identity"
+                          className={cn(
+                            buttonVariants({ variant: wizardDocuments.identity.length > 0 ? "outline" : "default", size: "sm" }),
+                            "h-8 rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
+                            isBusy && "pointer-events-none opacity-50",
+                          )}
+                        >
+                          {busy === "upload-identity" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Upload aria-hidden="true" className="size-3.5" />}
+                          {busy === "upload-identity" ? tx("Загрузка…", "Wird hochgeladen…") : wizardDocuments.identity.length > 0 ? tx("Добавить файл", "Datei hinzufügen") : tx("Загрузить файл", "Datei hochladen")}
+                        </label>
+                      </span>
+                    )}
+                  >
+                    {/* Trigger flow 2026-10-07: staff enter the document data from the scan; the lead only uploads it. */}
+                    {(() => {
+                      const cabinetScanIds = new Set((step1Portal.intake?.identity_documents ?? []).map((file) => file.id));
+                      const hasCabinetScan = [...cabinetScanIds].some((id) => !wizardDocuments.identity.some((document) => document.id === id));
+                      const patientScans = (
+                        <WizardDocumentRows
+                          documents={wizardDocuments.identity}
+                          complianceKind="identity"
+                          emptyLabel={hasCabinetScan ? "" : tx("Файл не загружен", "Keine Datei hochgeladen")}
+                          lang={lang}
+                          busy={busy}
+                          disabled={isBusy}
+                          tx={tx}
+                          onOpen={(document) => void openOrDownloadDocument(document)}
+                          onDownload={(document) => void downloadDocument(document)}
+                          onSign={(document, kind) => void signDocument(document.id, kind)}
+                          onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                          onChanged={() => { void refreshDocumentsState(); }}
+                          signBlockedReason={identityConfirmBlocked}
+                        />
+                      );
+                      return (
+                        <>
+                          {step1Portal.error ? (
+                            <WizardLoadError
+                              message={tx("Не удалось загрузить данные кабинета (документ и представители)", "Portaldaten (Ausweis und Vertretung) konnten nicht geladen werden")}
+                              detail={errorText(step1Portal.error, tx)}
+                              onRetry={() => void reloadStep1PortalState()}
+                              tx={tx}
+                              testId="lead-portal-intake-load-error"
+                            />
+                          ) : null}
+                          <LeadIdentityDocumentData
+                            leadId={leadId}
+                            intake={step1Portal.intake}
+                            fallbackValidUntil={draft.passportExpiry}
+                            minor={draftIsMinor}
+                            tx={tx}
+                            lang={lang}
+                            disabled={isBusy}
+                            patientScans={patientScans}
+                            patientScanIds={wizardDocuments.identity.map((document) => document.id)}
+                            // Read file by file, named as the rows above; the archive is not offered.
+                            patientScanFiles={sortWizardDocumentsNewestFirst(wizardDocuments.identity)
+                              .filter((document) => document.is_latest_version && !wizardDocumentIsArchived(document))
+                              .map((document) => ({ id: document.id, name: wizardDocumentFilename(document) }))}
+                            patientBirthDate={draft.birthDate || null}
+                            patientScanConfirmed={readinessChecks.get("identity_document_verified") ?? null}
+                            patientHolder={{
+                              lastName: draft.lastName,
+                              firstName: draft.firstName,
+                              birthDate: draft.birthDate,
+                              legalSex: draft.legalSex,
+                              citizenships: draft.citizenships,
+                            }}
+                            // What staff ticked in the scan's proposal goes into the
+                            // wizard's own fields and is stored with the lead as usual.
+                            onApplyPatientHolder={(next) => {
+                              if (next.lastName) patch("lastName", next.lastName);
+                              if (next.firstName) patch("firstName", next.firstName);
+                              if (next.birthDate) patch("birthDate", next.birthDate);
+                              if (next.legalSex) patch("legalSex", next.legalSex);
+                              if (next.citizenship && !draft.citizenships.includes(next.citizenship)) {
+                                handleAmlCountryChange({ citizenships: [...draft.citizenships, next.citizenship] });
+                              }
+                            }}
+                            // A representative's ticked name and birth date go into the
+                            // contact (stored with the lead's autosave, as the contact
+                            // dialog would); a citizenship is added to the person's data
+                            // at once (owner 2026-11-10: the scan fills, not only compares).
+                            onApplyRepresentativeHolder={(person, next) => {
+                              if (next.lastName || next.firstName || next.birthDate) {
+                                const first = next.firstName ?? person.first_name ?? "";
+                                const last = next.lastName ?? person.last_name ?? "";
+                                setDraft((current) => current ? {
+                                  ...current,
+                                  trustedContacts: current.trustedContacts.map((contact) => contact.id === person.id
+                                    ? {
+                                      ...contact,
+                                      name: [first.trim(), last.trim()].filter(Boolean).join(" ") || contact.name,
+                                      birthDate: next.birthDate ?? contact.birthDate,
+                                    }
+                                    : contact),
+                                } : current);
+                              }
+                              const loaded: RepresentativeScanDetails = {
+                                first_name: person.first_name ?? "",
+                                last_name: person.last_name ?? "",
+                                citizenships: [...person.citizenships],
+                              };
+                              const values: RepresentativeScanDetails = {
+                                first_name: next.firstName ?? loaded.first_name,
+                                last_name: next.lastName ?? loaded.last_name,
+                                citizenships: next.citizenship && !person.citizenships.includes(next.citizenship)
+                                  ? [...person.citizenships, next.citizenship]
+                                  : loaded.citizenships,
+                              };
+                              if (leadId && JSON.stringify(values) !== JSON.stringify(loaded)) {
+                                void updateLeadRepresentativeFromScan(leadId, person.id, values, loaded).then(
+                                  (representation) => {
+                                    applyStep1Representation(representation);
+                                    void risk.controller.reload();
+                                  },
+                                  (cause) => setError(errorText(cause, tx)),
+                                );
+                              }
+                            }}
+                            representativeFiles={representativeFileRows}
+                            onSaved={() => {
+                              void reloadStep1PortalState();
+                              void risk.controller.reload();
+                            }}
+                            onUploaded={afterRepresentativeUpload}
+                          />
+                        </>
+                      );
+                    })()}
+                  </Section>
+                </div>
+              ) : null}
               {/* Inside the portal state too: the lead fills the insurance in the cabinet, its
                   fields carry the «от пациента» marker like the personal ones (QA 2026-10-11, N-03). */}
               <Section icon={ShieldHalf} title={tx("Страхование", "Versicherung")}>
@@ -10353,98 +10433,101 @@ ${serviceCommentLines.join("\n")}`
                     <option value="no">{tx("Нет, самооплата", "Nein, Selbstzahler")}</option>
                   </NativeComboboxSelect>
                 </Field>
-                <Field
-                  label={tx("Тип страхования", "Versicherungsart")}
-                  portalField="insurance_type"
-                  required={draft.hasInsurance === "yes"}
-                  error={visibleMasterError("insuranceType")}
-                  errorId={`${MASTER_FIELD_IDS.insuranceType}-error`}
-                  htmlFor={MASTER_FIELD_IDS.insuranceType}
-                >
-                  <NativeComboboxSelect
-                    id={MASTER_FIELD_IDS.insuranceType}
-                    name="insurance_type"
-                    value={draft.insuranceType}
-                    required={draft.hasInsurance === "yes"}
-                    aria-invalid={Boolean(visibleMasterError("insuranceType"))}
-                    aria-describedby={visibleMasterError("insuranceType") ? `${MASTER_FIELD_IDS.insuranceType}-error` : undefined}
-                    className={cn(selectClass, visibleMasterError("insuranceType") && "border-destructive")}
-                    onBlur={() => touchMasterField("insuranceType")}
-                    onChange={(event) => patch("insuranceType", event.target.value)}
-                  >
-                    <option value="">{tx("Выберите", "Auswählen")}</option>
-                    <option value="private">{tx("Частное", "Privat")}</option>
-                    <option value="public">{tx("Государственное", "Gesetzlich")}</option>
-                    <option value="foreign">{tx("Иностранное", "Ausland")}</option>
-                    <option value="self_pay">{tx("Самооплата", "Selbstzahler")}</option>
-                  </NativeComboboxSelect>
-                </Field>
-                <Field
-                  label={tx("Страховая компания", "Versicherer")}
-                  note={clientVisibleNote}
-                  portalField="insurance_provider"
-                  required={draft.hasInsurance === "yes"}
-                  error={visibleMasterError("insuranceProvider")}
-                  errorId={`${MASTER_FIELD_IDS.insuranceProvider}-error`}
-                  htmlFor={MASTER_FIELD_IDS.insuranceProvider}
-                >
-                  <Input
-                    id={MASTER_FIELD_IDS.insuranceProvider}
-                    name="insurance_provider"
-                    required={draft.hasInsurance === "yes"}
-                    aria-invalid={Boolean(visibleMasterError("insuranceProvider"))}
-                    aria-describedby={visibleMasterError("insuranceProvider") ? `${MASTER_FIELD_IDS.insuranceProvider}-error` : undefined}
-                    className={inputClass}
-                    value={draft.insuranceProvider}
-                    onBlur={() => touchMasterField("insuranceProvider")}
-                    onChange={(event) => patch("insuranceProvider", event.target.value)}
-                  />
-                </Field>
-                <Field
-                  label={tx("Номер полиса", "Versicherungsnummer")}
-                  note={clientVisibleNote}
-                  portalField="insurance_number"
-                  required={draft.hasInsurance === "yes"}
-                  error={visibleMasterError("insuranceNumber")}
-                  errorId={`${MASTER_FIELD_IDS.insuranceNumber}-error`}
-                  htmlFor={MASTER_FIELD_IDS.insuranceNumber}
-                >
-                  <Input
-                    id={MASTER_FIELD_IDS.insuranceNumber}
-                    name="insurance_number"
-                    autoComplete="off"
-                    required={draft.hasInsurance === "yes"}
-                    aria-invalid={Boolean(visibleMasterError("insuranceNumber"))}
-                    aria-describedby={visibleMasterError("insuranceNumber") ? `${MASTER_FIELD_IDS.insuranceNumber}-error` : undefined}
-                    className={inputClass}
-                    value={draft.insuranceNumber}
-                    onBlur={() => touchMasterField("insuranceNumber")}
-                    onChange={(event) => patch("insuranceNumber", event.target.value)}
-                  />
-                </Field>
-                <Field label={tx("Покрывает лечение в Германии", "Deckung in Deutschland")} portalField="insurance_covers_germany" htmlFor={STEP1_CONTROL_IDS.insuranceCoversGermany}>
-                  <NativeComboboxSelect
-                    id={STEP1_CONTROL_IDS.insuranceCoversGermany}
-                    name="insurance_covers_germany"
-                    value={draft.insuranceCoversGermany}
-                    className={selectClass}
-                    disabled={draft.hasInsurance === "no"}
-                    onChange={(event) => patch("insuranceCoversGermany", event.target.value)}
-                  >
-                    <option value="">{tx("Не указано", "Nicht angegeben")}</option>
-                    <option value="yes">{tx("Да", "Ja")}</option>
-                    <option value="no">{tx("Нет", "Nein")}</option>
-                    <option value="not_sure">{tx("Не уверен", "Nicht sicher")}</option>
-                  </NativeComboboxSelect>
-                </Field>
+                {draft.hasInsurance !== "no" ? (
+                  <>
+                    <Field
+                      label={tx("Тип страхования", "Versicherungsart")}
+                      portalField="insurance_type"
+                      required={draft.hasInsurance === "yes"}
+                      error={visibleMasterError("insuranceType")}
+                      errorId={`${MASTER_FIELD_IDS.insuranceType}-error`}
+                      htmlFor={MASTER_FIELD_IDS.insuranceType}
+                    >
+                      <NativeComboboxSelect
+                        id={MASTER_FIELD_IDS.insuranceType}
+                        name="insurance_type"
+                        value={draft.insuranceType}
+                        required={draft.hasInsurance === "yes"}
+                        aria-invalid={Boolean(visibleMasterError("insuranceType"))}
+                        aria-describedby={visibleMasterError("insuranceType") ? `${MASTER_FIELD_IDS.insuranceType}-error` : undefined}
+                        className={cn(selectClass, visibleMasterError("insuranceType") && "border-destructive")}
+                        onBlur={() => touchMasterField("insuranceType")}
+                        onChange={(event) => patch("insuranceType", event.target.value)}
+                      >
+                        <option value="">{tx("Выберите", "Auswählen")}</option>
+                        <option value="private">{tx("Частное", "Privat")}</option>
+                        <option value="public">{tx("Государственное", "Gesetzlich")}</option>
+                        <option value="foreign">{tx("Иностранное", "Ausland")}</option>
+                        <option value="self_pay">{tx("Самооплата", "Selbstzahler")}</option>
+                      </NativeComboboxSelect>
+                    </Field>
+                    <Field
+                      label={tx("Страховая компания", "Versicherer")}
+                      note={clientVisibleNote}
+                      portalField="insurance_provider"
+                      required={draft.hasInsurance === "yes" && draft.insuranceType !== "self_pay"}
+                      error={visibleMasterError("insuranceProvider")}
+                      errorId={`${MASTER_FIELD_IDS.insuranceProvider}-error`}
+                      htmlFor={MASTER_FIELD_IDS.insuranceProvider}
+                    >
+                      <Input
+                        id={MASTER_FIELD_IDS.insuranceProvider}
+                        name="insurance_provider"
+                        required={draft.hasInsurance === "yes" && draft.insuranceType !== "self_pay"}
+                        aria-invalid={Boolean(visibleMasterError("insuranceProvider"))}
+                        aria-describedby={visibleMasterError("insuranceProvider") ? `${MASTER_FIELD_IDS.insuranceProvider}-error` : undefined}
+                        className={inputClass}
+                        value={draft.insuranceProvider}
+                        onBlur={() => touchMasterField("insuranceProvider")}
+                        onChange={(event) => patch("insuranceProvider", event.target.value)}
+                      />
+                    </Field>
+                    <Field
+                      label={tx("Номер полиса", "Versicherungsnummer")}
+                      note={clientVisibleNote}
+                      portalField="insurance_number"
+                      required={draft.hasInsurance === "yes" && draft.insuranceType !== "self_pay"}
+                      error={visibleMasterError("insuranceNumber")}
+                      errorId={`${MASTER_FIELD_IDS.insuranceNumber}-error`}
+                      htmlFor={MASTER_FIELD_IDS.insuranceNumber}
+                    >
+                      <Input
+                        id={MASTER_FIELD_IDS.insuranceNumber}
+                        name="insurance_number"
+                        autoComplete="off"
+                        required={draft.hasInsurance === "yes" && draft.insuranceType !== "self_pay"}
+                        aria-invalid={Boolean(visibleMasterError("insuranceNumber"))}
+                        aria-describedby={visibleMasterError("insuranceNumber") ? `${MASTER_FIELD_IDS.insuranceNumber}-error` : undefined}
+                        className={inputClass}
+                        value={draft.insuranceNumber}
+                        onBlur={() => touchMasterField("insuranceNumber")}
+                        onChange={(event) => patch("insuranceNumber", event.target.value)}
+                      />
+                    </Field>
+                    <Field label={tx("Покрывает лечение в Германии", "Deckung in Deutschland")} portalField="insurance_covers_germany" htmlFor={STEP1_CONTROL_IDS.insuranceCoversGermany}>
+                      <NativeComboboxSelect
+                        id={STEP1_CONTROL_IDS.insuranceCoversGermany}
+                        name="insurance_covers_germany"
+                        value={draft.insuranceCoversGermany}
+                        className={selectClass}
+                        onChange={(event) => patch("insuranceCoversGermany", event.target.value)}
+                      >
+                        <option value="">{tx("Не указано", "Nicht angegeben")}</option>
+                        <option value="yes">{tx("Да", "Ja")}</option>
+                        <option value="no">{tx("Нет", "Nein")}</option>
+                        <option value="not_sure">{tx("Не уверен", "Nicht sicher")}</option>
+                      </NativeComboboxSelect>
+                    </Field>
+                  </>
+                ) : null}
               </div>
               </Section>
               </Step1PortalProvider>
             </section>
           ) : null}
 
-          {draft && lead && step === "medical" ? (
-            <section className="space-y-2">
+          {draft && lead && step === "request" ? (
+            <section className="min-w-0 space-y-2.5">
               {clinicalLoadFailed ? (
                 <Banner tone="error" data-testid="lead-wizard-clinical-load-failed">
                   {tx(
@@ -10453,42 +10536,105 @@ ${serviceCommentLines.join("\n")}`
                   )}
                 </Banner>
               ) : null}
-              <Section icon={MessageSquareText} title={tx("Обращение", "Anliegen")}>
-              <Field label={tx("Направивший врач", "Zuweisender Arzt")}><Input className={inputClass} value={draft.referrer} onChange={(event) => patch("referrer", event.target.value)} /></Field>
-              <PreviousRequestsPanel
-                requests={previousRequests.requests}
-                currentConcern={draft.concern}
-                tx={tx}
-                specialtyLabel={specialtyLabel}
-                onUse={(concern) => patch("concern", concern)}
-              />
-              {/* Trigger flow 13.2: what the lead wrote in the cabinet, with the lead's medical uploads. */}
-              <LeadPatientConcern
-                reason={step1Portal.intake?.request_reason}
-                documents={patientUploadDocuments}
-                currentConcern={draft.concern}
-                onTransfer={(text) => patch("concern", text)}
-                onOpen={(document) => void openOrDownloadDocument(document)}
-                onDownload={(document) => void downloadDocument(document)}
-                tx={tx}
-                disabled={isBusy}
-              />
-              <Field label={tx("Причина обращения", "Anliegen")}>
-                <textarea
-                  id={SERVICE_CONCERN_ID}
-                  className={cn(textareaClass, "min-h-20 resize-y bg-card")}
-                  value={draft.concern}
-                  onChange={(event) => patch("concern", event.target.value)}
+              <Section icon={MessageSquareText} title={tx("Обращение и специализация", "Anliegen & Fachrichtung")}>
+                <div className="wizard-form-grid grid gap-x-3 gap-y-2 md:grid-cols-2">
+                  <Field
+                    label={tx("Специализации", "Fachrichtungen")}
+                    required
+                    error={orderFieldError("specialties")}
+                    errorId={`${SERVICE_SPECIALTIES_ID}-error`}
+                  >
+                    <NativeComboboxSelect
+                      id={SERVICE_SPECIALTIES_ID}
+                      aria-label={tx("Добавить специализацию", "Fachrichtung hinzufügen")}
+                      aria-invalid={Boolean(orderFieldError("specialties"))}
+                      aria-describedby={orderFieldError("specialties") ? `${SERVICE_SPECIALTIES_ID}-error` : undefined}
+                      name="specialty"
+                      value=""
+                      selectedValues={selectedSpecializationItems.map((item) => item.id)}
+                      showValueIndicator={false}
+                      hidePlaceholderOption
+                      selectedLabel={
+                        draft.specialties.length > 0
+                          ? `${tx("Выбрано", "Ausgewählt")}: ${draft.specialties.map((value) => specialtyLabel(value)).join(", ")}`
+                          : undefined
+                      }
+                      title={draft.specialties.map((value) => specialtyLabel(value)).join(", ") || undefined}
+                      onChange={(event) => {
+                        const selected = specialties.find((item) => item.id === event.target.value);
+                        if (!selected) return;
+                        const value = specializationValue(selected);
+                        if (draft.specialties.includes(value)) removeSpecializationSelection(value);
+                        else patch("specialties", [...draft.specialties, value]);
+                      }}
+                      className={cn(selectClass, orderFieldError("specialties") && "border-destructive")}
+                    >
+                      <option value="">{tx("Добавить специализацию", "Fachrichtung hinzufügen")}</option>
+                      {specialties.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {lang === "de" ? item.name_de || item.name_en : item.name_ru || item.name_de || item.name_en}
+                        </option>
+                      ))}
+                    </NativeComboboxSelect>
+                    {draft.specialties.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5" data-testid="lead-wizard-selected-specialties">
+                        {draft.specialties.map((value) => (
+                          <span
+                            key={value}
+                            className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground"
+                          >
+                            <span>{specialtyLabel(value)}</span>
+                            <button
+                              type="button"
+                              className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              aria-label={`${tx("Удалить специализацию", "Fachrichtung entfernen")}: ${specialtyLabel(value)}`}
+                              onClick={() => removeSpecializationSelection(value)}
+                            >
+                              <X aria-hidden="true" className="size-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </Field>
+                  <Field label={tx("Направивший врач", "Zuweisender Arzt")}>
+                    <Input className={inputClass} value={draft.referrer} onChange={(event) => patch("referrer", event.target.value)} />
+                  </Field>
+                </div>
+                <PreviousRequestsPanel
+                  requests={previousRequests.requests}
+                  currentConcern={draft.concern}
+                  tx={tx}
+                  specialtyLabel={specialtyLabel}
+                  onUse={(concern) => patch("concern", concern)}
                 />
-              </Field>
+                {/* Trigger flow 13.2: what the lead wrote in the cabinet; uploads live once below in Medical Documents. */}
+                <LeadPatientConcern
+                  reason={step1Portal.intake?.request_reason}
+                  documents={[]}
+                  currentConcern={draft.concern}
+                  onTransfer={(text) => patch("concern", text)}
+                  onOpen={(document) => void openOrDownloadDocument(document)}
+                  onDownload={(document) => void downloadDocument(document)}
+                  tx={tx}
+                  disabled={isBusy}
+                />
+                <Field label={tx("Причина обращения", "Anliegen")}>
+                  <textarea
+                    id={SERVICE_CONCERN_ID}
+                    className={cn(textareaClass, "min-h-20 resize-y bg-card")}
+                    value={draft.concern}
+                    onChange={(event) => patch("concern", event.target.value)}
+                  />
+                </Field>
               </Section>
-              {medicalLookupsLoading ? (
+              {medicalLookupsLoading || commercialLookupsLoading ? (
                 <div
                   role="status"
                   className={cn("flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground", tokens.surface.mutedCard)}
                 >
                   <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-                  {tx("Загружаются справочники врачей и клиник…", "Ärzte- und Klinikkataloge werden geladen…")}
+                  {tx("Загружаются справочники врачей, клиник и специализаций…", "Kataloge für Ärzte, Kliniken und Fachrichtungen werden geladen…")}
                 </div>
               ) : null}
               <Suspense
@@ -10500,7 +10646,7 @@ ${serviceCommentLines.join("\n")}`
                 )}
               >
                 {clinicalAccessDenied ? <Banner tone="warning">{tx("У вашей роли нет доступа к медицинской карте. Медицинскую часть заполняет уполномоченный сотрудник; остальные этапы обращения доступны.", "Ihre Rolle hat keinen Zugriff auf die Patientenakte. Den medizinischen Teil bearbeitet eine berechtigte Person; die übrigen Schritte bleiben verfügbar.")}</Banner> : waitingForPatientData ? <PatientDataPendingNotice
-                  onOpenStep1={() => setStep("master_data")}
+                  onOpenStep1={() => setStep("client")}
                   tx={tx}
                   missing={patientDataPendingFields(draft)}
                   patientCanFill={step1Portal.mode === "patient"}
@@ -10509,8 +10655,6 @@ ${serviceCommentLines.join("\n")}`
                   onLegalSexChange={(value) => {
                     touchMasterField("legalSex");
                     patch("legalSex", value);
-                    // Saved at once (as on closing the wizard), so the
-                    // prospect patient finds it on the server.
                     void save(step, false, { ...draft, legalSex: value });
                   }}
                   birthDate={draft.birthDate}
@@ -10547,6 +10691,17 @@ ${serviceCommentLines.join("\n")}`
                   onCavesChange={(value) => saveClinicalDraftChange("caves", { ...draft, caves: value })}
                 />}
               </Suspense>
+              <LeadAttachmentImportNotice
+                refused={refusedAttachments}
+                tx={tx}
+                canDownload={Boolean(leadId) && lead?.medical_fields_hidden !== true}
+                onDownload={(file) => {
+                  if (!leadId) return;
+                  void downloadLeadAttachment(leadId, file.id)
+                    .then((blob) => saveBlobAs(blob, file.file_name))
+                    .catch(showWizardError);
+                }}
+              />
               {leadId && !clinicalAccessDenied ? (
                 <Section
                   icon={FolderHeart}
@@ -10554,9 +10709,9 @@ ${serviceCommentLines.join("\n")}`
                   title={tx("Медицинские документы", "Medizinische Unterlagen")}
                   accessory={hasMedicalRecords ? (
                     <span className="inline-flex flex-wrap items-center justify-end gap-2">
-                      <StatusChip tone="warning" className="whitespace-normal">
+                      <span className="text-[11px] text-muted-foreground">
                         {tx("PDF, JPG или PNG · до 25 МБ · можно выбрать несколько файлов", "PDF, JPG oder PNG · bis 25 MB · mehrere Dateien möglich")}
-                      </StatusChip>
+                      </span>
                       <input
                         id="lead-file-medical"
                         type="file"
@@ -10573,7 +10728,7 @@ ${serviceCommentLines.join("\n")}`
                       <label
                         htmlFor="lead-file-medical"
                         className={cn(
-                          buttonVariants({ variant: "default", size: "sm" }),
+                          buttonVariants({ variant: medicalDocuments.length === 0 ? "default" : "outline", size: "sm" }),
                           "h-8 rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
                           isBusy && "pointer-events-none opacity-50",
                         )}
@@ -10597,10 +10752,27 @@ ${serviceCommentLines.join("\n")}`
                     {tx("У клиента есть медицинские документы", "Der Kunde hat medizinische Unterlagen")}
                   </label>
                   {hasMedicalRecords ? (
-                    <>
+                    <WizardDocumentRows
+                      documents={medicalDocuments}
+                      emptyLabel={tx("Файлы не загружены", "Keine Dateien hochgeladen")}
+                      lang={lang}
+                      busy={busy}
+                      disabled={isBusy}
+                      tx={tx}
+                      onOpen={(document) => void openOrDownloadDocument(document)}
+                      onDownload={(document) => void downloadDocument(document)}
+                      onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                      onChanged={() => { void refreshDocumentsState(); }}
+                    />
+                  ) : null}
+                  {nonMedicalPatientUploads.length > 0 ? (
+                    <div className="space-y-2 border-t border-border/50 pt-3">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {portalUploadsTitle(step1Portal.intake?.uploads ?? [], nonMedicalPatientUploads.map((item) => item.id), tx)}
+                      </p>
                       <WizardDocumentRows
-                        documents={medicalDocuments}
-                        emptyLabel={tx("Файлы не загружены", "Keine Dateien hochgeladen")}
+                        documents={nonMedicalPatientUploads}
+                        emptyLabel=""
                         lang={lang}
                         busy={busy}
                         disabled={isBusy}
@@ -10610,77 +10782,23 @@ ${serviceCommentLines.join("\n")}`
                         onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
                         onChanged={() => { void refreshDocumentsState(); }}
                       />
-                    </>
+                    </div>
                   ) : null}
                 </Section>
-              ) : null}
-            </section>
-          ) : null}
-
-
-          {draft && lead && step === "service" ? (
-            <section className="space-y-2">
-              <Section
-                icon={CalendarDays}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={tx("Период программы", "Programmzeitraum")}
-              >
-                <div className="wizard-short-grid wizard-program-period grid gap-x-3 gap-y-2 sm:grid-cols-2">
-                  {/* The client's wished start (owner TASK-46F1, also in the wizard 2026-11-03); staff may enter a past one. */}
-                  <Field
-                    label={serviceWording.period}
-                    required={Boolean(draft.programDateTo)}
-                    error={orderFieldError("program-date-from")}
-                    errorId={`${ORDER_DATE_FROM_ID}-error`}
-                  >
-                    <Input
-                      id={ORDER_DATE_FROM_ID}
-                      name="program_date_from"
-                      type="date"
-                      required={Boolean(draft.programDateTo)}
-                      aria-invalid={Boolean(orderFieldError("program-date-from"))}
-                      aria-describedby={orderFieldError("program-date-from") ? `${ORDER_DATE_FROM_ID}-error` : undefined}
-                      className={inputClass}
-                      value={draft.programDateFrom}
-                      onChange={(event) => patch("programDateFrom", event.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label={tx("Окончание программы", "Programmende")}
-                    required={Boolean(draft.programDateFrom)}
-                    error={programEndError}
-                    errorId={`${ORDER_DATE_TO_ID}-error`}
-                  >
-                    <Input
-                      id={ORDER_DATE_TO_ID}
-                      name="program_date_to"
-                      type="date"
-                      required={Boolean(draft.programDateFrom)}
-                      aria-invalid={Boolean(programEndError)}
-                      aria-describedby={programEndError ? `${ORDER_DATE_TO_ID}-error` : undefined}
-                      className={inputClass}
-                      value={draft.programDateTo}
-                      onChange={(event) => patch("programDateTo", event.target.value)}
-                    />
-                  </Field>
-                </div>
-                {periodWarningBanner ? <div className="mt-2">{periodWarningBanner}</div> : null}
-              </Section>
-              {isQuestionnaireLead ? (
-                <Section icon={ListTree} title={tx("Данные опросника", "Fragebogendaten")}>
-                <LeadQuestionnaireFacts
-                  items={[
-                    { label: tx("Нужен переводчик", "Dolmetscher benötigt"), value: yesNoValue(draft.serviceNeeds.includes("interpreter_support"), tx) },
-                    { label: tx("Может приехать", "Kann anreisen"), value: yesNoValue(lead.can_travel, tx) },
-                    { label: tx("Есть проездные документы", "Reisedokumente vorhanden"), value: yesNoValue(lead.has_travel_documents, tx) },
-                    { label: tx("Регион нахождения", "Aufenthaltsregion"), value: lead.location ? leadLocationLabel(lead.location, t) : tx("Не указано", "Nicht angegeben") },
-                    { label: tx("Детальная локация", "Detaillierter Standort"), value: lead.location_detailed ? leadLocationDetailedLabel(lead.location_detailed, t) : tx("Не указано", "Nicht angegeben") },
-                    { label: tx("Предпочитаемое место лечения", "Bevorzugter Behandlungsort"), value: lead.preferred_location ? leadPreferredLocationLabel(lead.preferred_location, t) : tx("Не указано", "Nicht angegeben") },
-                    { label: tx("Желаемый срок", "Gewünschter Zeitraum"), value: lead.visit_timing ? leadVisitTimingLabel(lead.visit_timing, t) : tx("Не указано", "Nicht angegeben") },
-                    { label: tx("Интерес к программе", "Interesse an einem Programm"), value: yesNoValue(lead.wants_membership, tx) },
-                    { label: tx("Выбранная программа", "Gewähltes Programm"), value: lead.selected_program ? leadProgramServiceLabel(lead.selected_program, t) : tx("Не указано", "Nicht angegeben") },
-                  ]}
-                />
+              ) : nonMedicalPatientUploads.length > 0 ? (
+                <Section icon={FolderHeart} className={WIZARD_DOCUMENT_SECTION_CLASS} title={portalUploadsTitle(step1Portal.intake?.uploads ?? [], nonMedicalPatientUploads.map((item) => item.id), tx)}>
+                  <WizardDocumentRows
+                    documents={nonMedicalPatientUploads}
+                    emptyLabel=""
+                    lang={lang}
+                    busy={busy}
+                    disabled={isBusy}
+                    tx={tx}
+                    onOpen={(document) => void openOrDownloadDocument(document)}
+                    onDownload={(document) => void downloadDocument(document)}
+                    onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                    onChanged={() => { void refreshDocumentsState(); }}
+                  />
                 </Section>
               ) : null}
               <Section
@@ -10694,6 +10812,36 @@ ${serviceCommentLines.join("\n")}`
                   </div>
                 )}
               >
+                {(draft.programDateFrom || draft.programDateTo) ? (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs"
+                    data-testid="lead-wizard-wished-period-hint"
+                  >
+                    <span className="inline-flex items-center gap-2 text-foreground">
+                      <CalendarDays aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                      <span>
+                        <span className="text-muted-foreground">{serviceWording.period}:</span>{" "}
+                        <span className="font-mono font-medium">
+                          {draft.programDateFrom ? germanDateLabel(draft.programDateFrom) : "—"}
+                          {draft.programDateTo ? ` — ${germanDateLabel(draft.programDateTo)}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-[var(--brand)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => openValidationIssue({
+                        key: "program-date-from",
+                        step: "order_docs",
+                        subtab: "services",
+                        message: "",
+                        fieldId: ORDER_DATE_FROM_ID,
+                      })}
+                    >
+                      {tx("Подтвердить период в заказе →", "Zeitraum im Auftrag bestätigen →")}
+                    </button>
+                  </div>
+                ) : null}
                 <div className="wizard-service-grid">
                   {Array.from(new Set([
                     ...LEAD_WIZARD_SERVICE_OPTIONS,
@@ -10785,124 +10933,47 @@ ${serviceCommentLines.join("\n")}`
                   />
                 </div>
               </Section>
+              {isQuestionnaireLead ? (
+                <WizardCollapsibleCard
+                  testId="lead-wizard-questionnaire-travel"
+                  title={tx("Данные опросника по поездке", "Reiseangaben aus dem Fragebogen")}
+                  summary={[
+                    lead.visit_timing ? leadVisitTimingLabel(lead.visit_timing, t) : null,
+                    lead.preferred_location ? leadPreferredLocationLabel(lead.preferred_location, t) : null,
+                  ].filter(Boolean).join(" · ")}
+                  defaultOpen={false}
+                >
+                  <LeadQuestionnaireFacts
+                    items={[
+                      { label: tx("Нужен переводчик", "Dolmetscher benötigt"), value: yesNoValue(draft.serviceNeeds.includes("interpreter_support"), tx) },
+                      { label: tx("Может приехать", "Kann anreisen"), value: yesNoValue(lead.can_travel, tx) },
+                      { label: tx("Есть проездные документы", "Reisedokumente vorhanden"), value: yesNoValue(lead.has_travel_documents, tx) },
+                      { label: tx("Регион нахождения", "Aufenthaltsregion"), value: lead.location ? leadLocationLabel(lead.location, t) : tx("Не указано", "Nicht angegeben") },
+                      { label: tx("Детальная локация", "Detaillierter Standort"), value: lead.location_detailed ? leadLocationDetailedLabel(lead.location_detailed, t) : tx("Не указано", "Nicht angegeben") },
+                      { label: tx("Предпочитаемое место лечения", "Bevorzugter Behandlungsort"), value: lead.preferred_location ? leadPreferredLocationLabel(lead.preferred_location, t) : tx("Не указано", "Nicht angegeben") },
+                      { label: tx("Желаемый срок", "Gewünschter Zeitraum"), value: lead.visit_timing ? leadVisitTimingLabel(lead.visit_timing, t) : tx("Не указано", "Nicht angegeben") },
+                      { label: tx("Интерес к программе", "Interesse an einem Programm"), value: yesNoValue(lead.wants_membership, tx) },
+                      { label: tx("Выбранная программа", "Gewähltes Programm"), value: lead.selected_program ? leadProgramServiceLabel(lead.selected_program, t) : tx("Не указано", "Nicht angegeben") },
+                    ]}
+                  />
+                </WizardCollapsibleCard>
+              ) : null}
             </section>
           ) : null}
 
-          {draft && step === "documents" ? (
-            <section className="space-y-2">
-              {leadId ? <LeadPayerPapersHint leadId={leadId} tx={tx} /> : null}
-              <LeadAttachmentImportNotice
-                refused={refusedAttachments}
-                tx={tx}
-                canDownload={Boolean(leadId) && lead?.medical_fields_hidden !== true}
-                onDownload={(file) => {
-                  if (!leadId) return;
-                  void downloadLeadAttachment(leadId, file.id)
-                    .then((blob) => saveBlobAs(blob, file.file_name))
-                    .catch(showWizardError);
-                }}
-              />
-              {patientDocumentReview}
-              {patientContractReview}
-              {renderPayerDeclarationSection(false)}
-              {leadId && payer.data?.status.cost_assumption.required ? renderPayerSignatureFlow(false) : null}
-              {step1Portal.intake ? (
-                <Section icon={ShieldCheck} title={tx("Согласия из анкеты клиента", "Einwilligungen aus dem Kundenformular")}>
-                  <PortalInquiryConsentLine intake={step1Portal.intake} tx={tx} />
-                  <PortalHealthConsentLine intake={step1Portal.intake} tx={tx} />
-                </Section>
-              ) : null}
-              {patientUploadDocuments.length > 0 ? (
-                <Section icon={CloudUpload} className={WIZARD_DOCUMENT_SECTION_CLASS} title={portalUploadsTitle(step1Portal.intake?.uploads ?? [], patientUploadDocuments.map((item) => item.id), tx)}>
-                  <WizardDocumentRows
-                    documents={patientUploadDocuments}
-                    emptyLabel=""
-                    lang={lang}
-                    busy={busy}
-                    disabled={isBusy}
-                    tx={tx}
-                    onOpen={(document) => void openOrDownloadDocument(document)}
-                    onDownload={(document) => void downloadDocument(document)}
-                    onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                    onChanged={() => { void refreshDocumentsState(); }}
-                  />
-                </Section>
-              ) : null}
+          {draft && step === "payer_compliance" ? (
+            <section className="min-w-0 space-y-2.5">
               {leadId ? (
-                <div id={GWG_SHEETS_SECTION_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={Fingerprint}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={gwgSheets.payerIsOrganisation
-                    // A paying organisation adds the sheet for legal entities (owner 2026-10-22).
-                    ? tx("Листы идентификации по GwG", "Dokumentationsbögen (GwG)")
-                    : tx("Лист идентификации по GwG", "Dokumentationsbogen natürliche Personen (GwG)")}
-                  accessory={(
-                    <LeadGwgSheetActions
-                      plan={gwgSheets}
-                      documents={wizardDocuments.gwg_identification}
-                      busy={busy}
-                      disabled={isBusy}
-                      tx={tx}
-                      onGenerate={(button) => void generateGwgIdentificationSheet(button)}
-                    />
-                  )}
-                >
-                  {identification.error ? (
-                    <WizardLoadError
-                      message={tx("Не удалось загрузить статус идентификации", "Identifizierungsstatus konnte nicht geladen werden")}
-                      detail={errorText(identification.error, tx)}
-                      onRetry={() => void identification.reload()}
-                      tx={tx}
-                      testId="lead-identification-load-error"
-                    />
-                  ) : null}
-                  <LeadIdentificationStatus
-                    identification={identification}
-                    canEdit
-                    disabled={isBusy}
-                    tx={tx}
-                    errorText={(nextError) => errorText(nextError, tx)}
-                    paymentRoute={step1Portal.intake?.billing ?? null}
-                  />
-                  <LeadGwgStatements
-                    intake={step1Portal.intake}
-                    onDownloadDocument={(document) => void downloadDocumentFile(document.id, document.file_name).catch(showWizardError)}
-                    onMoveDocument={canReviewPortalUploads && leadId ? (document, target) => {
-                      // A file in the wrong slot (owner 2026-10-24).
-                      setError("");
-                      void moveLeadPortalUpload(leadId, document.id, target.kind, target.representativeId)
-                        .then(() => reloadStep1PortalState())
-                        .catch(showWizardError);
-                    } : undefined}
-                    payer={payer.data?.declaration ?? null}
-                    payerLink={payerLink.data}
-                    askedBlocks={riskAskedBlocks}
-                    tx={tx}
-                    lang={lang}
-                  />
-                  <WizardDocumentRows
-                    documents={wizardDocuments.gwg_identification}
-                    complianceKind="other"
-                    emptyLabel=""
-                    lang={lang}
-                    busy={busy}
-                    disabled={isBusy}
-                    tx={tx}
-                    onOpen={(document) => void openOrDownloadDocument(document)}
-                    onDownload={(document) => void downloadDocument(document)}
-                    onSign={(document, kind) => void signDocument(document.id, kind)}
-                    onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                    onChanged={() => { void refreshDocumentsState(); }}
-                  />
-                </Section>
-                </div>
+                <LeadPayerPapersHint
+                  leadId={leadId}
+                  tx={tx}
+                  predate={payer.data?.status?.identification?.papers_predate_payer ?? false}
+                />
               ) : null}
+              {renderPayerDeclarationSection(false)}
               {leadId ? (
                 <div id={RISK_ASSESSMENT_SECTION_ID} tabIndex={-1} className="focus:outline-none">
                   {risk.error ? (() => {
-                    // Without a last known assessment the panel renders nothing: the
-                    // section stays, with the reason and a retry.
                     const line = (
                       <WizardLoadError
                         message={tx("Не удалось загрузить оценку риска", "Risikobewertung konnte nicht geladen werden")}
@@ -10913,12 +10984,18 @@ ${serviceCommentLines.join("\n")}`
                       />
                     );
                     return risk.assessment ? line : (
-                      <Section icon={Gauge} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Оценка риска", "Risikobewertung")}>
+                      <Section icon={ShieldCheck} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Оценка риска", "Risikobewertung")}>
                         {line}
                       </Section>
                     );
                   })() : null}
-                  <LeadRiskAssessmentPanel assessment={risk.assessment} controller={risk.controller} tx={tx} disabled={isBusy} />
+                  <LeadRiskAssessmentPanel
+                    assessment={risk.assessment}
+                    controller={risk.controller}
+                    tx={tx}
+                    disabled={isBusy}
+                    compactByDefault
+                  />
                 </div>
               ) : null}
               {/* Always here: required by the owner's rule (2026-10-07) or carried out voluntarily. */}
@@ -10933,19 +11010,18 @@ ${serviceCommentLines.join("\n")}`
                   icon={ScanSearch}
                   className={WIZARD_DOCUMENT_SECTION_CLASS}
                   title={(
-                    // One row: the check and whether it is required (owner 2026-10-19: more compact).
                     <span className="flex flex-wrap items-center gap-2" data-testid="lead-wizard-enhanced-check-status">
                       <span className="text-sm font-semibold text-foreground">{enhancedCheckTitle(tx)}</span>
-                      <StatusChip tone={amlRequired ? "error" : "info"} className="whitespace-normal">
-                        <ShieldCheck aria-hidden="true" />
-                        {enhancedCheckRequirementLabel(amlRequired, tx)}
+                      <StatusChip tone={amlSigned ? "success" : amlRequired ? "error" : "neutral"} className="whitespace-normal">
+                        {amlSigned ? <Check aria-hidden="true" /> : <ShieldCheck aria-hidden="true" />}
+                        {amlSigned ? tx("Выполнено", "Erledigt") : enhancedCheckRequirementLabel(amlRequired, tx)}
                       </StatusChip>
                     </span>
                   )}
                   accessory={(
                     <Button
                       type="button"
-                      variant="default"
+                      variant={amlRequired && !amlSigned ? "default" : "outline"}
                       size="sm"
                       className="h-8 rounded-lg"
                       disabled={isBusy}
@@ -10959,14 +11035,13 @@ ${serviceCommentLines.join("\n")}`
                   )}
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    {amlRequired && amlRequiredText ? <p className="text-xs leading-5 text-rose-700 dark:text-rose-300">{amlRequiredText}</p> : null}
+                    {amlRequired && !amlSigned && amlRequiredText ? <p className="text-xs leading-5 text-rose-700 dark:text-rose-300">{amlRequiredText}</p> : null}
                     {amlHints.map((hint) => (
                       <StatusChip key={hint} tone="warning" data-testid="lead-wizard-enhanced-check-hint">
                         <CircleAlert aria-hidden="true" />
                         <span>{hint}</span>
                       </StatusChip>
                     ))}
-                    {/* The check is required: a self-paying patient owes the proof of funds (owner rule 2026-10-07). */}
                     {amlRequired && enhancedFundsProofOutstanding(step1Portal.intake?.enhanced_details) ? (
                       <StatusChip tone="warning" data-testid="lead-wizard-self-funds-proof-missing">
                         <CircleAlert aria-hidden="true" />
@@ -10993,1867 +11068,1992 @@ ${serviceCommentLines.join("\n")}`
                   />
                 </Section>
               </div>
-              {/* The lead's own answers as a document, signed inside the lead's package (owner request 2026-10-08). */}
               {leadId ? (
-                <div
-                  id={SELF_DISCLOSURE_SECTION_ID}
-                  tabIndex={-1}
-                  className="focus:outline-none"
-                  data-testid="lead-wizard-self-disclosure-section"
-                  data-available={leadRequestSent ? "true" : "false"}
-                  data-requirement={selfDisclosureRequirement ?? undefined}
-                >
-                  <Section
-                    icon={ClipboardPenLine}
-                    className={WIZARD_DOCUMENT_SECTION_CLASS}
-                    title={tx("Анкета пациента", "Patientenformular")}
-                    accessory={(
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="sm"
-                        className="h-8 rounded-lg"
-                        disabled={isBusy || !leadRequestSent}
-                        title={leadFormUnavailableHint ?? undefined}
-                        onClick={() => void generateLeadComplianceDocument(LEAD_SELF_DISCLOSURE_TEMPLATE)}
-                      >
-                        {busy === `generate-${LEAD_SELF_DISCLOSURE_TEMPLATE}` ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                        {wizardDocuments.lead_self_disclosure.length > 0 ? tx("Создать новую версию", "Neue Version erstellen") : tx("Создать документ", "Dokument erstellen")}
-                      </Button>
-                    )}
-                  >
-                    {selfDisclosureRequirement ? (
-                      <StatusChip
-                        tone={selfDisclosureRequirement === "required" ? "info" : "neutral"}
-                        className="w-fit"
-                        data-testid="lead-wizard-self-disclosure-requirement"
-                      >
-                        {leadSelfDisclosureRequirementLabel(selfDisclosureRequirement, tx)}
-                      </StatusChip>
-                    ) : null}
-                    <StatusChip tone="neutral" className="wizard-notice w-fit max-w-full items-start whitespace-normal rounded-lg px-2.5 py-1.5" data-testid="lead-wizard-self-disclosure-source">
-                      <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                      <span>{leadFormSourceNote}</span>
-                    </StatusChip>
-                    {leadFormUnavailableHint ? (
-                      <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-wizard-self-disclosure-hint">
-                        <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                        <span>{leadFormUnavailableHint}</span>
-                      </StatusChip>
-                    ) : null}
-                    <WizardDocumentRows
-                      documents={wizardDocuments.lead_self_disclosure}
-                      complianceKind="other"
-                      emptyLabel=""
-                      lang={lang}
-                      busy={busy}
-                      disabled={isBusy}
-                      tx={tx}
-                      onOpen={(document) => void openOrDownloadDocument(document)}
-                      onDownload={(document) => void downloadDocument(document)}
-                      onSign={(document, kind) => void signDocument(document.id, kind)}
-                      onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                      onChanged={() => { void refreshDocumentsState(); }}
-                    />
-                  </Section>
-                </div>
-              ) : null}
-              <div id={CONFIDENTIALITY_RELEASE_ID} tabIndex={-1} className="focus:outline-none">
                 <Section
-                  icon={LockKeyholeOpen}
+                  icon={Fingerprint}
                   className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={tx("Освобождение от медицинской тайны", "Schweigepflichtsentbindung")}
-                  accessory={isMinor(draft.birthDate, new Date()) ? undefined : (
-                    <Button type="button" variant="default" size="sm" className="h-8 rounded-lg" disabled={isBusy} onClick={() => void generateLeadComplianceDocument("confidentiality_release")}>
-                      {busy === "generate-confidentiality_release" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {wizardDocuments.confidentiality_release.length > 0 ? tx("Создать новую версию", "Neue Version erstellen") : tx("Создать документ", "Dokument erstellen")}
-                    </Button>
+                  title={tx("Идентификация и сведения по GwG", "Identifizierung & GwG-Angaben")}
+                >
+                  {identification.error ? (
+                    <WizardLoadError
+                      message={tx("Не удалось загрузить статус идентификации", "Identifizierungsstatus konnte nicht geladen werden")}
+                      detail={errorText(identification.error, tx)}
+                      onRetry={() => void identification.reload()}
+                      tx={tx}
+                      testId="lead-identification-load-error"
+                    />
+                  ) : null}
+                  <LeadIdentificationStatus
+                    identification={identification}
+                    canEdit
+                    disabled={isBusy}
+                    tx={tx}
+                    errorText={(nextError) => errorText(nextError, tx)}
+                    paymentRoute={step1Portal.intake?.billing ?? null}
+                  />
+                  <LeadGwgStatements
+                    intake={step1Portal.intake}
+                    defaultOpen={false}
+                    onDownloadDocument={(document) => void downloadDocumentFile(document.id, document.file_name).catch(showWizardError)}
+                    onMoveDocument={canReviewPortalUploads && leadId ? (document, target) => {
+                      setError("");
+                      void moveLeadPortalUpload(leadId, document.id, target.kind, target.representativeId)
+                        .then(() => reloadStep1PortalState())
+                        .catch(showWizardError);
+                    } : undefined}
+                    payer={payer.data?.declaration ?? null}
+                    payerLink={payerLink.data}
+                    askedBlocks={riskAskedBlocks}
+                    tx={tx}
+                    lang={lang}
+                  />
+                </Section>
+              ) : null}
+            </section>
+          ) : null}
+
+          {draft && step === "order_docs" ? (
+            <section className="min-w-0 space-y-2.5">
+              <div
+                role="group"
+                aria-label={tx("Разделы шага «Заказ и документы»", "Bereiche von „Auftrag & Dokumente“")}
+                data-testid="lead-wizard-order-subtabs"
+                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-card p-1.5"
+              >
+                <button
+                  type="button"
+                  id="lead-wizard-order-subtab-services"
+                  data-testid="lead-wizard-order-subtab-services"
+                  aria-pressed={orderDocsSubtab === "services"}
+                  onClick={() => setOrderDocsSubtab("services")}
+                  className={cn(
+                    "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none",
+                    orderDocsSubtab === "services"
+                      ? "bg-foreground text-background shadow-sm"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                   )}
                 >
-                {/* For a minor the child's consent form carries the release (owner decision 2026-10-12);
-                    the adult form in the child's name is refused (QA 2026-10-12, A2-06). */}
-                {isMinor(draft.birthDate, new Date()) ? (
-                  <StatusChip tone="info" className="wizard-notice w-fit max-w-full items-start whitespace-normal rounded-lg px-2.5 py-1.5" data-testid="lead-wizard-confidentiality-release-note">
-                    <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                    <span>
-                      {tx(
-                        "Для несовершеннолетнего освобождение от медицинской тайны входит в согласие для ребёнка ниже: его подписывают родители или опекун.",
-                        "Bei Minderjährigen ist die Schweigepflichtsentbindung Teil der Einverständniserklärung für das Kind unten; sie unterschreiben die Sorgeberechtigten bzw. der Vormund.",
+                  <span>{tx("Услуги и расчёт", "Leistungen & Kalkulation")}</span>
+                  {orderServicesAttentionCount > 0 && !leadConverted ? (
+                    <span
+                      className={cn(
+                        "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none",
+                        orderDocsSubtab === "services"
+                          ? "bg-background/20 text-background"
+                          : "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200",
                       )}
+                    >
+                      {orderServicesAttentionCount}
                     </span>
-                  </StatusChip>
-                ) : null}
-                <WizardDocumentRows
-                  documents={wizardDocuments.confidentiality_release}
-                  complianceKind="confidentiality_release"
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onSign={(document, kind) => void signDocument(document.id, kind)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-                </Section>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  id="lead-wizard-order-subtab-docs"
+                  data-testid="lead-wizard-order-subtab-docs"
+                  aria-pressed={orderDocsSubtab === "docs"}
+                  onClick={() => setOrderDocsSubtab("docs")}
+                  className={cn(
+                    "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none",
+                    orderDocsSubtab === "docs"
+                      ? "bg-foreground text-background shadow-sm"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <span>{isRepeatIntake ? tx("Договор и проверка документов", "Vertrag & Dokumentenprüfung") : tx("Договор и документы", "Vertrag & Dokumente")}</span>
+                  {orderDocsAttentionCount > 0 && !leadConverted ? (
+                    <span
+                      className={cn(
+                        "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none",
+                        orderDocsSubtab === "docs"
+                          ? "bg-background/20 text-background"
+                          : "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200",
+                      )}
+                    >
+                      {orderDocsAttentionCount}
+                    </span>
+                  ) : null}
+                </button>
               </div>
 
-              <div id={PRIVACY_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={FileCheck2}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={isMinor(draft.birthDate, new Date())
-                    ? tx(
-                      "Согласие на передачу данных ребёнка и освобождение от тайны (подписывают родители / опекун)",
-                      "Einverständniserklärung (Kind) – unterschreiben die Sorgeberechtigten bzw. der Vormund",
-                    )
-                    : tx("Согласие на использование и передачу персональных и медицинских данных", "Einverständniserklärung zur Datenübermittlung")}
-                  accessory={(
-                    <Button type="button" variant="default" size="sm" className="h-8 rounded-lg" disabled={isBusy} onClick={() => void generateLeadComplianceDocument("privacy_consents")}>
-                      {busy === "generate-privacy_consents" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {wizardDocuments.privacy_consents.length > 0 ? tx("Создать новую версию", "Neue Version erstellen") : tx("Создать документ", "Dokument erstellen")}
-                    </Button>
-                  )}
-                >
-                <PortalConsentChoiceView intake={step1Portal.intake} tx={tx} />
-                <div className="space-y-1 rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
-                  {isRepeatIntake && (!privacyConsentGiven || !healthcareConsentGiven) ? (
-                    <p data-testid="repeat-consent-note" className="pb-1 text-xs leading-5 text-amber-800">
-                      {repeatConsentNote(privacyConsentGiven, healthcareConsentGiven, tx)}
-                    </p>
-                  ) : null}
-                  {/* A consent given in the cabinet (adult lead, or a parent / guardian
-                      for a minor) shows here as given and locks the toggle; the toggle
-                      itself records only a consent obtained outside the cabinet (paper). */}
-                  <ToggleRow id={PRIVACY_CONSENT_ID} checked={privacyConsentGiven} disabled={isBusy || cabinetConsents.privacy} withDivider={false} onChange={(checked) => patch("privacyConsent", checked)} label={privacyConsentToggleLabel(cabinetConsents, tx)} />
-                  {/* Sales cannot change the Art. 9 consent (server 403), and is told who does (QA 2026-11-01). */}
-                  <ToggleRow id={HEALTHCARE_CONSENT_ID} checked={healthcareConsentGiven} disabled={isBusy || cabinetConsents.healthcare || lead?.medical_fields_hidden === true} withDivider={false} onChange={(checked) => patch("healthcareConsent", checked)} label={healthcareConsentToggleLabel(cabinetConsents, tx)} />
-                  {/* A consent staff recorded in the client's form names that way, never the
-                      cabinet nor paper (owner 2026-10-30). */}
-                  {cabinetConsentsNote(cabinetConsents, tx) ? (
-                    <StatusChip tone="info" className="wizard-notice w-fit max-w-full items-start whitespace-normal rounded-lg px-2.5 py-1.5" data-testid="cabinet-consents-note">
-                      <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                      <span className="min-w-0 leading-5">{cabinetConsentsNote(cabinetConsents, tx)}</span>
-                    </StatusChip>
-                  ) : null}
-                </div>
-                {(() => {
-                  // One list of everybody the forms name (owner 2026-10-26): staff
-                  // contacts and representatives, and the persons the client named
-                  // in the cabinet (read-only), each person once.
-                  const peopleRows = mergeLeadPeople(
-                    draft.trustedContacts,
-                    cabinetPeople(step1Portal.intake?.trusted_persons, step1Portal.intake?.consent_form),
-                  );
-                  // Staff correct or remove a cabinet person by its place in the
-                  // cabinet's own list (owner 2026-10-29).
-                  const storedCabinetPersons = step1Portal.intake?.trusted_persons ?? [];
-                  const cabinetEdit = (person: CabinetPerson): CabinetPersonEditTarget | null => {
-                    const index = storedCabinetPersons.findIndex((stored) => personNameKey(stored.name) === personNameKey(person.name));
-                    return index >= 0 && leadId
-                      ? {
-                        leadId,
-                        index,
-                        stored: storedCabinetPersons[index],
-                        onChanged: reloadStep1Portal,
-                        // Without the medical view (Sales) the data correction stays.
-                        onFullEdit: lead?.medical_fields_hidden === true ? undefined : () => setStaffPersonTarget({
-                          kind: "edit",
-                          index,
-                          stored: storedCabinetPersons[index],
-                          draft: trustedPersonDraftFromStored(storedCabinetPersons[index]),
-                        }),
-                      }
-                      : null;
-                  };
-                  // Staff add a trusted person with the cabinet's fields (owner 2026-11-18);
-                  // Sales, who see no medical lead data, record none.
-                  const canAddTrustedPerson = Boolean(leadId) && lead?.medical_fields_hidden !== true
-                    && storedCabinetPersons.length < MAX_CONSENT_RECIPIENTS;
-                  const formRecipients = consentFormRecipients(
-                    step1Portal.intake?.consent_form,
-                    draft.trustedContacts,
-                    isMinor(draft.birthDate, new Date()),
-                  );
-                  return (
-                <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3" data-testid="lead-people">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <AdminSectionTitle icon={Network} className="text-sm">
-                          {tx("Лица и учреждения", "Personen und Einrichtungen")}
-                        </AdminSectionTitle>
-                        <CountBadge>{peopleRows.length}</CountBadge>
-                      </div>
+              {orderDocsSubtab === "services" ? (
+                <fieldset disabled={leadConverted} className="m-0 min-w-0 space-y-2.5 border-0 p-0">
+                  {commercialLookupsLoading ? (
+                    <div
+                      role="status"
+                      className={cn("flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground", tokens.surface.mutedCard)}
+                    >
+                      <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+                      {tx("Загружаются каталоги специализаций и услуг…", "Fachrichtungs- und Leistungskataloge werden geladen…")}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {canAddTrustedPerson ? (
-                        <Button type="button" variant="default" size="sm" data-testid="lead-trusted-person-add" disabled={isBusy}
-                          onClick={() => setStaffPersonTarget({ kind: "add", draft: blankRecipient() })}>
-                          <UserRoundPlus aria-hidden="true" className="size-3.5" />
-                          {tx("Доверенное лицо", "Vertrauensperson")}
+                  ) : null}
+                  <Section
+                    icon={CalendarDays}
+                    className={WIZARD_DOCUMENT_SECTION_CLASS}
+                    title={tx("Период программы", "Programmzeitraum")}
+                  >
+                    <div className="wizard-short-grid wizard-program-period grid gap-x-3 gap-y-2 sm:grid-cols-2">
+                      {/* The client's wished start (owner TASK-46F1, also in the wizard 2026-11-03); staff may enter a past one. */}
+                      <Field
+                        label={serviceWording.period}
+                        required={Boolean(draft.programDateTo)}
+                        error={orderFieldError("program-date-from")}
+                        errorId={`${ORDER_DATE_FROM_ID}-error`}
+                      >
+                        <Input
+                          id={ORDER_DATE_FROM_ID}
+                          name="program_date_from"
+                          type="date"
+                          required={Boolean(draft.programDateTo)}
+                          aria-invalid={Boolean(orderFieldError("program-date-from"))}
+                          aria-describedby={orderFieldError("program-date-from") ? `${ORDER_DATE_FROM_ID}-error` : undefined}
+                          className={inputClass}
+                          value={draft.programDateFrom}
+                          onChange={(event) => patch("programDateFrom", event.target.value)}
+                        />
+                      </Field>
+                      <Field
+                        label={tx("Окончание программы", "Programmende")}
+                        required={Boolean(draft.programDateFrom)}
+                        error={programEndError}
+                        errorId={`${ORDER_DATE_TO_ID}-error`}
+                      >
+                        <Input
+                          id={ORDER_DATE_TO_ID}
+                          name="program_date_to"
+                          type="date"
+                          required={Boolean(draft.programDateFrom)}
+                          aria-invalid={Boolean(programEndError)}
+                          aria-describedby={programEndError ? `${ORDER_DATE_TO_ID}-error` : undefined}
+                          className={inputClass}
+                          value={draft.programDateTo}
+                          onChange={(event) => patch("programDateTo", event.target.value)}
+                        />
+                      </Field>
+                    </div>
+                    {periodWarningBanner ? <div className="mt-2">{periodWarningBanner}</div> : null}
+                  </Section>
+
+                  <div id={COST_ESTIMATE_WORK_TYPES_ID} tabIndex={-1} className="wizard-work-types focus:outline-none">
+                    <Section
+                      icon={Stethoscope}
+                      className={WIZARD_DOCUMENT_SECTION_CLASS}
+                      title={tx("Медицинские виды работ и языки расчёта", "Medizinische Leistungsarten & Kalkulationssprachen")}
+                      accessory={(
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => openValidationIssue({
+                            key: "specialties",
+                            step: "request",
+                            message: "",
+                            fieldId: SERVICE_SPECIALTIES_ID,
+                          })}
+                        >
+                          {draft.specialties.length > 0
+                            ? tx("Изменить специализации", "Fachrichtungen ändern")
+                            : tx("Выбрать специализацию", "Fachrichtung wählen")}
                         </Button>
-                      ) : null}
-                      <Button type="button" variant="default" size="sm" onClick={() => openNewTrustedContact()}>
-                        <Plus aria-hidden="true" className="size-3.5" />
-                        {tx("Добавить контакт", "Kontakt hinzufügen")}
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/30 px-3 py-2.5 text-xs" data-testid="consent-form-recipients">
-                    <FileText aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
-                    <span className="font-mono text-foreground/80">{tx("В форму согласия попадут:", "In die Einverständniserklärung kommen:")}</span>
-                    {formRecipients.names.length > 0
-                      ? formRecipients.names.map((name, index) => <StatusChip key={`${index}:${name}`} tone="neutral" className="whitespace-normal"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{name}</span></StatusChip>)
-                      : <StatusChip>{tx("никто", "niemand")}</StatusChip>}
-                    <StatusChip tone={formRecipients.source === "cabinet" ? "info" : "neutral"} className="whitespace-normal">
-                      {formRecipients.source === "cabinet"
-                        ? staffRecordedLabel(step1Portal.intake?.consent_form, tx) ?? tx("по выбору клиента в кабинете", "nach Wahl des Kunden im Kundenkabinett")
-                        : tx("контакты GMED — клиент в кабинете не выбирал", "Kontakte von GMED – keine Wahl im Kundenkabinett")}
-                    </StatusChip>
-                  </div>
-                  {peopleRows.length === 0 ? (
-                    <EmptyCell>
-                      {tx("Лица и учреждения пока не добавлены", "Noch keine Personen oder Einrichtungen hinzugefügt")}
-                    </EmptyCell>
-                  ) : (
-                    <ul aria-label={tx("Лица и учреждения", "Personen und Einrichtungen")} className="space-y-2">
-                      {peopleRows.map((row) => {
-                        const contact = row.contact;
-                        if (!contact) {
-                          return row.cabinet ? <CabinetPersonRow key={row.key} person={row.cabinet} tx={tx} lang={lang} edit={cabinetEdit(row.cabinet)} recordedBy={staffRecordedLabel(step1Portal.intake?.disclosure, tx)} /> : null;
-                        }
-                        return (
-                        <li key={row.key} className="flex flex-wrap items-start gap-3 rounded-xl border border-border/60 bg-card p-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <UserRound aria-hidden="true" className="size-4 shrink-0 text-foreground" />
-                              <span className="min-w-0 break-words text-sm font-semibold text-foreground">{contact.name}</span>
-                              {contact.relation ? (
-                                <StatusChip className={PARENT_ROLE_CHIP_CLASS}>{trustedContactRelationLabel(contact.relation, tx)}</StatusChip>
-                              ) : null}
-                              {gwgDataContactIds.has(contact.id) ? (
-                                <StatusChip tone="info" data-testid="trusted-contact-gwg-badge">
-                                  {tx("Представитель (GwG)", "Vertreter/in (GwG)")}
+                      )}
+                    >
+                      {draft.specialties.length === 0 ? (
+                        <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-work-types-needs-specialty">
+                          <CircleAlert aria-hidden="true" className="mt-[3px]" />
+                          <span className="min-w-0 leading-5">
+                            {tx(
+                              "Сначала выберите специализацию на шаге «Обращение» — от неё зависят виды работ для предварительного расчёта.",
+                              "Bitte zuerst im Schritt „Anliegen“ eine Fachrichtung wählen – davon hängen die Leistungsarten ab.",
+                            )}
+                            <button
+                              type="button"
+                              className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                              onClick={() => openValidationIssue({
+                                key: "specialties",
+                                step: "request",
+                                message: tx("Выберите хотя бы одну специализацию", "Mindestens eine Fachrichtung auswählen"),
+                                fieldId: SERVICE_SPECIALTIES_ID,
+                              })}
+                            >
+                              {tx("К специализации", "Zur Fachrichtung")}
+                            </button>
+                          </span>
+                        </StatusChip>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-border/60 py-2">
+                            <p className="font-mono text-xs font-medium text-muted-foreground">
+                              {tx("Языки документа", "Dokumentsprachen")}
+                            </p>
+                            <div className="flex flex-wrap gap-x-4 gap-y-2">
+                              <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                                <input type="checkbox" checked disabled className={checkboxClass} />
+                                Deutsch
+                              </label>
+                              {([
+                                { code: "ru", label: "Русский" },
+                                { code: "en", label: "English" },
+                                { code: "es", label: "Español" },
+                              ] satisfies Array<{
+                                code: Exclude<CostEstimateAdditionalLanguage, "">;
+                                label: string;
+                              }>).map((languageOption) => (
+                                <label
+                                  key={languageOption.code}
+                                  className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    name="cost_estimate_additional_language"
+                                    checked={draft.costEstimateAdditionalLanguage === languageOption.code}
+                                    onChange={(event) =>
+                                      patch(
+                                        "costEstimateAdditionalLanguage",
+                                        event.target.checked ? languageOption.code : "",
+                                      )
+                                    }
+                                    className={checkboxClass}
+                                  />
+                                  {languageOption.label}
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                          {selectedSpecializationItems.length > 0 ? (
+                            <div className="pt-1">
+                              <div className="mb-2 flex items-center justify-between gap-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="font-mono text-xs font-semibold text-foreground">
+                                    {tx("Виды работ", "Leistungsarten")}
+                                  </p>
+                                  {selectedCostEstimateWorkTypes.length > 0 ? (
+                                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                      <span>{tx("Выбрано:", "Ausgewählt:")}</span>
+                                      <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-border bg-muted/40 px-1.5 font-mono tabular-nums text-foreground">
+                                        {selectedCostEstimateWorkTypes.length}
+                                      </span>
+                                    </p>
+                                  ) : null}
+                                </div>
+                                {workTypesLoading ? (
+                                  <LoaderCircle
+                                    aria-label={tx("Загрузка видов работ", "Leistungsarten werden geladen")}
+                                    className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none"
+                                  />
+                                ) : null}
+                              </div>
+                              {workTypesError ? <p className="mb-2 text-xs text-destructive">{workTypesError}</p> : null}
+                              {costEstimateStatus === "no_catalog_work_types" && costEstimateHint ? (
+                                <StatusChip tone="warning" role="status" className="mb-2 wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
+                                  <CircleAlert aria-hidden="true" className="mt-[3px]" />
+                                  <span className="min-w-0 leading-5">{costEstimateHint}</span>
                                 </StatusChip>
                               ) : null}
-                              {row.cabinet ? <CabinetRecipientBadge tx={tx} /> : null}
-                            </div>
-                            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-foreground">
-                              {contact.birthDate ? <StatusChip tone="info"><CalendarDays aria-hidden="true" />{germanDocumentDate(contact.birthDate)}</StatusChip> : null}
-                              {contact.email ? <StatusChip tone="neutral" className="whitespace-normal text-foreground"><Mail aria-hidden="true" /><span className="min-w-0 break-all">{contact.email}</span></StatusChip> : null}
-                              {contact.phone ? <StatusChip tone="neutral" className="text-foreground"><Phone aria-hidden="true" />{contact.phone}</StatusChip> : null}
-                              {contact.address ? <span className="inline-flex min-w-0 items-start gap-1.5 text-sm"><MapPin aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span className="break-words">{contact.address}</span></span> : null}
-                              {contact.scopeCodes?.length ? (
-                                <div className="flex w-full flex-wrap items-center gap-2" data-testid="trusted-contact-scope-summary">
-                                  <span className="font-mono text-xs text-foreground/80">{tx("Объём информации:", "Auskunftsumfang:")}</span>
-                                  {normalizeScopeCodes(contact.scopeCodes).map((code) => <StatusChip key={code} tone="info">{staffScopeSummary([code], lang === "de" ? "de" : "ru")}</StatusChip>)}
+                              {!workTypesLoading && !workTypesError ? (
+                                <div
+                                  data-testid="lead-wizard-specialization-list"
+                                  role="region"
+                                  aria-label={tx("Выбранные специализации и виды работ", "Ausgewählte Fachrichtungen und Leistungsarten")}
+                                  tabIndex={0}
+                                  className="max-h-[clamp(16rem,42dvh,26rem)] space-y-2 overflow-y-scroll overscroll-contain pr-1 outline-none [scrollbar-gutter:stable] focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  {selectedSpecializationItems.map((specialization) => {
+                                    const specialtyIcon = specializationIcons.get(specialization.code);
+                                    const label = specialtyLabel(specializationValue(specialization));
+                                    const specializationWorkTypes = workTypesBySpecialization[specialization.id] ?? [];
+                                    const selectedInSpecialization = specializationWorkTypes.filter((workType) =>
+                                      selectedWorkTypeIdSet.has(workType.id),
+                                    ).length;
+                                    const isExpanded = !collapsedWorkTypeSpecializationIds.has(specialization.id);
+                                    return (
+                                      <div
+                                        key={specialization.id}
+                                        className="t-acc min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card"
+                                        data-open={String(isExpanded)}
+                                      >
+                                        <div className="flex items-center gap-1 bg-muted/35 px-1.5">
+                                          <button
+                                            type="button"
+                                            className="t-acc-head flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            aria-expanded={isExpanded}
+                                            onClick={() => {
+                                              setCollapsedWorkTypeSpecializationIds((current) => {
+                                                const next = new Set(current);
+                                                if (next.has(specialization.id)) next.delete(specialization.id);
+                                                else next.add(specialization.id);
+                                                return next;
+                                              });
+                                            }}
+                                          >
+                                            <span className="t-acc-chevron flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                                              <ChevronDown aria-hidden="true" className="size-4" />
+                                            </span>
+                                            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                                              {specialtyIcon ? (
+                                                <SectionHeading icon={specialtyIcon}>{label}</SectionHeading>
+                                              ) : (
+                                                <span className="min-w-0 break-words text-[13px] font-semibold leading-5 tracking-tight">{label}</span>
+                                              )}
+                                              <span className="text-xs text-muted-foreground">
+                                                {selectedInSpecialization > 0
+                                                  ? tx(
+                                                      `${selectedInSpecialization} из ${specializationWorkTypes.length} выбрано`,
+                                                      `${selectedInSpecialization} von ${specializationWorkTypes.length} ausgewählt`,
+                                                    )
+                                                  : tx(
+                                                      `${specializationWorkTypes.length} доступно`,
+                                                      `${specializationWorkTypes.length} verfügbar`,
+                                                    )}
+                                              </span>
+                                            </span>
+                                          </button>
+                                          <div className="shrink-0 border-l border-border/60 pl-1">
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon-sm"
+                                              className="size-7"
+                                              title={tx("Удалить специализацию", "Fachrichtung entfernen")}
+                                              aria-label={tx("Удалить специализацию", "Fachrichtung entfernen")}
+                                              onClick={() => removeSpecializationSelection(specializationValue(specialization))}
+                                            >
+                                              <X aria-hidden="true" className="size-3.5" />
+                                            </Button>
+                                          </div>
+                                        </div>
+                                        <div className="t-acc-panel" aria-hidden={!isExpanded}>
+                                          <div className="t-acc-panel-inner">
+                                            {specializationWorkTypes.length > 0 ? (
+                                              <div className="divide-y divide-border/50 border-t border-border/60">
+                                                {specializationWorkTypes.map((workType) => {
+                                                  const selected = selectedWorkTypeIdSet.has(workType.id);
+                                                  const durationHours = Math.max(1, workType.duration_hours);
+                                                  return (
+                                                    <label
+                                                      key={workType.id}
+                                                      className="flex cursor-pointer items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/45 motion-reduce:transition-none"
+                                                    >
+                                                      <input
+                                                        type="checkbox"
+                                                        name="selected_specialization_work_type_ids"
+                                                        checked={selected}
+                                                        onChange={(event) => toggleSpecializationWorkType(workType.id, event.target.checked)}
+                                                        className={cn(checkboxClass, "mt-0.5")}
+                                                      />
+                                                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                                                        <span className={cn(
+                                                          "min-w-0 flex-1 basis-48 break-words text-sm leading-5",
+                                                          selected ? "font-medium text-foreground" : "text-foreground/85",
+                                                        )}>
+                                                          {lang === "de"
+                                                            ? workType.name_de || workType.name_en || workType.name_ru || workType.name_es || workType.code
+                                                            : workType.name_ru || workType.name_de || workType.name_en || workType.name_es || workType.code}
+                                                        </span>
+                                                        <span className="flex flex-wrap items-center gap-1.5 text-xs">
+                                                          <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-muted-foreground">
+                                                            {workTypeDurationLabel(durationHours, tx)}
+                                                          </span>
+                                                          <span className="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 font-mono font-medium tabular-nums text-foreground">
+                                                            {formatMoneyRange(workType.min_price_eur, workType.max_price_eur)}
+                                                          </span>
+                                                        </span>
+                                                      </span>
+                                                    </label>
+                                                  );
+                                                })}
+                                              </div>
+                                            ) : (
+                                              <p className="border-t border-border/60 px-3 py-3 text-xs text-muted-foreground">
+                                                {tx("Нет активных видов работ", "Keine aktiven Leistungsarten")}
+                                              </p>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               ) : null}
                             </div>
-                            {row.cabinet ? (() => {
-                              const edit = cabinetEdit(row.cabinet);
-                              return (
-                                <div className="flex items-start gap-2">
-                                  <div className="min-w-0 flex-1"><CabinetPersonDetails person={row.cabinet} tx={tx} lang={lang} /></div>
-                                  {edit ? <div className="mt-2"><CabinetPersonActions target={edit} tx={tx} /></div> : null}
-                                </div>
-                              );
-                            })() : null}
-                            {serverContactError?.contactId === contact.id ? (
-                              <p role="alert" className="mt-1 text-xs font-medium text-destructive" data-testid="trusted-contact-server-error">
-                                {serverContactError.message}
-                              </p>
-                            ) : null}
+                          ) : null}
+                        </>
+                      )}
+                    </Section>
+                  </div>
+
+                  <Section
+                    icon={Rows3}
+                    className={WIZARD_DOCUMENT_SECTION_CLASS}
+                    title={tx("Позиции заказа", "Auftragspositionen")}
+                    accessory={(
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 rounded-lg"
+                          disabled={orderPositionCount === 0}
+                          title={tx("Открыть полный отчёт", "Vollständige Übersicht öffnen")}
+                          aria-label={tx("Открыть полный отчёт по позициям заказа", "Vollständige Übersicht der Auftragspositionen öffnen")}
+                          onClick={() => setServiceReportOpen(true)}
+                        >
+                          <Eye aria-hidden="true" className="size-3.5" />
+                        </Button>
+                        <CountBadge>{orderPositionCount}</CountBadge>
+                      </div>
+                    )}
+                  >
+                    {draft.serviceNeeds.length > 0 ? (
+                      <LeadQuestionnaireFacts
+                        items={[
+                          {
+                            label: tx("Запрос клиента", "Kundenbedarf"),
+                            value: (
+                              <span className="flex items-start gap-2 font-normal text-foreground">
+                                <MessageSquareText
+                                  aria-hidden="true"
+                                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                                />
+                                <span className="min-w-0 whitespace-pre-wrap break-words">
+                                  {draft.serviceNeeds
+                                    .map((value) =>
+                                      knownLeadProgramServiceLabel(value, t)
+                                      ?? serviceNeedLabel(value, tx),
+                                    )
+                                    .join(", ")}
+                                </span>
+                              </span>
+                            ),
+                            wide: true,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                    {selectedCostEstimateWorkTypes.length > 0 ? (
+                      <div className="t-acc" data-open={String(workTypesExpanded)}>
+                        <button
+                          type="button"
+                          className="t-acc-head flex w-full items-center justify-between gap-3 rounded-lg px-1 py-1.5 text-left outline-none hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-expanded={workTypesExpanded}
+                          onClick={() => setWorkTypesExpanded((current) => !current)}
+                        >
+                          <SectionHeading icon={Clock3}>{tx("Виды работ и часы", "Leistungsarten und Stunden")}</SectionHeading>
+                          <span className="flex shrink-0 items-center gap-2">
+                            <CountBadge>{selectedCostEstimateWorkTypes.length}</CountBadge>
+                            <span className="t-acc-chevron text-muted-foreground">
+                              <ChevronDown aria-hidden="true" className="size-4" />
+                            </span>
+                          </span>
+                        </button>
+                        <div className="t-acc-panel" aria-hidden={!workTypesExpanded}>
+                          <div className="t-acc-panel-inner">
+                            <div className="space-y-2 pt-1">
+                              <SelectedWorkTypesSummary
+                                workTypes={selectedCostEstimateWorkTypes}
+                                specializationLabels={selectedSpecializationLabelById}
+                                lang={lang}
+                                tx={tx}
+                              />
+                            </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            {leadId && onNewRequestForPerson && !contact.relatedPatientId ? (
-                              // The person becomes a lead of their own with the identity data
-                              // GMED already holds; documents are regenerated and re-signed.
-                              <Button
-                                type="button"
-                                variant="default"
-                                size="icon-sm"
-                                title={newRequestForPersonLabel(tx)}
-                                aria-label={`${newRequestForPersonLabel(tx)}: ${contact.name}`}
-                                data-testid="trusted-contact-new-request"
-                                disabled={isBusy}
-                                onClick={() => void flushLeadAutosaveRef.current().then(() => onNewRequestForPerson({ lead_id: leadId, contact_id: contact.id })).catch(showWizardError)}
-                              >
-                                <UserRoundPlus aria-hidden="true" className="size-3.5" />
-                              </Button>
-                            ) : null}
-                            {canAddTrustedPerson && !row.cabinet && !actsForLeadRelation(contact.relation) ? (
-                              // A contact kept here before 2026-11-18 becomes a trusted person
-                              // with the cabinet's fields, so the consent form names it.
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 text-xs"
-                                data-testid="trusted-contact-to-person"
-                                disabled={isBusy}
-                                onClick={() => setStaffPersonTarget({ kind: "add", draft: trustedPersonDraftFromContact(contact), fromContact: contact })}
-                              >
-                                <UserRoundPlus aria-hidden="true" className="size-3.5" />
-                                {tx("В доверенные лица", "Als Vertrauensperson")}
-                              </Button>
-                            ) : null}
-                            {/* The same person is a trusted person: it is changed there, with all of
-                                its fields; this older copy can only be removed. */}
-                            {row.cabinet && !actsForLeadRelation(contact.relation) ? null : (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                title={tx("Редактировать контакт", "Kontakt bearbeiten")}
-                                aria-label={`${tx("Редактировать контакт", "Kontakt bearbeiten")}: ${contact.name}`}
-                                onClick={() => openTrustedContact(contact)}
-                              >
-                                <Pencil aria-hidden="true" className="size-3.5" />
-                              </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor={ORDER_SERVICE_SELECT_ID}
+                        className="flex items-center gap-2 font-mono text-xs font-semibold text-foreground"
+                      >
+                        <SectionHeading icon={ListPlus}>{tx("Добавить услугу из каталога", "Leistung aus dem Katalog hinzufügen")}</SectionHeading>
+                      </label>
+                      {draft.specialties.length === 0 ? (
+                        <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-service-needs-specialty">
+                          <CircleAlert aria-hidden="true" className="mt-[3px]" />
+                          <span className="min-w-0 leading-5">
+                            {tx(
+                              "Сначала выберите специализацию: от неё зависят услуги и смета.",
+                              "Bitte zuerst eine Fachrichtung auswählen: Leistungen und Kostenvoranschlag hängen davon ab.",
                             )}
-                            {gwgDataContactIds.has(contact.id) ? (
-                              // Clearing only the extra data remains separate from removing the contact.
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 text-xs text-destructive hover:text-destructive"
-                                disabled={isBusy}
-                                aria-label={`${tx("Убрать данные GwG", "GwG-Angaben entfernen")}: ${contact.name}`}
-                                onClick={() => setGwgDataRemoval(contact)}
-                              >
-                                {busy === `remove-gwg-data-${contact.id}`
-                                  ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-                                  : null}
-                                {tx("Убрать данные GwG", "GwG-Angaben entfernen")}
-                              </Button>
-                            ) : null}
+                            <button
+                              type="button"
+                              className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                              onClick={() => openValidationIssue({
+                                key: "specialties",
+                                step: "request",
+                                message: tx("Выберите хотя бы одну специализацию", "Mindestens eine Fachrichtung auswählen"),
+                                fieldId: SERVICE_SPECIALTIES_ID,
+                              })}
+                            >
+                              {tx("К специализации", "Zur Fachrichtung")}
+                            </button>
+                          </span>
+                        </StatusChip>
+                      ) : null}
+                      <NativeComboboxSelect
+                        id={ORDER_SERVICE_SELECT_ID}
+                        aria-label={tx("Выбрать услугу из каталога", "Leistung aus dem Katalog auswählen")}
+                        name="agency_service"
+                        value=""
+                        hidePlaceholderOption
+                        onChange={(event) => addAgencyService(event.target.value)}
+                        className={cn(selectClass, "w-full md:max-w-2xl")}
+                      >
+                        <option value="">{tx("Выберите услугу и цену", "Leistung und Preis auswählen")}</option>
+                        {agencyServices.map((service) => {
+                          const priceChoices = listAgencyServicePriceChoices(
+                            service,
+                            draft.programDateFrom || undefined,
+                          );
+                          const alreadySelected = lines.some((line) => line.agencyServiceId === service.id);
+                          return (
+                            <optgroup key={service.id} label={agencyCatalogItemName(service, t, lang)} data-variant="pill">
+                              {priceChoices.map((price) => (
+                                <option
+                                  key={price.id || `${service.id}-catalog-price`}
+                                  value={servicePriceOptionValue(service.id, price.id)}
+                                  data-variant="catalog-price"
+                                  data-picked={alreadySelected}
+                                  disabled={
+                                    alreadySelected
+                                    || (!price.id && !price.is_effective)
+                                    || price.currency.toUpperCase() !== "EUR"
+                                  }
+                                >
+                                  {servicePriceChoiceLabel(price)} / {serviceBillingUnitLabel(service.unit_label, tx)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
+                      </NativeComboboxSelect>
+                    </div>
+                    {orderServiceLines.length > 0 ? (
+                      <OrderCatalogServicesTable
+                        lines={orderServiceLines}
+                        catalogById={agencyServiceById}
+                        effectiveOn={draft.programDateFrom || undefined}
+                        lang={lang}
+                        tx={tx}
+                        disabled={isBusy}
+                        describe={resolvedServiceCatalogDescription}
+                        selectedPriceId={selectedAgencyServicePriceId}
+                        onQuantityChange={(line, quantity) => { setCommercialSaveFeedback(null); updateLine(line.id, { quantity }); }}
+                        onDiscountChange={(line, discount) => { setCommercialSaveFeedback(null); updateLine(line.id, { discount }); }}
+                        taxProfiles={positionTaxProfiles}
+                        onTaxProfileChange={(line, profile) => {
+                          setCommercialSaveFeedback(null);
+                          // The profile's rate is the position's VAT (owner 2026-11-19).
+                          updateLine(line.id, profile
+                            ? { taxProfileId: profile.id, taxProfileName: profile.name, vat: String(Number(profile.vat_rate)) }
+                            : { taxProfileId: null, taxProfileName: null });
+                        }}
+                        onPriceChange={(line, service, priceId) => applyAgencyServicePrice(line.id, service, priceId)}
+                        onDelete={setDeleteServiceLine}
+                        totals={orderServicesEstimate}
+                        lineLocked={(line) => line.managedByWizard === false}
+                      />
+                    ) : null}
+                  </Section>
+
+                  <div id={QUOTE_SECTION_ID} tabIndex={-1} className="focus:outline-none">
+                    <Section
+                      icon={BanknoteArrowUp}
+                      className={WIZARD_DOCUMENT_SECTION_CLASS}
+                      title={tx("Смета и предоплата", "Kostenvoranschlag und Vorauszahlung")}
+                      accessory={(
+                        <Button
+                          type="button"
+                          variant={quote ? "outline" : "default"}
+                          size="sm"
+                          className="h-8 rounded-lg"
+                          disabled={isBusy || !lines.some(validLine)}
+                          title={quote
+                            ? tx("Обновить смету по текущим услугам и ценам", "Kostenvoranschlag mit aktuellen Leistungen und Preisen aktualisieren")
+                            : tx("Сформировать смету по текущим услугам и ценам", "Kostenvoranschlag aus aktuellen Leistungen und Preisen erstellen")}
+                          onClick={() => void createOrAcceptQuote(false)}
+                        >
+                          {busy === "quote" ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                          {quote ? tx("Пересчитать", "Neu berechnen") : tx("Сформировать смету", "Kostenvoranschlag erstellen")}
+                        </Button>
+                      )}
+                    >
+                      <div className="max-w-5xl border-b border-border/60 pb-2">
+                        {estimatedOutlaysLine ? (
+                          <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                            <Field
+                              className="w-full min-w-0 sm:w-56"
+                              label={tx("Предполагаемые расходы", ESTIMATED_OUTLAYS_DESCRIPTION)}
+                            >
+                              <div className="relative">
+                                <Input
+                                  id="lead-wizard-estimated-outlays"
+                                  aria-label={tx("Предполагаемые расходы", ESTIMATED_OUTLAYS_DESCRIPTION)}
+                                  className={cn(inputClass, "h-9 bg-card pr-10 font-mono tabular-nums text-foreground")}
+                                  inputMode="decimal"
+                                  min="0"
+                                  step="0.01"
+                                  value={estimatedOutlaysLine.price}
+                                  onChange={(event) => {
+                                    setCommercialSaveFeedback(null);
+                                    updateLine(estimatedOutlaysLine.id, { price: event.target.value });
+                                  }}
+                                  disabled={isBusy}
+                                  placeholder="0.00"
+                                  aria-invalid={!validMoneyInput(String(estimatedOutlaysLine.price ?? "")) || undefined}
+                                />
+                                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center font-mono text-xs text-muted-foreground">
+                                  €
+                                </span>
+                              </div>
+                              {!validMoneyInput(String(estimatedOutlaysLine.price ?? "")) ? (
+                                <p className="mt-1 text-xs text-destructive" data-testid="lead-wizard-estimated-outlays-invalid">
+                                  {tx("Введите сумму без разделителя тысяч, например 1234,56", "Betrag ohne Tausendertrennzeichen eingeben, z. B. 1234,56")}
+                                </p>
+                              ) : null}
+                            </Field>
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon-sm"
-                              className="text-destructive hover:text-destructive"
-                              title={tx("Удалить контакт", "Kontakt entfernen")}
-                              aria-label={`${tx("Удалить контакт", "Kontakt entfernen")}: ${contact.name}`}
+                              className="size-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
                               disabled={isBusy}
-                              onClick={() => setTrustedContactRemoval(contact)}
+                              title={tx("Удалить предполагаемые расходы", "Voraussichtliche Auslagen entfernen")}
+                              aria-label={tx("Удалить предполагаемые расходы", "Voraussichtliche Auslagen entfernen")}
+                              onClick={() => setDeleteServiceLine(estimatedOutlaysLine)}
                             >
-                              <Trash2 aria-hidden="true" className="size-3.5" />
+                              <Trash2 aria-hidden="true" className="size-4" />
                             </Button>
-                          </div>
-                        </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-                  );
-                })()}
-                <WizardDocumentRows
-                  documents={wizardDocuments.privacy_consents}
-                  complianceKind="dsgvo"
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onSign={(document, kind) => void signDocument(document.id, kind)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-                </Section>
-              </div>
-
-              <Section
-                icon={Info}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={tx("Информационный лист о защите персональных данных", "Informationsblatt zum Datenschutz")}
-                accessory={(
-                  <Button type="button" variant="default" size="sm" className="h-8 rounded-lg" disabled={isBusy} onClick={() => void generateLeadComplianceDocument("privacy_information")}>
-                    {busy === "generate-privacy_information" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                    {wizardDocuments.privacy_information.length > 0 ? tx("Создать новую версию", "Neue Version erstellen") : tx("Создать документ", "Dokument erstellen")}
-                  </Button>
-                )}
-              >
-                <WizardDocumentRows
-                  documents={wizardDocuments.privacy_information}
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-              </Section>
-
-              <div id={IDENTITY_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-              <Section
-                icon={IdCard}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={draft && isMinor(draft.birthDate, new Date())
-                  ? tx("Документ, удостоверяющий личность ребёнка", "Ausweisdokument des Kindes")
-                  : tx("Документ, удостоверяющий личность", "Ausweisdokument")}
-                accessory={(
-                  <span className="inline-flex flex-wrap items-center justify-end gap-2">
-                    <StatusChip tone="warning">
-                      {tx("PDF, JPG или PNG · до 25 МБ", "PDF, JPG oder PNG · bis 25 MB")}
-                    </StatusChip>
-                    <input
-                      id="lead-file-identity"
-                      type="file"
-                      className="peer sr-only"
-                      accept={LEAD_UPLOAD_ACCEPT}
-                      disabled={isBusy}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        if (file) {
-                          void upload("identity", [file]);
-                          event.currentTarget.value = "";
-                        }
-                      }}
-                    />
-                    <label
-                      htmlFor="lead-file-identity"
-                      className={cn(
-                        buttonVariants({ variant: "default", size: "sm" }),
-                        "h-8 rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
-                        isBusy && "pointer-events-none opacity-50",
-                      )}
-                    >
-                      {busy === "upload-identity" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Upload aria-hidden="true" className="size-3.5" />}
-                      {busy === "upload-identity" ? tx("Загрузка…", "Wird hochgeladen…") : wizardDocuments.identity.length > 0 ? tx("Добавить файл", "Datei hinzufügen") : tx("Загрузить файл", "Datei hochladen")}
-                    </label>
-                  </span>
-                )}
-              >
-                {/* Trigger flow 2026-10-07: staff enter the document data from the scan; the lead only uploads it. */}
-                {(() => {
-                  // The lead's cabinet uploads are the scan too: listed by the
-                  // document data block, never "no file" next to them.
-                  const cabinetScanIds = new Set((step1Portal.intake?.identity_documents ?? []).map((file) => file.id));
-                  const hasCabinetScan = [...cabinetScanIds].some((id) => !wizardDocuments.identity.some((document) => document.id === id));
-                  const patientScans = (
-                    <WizardDocumentRows
-                      documents={wizardDocuments.identity}
-                      complianceKind="identity"
-                      emptyLabel={hasCabinetScan ? "" : tx("Файл не загружен", "Keine Datei hochgeladen")}
-                      lang={lang}
-                      busy={busy}
-                      disabled={isBusy}
-                      tx={tx}
-                      onOpen={(document) => void openOrDownloadDocument(document)}
-                      onDownload={(document) => void downloadDocument(document)}
-                      onSign={(document, kind) => void signDocument(document.id, kind)}
-                      onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                      onChanged={() => { void refreshDocumentsState(); }}
-                      signBlockedReason={identityConfirmBlocked}
-                    />
-                  );
-                  if (!leadId) return patientScans;
-                  return (
-                    <>
-                    {step1Portal.error ? (
-                      // The document data and the representatives' cards come
-                      // with the portal state: say why they are missing.
-                      <WizardLoadError
-                        message={tx("Не удалось загрузить данные кабинета (документ и представители)", "Portaldaten (Ausweis und Vertretung) konnten nicht geladen werden")}
-                        detail={errorText(step1Portal.error, tx)}
-                        onRetry={() => void reloadStep1PortalState()}
-                        tx={tx}
-                        testId="lead-portal-intake-load-error"
-                      />
-                    ) : null}
-                    <LeadIdentityDocumentData
-                      leadId={leadId}
-                      intake={step1Portal.intake}
-                      fallbackValidUntil={draft.passportExpiry}
-                      tx={tx}
-                      lang={lang}
-                      disabled={isBusy}
-                      patientScans={patientScans}
-                      patientScanIds={wizardDocuments.identity.map((document) => document.id)}
-                      // Read file by file, named as the rows above; the archive is not offered.
-                      patientScanFiles={sortWizardDocumentsNewestFirst(wizardDocuments.identity)
-                        .filter((document) => document.is_latest_version && !wizardDocumentIsArchived(document))
-                        .map((document) => ({ id: document.id, name: wizardDocumentFilename(document) }))}
-                      patientBirthDate={draft.birthDate || null}
-                      patientScanConfirmed={readinessChecks.get("identity_document_verified") ?? null}
-                      patientHolder={{
-                        lastName: draft.lastName,
-                        firstName: draft.firstName,
-                        birthDate: draft.birthDate,
-                        legalSex: draft.legalSex,
-                        citizenships: draft.citizenships,
-                      }}
-                      // What staff ticked in the scan's proposal goes into the
-                      // wizard's own fields and is stored with the lead as usual.
-                      onApplyPatientHolder={(next) => {
-                        if (next.lastName) patch("lastName", next.lastName);
-                        if (next.firstName) patch("firstName", next.firstName);
-                        if (next.birthDate) patch("birthDate", next.birthDate);
-                        if (next.legalSex) patch("legalSex", next.legalSex);
-                        if (next.citizenship && !draft.citizenships.includes(next.citizenship)) {
-                          handleAmlCountryChange({ citizenships: [...draft.citizenships, next.citizenship] });
-                        }
-                      }}
-                      // A representative's ticked name and birth date go into the
-                      // contact (stored with the lead's autosave, as the contact
-                      // dialog would); a citizenship is added to the person's data
-                      // at once (owner 2026-11-10: the scan fills, not only compares).
-                      onApplyRepresentativeHolder={(person, next) => {
-                        if (next.lastName || next.firstName || next.birthDate) {
-                          const first = next.firstName ?? person.first_name ?? "";
-                          const last = next.lastName ?? person.last_name ?? "";
-                          setDraft((current) => current ? {
-                            ...current,
-                            trustedContacts: current.trustedContacts.map((contact) => contact.id === person.id
-                              ? {
-                                ...contact,
-                                name: [first.trim(), last.trim()].filter(Boolean).join(" ") || contact.name,
-                                birthDate: next.birthDate ?? contact.birthDate,
-                              }
-                              : contact),
-                          } : current);
-                        }
-                        // The name parts and a citizenship go to the person at once: a
-                        // surname of several words stays whole (the contact's one-line
-                        // name alone would split it at the last word).
-                        const loaded: RepresentativeScanDetails = {
-                          first_name: person.first_name ?? "",
-                          last_name: person.last_name ?? "",
-                          citizenships: [...person.citizenships],
-                        };
-                        const values: RepresentativeScanDetails = {
-                          first_name: next.firstName ?? loaded.first_name,
-                          last_name: next.lastName ?? loaded.last_name,
-                          citizenships: next.citizenship && !person.citizenships.includes(next.citizenship)
-                            ? [...person.citizenships, next.citizenship]
-                            : loaded.citizenships,
-                        };
-                        if (leadId && JSON.stringify(values) !== JSON.stringify(loaded)) {
-                          void updateLeadRepresentativeFromScan(leadId, person.id, values, loaded).then(
-                            (representation) => {
-                              applyStep1Representation(representation);
-                              void risk.controller.reload();
-                            },
-                            (cause) => setError(errorText(cause, tx)),
-                          );
-                        }
-                      }}
-                      representativeFiles={representativeFileRows}
-                      onSaved={() => {
-                        void reloadStep1PortalState();
-                        void risk.controller.reload();
-                      }}
-                      onUploaded={afterRepresentativeUpload}
-                    />
-                    </>
-                  );
-                })()}
-              </Section>
-              </div>
-              {leadId ? (
-                <LeadTemplateDocument
-                  leadId={leadId}
-                  lang={lang}
-                  disabled={isBusy}
-                  onGenerated={() => { void refreshDocumentsState(); }}
-                />
-              ) : null}
-              {supplementaryDocuments.length > 0 ? (
-                <Section icon={FolderArchive} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Другие документы", "Weitere Dokumente")}>
-                  <WizardDocumentRows
-                    documents={supplementaryDocuments}
-                    emptyLabel=""
-                    lang={lang}
-                    busy={busy}
-                    disabled={isBusy}
-                    tx={tx}
-                    onOpen={(document) => void openOrDownloadDocument(document)}
-                    onDownload={(document) => void downloadDocument(document)}
-                    onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                    onChanged={() => { void refreshDocumentsState(); }}
-                  />
-                </Section>
-              ) : null}
-            </section>
-          ) : null}
-
-          {draft && step === "order" ? (
-            <section className="min-w-0 space-y-2">
-              {commercialLookupsLoading ? (
-                <div
-                  role="status"
-                  className={cn("flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground", tokens.surface.mutedCard)}
-                >
-                  <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-                  {tx("Загружаются каталоги специализаций и услуг…", "Fachrichtungs- und Leistungskataloge werden geladen…")}
-                </div>
-              ) : null}
-              <Section
-                icon={Stethoscope}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={tx("Специализации", "Fachrichtungen")}
-              >
-                <Field
-                  label={tx("Добавить специализацию", "Fachrichtung hinzufügen")}
-                  required
-                  error={orderFieldError("specialties")}
-                  errorId={`${SERVICE_SPECIALTIES_ID}-error`}
-                >
-                <NativeComboboxSelect
-                  id={SERVICE_SPECIALTIES_ID}
-                  aria-label={tx("Добавить специализацию", "Fachrichtung hinzufügen")}
-                  aria-invalid={Boolean(orderFieldError("specialties"))}
-                  aria-describedby={orderFieldError("specialties") ? `${SERVICE_SPECIALTIES_ID}-error` : undefined}
-                  name="specialty"
-                  value=""
-                  // The chosen ones stay visible in the field and ticked in the
-                  // list; a second pick removes one (QA C-07).
-                  selectedValues={selectedSpecializationItems.map((item) => item.id)}
-                  showValueIndicator={false}
-                  hidePlaceholderOption
-                  selectedLabel={
-                    draft.specialties.length > 0
-                      ? `${tx("Выбрано", "Ausgewählt")}: ${draft.specialties.map((value) => specialtyLabel(value)).join(", ")}`
-                      : undefined
-                  }
-                  title={draft.specialties.map((value) => specialtyLabel(value)).join(", ") || undefined}
-                  onChange={(event) => {
-                    const selected = specialties.find((item) => item.id === event.target.value);
-                    if (!selected) return;
-                    const value = specializationValue(selected);
-                    if (draft.specialties.includes(value)) removeSpecializationSelection(value);
-                    else patch("specialties", [...draft.specialties, value]);
-                  }}
-                  className={cn(selectClass, orderFieldError("specialties") && "border-destructive")}
-                >
-                  <option value="">{tx("Добавить специализацию", "Fachrichtung hinzufügen")}</option>
-                  {specialties.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {lang === "de" ? item.name_de || item.name_en : item.name_ru || item.name_de || item.name_en}
-                    </option>
-                  ))}
-                </NativeComboboxSelect>
-                </Field>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-border/60 py-2">
-                  <p className="font-mono text-xs font-medium text-muted-foreground">
-                    {tx("Языки документа", "Dokumentsprachen")}
-                  </p>
-                  <div className="flex flex-wrap gap-x-4 gap-y-2">
-                    <label className="flex items-center gap-2 text-sm font-medium text-foreground">
-                      <input
-                        type="checkbox"
-                        checked
-                        disabled
-                        className={checkboxClass}
-                      />
-                      Deutsch
-                    </label>
-                    {([
-                      { code: "ru", label: "Русский" },
-                      { code: "en", label: "English" },
-                      { code: "es", label: "Español" },
-                    ] satisfies Array<{
-                      code: Exclude<CostEstimateAdditionalLanguage, "">;
-                      label: string;
-                    }>).map((languageOption) => (
-                      <label
-                        key={languageOption.code}
-                        className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
-                      >
-                        <input
-                          type="checkbox"
-                          name="cost_estimate_additional_language"
-                          checked={
-                            draft.costEstimateAdditionalLanguage ===
-                            languageOption.code
-                          }
-                          onChange={(event) =>
-                            patch(
-                              "costEstimateAdditionalLanguage",
-                              event.target.checked ? languageOption.code : "",
-                            )
-                          }
-                          className={checkboxClass}
-                        />
-                        {languageOption.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-                {selectedSpecializationItems.length > 0 ? (
-                  <div id={COST_ESTIMATE_WORK_TYPES_ID} tabIndex={-1} className="wizard-work-types mt-2 pt-1 focus:outline-none">
-                    <div className="mb-2 flex items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-mono text-xs font-semibold text-foreground">
-                          {tx("Виды работ", "Leistungsarten")}
-                        </p>
-                        {selectedCostEstimateWorkTypes.length > 0 ? (
-                          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <span>{tx("Выбрано:", "Ausgewählt:")}</span>
-                            <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-border bg-muted/40 px-1.5 font-mono tabular-nums text-foreground">
-                              {selectedCostEstimateWorkTypes.length}
-                            </span>
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {workTypesLoading ? (
-                          <LoaderCircle
-                            aria-label={tx("Загрузка видов работ", "Leistungsarten werden geladen")}
-                            className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none"
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                    {workTypesError ? (
-                      <p className="mb-2 text-xs text-destructive">{workTypesError}</p>
-                    ) : null}
-                    {costEstimateStatus === "no_catalog_work_types" && costEstimateHint ? (
-                      <StatusChip tone="warning" role="status" className="mb-2 wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
-                        <CircleAlert aria-hidden="true" className="mt-[3px]" />
-                        <span className="min-w-0 leading-5">{costEstimateHint}</span>
-                      </StatusChip>
-                    ) : null}
-                    {!workTypesLoading && !workTypesError ? (
-                      <div
-                        data-testid="lead-wizard-specialization-list"
-                        role="region"
-                        aria-label={tx("Выбранные специализации и виды работ", "Ausgewählte Fachrichtungen und Leistungsarten")}
-                        tabIndex={0}
-                        className="max-h-[clamp(16rem,42dvh,26rem)] space-y-2 overflow-y-scroll overscroll-contain pr-1 outline-none [scrollbar-gutter:stable] focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {selectedSpecializationItems.map((specialization) => {
-                          const specialtyIcon = specializationIcons.get(specialization.code);
-                          const label = specialtyLabel(specializationValue(specialization));
-                          const specializationWorkTypes =
-                            workTypesBySpecialization[specialization.id] ?? [];
-                          const selectedInSpecialization = specializationWorkTypes.filter((workType) =>
-                            selectedWorkTypeIdSet.has(workType.id),
-                          ).length;
-                          const isExpanded = !collapsedWorkTypeSpecializationIds.has(specialization.id);
-                          return (
-                            <div
-                              key={specialization.id}
-                              className="t-acc min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card"
-                              data-open={String(isExpanded)}
-                            >
-                              <div className="flex items-center gap-1 bg-muted/35 px-1.5">
-                                <button
-                                  type="button"
-                                  className="t-acc-head flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                  aria-expanded={isExpanded}
-                                  onClick={() => {
-                                    setCollapsedWorkTypeSpecializationIds((current) => {
-                                      const next = new Set(current);
-                                      if (next.has(specialization.id)) next.delete(specialization.id);
-                                      else next.add(specialization.id);
-                                      return next;
-                                    });
-                                  }}
-                                >
-                                  <span className="t-acc-chevron flex size-5 shrink-0 items-center justify-center text-muted-foreground">
-                                    <ChevronDown aria-hidden="true" className="size-4" />
-                                  </span>
-                                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                                    {specialtyIcon ? (
-                                      <SectionHeading icon={specialtyIcon}>{label}</SectionHeading>
-                                    ) : (
-                                      <span className="min-w-0 break-words text-[13px] font-semibold leading-5 tracking-tight">{label}</span>
-                                    )}
-                                    <span className="text-xs text-muted-foreground">
-                                      {selectedInSpecialization > 0
-                                        ? tx(
-                                            `${selectedInSpecialization} из ${specializationWorkTypes.length} выбрано`,
-                                            `${selectedInSpecialization} von ${specializationWorkTypes.length} ausgewählt`,
-                                          )
-                                        : tx(
-                                            `${specializationWorkTypes.length} доступно`,
-                                            `${specializationWorkTypes.length} verfügbar`,
-                                          )}
-                                    </span>
-                                  </span>
-                                </button>
-                                <div className="shrink-0 border-l border-border/60 pl-1">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    className="size-7"
-                                    title={tx("Удалить специализацию", "Fachrichtung entfernen")}
-                                    aria-label={tx("Удалить специализацию", "Fachrichtung entfernen")}
-                                    onClick={() =>
-                                      removeSpecializationSelection(
-                                        specializationValue(specialization),
-                                      )
-                                    }
-                                  >
-                                    <X aria-hidden="true" className="size-3.5" />
-                                  </Button>
-                                </div>
-                              </div>
-                              <div className="t-acc-panel" aria-hidden={!isExpanded}>
-                                <div className="t-acc-panel-inner">
-                                  {specializationWorkTypes.length > 0 ? (
-                                    <div className="divide-y divide-border/50 border-t border-border/60">
-                                      {specializationWorkTypes.map((workType) => {
-                                        const selected = selectedWorkTypeIdSet.has(workType.id);
-                                        const durationHours = Math.max(1, workType.duration_hours);
-                                        return (
-                                          <label
-                                            key={workType.id}
-                                            className="flex cursor-pointer items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/45 motion-reduce:transition-none"
-                                          >
-                                            <input
-                                              type="checkbox"
-                                              name="selected_specialization_work_type_ids"
-                                              checked={selected}
-                                              onChange={(event) =>
-                                                toggleSpecializationWorkType(
-                                                  workType.id,
-                                                  event.target.checked,
-                                                )
-                                              }
-                                              className={cn(checkboxClass, "mt-0.5")}
-                                            />
-                                            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                                              <span className={cn(
-                                                "min-w-0 flex-1 basis-48 break-words text-sm leading-5",
-                                                selected ? "font-medium text-foreground" : "text-foreground/85",
-                                              )}>
-                                                {lang === "de"
-                                                  ? workType.name_de ||
-                                                    workType.name_en ||
-                                                    workType.name_ru ||
-                                                    workType.name_es ||
-                                                    workType.code
-                                                  : workType.name_ru ||
-                                                    workType.name_de ||
-                                                    workType.name_en ||
-                                                    workType.name_es ||
-                                                    workType.code}
-                                              </span>
-                                              <span className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-muted-foreground">
-                                                  {workTypeDurationLabel(durationHours, tx)}
-                                                </span>
-                                                <span className="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 font-mono font-medium tabular-nums text-foreground">
-                                                  {formatMoneyRange(workType.min_price_eur, workType.max_price_eur)}
-                                                </span>
-                                              </span>
-                                            </span>
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <p className="border-t border-border/60 px-3 py-3 text-xs text-muted-foreground">
-                                      {tx("Нет активных видов работ", "Keine aktiven Leistungsarten")}
-                                    </p>
+                            {signedPatient ? (
+                              <StatusChip tone="neutral" className="mb-0.5 max-w-full whitespace-normal">
+                                <Info aria-hidden="true" />
+                                <span>
+                                  {tx(
+                                    "Заказ уже подписан клиентом: изменение суммы сбросит подпись клиента и подтверждение GMED.",
+                                    "Der Kunde hat den Auftrag bereits unterschrieben: Eine Änderung des Betrags setzt die Unterschrift des Kunden und die Bestätigung durch GMED zurück.",
                                   )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-              </Section>
-            </section>
-          ) : null}
-
-          {draft && step === "commercial" ? (
-            <section className="space-y-2">
-              {patientContractReview}
-              {commercialLookupsLoading ? (
-                <div
-                  role="status"
-                  className={cn("flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground", tokens.surface.mutedCard)}
-                >
-                  <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-                  {tx("Загружается каталог услуг…", "Leistungskatalog wird geladen…")}
-                </div>
-              ) : null}
-              {leadId ? (
-                <LeadSigningPackagePanel
-                  demoChecks={lead?.readiness.demo_onboarding?.credited_checks}
-                  leadId={leadId}
-                  contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
-                  orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
-                  contractSigned={contract?.status === "signed"}
-                  inheritedContract={inheritedContract}
-                  outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
-                  onDone={() => { void refreshDocumentsState(); }}
-                />
-              ) : null}
-              <div id={FRAMEWORK_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={BookOpenText}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={(
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span>{tx("Рамочный договор", "Rahmenvertrag")}</span>
-                      <StatusBadge tone={contract?.status === "signed" ? "success" : "neutral"}>
-                        {contract?.status === "signed" ? tx("Подписан", "Unterzeichnet")
-                          : demoSignatureChecks.includes("contract_signed") ? tx("DEMO-подпись", "DEMO-Unterschrift")
-                            : tx("Ожидает подписи", "Unterschrift offen")}
-                      </StatusBadge>
-                    </span>
-                  )}
-                  accessory={leadConverted ? null : (
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="sm"
-                      className="h-8 rounded-lg"
-                      disabled={isBusy || inheritedContract || !lines.some(validLine)}
-                      aria-describedby={!inheritedContract && !lines.some(validLine) ? "lead-framework-contract-needs-position" : undefined}
-                      onClick={() => void generateCommercialDocument("framework_contract")}
-                    >
-                      {busy === "generate-framework_contract" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {commercialDocuments.framework_contract.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
-                    </Button>
-                  )}
-                >
-                {!inheritedContract && !lines.some(validLine) ? (
-                  // Walk-through 2026-10-24: the button was disabled without a word.
-                  <StatusChip tone="warning" id="lead-framework-contract-needs-position" data-testid="lead-framework-contract-needs-position" className="mb-3 wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
-                    <CircleAlert aria-hidden="true" className="mt-0.5" />
-                    <span className="min-w-0 leading-5">
-                      {tx(
-                        "Договор создаётся после того, как в «Позиции заказа» ниже добавлена хотя бы одна услуга.",
-                        "Der Vertrag wird erstellt, sobald unter „Auftragspositionen“ unten mindestens eine Leistung erfasst ist.",
-                      )}
-                      <button
-                        type="button"
-                        className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                        onClick={() => openValidationIssue({ key: "contract-services", step: "commercial", message: "", fieldId: ORDER_SERVICE_SELECT_ID })}
-                      >
-                        {tx("К позициям заказа", "Zu den Auftragspositionen")}
-                      </button>
-                    </span>
-                  </StatusChip>
-                ) : null}
-                <div className="wizard-contract-grid grid gap-x-3 gap-y-2 sm:grid-cols-2">
-                  <Field label={tx("Начало действия договора", "Vertragsbeginn")} htmlFor="lead-contract-valid-from">
-                    <Input
-                      id="lead-contract-valid-from"
-                      type="date"
-                      required
-                      className={inputClass}
-                      value={contract ? contract.valid_from ?? "" : draft.contractValidFrom}
-                      disabled={isBusy || Boolean(contract)}
-                      onChange={(event) => patch("contractValidFrom", event.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label={tx(
-                      "Граница согласования превышения бюджета",
-                      "Mehrkosten-Freigabegrenze",
-                    )}
-                    htmlFor={COST_THRESHOLD_ID}
-                    error={costThresholdError}
-                    errorId={`${COST_THRESHOLD_ID}-error`}
-                  >
-                    <div className="relative">
-                      <Input
-                        id={COST_THRESHOLD_ID}
-                        name="cost_threshold"
-                        inputMode="decimal"
-                        aria-invalid={Boolean(costThresholdError)}
-                        aria-describedby={costThresholdError ? `${COST_THRESHOLD_ID}-error` : undefined}
-                        className={cn(inputClass, "pr-12 font-mono tabular-nums")}
-                        placeholder="500,00"
-                        value={draft.costThreshold}
-                        onChange={(event) => patch("costThreshold", event.target.value)}
-                      />
-                      <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center font-mono text-xs text-muted-foreground">
-                        €
-                      </span>
-                    </div>
-                  </Field>
-                </div>
-                {inheritedContract ? <p className="text-sm">{tx("Используется подписанный договор", "Unterzeichneter Vertrag wird verwendet")}: {contract?.contract_number} · {tx("Бессрочный", "Unbefristet")}</p> : <WizardDocumentRows
-                  documents={commercialDocuments.framework_contract}
-                  complianceKind="framework_contract"
-                  showSignatureStatus={false}
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onSign={(document) => void signContract(document.id)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />}
-                {renderCommercialDocumentError("framework_contract")}
-                </Section>
-              </div>
-              <Section
-                icon={Rows3}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={tx("Позиции заказа", "Auftragspositionen")}
-                accessory={(
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-7 rounded-lg"
-                      disabled={orderPositionCount === 0}
-                      title={tx("Открыть полный отчёт", "Vollständige Übersicht öffnen")}
-                      aria-label={tx("Открыть полный отчёт по позициям заказа", "Vollständige Übersicht der Auftragspositionen öffnen")}
-                      onClick={() => setServiceReportOpen(true)}
-                    >
-                      <Eye aria-hidden="true" className="size-3.5" />
-                    </Button>
-                    <CountBadge>{orderPositionCount}</CountBadge>
-                  </div>
-                )}
-              >
-                {draft.serviceNeeds.length > 0 ? (
-                  <LeadQuestionnaireFacts
-                    items={[
-                      {
-                        label: tx("Запрос клиента", "Kundenbedarf"),
-                        value: (
-                          <span className="flex items-start gap-2 font-normal text-foreground">
-                            <MessageSquareText
-                              aria-hidden="true"
-                              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                            />
-                            <span className="min-w-0 whitespace-pre-wrap break-words">
-                              {draft.serviceNeeds
-                                .map((value) =>
-                                  knownLeadProgramServiceLabel(value, t)
-                                  ?? serviceNeedLabel(value, tx),
-                                )
-                                .join(", ")}
-                            </span>
-                          </span>
-                        ),
-                        wide: true,
-                      },
-                    ]}
-                  />
-                ) : null}
-                {selectedCostEstimateWorkTypes.length > 0 ? (
-                  <div className="t-acc" data-open={String(workTypesExpanded)}>
-                    <button
-                      type="button"
-                      className="t-acc-head flex w-full items-center justify-between gap-3 rounded-lg px-1 py-1.5 text-left outline-none hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring"
-                      aria-expanded={workTypesExpanded}
-                      onClick={() => setWorkTypesExpanded((current) => !current)}
-                    >
-                      <SectionHeading icon={Clock3}>{tx("Виды работ и часы", "Leistungsarten und Stunden")}</SectionHeading>
-                      <span className="flex shrink-0 items-center gap-2">
-                        <CountBadge>{selectedCostEstimateWorkTypes.length}</CountBadge>
-                        <span className="t-acc-chevron text-muted-foreground">
-                          <ChevronDown aria-hidden="true" className="size-4" />
-                        </span>
-                      </span>
-                    </button>
-                    <div className="t-acc-panel" aria-hidden={!workTypesExpanded}>
-                      <div className="t-acc-panel-inner">
-                        <div className="space-y-2 pt-1">
-                          <SelectedWorkTypesSummary
-                            workTypes={selectedCostEstimateWorkTypes}
-                            specializationLabels={selectedSpecializationLabelById}
-                            lang={lang}
-                            tx={tx}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor={ORDER_SERVICE_SELECT_ID}
-                    className="flex items-center gap-2 font-mono text-xs font-semibold text-foreground"
-                  >
-                    <SectionHeading icon={ListPlus}>{tx("Добавить услугу из каталога", "Leistung aus dem Katalog hinzufügen")}</SectionHeading>
-                  </label>
-                  {draft.specialties.length === 0 ? (
-                    <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-service-needs-specialty">
-                      <CircleAlert aria-hidden="true" className="mt-[3px]" />
-                      <span className="min-w-0 leading-5">
-                        {tx(
-                          "Сначала выберите специализацию: от неё зависят услуги и смета.",
-                          "Bitte zuerst eine Fachrichtung auswählen: Leistungen und Kostenvoranschlag hängen davon ab.",
+                                </span>
+                              </StatusChip>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isBusy || !leadId}
+                            onClick={addEstimatedOutlays}
+                          >
+                            <Plus aria-hidden="true" className="size-3.5" />
+                            {tx("Добавить предполагаемые расходы", "Voraussichtliche Auslagen hinzufügen")}
+                          </Button>
                         )}
-                        <button
-                          type="button"
-                          className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                          onClick={() => openValidationIssue({
-                            key: "specialties",
-                            step: "order",
-                            message: tx("Выберите хотя бы одну специализацию", "Mindestens eine Fachrichtung auswählen"),
-                            fieldId: SERVICE_SPECIALTIES_ID,
-                          })}
-                        >
-                          {tx("К специализации", "Zur Fachrichtung")}
-                        </button>
-                      </span>
-                    </StatusChip>
-                  ) : null}
-                  <NativeComboboxSelect
-                    id={ORDER_SERVICE_SELECT_ID}
-                    aria-label={tx("Выбрать услугу из каталога", "Leistung aus dem Katalog auswählen")}
-                    name="agency_service"
-                    value=""
-                    hidePlaceholderOption
-                    onChange={(event) => addAgencyService(event.target.value)}
-                    className={cn(selectClass, "w-full md:max-w-2xl")}
-                  >
-                    <option value="">{tx("Выберите услугу и цену", "Leistung und Preis auswählen")}</option>
-                    {agencyServices.map((service) => {
-                      const priceChoices = listAgencyServicePriceChoices(
-                        service,
-                        draft.programDateFrom || undefined,
-                      );
-                      const alreadySelected = lines.some(
-                        (line) => line.agencyServiceId === service.id,
-                      );
-                      return (
-                        <optgroup key={service.id} label={agencyCatalogItemName(service, t, lang)} data-variant="pill">
-                          {priceChoices.map((price) => (
-                            <option
-                              key={price.id || `${service.id}-catalog-price`}
-                              value={servicePriceOptionValue(service.id, price.id)}
-                              data-variant="catalog-price"
-                              data-picked={alreadySelected}
-                              disabled={
-                                alreadySelected
-                                || (!price.id && !price.is_effective)
-                                || price.currency.toUpperCase()
-                                  !== "EUR"
+                      </div>
+                      {quote ? (
+                        <dl className="grid max-w-5xl grid-cols-2 gap-x-4 gap-y-2 border-b border-border/60 pb-2 lg:grid-cols-4">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <dt className="font-mono text-xs font-medium text-muted-foreground">{tx("Статус", "Status")}</dt>
+                            <dd className="text-xs font-medium text-foreground">
+                              <StatusChip tone={quote.status === "accepted" ? "success" : quote.status === "sent" ? "info" : quote.status === "rejected" ? "error" : quote.status === "draft" || quote.status === "expired" ? "warning" : "neutral"}>
+                                {(
+                                  {
+                                    draft: t.revenue_quote_status_draft,
+                                    sent: t.revenue_quote_status_sent,
+                                    accepted: t.revenue_quote_status_accepted,
+                                    rejected: t.revenue_quote_status_rejected,
+                                    expired: t.revenue_quote_status_expired,
+                                    superseded: t.revenue_quote_status_superseded,
+                                  } as Record<string, string>
+                                )[quote.status] ?? quote.status}
+                              </StatusChip>
+                            </dd>
+                          </div>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <dt className="font-mono text-xs font-medium text-muted-foreground">{tx("Сумма", "Betrag")}</dt>
+                            <dd className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-foreground">
+                              {formatMoneyLabel(quoteTotal)}
+                            </dd>
+                          </div>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <dt className="font-mono text-xs font-medium text-muted-foreground">{tx("Предоплата", "Vorauszahlung")}</dt>
+                            <dd className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-foreground">
+                              {formatMoneyLabel(persistedPrepayment)}
+                            </dd>
+                          </div>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <dt className="font-mono text-xs font-medium text-muted-foreground">{tx("Остаток", "Restbetrag")}</dt>
+                            <dd className={cn("whitespace-nowrap font-mono text-sm font-semibold tabular-nums", quoteTotal > persistedPrepayment ? "text-amber-900 dark:text-amber-200" : "text-emerald-800 dark:text-emerald-300")}>
+                              {formatMoneyLabel(Math.max(quoteTotal - persistedPrepayment, 0))}
+                            </dd>
+                          </div>
+                        </dl>
+                      ) : null}
+
+                      <div className="max-w-5xl space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <ToggleRow
+                            checked={prepayment}
+                            disabled={isBusy}
+                            onChange={(checked) => {
+                              setPrepayment(checked);
+                              const nextAmount = checked
+                                ? prepaymentAmount || (quote ? moneyInputText(quoteTotal) : "")
+                                : prepaymentAmount;
+                              if (checked && nextAmount !== prepaymentAmount) {
+                                setPrepaymentAmount(nextAmount);
                               }
-                            >
-                              {servicePriceChoiceLabel(price)} / {serviceBillingUnitLabel(service.unit_label, tx)}
-                            </option>
-                          ))}
-                        </optgroup>
-                      );
-                    })}
-                  </NativeComboboxSelect>
-                </div>
-                {orderServiceLines.length > 0 ? (
-                  <OrderCatalogServicesTable lines={orderServiceLines} catalogById={agencyServiceById} effectiveOn={draft.programDateFrom || undefined} lang={lang} tx={tx} disabled={isBusy}
-                    describe={resolvedServiceCatalogDescription} selectedPriceId={selectedAgencyServicePriceId}
-                    onQuantityChange={(line, quantity) => { setCommercialSaveFeedback(null); updateLine(line.id, { quantity }); }}
-                    onDiscountChange={(line, discount) => { setCommercialSaveFeedback(null); updateLine(line.id, { discount }); }}
-                    taxProfiles={positionTaxProfiles}
-                    onTaxProfileChange={(line, profile) => {
-                      setCommercialSaveFeedback(null);
-                      // The profile's rate is the position's VAT (owner 2026-11-19).
-                      updateLine(line.id, profile
-                        ? { taxProfileId: profile.id, taxProfileName: profile.name, vat: String(Number(profile.vat_rate)) }
-                        : { taxProfileId: null, taxProfileName: null });
-                    }}
-                    onPriceChange={(line, service, priceId) => applyAgencyServicePrice(line.id, service, priceId)}
-                    onDelete={setDeleteServiceLine} totals={orderServicesEstimate}
-                    lineLocked={(line) => line.managedByWizard === false} />
-                ) : null}
-              </Section>
-              <div id={ORDER_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={FileText}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={tx("Документ заказа", "Einzelauftrag")}
-                  accessory={leadConverted ? null : (
-                    <Button type="button" variant="default" size="sm" className="h-8 rounded-lg" disabled={isBusy || !lines.some(validLine) || orderDocumentPeriodIssues.length > 0} aria-describedby={!lines.some(validLine) ? "lead-order-document-needs-services" : orderDocumentPeriodIssues.length > 0 ? "lead-order-document-needs-period" : undefined} onClick={() => void generateCommercialDocument("single_order")}>
-                      {busy === "generate-single_order" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {commercialDocuments.single_order.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
-                    </Button>
-                  )}
-                >
-                {!leadConverted && lines.some(validLine) && orderDocumentPeriodIssues.length > 0 ? (
-                  <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" id="lead-order-document-needs-period" data-testid="lead-order-document-needs-period">
-                    <CircleAlert aria-hidden="true" className="mt-0.5" />
-                    <span className="min-w-0 leading-5">
-                      {tx("Период программы входит в заказ: сначала укажите начало и окончание программы — после подписи его нельзя изменить без новой подписи.", "Der Programmzeitraum ist Teil des Auftrags: Geben Sie zuerst Beginn und Ende des Programms an – nach der Unterschrift lässt er sich nur mit neuer Unterschrift ändern.")}
-                      <button type="button" className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30" onClick={() => openValidationIssue(orderDocumentPeriodIssues[0])}>
-                        {tx("К периоду программы", "Zum Programmzeitraum")}
-                      </button>
-                    </span>
-                  </StatusChip>
-                ) : null}
-                {!leadConverted && !lines.some(validLine) ? (
-                  <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" id="lead-order-document-needs-services" data-testid="lead-order-document-needs-services">
-                    <CircleAlert aria-hidden="true" className="mt-0.5" />
-                    <span className="min-w-0 leading-5">
-                      {lines.length > 0
-                        ? tx("Проверьте позиции заказа: нужна хотя бы одна услуга с описанием, количеством больше нуля, корректной ценой и НДС.", "Prüfen Sie die Auftragspositionen: Mindestens eine Leistung mit Beschreibung, einer Menge größer als null sowie gültigem Preis und Steuersatz ist erforderlich.")
-                        : draft.specialties.length === 0
-                          ? tx("Сначала выберите специализацию и добавьте хотя бы одну услугу в «Позиции заказа» — после этого можно создать документ заказа.", "Wählen Sie zuerst eine Fachrichtung und fügen Sie unter „Auftragspositionen“ mindestens eine Leistung hinzu. Danach kann der Einzelauftrag erstellt werden.")
-                          : tx("Сначала добавьте хотя бы одну услугу в «Позиции заказа» — после этого можно создать документ заказа.", "Fügen Sie unter „Auftragspositionen“ zuerst mindestens eine Leistung hinzu. Danach kann der Einzelauftrag erstellt werden.")}
-                      <button
-                        type="button"
-                        className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                        onClick={() => openValidationIssue({
-                          key: "order-service",
-                          step: draft.specialties.length === 0 && lines.length === 0 ? "order" : "commercial",
-                          message: "",
-                          fieldId: draft.specialties.length === 0 && lines.length === 0 ? SERVICE_SPECIALTIES_ID : ORDER_SERVICE_SELECT_ID,
-                        })}
-                      >
-                        {draft.specialties.length === 0 && lines.length === 0 ? tx("К специализации", "Zur Fachrichtung") : tx("К позициям заказа", "Zu den Auftragspositionen")}
-                      </button>
-                    </span>
-                  </StatusChip>
-                ) : null}
-                <WizardDocumentRows
-                  documents={commercialDocuments.single_order}
-                  signBlockedReason={orderLinesUnsavedText}
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-                {commercialDocuments.single_order.length > 0 && readinessChecks.get("order_document_generated") === false ? <Banner tone="warning">{tx("Заказ изменён. Создайте актуальную версию документа и подтвердите подписи заново.", "Der Auftrag wurde geändert. Erstellen Sie die aktuelle Dokumentversion und bestätigen Sie die Unterschriften erneut.")}</Banner> : null}
-                {renderCommercialDocumentError("single_order")}
-                </Section>
-              </div>
-              {renderPayerSignatureFlow(true)}
-              <div id={ORDER_SIGNATURES_ID} tabIndex={-1} className="focus:outline-none">
-              <Section icon={Signature} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Подписи", "Unterschriften")}>
-                <div className="space-y-3">
-                {/* Owner decision 2026-10-12 (QA C2-14): the client's signature of the
-                    order counts only with proof — the scan of the signed copy or a QES
-                    (inside the contract package during intake) — never one click. */}
-                {(() => {
-                  // QA C3-01: a version made before the last change of the
-                  // services or the period no longer records the signature.
-                  const termsChangedAt = order?.client_signature?.terms_changed_at;
-                  const { needsDocument, documentToSign, manualOnly } = orderClientSignatureState(
-                    commercialDocuments.single_order.filter((document) => (
-                      Boolean(document.signed_at)
-                      || documentMatchesOrderTerms(document.created_at, termsChangedAt)
-                    )),
-                    signedPatient,
-                  );
-                  const signedVersionNote = clientSignatureNote(
-                    order?.client_signature,
-                    signedPatient,
-                    order?.total_estimated,
-                  );
-                  return (
-                    <div
-                      data-testid="lead-order-client-signature"
-                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/60 bg-card p-3"
-                    >
-                      <div className="min-w-0 flex-1 basis-96 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-medium text-muted-foreground">{tx("Клиент", "Kunde")}</span>
-                          <StatusChip tone={demoSignatureChecks.includes("order_signed_patient") ? "info" : signedPatient ? "success" : "warning"}>
-                            {signedPatient ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-                            {demoSignatureChecks.includes("order_signed_patient")
-                              ? tx("DEV · Клиент подписал тестовый заказ", "DEV · Kunde hat den Testauftrag unterzeichnet")
-                              : signedPatient
-                                ? tx("Клиент подписал заказ", "Auftrag vom Kunden unterzeichnet")
-                                : tx("Юридическая подпись заказа ещё не подтверждена", "Rechtswirksame Auftragsunterschrift noch nicht bestätigt")}
-                          </StatusChip>
+                              const nextAmountForApi = wizardMoneyForApi(nextAmount);
+                              void saveFlags(
+                                {
+                                  prepayment_required: checked,
+                                  ...(checked && nextAmountForApi ? { prepayment_amount: nextAmountForApi } : {}),
+                                },
+                                {
+                                  prepayment_required: prepayment,
+                                  prepayment_amount: prepaymentAmount,
+                                },
+                              );
+                            }}
+                            label={tx("Требуется предоплата", "Vorauszahlung erforderlich")}
+                          />
+                          {prepayment && quote ? (
+                            <StatusChip tone="warning">
+                              <ReceiptText aria-hidden="true" />
+                              <span>{tx("Осталось получить", "Noch zu erhalten")}:</span>
+                              <span className="font-mono font-semibold tabular-nums">{formatMoneyLabel(prepaymentRemaining, quote.currency)}</span>
+                            </StatusChip>
+                          ) : null}
                         </div>
-                        {needsDocument && !manualOnly && !signedPatient && !demoSignatureChecks.includes("order_signed_patient") ? (
-                          <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-signature-needs-document">
-                            <CircleAlert aria-hidden="true" className="mt-0.5" />
-                            <span className="min-w-0 leading-5">
-                              {tx(
-                                "Сначала создайте документ заказа.",
-                                "Erstellen Sie zuerst den Einzelauftrag.",
-                              )}
+
+                        <div className="flex flex-wrap items-end gap-2">
+                          {prepayment ? (
+                            <Field className="w-full sm:w-56" label={tx("Необходимая предоплата", "Erforderliche Vorauszahlung")}>
+                              <Input
+                                id={PREPAYMENT_AMOUNT_ID}
+                                className={cn(inputClass, "h-9 bg-card font-mono tabular-nums text-foreground")}
+                                inputMode="decimal"
+                                min="0.01"
+                                max={quote ? quoteTotal : undefined}
+                                step="0.01"
+                                value={prepaymentAmount}
+                                onChange={(event) => setPrepaymentAmount(event.target.value)}
+                                onBlur={() => {
+                                  const normalizedAmount = wizardMoneyForApi(prepaymentAmount);
+                                  if (order?.id && normalizedAmount) {
+                                    void saveFlags(
+                                      { prepayment_amount: normalizedAmount },
+                                      { prepayment_amount: String(order.prepayment_amount ?? "") },
+                                      { background: true },
+                                    );
+                                  }
+                                }}
+                                disabled={isBusy}
+                                placeholder="0,00"
+                              />
+                            </Field>
+                          ) : null}
+                          {prepayment ? (
+                            <Field className="w-full sm:w-56" label={tx("Внести предоплату до", "Vorauszahlung fällig bis")}>
+                              <Input
+                                type="datetime-local"
+                                id="lead-wizard-prepayment-deadline"
+                                aria-label={tx("Внести предоплату до", "Vorauszahlung fällig bis")}
+                                value={prepaymentDeadline}
+                                className={cn(inputClass, "h-9 bg-card text-foreground")}
+                                onChange={(event) => setPrepaymentDeadline(event.target.value)}
+                                onBlur={() => {
+                                  const deadline = prepaymentDeadline ? parseBerlinLocalInput(prepaymentDeadline) : null;
+                                  if (prepaymentDeadline && !deadline) return;
+                                  const nextDueAt = deadline?.toISOString() ?? "";
+                                  if (localDeadline(order?.prepayment_due_at) === prepaymentDeadline) return;
+                                  void saveFlags(
+                                    { prepayment_due_at: nextDueAt },
+                                    { prepayment_due_at: order?.prepayment_due_at ?? "" },
+                                    { background: true },
+                                  );
+                                }}
+                                disabled={isBusy}
+                              />
+                            </Field>
+                          ) : null}
+                          {estimateStep === "confirm_signed" ? (
+                            <div className="flex w-full items-center sm:w-auto">
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-8 w-fit"
+                                disabled={isBusy || !quote || !quoteIsCurrent || estimateDocumentOutdated}
+                                aria-describedby={estimateDocumentOutdated ? "lead-wizard-estimate-outdated" : undefined}
+                                onClick={() => void createOrAcceptQuote(true)}
+                              >
+                                {busy === "accept" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                                {tx("Подтвердить смету", "Kostenvoranschlag annehmen")}
+                              </Button>
+                            </div>
+                          ) : null}
+                          {estimateStep === "sign" && estimateDocument ? (
+                            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="lead-wizard-estimate-paper-signature">
+                              <PaperSignatureConfirmButton
+                                documentId={estimateDocument.id}
+                                title={wizardDocumentFilename(estimateDocument)}
+                                lang={lang}
+                                size="sm"
+                                label={tx("Смета подписана на бумаге", "Kostenvoranschlag auf Papier unterschrieben")}
+                                disabled={isBusy || !quote || !quoteIsCurrent || Boolean(paperSignatureBlocker(estimateDocument))}
+                                errorText={(error) => wizardSignatureErrorText(error, tx)}
+                                errorAction={signatureErrorJump}
+                                onDone={() => {
+                                  if (leadId) {
+                                    clearApiCache(`/leads/${leadId}`);
+                                    clearApiCache("/quotes");
+                                    clearApiCache("/orders");
+                                  }
+                                  void refreshDocumentsState();
+                                  void reload(false, true);
+                                }}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+                        {estimateStep === "needs_document" ? (
+                          <StatusChip data-testid="lead-wizard-estimate-signature-hint" role="status" tone="warning" className="flex w-fit max-w-full items-start whitespace-normal">
+                            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" />
+                            <span>
+                              {tx("Сначала создайте документ сметы к заказу.", "Erstellen Sie zuerst den Kostenvoranschlag zum Einzelauftrag.")}
                               <button
                                 type="button"
-                                className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                                onClick={() => openValidationIssue({ key: "order-document", step: "commercial", message: "", fieldId: ORDER_DOCUMENT_ID })}
+                                className="ml-2 font-medium text-[var(--brand)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                                onClick={() => openValidationIssue({
+                                  key: "order-cost-estimate",
+                                  step: "order_docs",
+                                  subtab: "docs",
+                                  message: "",
+                                  fieldId: ORDER_COST_ESTIMATE_DOCUMENT_ID,
+                                })}
                               >
-                                {tx("К документу заказа", "Zum Einzelauftrag")}
+                                {tx("К комплекту документов", "Zum Dokumentenpaket")}
                               </button>
                             </span>
                           </StatusChip>
-                        ) : demoSignatureChecks.includes("order_signed_patient") || manualOnly || signedPatient ? (
-                        <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                          {demoSignatureChecks.includes("order_signed_patient")
-                            ? tx("Тестовая подпись зачтена для оформления на DEV.", "Testunterschrift für die Aufnahme auf DEV angerechnet.")
-                            : manualOnly
-                            ? tx(
-                                "Отмечено вручную, подписанный документ заказа отсутствует. Отметка продолжает действовать; загрузите скан подписанного экземпляра.",
-                                "Manuell markiert, kein unterschriebener Einzelauftrag vorhanden. Die Markierung zählt weiterhin; laden Sie den Scan des unterschriebenen Exemplars hoch.",
-                              )
-                            : tx("По подписанному документу заказа.", "Laut unterschriebenem Einzelauftrag.")}
-                        </p>
                         ) : null}
-                        {signedVersionNote ? (
-                          <p
-                            data-testid="lead-order-signed-version"
-                            className={cn(
-                              "text-xs",
-                              signedVersionNote.tone === "warning"
-                                ? "text-amber-800 dark:text-amber-300"
-                                : "text-muted-foreground",
-                            )}
-                          >
-                            {signedVersionNote.text}
-                          </p>
+
+                        {!acceptedQuote && estimateDocumentOutdated ? (
+                          <div id="lead-wizard-estimate-outdated" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                            <span className="flex min-w-0 flex-1 basis-80 items-start gap-2"><Info aria-hidden="true" className="mt-1 size-4 shrink-0" /><span>{tx("Документ сметы создан до последнего изменения сумм или предоплаты — создайте новую версию документа.", "Das Dokument des Kostenvoranschlags stammt von vor der letzten Änderung der Beträge oder der Vorauszahlung – erstellen Sie eine neue Version.")}</span></span>
+                            <Button type="button" variant="default" size="sm" className="h-8 shrink-0" disabled={isBusy || !lines.some(validLine)} data-testid="lead-wizard-estimate-new-version"
+                              onClick={() => void generateCommercialDocument("order_cost_estimate")}>
+                              {busy === "generate-order_cost_estimate" ? <LoaderCircle className="size-3 animate-spin" /> : <FileText className="size-3" />}
+                              {tx("Создать новую версию", "Neue Version erstellen")}
+                            </Button>
+                          </div>
                         ) : null}
-                      </div>
-                      {documentToSign && !demoSignatureChecks.includes("order_signed_patient") ? (
-                        <span className="inline-flex flex-wrap items-center gap-2">
-                          <PaperSignatureConfirmButton
-                            documentId={documentToSign.id}
-                            title={wizardDocumentFilename(documentToSign)}
-                            lang={lang}
-                            size="sm"
-                            label={tx("Подписано на бумаге", "Auf Papier unterschrieben")}
-                            // Off while the server would refuse it (the document is older than the order).
-                            disabled={isBusy || Boolean(paperSignatureBlocker(documentToSign))}
-                            errorText={(error) => wizardSignatureErrorText(error, tx)}
-                            errorAction={signatureErrorJump}
-                            onDone={() => {
-                              // The scan signs the order for the client on the server: the
-                              // agency checkbox opens at once, not after the refresh lands
-                              // (QA 2026-10-25, M F-6: the first click on it was lost).
-                              setSignedPatient(true);
-                              void refreshDocumentsState();
-                            }}
-                          />
-                          {paperSignatureBlocker(documentToSign) ? (
-                            <span className="text-xs text-amber-800 dark:text-amber-300" data-testid="lead-order-paper-signature-blocked">
-                              {paperSignatureBlocker(documentToSign)}
-                            </span>
+                        <div className="flex flex-wrap items-center gap-2" role="status">
+                          {prepayment && order?.payment_tracking ? (
+                            <StatusChip tone="info"><CalendarDays aria-hidden="true" />
+                              {paymentStatusLabel(order.payment_tracking.status, lang)}
+                            </StatusChip>
                           ) : null}
-                        </span>
+                          <StatusChip tone={quoteAndPrepaymentReady && !estimateDocumentOutdated ? "success" : "warning"}>
+                            {quoteAndPrepaymentReady && !estimateDocumentOutdated ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+                            {quoteStateLabel}
+                          </StatusChip>
+                        </div>
+                      </div>
+                      {commercialQuoteError ? (
+                        <div role="alert" aria-live="polite" className="space-y-3 rounded-xl border border-destructive/25 bg-card p-3">
+                          <div className="flex items-start gap-2">
+                            <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+                            <div className="min-w-0 space-y-1 text-sm leading-6">
+                              <p className="font-semibold text-destructive">
+                                {tx("Не удалось обновить смету", "Kostenvoranschlag konnte nicht aktualisiert werden")}
+                              </p>
+                              <p className="text-foreground">{commercialQuoteError}</p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusChip className="border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">
+                              <FileText aria-hidden="true" />{tx("Смета", "Kostenvoranschlag")}: {quote?.quote_number || tx("ещё не создана", "noch nicht erstellt")}
+                            </StatusChip>
+                            <StatusChip tone="info">
+                              <ReceiptText aria-hidden="true" />{tx("Итого", "Gesamt")}: <span className="font-mono font-semibold tabular-nums">{formatMoneyLabel(quote ? quoteTotal : estimate.gross)}</span>
+                            </StatusChip>
+                            <StatusChip tone={prepayment && validMoneyInput(prepaymentAmount.trim()) && toCents(money(prepaymentAmount)) > toCents(estimate.gross) ? "error" : "warning"}>
+                              <ReceiptText aria-hidden="true" />{tx("Предоплата", "Vorauszahlung")}: <span className="font-mono font-semibold tabular-nums">{prepayment
+                                ? prepaymentAmount.trim()
+                                  ? validMoneyInput(prepaymentAmount) ? formatMoneyLabel(money(prepaymentAmount)) : tx("сумма указана неверно", "Betrag ungültig")
+                                  : tx("сумма не указана", "Betrag fehlt")
+                                : tx("не требуется", "nicht erforderlich")}</span>
+                            </StatusChip>
+                          </div>
+                        </div>
                       ) : null}
-                    </div>
-                  );
-                })()}
-                <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-medium text-muted-foreground">GMED</span>
-                    <StatusChip tone={demoSignatureChecks.includes("order_signed_agency") ? "info" : signedAgency ? "success" : "warning"}>
-                      {signedAgency ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-                      {demoSignatureChecks.includes("order_signed_agency") ? tx("DEV · GMED подписал тестовый заказ", "DEV · GMED hat den Testauftrag unterzeichnet") : signedAgency ? tx("Подтверждено", "Bestätigt") : tx("Ожидает подтверждения", "Bestätigung ausstehend")}
-                    </StatusChip>
+                    </Section>
                   </div>
-                {demoSignatureChecks.includes("order_signed_agency")
-                  ? null
-                  : <ToggleRow
-                  checked={signedAgency}
-                  // The server confirms the agency's side only after the client
-                  // signed (409 before; walk-through 2026-10-24); a mark made
-                  // stays removable.
-                  disabled={isBusy || agencyOrderConfirmationBlocked(signedPatient, signedAgency)}
-                  onChange={(checked) => {
-                    setSignedAgency(checked);
-                    void saveFlags(
-                      { signed_agency: checked },
-                      { signed_agency: signedAgency },
-                    );
-                  }}
-                  label={tx("Агентство подтвердило заказ", "Auftrag von der Agentur bestätigt")}
-                />}
-                  {agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
-                    <div data-testid="lead-order-agency-confirmation-hint" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                      <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                      <span>{tx("Доступно после подписи клиента: сначала подтвердите подпись заказа клиентом (выше).", "Verfügbar nach der Unterschrift des Kunden: zuerst die Auftragsunterschrift des Kunden bestätigen (oben).")}</span>
-                    </div>
-                  ) : null}
-                </div>
-                </div>
-              </Section>
-              </div>
-              <div id={QUOTE_SECTION_ID} tabIndex={-1} className="focus:outline-none">
-              <Section
-                icon={BanknoteArrowUp}
-                className={WIZARD_DOCUMENT_SECTION_CLASS}
-                title={tx("Смета и предоплата", "Kostenvoranschlag und Vorauszahlung")}
-                accessory={(
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    className="h-8 rounded-lg"
-                    disabled={isBusy || !lines.some(validLine)}
-                    title={quote
-                      ? tx("Обновить смету по текущим услугам и ценам", "Kostenvoranschlag mit aktuellen Leistungen und Preisen aktualisieren")
-                      : tx("Сформировать смету по текущим услугам и ценам", "Kostenvoranschlag aus aktuellen Leistungen und Preisen erstellen")}
-                    onClick={() => void createOrAcceptQuote(false)}
-                  >
-                    {busy === "quote" ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                    {quote ? tx("Пересчитать", "Neu berechnen") : tx("Сформировать смету", "Kostenvoranschlag erstellen")}
-                  </Button>
-                )}
-              >
-                <div className="max-w-5xl border-b border-border/60 pb-2">
-                  {estimatedOutlaysLine ? (
-                    <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                </fieldset>
+              ) : (
+                <fieldset disabled={leadConverted} className="m-0 min-w-0 space-y-2.5 border-0 p-0">
+                  {patientDocumentReview}
+                  {patientContractReview}
+
+                  <Section icon={BookOpenText} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Условия договора", "Vertragsbedingungen")}>
+                    <div className="wizard-contract-grid grid gap-x-3 gap-y-2 sm:grid-cols-2">
+                      <Field label={tx("Начало действия договора", "Vertragsbeginn")} htmlFor="lead-contract-valid-from">
+                        <Input
+                          id="lead-contract-valid-from"
+                          type="date"
+                          required
+                          className={inputClass}
+                          value={contract ? contract.valid_from ?? "" : draft.contractValidFrom}
+                          disabled={isBusy || Boolean(contract)}
+                          onChange={(event) => patch("contractValidFrom", event.target.value)}
+                        />
+                      </Field>
                       <Field
-                        className="w-full min-w-0 sm:w-56"
-                        label={tx("Предполагаемые расходы", ESTIMATED_OUTLAYS_DESCRIPTION)}
+                        label={tx("Граница согласования превышения бюджета", "Mehrkosten-Freigabegrenze")}
+                        htmlFor={COST_THRESHOLD_ID}
+                        error={costThresholdError}
+                        errorId={`${COST_THRESHOLD_ID}-error`}
                       >
                         <div className="relative">
                           <Input
-                            id="lead-wizard-estimated-outlays"
-                            aria-label={tx("Предполагаемые расходы", ESTIMATED_OUTLAYS_DESCRIPTION)}
-                            className={cn(inputClass, "h-9 bg-card pr-10 font-mono tabular-nums text-foreground")}
+                            id={COST_THRESHOLD_ID}
+                            name="cost_threshold"
                             inputMode="decimal"
-                            min="0"
-                            step="0.01"
-                            value={estimatedOutlaysLine.price}
-                            onChange={(event) => {
-                              setCommercialSaveFeedback(null);
-                              updateLine(estimatedOutlaysLine.id, { price: event.target.value });
-                            }}
-                            disabled={isBusy}
-                            placeholder="0.00"
-                            aria-invalid={!validMoneyInput(String(estimatedOutlaysLine.price ?? "")) || undefined}
+                            aria-invalid={Boolean(costThresholdError)}
+                            aria-describedby={costThresholdError ? `${COST_THRESHOLD_ID}-error` : undefined}
+                            className={cn(inputClass, "pr-12 font-mono tabular-nums")}
+                            placeholder="500,00"
+                            value={draft.costThreshold}
+                            onChange={(event) => patch("costThreshold", event.target.value)}
                           />
                           <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center font-mono text-xs text-muted-foreground">
                             €
                           </span>
                         </div>
-                        {!validMoneyInput(String(estimatedOutlaysLine.price ?? "")) ? (
-                          <p className="mt-1 text-xs text-destructive" data-testid="lead-wizard-estimated-outlays-invalid">
-                            {tx("Введите сумму без разделителя тысяч, например 1234,56", "Betrag ohne Tausendertrennzeichen eingeben, z. B. 1234,56")}
-                          </p>
-                        ) : null}
                       </Field>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={isBusy}
-                        title={tx("Удалить предполагаемые расходы", "Voraussichtliche Auslagen entfernen")}
-                        aria-label={tx("Удалить предполагаемые расходы", "Voraussichtliche Auslagen entfernen")}
-                        onClick={() => setDeleteServiceLine(estimatedOutlaysLine)}
-                      >
-                        <Trash2 aria-hidden="true" className="size-4" />
-                      </Button>
-                      {/* The same as the confirmation before the save says (QA F-C3). */}
-                      {signedPatient ? (
-                        <StatusChip tone="neutral" className="mb-0.5 max-w-full whitespace-normal">
-                          <Info aria-hidden="true" />
-                          <span>
-                          {tx(
-                            "Заказ уже подписан клиентом: изменение суммы сбросит подпись клиента и подтверждение GMED.",
-                            "Der Kunde hat den Auftrag bereits unterschrieben: Eine Änderung des Betrags setzt die Unterschrift des Kunden und die Bestätigung durch GMED zurück.",
-                          )}
-                          </span>
+                    </div>
+                  </Section>
+
+                  <Section icon={ShieldCheck} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Согласия и доверенные лица", "Einwilligungen & Vertrauenspersonen")}>
+                    {step1Portal.intake ? (
+                      <div className="space-y-1 rounded-lg border border-border/50 bg-muted/20 px-3 py-2 text-xs">
+                        <PortalInquiryConsentLine intake={step1Portal.intake} tx={tx} />
+                        <PortalHealthConsentLine intake={step1Portal.intake} tx={tx} />
+                      </div>
+                    ) : null}
+                    <PortalConsentChoiceView intake={step1Portal.intake} tx={tx} />
+                    <div className="space-y-1 rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
+                      {isRepeatIntake && (!privacyConsentGiven || !healthcareConsentGiven) ? (
+                        <p data-testid="repeat-consent-note" className="pb-1 text-xs leading-5 text-amber-800">
+                          {repeatConsentNote(privacyConsentGiven, healthcareConsentGiven, tx)}
+                        </p>
+                      ) : null}
+                      <ToggleRow id={PRIVACY_CONSENT_ID} checked={privacyConsentGiven} disabled={isBusy || cabinetConsents.privacy} withDivider={false} onChange={(checked) => patch("privacyConsent", checked)} label={privacyConsentToggleLabel(cabinetConsents, tx)} />
+                      <ToggleRow id={HEALTHCARE_CONSENT_ID} checked={healthcareConsentGiven} disabled={isBusy || cabinetConsents.healthcare || lead?.medical_fields_hidden === true} withDivider={false} onChange={(checked) => patch("healthcareConsent", checked)} label={healthcareConsentToggleLabel(cabinetConsents, tx)} />
+                      {cabinetConsentsNote(cabinetConsents, tx) ? (
+                        <StatusChip tone="info" className="wizard-notice w-fit max-w-full items-start whitespace-normal rounded-lg px-2.5 py-1.5" data-testid="cabinet-consents-note">
+                          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                          <span className="min-w-0 leading-5">{cabinetConsentsNote(cabinetConsents, tx)}</span>
                         </StatusChip>
                       ) : null}
                     </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="sm"
-                      disabled={isBusy || !leadId}
-                      onClick={addEstimatedOutlays}
-                    >
-                      <Plus aria-hidden="true" className="size-3.5" />
-                      {tx("Добавить предполагаемые расходы", "Voraussichtliche Auslagen hinzufügen")}
-                    </Button>
-                  )}
-                </div>
-                {quote ? (
-                  <dl className="grid max-w-5xl grid-cols-2 gap-x-4 gap-y-2 border-b border-border/60 pb-2 lg:grid-cols-4">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <dt className="font-mono text-xs font-medium text-muted-foreground">
-                        {tx("Статус", "Status")}
-                      </dt>
-                      <dd className="text-xs font-medium text-foreground">
-                        <StatusChip tone={quote.status === "accepted" ? "success" : quote.status === "sent" ? "info" : quote.status === "rejected" ? "error" : quote.status === "draft" || quote.status === "expired" ? "warning" : "neutral"}>
-                          {/* Same quote status labels as the contracts page. */}
-                          {(
-                            {
-                              draft: t.revenue_quote_status_draft,
-                              sent: t.revenue_quote_status_sent,
-                              accepted: t.revenue_quote_status_accepted,
-                              rejected: t.revenue_quote_status_rejected,
-                              expired: t.revenue_quote_status_expired,
-                              superseded: t.revenue_quote_status_superseded,
-                            } as Record<string, string>
-                          )[quote.status] ?? quote.status}
-                        </StatusChip>
-                      </dd>
-                    </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <dt className="font-mono text-xs font-medium text-muted-foreground">
-                        {tx("Сумма", "Betrag")}
-                      </dt>
-                      <dd className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-foreground">
-                        {formatMoneyLabel(quoteTotal)}
-                      </dd>
-                    </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <dt className="font-mono text-xs font-medium text-muted-foreground">
-                        {tx("Предоплата", "Vorauszahlung")}
-                      </dt>
-                      <dd className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-foreground">
-                        {formatMoneyLabel(persistedPrepayment)}
-                      </dd>
-                    </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <dt className="font-mono text-xs font-medium text-muted-foreground">
-                        {tx("Остаток", "Restbetrag")}
-                      </dt>
-                      <dd className={cn("whitespace-nowrap font-mono text-sm font-semibold tabular-nums", quoteTotal > persistedPrepayment ? "text-amber-900 dark:text-amber-200" : "text-emerald-800 dark:text-emerald-300")}>
-                        {formatMoneyLabel(Math.max(quoteTotal - persistedPrepayment, 0))}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : null}
+                    {(() => {
+                      const peopleRows = mergeLeadPeople(
+                        draft.trustedContacts,
+                        cabinetPeople(step1Portal.intake?.trusted_persons, step1Portal.intake?.consent_form),
+                      );
+                      const storedCabinetPersons = step1Portal.intake?.trusted_persons ?? [];
+                      const cabinetEdit = (person: CabinetPerson): CabinetPersonEditTarget | null => {
+                        const index = storedCabinetPersons.findIndex((stored) => personNameKey(stored.name) === personNameKey(person.name));
+                        return index >= 0 && leadId
+                          ? {
+                            leadId,
+                            index,
+                            stored: storedCabinetPersons[index],
+                            onChanged: reloadStep1Portal,
+                            onFullEdit: lead?.medical_fields_hidden === true ? undefined : () => setStaffPersonTarget({
+                              kind: "edit",
+                              index,
+                              stored: storedCabinetPersons[index],
+                              draft: trustedPersonDraftFromStored(storedCabinetPersons[index]),
+                            }),
+                          }
+                          : null;
+                      };
+                      const canAddTrustedPerson = Boolean(leadId) && lead?.medical_fields_hidden !== true
+                        && storedCabinetPersons.length < MAX_CONSENT_RECIPIENTS;
+                      const formRecipients = consentFormRecipients(
+                        step1Portal.intake?.consent_form,
+                        draft.trustedContacts,
+                        draftIsMinor,
+                      );
+                      return (
+                        <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3" data-testid="lead-people">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <AdminSectionTitle icon={Network} className="text-sm">
+                                  {tx("Лица и учреждения", "Personen und Einrichtungen")}
+                                </AdminSectionTitle>
+                                <CountBadge>{peopleRows.length}</CountBadge>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {canAddTrustedPerson ? (
+                                <Button type="button" variant="outline" size="sm" data-testid="lead-trusted-person-add" disabled={isBusy}
+                                  onClick={() => setStaffPersonTarget({ kind: "add", draft: blankRecipient() })}>
+                                  <UserRoundPlus aria-hidden="true" className="size-3.5" />
+                                  {tx("Доверенное лицо", "Vertrauensperson")}
+                                </Button>
+                              ) : null}
+                              <Button type="button" variant="outline" size="sm" onClick={() => openNewTrustedContact()}>
+                                <Plus aria-hidden="true" className="size-3.5" />
+                                {tx("Добавить контакт", "Kontakt hinzufügen")}
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/30 px-3 py-2.5 text-xs" data-testid="consent-form-recipients">
+                            <FileText aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
+                            <span className="font-mono text-foreground/80">{tx("В форму согласия попадут:", "In die Einverständniserklärung kommen:")}</span>
+                            {formRecipients.names.length > 0
+                              ? formRecipients.names.map((name, index) => <StatusChip key={`${index}:${name}`} tone="neutral" className="whitespace-normal"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{name}</span></StatusChip>)
+                              : <StatusChip>{tx("никто", "niemand")}</StatusChip>}
+                            <StatusChip tone={formRecipients.source === "cabinet" ? "info" : "neutral"} className="whitespace-normal">
+                              {formRecipients.source === "cabinet"
+                                ? staffRecordedLabel(step1Portal.intake?.consent_form, tx) ?? tx("по выбору клиента в кабинете", "nach Wahl des Kunden im Kundenkabinett")
+                                : tx("контакты GMED — клиент в кабинете не выбирал", "Kontakte von GMED – keine Wahl im Kundenkabinett")}
+                            </StatusChip>
+                          </div>
+                          {peopleRows.length === 0 ? (
+                            <EmptyCell>
+                              {tx("Лица и учреждения пока не добавлены", "Noch keine Personen oder Einrichtungen hinzugefügt")}
+                            </EmptyCell>
+                          ) : (
+                            <ul aria-label={tx("Лица и учреждения", "Personen und Einrichtungen")} className="space-y-2">
+                              {peopleRows.map((row) => {
+                                const contact = row.contact;
+                                if (!contact) {
+                                  return row.cabinet ? <CabinetPersonRow key={row.key} person={row.cabinet} tx={tx} lang={lang} edit={cabinetEdit(row.cabinet)} recordedBy={staffRecordedLabel(step1Portal.intake?.disclosure, tx)} /> : null;
+                                }
+                                return (
+                                  <li key={row.key} className="flex flex-wrap items-start gap-3 rounded-xl border border-border/60 bg-card p-3">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <UserRound aria-hidden="true" className="size-4 shrink-0 text-foreground" />
+                                        <span className="min-w-0 break-words text-sm font-semibold text-foreground">{contact.name}</span>
+                                        {contact.relation ? (
+                                          <StatusChip className={PARENT_ROLE_CHIP_CLASS}>{trustedContactRelationLabel(contact.relation, tx)}</StatusChip>
+                                        ) : null}
+                                        {gwgDataContactIds.has(contact.id) ? (
+                                          <StatusChip tone="info" data-testid="trusted-contact-gwg-badge">
+                                            {tx("Представитель (GwG)", "Vertreter/in (GwG)")}
+                                          </StatusChip>
+                                        ) : null}
+                                        {row.cabinet ? <CabinetRecipientBadge tx={tx} /> : null}
+                                      </div>
+                                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-foreground">
+                                        {contact.birthDate ? <StatusChip tone="info"><CalendarDays aria-hidden="true" />{germanDocumentDate(contact.birthDate)}</StatusChip> : null}
+                                        {contact.email ? <StatusChip tone="neutral" className="whitespace-normal text-foreground"><Mail aria-hidden="true" /><span className="min-w-0 break-all">{contact.email}</span></StatusChip> : null}
+                                        {contact.phone ? <StatusChip tone="neutral" className="text-foreground"><Phone aria-hidden="true" />{contact.phone}</StatusChip> : null}
+                                        {contact.address ? <span className="inline-flex min-w-0 items-start gap-1.5 text-sm"><MapPin aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span className="break-words">{contact.address}</span></span> : null}
+                                        {contact.scopeCodes?.length ? (
+                                          <div className="flex w-full flex-wrap items-center gap-2" data-testid="trusted-contact-scope-summary">
+                                            <span className="font-mono text-xs text-foreground/80">{tx("Объём информации:", "Auskunftsumfang:")}</span>
+                                            {normalizeScopeCodes(contact.scopeCodes).map((code) => <StatusChip key={code} tone="info">{staffScopeSummary([code], lang === "de" ? "de" : "ru")}</StatusChip>)}
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                      {row.cabinet ? (() => {
+                                        const edit = cabinetEdit(row.cabinet);
+                                        return (
+                                          <div className="flex items-start gap-2">
+                                            <div className="min-w-0 flex-1"><CabinetPersonDetails person={row.cabinet} tx={tx} lang={lang} /></div>
+                                            {edit ? <div className="mt-2"><CabinetPersonActions target={edit} tx={tx} /></div> : null}
+                                          </div>
+                                        );
+                                      })() : null}
+                                      {serverContactError?.contactId === contact.id ? (
+                                        <p role="alert" className="mt-1 text-xs font-medium text-destructive" data-testid="trusted-contact-server-error">
+                                          {serverContactError.message}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      {leadId && onNewRequestForPerson && !contact.relatedPatientId ? (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="icon-sm"
+                                          title={newRequestForPersonLabel(tx)}
+                                          aria-label={`${newRequestForPersonLabel(tx)}: ${contact.name}`}
+                                          data-testid="trusted-contact-new-request"
+                                          disabled={isBusy}
+                                          onClick={() => void flushLeadAutosaveRef.current().then(() => onNewRequestForPerson({ lead_id: leadId, contact_id: contact.id })).catch(showWizardError)}
+                                        >
+                                          <UserRoundPlus aria-hidden="true" className="size-3.5" />
+                                        </Button>
+                                      ) : null}
+                                      {canAddTrustedPerson && !row.cabinet && !actsForLeadRelation(contact.relation) ? (
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-7 text-xs"
+                                          data-testid="trusted-contact-to-person"
+                                          disabled={isBusy}
+                                          onClick={() => setStaffPersonTarget({ kind: "add", draft: trustedPersonDraftFromContact(contact), fromContact: contact })}
+                                        >
+                                          <UserRoundPlus aria-hidden="true" className="size-3.5" />
+                                          {tx("В доверенные лица", "Als Vertrauensperson")}
+                                        </Button>
+                                      ) : null}
+                                      {row.cabinet && !actsForLeadRelation(contact.relation) ? null : (
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          title={tx("Редактировать контакт", "Kontakt bearbeiten")}
+                                          aria-label={`${tx("Редактировать контакт", "Kontakt bearbeiten")}: ${contact.name}`}
+                                          onClick={() => openTrustedContact(contact)}
+                                        >
+                                          <Pencil aria-hidden="true" className="size-3.5" />
+                                        </Button>
+                                      )}
+                                      {gwgDataContactIds.has(contact.id) ? (
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-7 text-xs text-destructive hover:text-destructive"
+                                          disabled={isBusy}
+                                          aria-label={`${tx("Убрать данные GwG", "GwG-Angaben entfernen")}: ${contact.name}`}
+                                          onClick={() => setGwgDataRemoval(contact)}
+                                        >
+                                          {busy === `remove-gwg-data-${contact.id}` ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                                          {tx("Убрать данные GwG", "GwG-Angaben entfernen")}
+                                        </Button>
+                                      ) : null}
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className="text-destructive hover:text-destructive"
+                                        title={tx("Удалить контакт", "Kontakt entfernen")}
+                                        aria-label={`${tx("Удалить контакт", "Kontakt entfernen")}: ${contact.name}`}
+                                        disabled={isBusy}
+                                        onClick={() => setTrustedContactRemoval(contact)}
+                                      >
+                                        <Trash2 aria-hidden="true" className="size-3.5" />
+                                      </Button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </Section>
 
-                <div className="max-w-5xl space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <ToggleRow
-                      checked={prepayment}
-                      disabled={isBusy}
-                      onChange={(checked) => {
-                        setPrepayment(checked);
-                        const nextAmount = checked
-                          ? prepaymentAmount || (quote ? moneyInputText(quoteTotal) : "")
-                          : prepaymentAmount;
-                        if (checked && nextAmount !== prepaymentAmount) {
-                          setPrepaymentAmount(nextAmount);
-                        }
-                        const nextAmountForApi = wizardMoneyForApi(nextAmount);
-                        void saveFlags(
-                          {
-                            prepayment_required: checked,
-                            ...(checked && nextAmountForApi ? { prepayment_amount: nextAmountForApi } : {}),
-                          },
-                          {
-                            prepayment_required: prepayment,
-                            prepayment_amount: prepaymentAmount,
-                          },
-                        );
-                      }}
-                      label={tx("Требуется предоплата", "Vorauszahlung erforderlich")}
-                    />
-                    {prepayment && quote ? (
-                      <StatusChip tone="warning">
-                        <ReceiptText aria-hidden="true" />
-                        <span>{tx("Осталось получить", "Noch zu erhalten")}:</span>
-                        <span className="font-mono font-semibold tabular-nums">{formatMoneyLabel(prepaymentRemaining, quote.currency)}</span>
-                      </StatusChip>
-                    ) : null}
-                  </div>
+                  {(() => {
+                    const hasValidLine = lines.some(validLine);
+                    const fwOutdated = commercialDocuments.framework_contract.some((item) => item.is_latest_version && !wizardDocumentIsArchived(item) && item.terms_current === false);
+                    const orderOutdated = commercialDocuments.single_order.length > 0 && (readinessChecks.get("order_document_generated") === false || commercialDocuments.single_order.some((item) => item.is_latest_version && !wizardDocumentIsArchived(item) && item.terms_current === false));
+                    const kvOutdated = commercialDocuments.order_cost_estimate.length > 0 && (estimateDocumentOutdated || (isRepeatIntake && readinessChecks.get("order_cost_estimate_document_generated") === false));
+                    const vksOutdated = commercialDocuments.cost_estimate.length > 0 && (lead?.readiness.blocking_reasons.includes(COST_ESTIMATE_OUTDATED_REASON) ?? false);
+                    const fwSigned = contract?.status === "signed";
+                    const dsgvoSigned = wizardDocuments.privacy_consents.some((item) => Boolean(item.signed_at));
+                    const confSigned = wizardDocuments.confidentiality_release.some((item) => Boolean(item.signed_at));
+                    const selfSigned = wizardDocuments.lead_self_disclosure.some((item) => Boolean(item.signed_at));
+                    const gwgSigned = wizardDocuments.gwg_identification.some((item) => Boolean(item.signed_at));
 
-                  <div className="flex flex-wrap items-end gap-2">
-                    {prepayment ? (
-                      <Field className="w-full sm:w-56" label={tx("Необходимая предоплата", "Erforderliche Vorauszahlung")}>
-                        <Input
-                          id={PREPAYMENT_AMOUNT_ID}
-                          className={cn(inputClass, "h-9 bg-card font-mono tabular-nums text-foreground")}
-                          inputMode="decimal"
-                          min="0.01"
-                          max={quote ? quoteTotal : undefined}
-                          step="0.01"
-                          value={prepaymentAmount}
-                          onChange={(event) => setPrepaymentAmount(event.target.value)}
-                          onBlur={() => {
-                            const normalizedAmount = wizardMoneyForApi(prepaymentAmount);
-                            if (order?.id && normalizedAmount) {
-                              void saveFlags(
-                                { prepayment_amount: normalizedAmount },
-                                { prepayment_amount: String(order.prepayment_amount ?? "") },
-                                { background: true },
-                              );
-                            }
-                          }}
-                          disabled={isBusy}
-                          placeholder="0,00"
-                        />
-                      </Field>
-                    ) : null}
-                    {prepayment ? (
-                      <Field className="w-full sm:w-56" label={tx("Внести предоплату до", "Vorauszahlung fällig bis")}>
-                        <Input
-                          type="datetime-local"
-                          id="lead-wizard-prepayment-deadline"
-                          aria-label={tx("Внести предоплату до", "Vorauszahlung fällig bis")}
-                          value={prepaymentDeadline}
-                          className={cn(inputClass, "h-9 bg-card text-foreground")}
-                          onChange={(event) => setPrepaymentDeadline(event.target.value)}
-                          onBlur={() => {
-                            const deadline = prepaymentDeadline ? parseBerlinLocalInput(prepaymentDeadline) : null;
-                            if (prepaymentDeadline && !deadline) return;
-                            const nextDueAt = deadline?.toISOString() ?? "";
-                            if (localDeadline(order?.prepayment_due_at) === prepaymentDeadline) return;
-                            void saveFlags(
-                              { prepayment_due_at: nextDueAt },
-                              { prepayment_due_at: order?.prepayment_due_at ?? "" },
-                              { background: true },
-                            );
-                          }}
-                          disabled={isBusy}
-                        />
-                      </Field>
-                    ) : null}
-                    {/* Received prepayment is recorded through patient invoices, outside the lead wizard. */}
-                    {estimateStep === "confirm_signed" ? (
-                      // The signed estimate is there and the quote was made anew
-                      // for it: the server accepts it on the signed document.
-                      <div className="flex w-full items-center sm:w-auto">
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-8 w-fit"
-                          disabled={isBusy || !quote || !quoteIsCurrent || estimateDocumentOutdated}
-                          aria-describedby={estimateDocumentOutdated ? "lead-wizard-estimate-outdated" : undefined}
-                          onClick={() => void createOrAcceptQuote(true)}
-                        >
-                          {busy === "accept" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                          {tx("Подтвердить смету", "Kostenvoranschlag annehmen")}
-                        </Button>
-                      </div>
-                    ) : null}
-                    {estimateStep === "sign" && estimateDocument ? (
-                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="lead-wizard-estimate-paper-signature">
-                        <PaperSignatureConfirmButton
-                          documentId={estimateDocument.id}
-                          title={wizardDocumentFilename(estimateDocument)}
-                          lang={lang}
-                          size="sm"
-                          label={tx("Смета подписана на бумаге", "Kostenvoranschlag auf Papier unterschrieben")}
-                          // Off while the server would refuse it: no current quote, or a PDF older than the order.
-                          disabled={isBusy || !quote || !quoteIsCurrent || Boolean(paperSignatureBlocker(estimateDocument))}
-                          errorText={(error) => wizardSignatureErrorText(error, tx)}
-                          errorAction={signatureErrorJump}
-                          onDone={() => {
-                            // The scan accepts the quote on the server: the lead,
-                            // the quotes and the documents are read anew.
-                            if (leadId) {
-                              clearApiCache(`/leads/${leadId}`);
-                              clearApiCache("/quotes");
-                              clearApiCache("/orders");
-                            }
-                            void refreshDocumentsState();
-                            void reload(false, true);
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                  {estimateStep === "needs_document" ? (
-                    <StatusChip data-testid="lead-wizard-estimate-signature-hint" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
-                      {tx("Сначала создайте документ сметы к заказу.", "Erstellen Sie zuerst den Kostenvoranschlag zum Einzelauftrag.")}
-                    </span></StatusChip>
-                  ) : null}
-
-                  {!acceptedQuote && estimateDocumentOutdated ? (
-                    // The amounts may be right: the PDF of the estimate prints the
-                    // prepayment and was made before its last change (DEV 2026-10-29).
-                    <div id="lead-wizard-estimate-outdated" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                      <span className="flex min-w-0 flex-1 basis-80 items-start gap-2"><Info aria-hidden="true" className="mt-1 size-4 shrink-0" /><span>{tx("Документ сметы создан до последнего изменения сумм или предоплаты — создайте новую версию документа.", "Das Dokument des Kostenvoranschlags stammt von vor der letzten Änderung der Beträge oder der Vorauszahlung – erstellen Sie eine neue Version.")}</span></span>
-                      <Button type="button" variant="default" size="sm" className="h-8 shrink-0" disabled={isBusy || !lines.some(validLine)} data-testid="lead-wizard-estimate-new-version"
-                        onClick={() => void generateCommercialDocument("order_cost_estimate")}>
-                        {busy === "generate-order_cost_estimate" ? <LoaderCircle className="size-3 animate-spin" /> : <FileText className="size-3" />}
-                        {tx("Создать новую версию", "Neue Version erstellen")}
-                      </Button>
-                    </div>
-                  ) : null}
-                  <div className="flex flex-wrap items-center gap-2" role="status">
-                  {prepayment && order?.payment_tracking ? (
-                    <StatusChip tone="info"><CalendarDays aria-hidden="true" />
-                      {paymentStatusLabel(order.payment_tracking.status, lang)}
-                    </StatusChip>
-                  ) : null}
-                  <StatusChip tone={quoteAndPrepaymentReady && !estimateDocumentOutdated ? "success" : "warning"}>
-                    {quoteAndPrepaymentReady && !estimateDocumentOutdated ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-                    {quoteStateLabel}
-                  </StatusChip>
-                  </div>
-                </div>
-                {commercialQuoteError ? (
-                  <div role="alert" aria-live="polite" className="space-y-3 rounded-xl border border-destructive/25 bg-card p-3">
-                    <div className="flex items-start gap-2">
-                      <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
-                      <div className="min-w-0 space-y-1 text-sm leading-6">
-                        <p className="font-semibold text-destructive">
-                          {tx("Не удалось обновить смету", "Kostenvoranschlag konnte nicht aktualisiert werden")}
-                        </p>
-                        <p className="text-foreground">{commercialQuoteError}</p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusChip className="border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">
-                        <FileText aria-hidden="true" />{tx("Смета", "Kostenvoranschlag")}: {quote?.quote_number || tx("ещё не создана", "noch nicht erstellt")}
-                      </StatusChip>
-                      <StatusChip tone="info">
-                        <ReceiptText aria-hidden="true" />{tx("Итого", "Gesamt")}: <span className="font-mono font-semibold tabular-nums">{formatMoneyLabel(quote ? quoteTotal : estimate.gross)}</span>
-                      </StatusChip>
-                      <StatusChip tone={prepayment && validMoneyInput(prepaymentAmount.trim()) && toCents(money(prepaymentAmount)) > toCents(estimate.gross) ? "error" : "warning"}>
-                        <ReceiptText aria-hidden="true" />{tx("Предоплата", "Vorauszahlung")}: <span className="font-mono font-semibold tabular-nums">{prepayment
-                          ? prepaymentAmount.trim()
-                            ? validMoneyInput(prepaymentAmount) ? formatMoneyLabel(money(prepaymentAmount)) : tx("сумма указана неверно", "Betrag ungültig")
-                            : tx("сумма не указана", "Betrag fehlt")
-                          : tx("не требуется", "nicht erforderlich")}</span>
-                      </StatusChip>
-                    </div>
-                  </div>
-                ) : null}
-              </Section>
-              </div>
-              <div id={ORDER_COST_ESTIMATE_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={ReceiptEuro}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={tx("Смета к заказу", "Kostenvoranschlag zum Einzelauftrag")}
-                  accessory={leadConverted ? null : (
-                    <Button type="button" variant="default" size="sm" className="h-8 rounded-lg" disabled={isBusy || !lines.some(validLine)} onClick={() => void generateCommercialDocument("order_cost_estimate")}>
-                      {busy === "generate-order_cost_estimate" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {commercialDocuments.order_cost_estimate.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
-                    </Button>
-                  )}
-                >
-                {commercialDocuments.order_cost_estimate.length === 0 ? (
-                  <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-estimate-not-created">
-                    <CircleAlert aria-hidden="true" className="mt-0.5" />
-                    <span className="min-w-0 font-semibold leading-5">{tx("Смета к заказу ещё не создана", "Kostenvoranschlag zum Einzelauftrag wurde noch nicht erstellt")}</span>
-                  </StatusChip>
-                ) : null}
-                <WizardDocumentRows
-                  documents={commercialDocuments.order_cost_estimate}
-                  signBlockedReason={orderLinesUnsavedText}
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-                {isRepeatIntake && commercialDocuments.order_cost_estimate.length > 0 && readinessChecks.get("order_cost_estimate_document_generated") === false ? <Banner tone="warning">{tx("Смета к заказу устарела. Создайте актуальную версию.", "Der Kostenvoranschlag zum Auftrag ist veraltet. Erstellen Sie eine aktuelle Version.")}</Banner> : null}
-                {renderCommercialDocumentError("order_cost_estimate")}
-                </Section>
-              </div>
-              <div id={COST_ESTIMATE_DOCUMENT_ID} tabIndex={-1} className="focus:outline-none">
-                <Section
-                  icon={Calculator}
-                  className={WIZARD_DOCUMENT_SECTION_CLASS}
-                  title={tx("Предварительный расчёт медицинских расходов", "Vorläufige medizinische Kostenkalkulation")}
-                  accessory={leadConverted ? null : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="h-8 rounded-lg"
-                      disabled={isBusy || costEstimateStatus !== "ready"}
-                      aria-describedby={costEstimateHint ? `${COST_ESTIMATE_DOCUMENT_ID}-hint` : undefined}
-                      onClick={() => void generateCommercialDocument("cost_estimate")}
-                      variant="default"
-                    >
-                      {busy === "generate-cost_estimate" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />}
-                      {commercialDocuments.cost_estimate.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
-                    </Button>
-                  )}
-                >
-                <WizardDocumentRows
-                  documents={commercialDocuments.cost_estimate}
-                  emptyLabel=""
-                  lang={lang}
-                  busy={busy}
-                  disabled={isBusy}
-                  tx={tx}
-                  onOpen={(document) => void openOrDownloadDocument(document)}
-                  onDownload={(document) => void downloadDocument(document)}
-                  onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
-                  onChanged={() => { void refreshDocumentsState(); }}
-                />
-                {costEstimateHint ? (
-                  <div id={`${COST_ESTIMATE_DOCUMENT_ID}-hint`} className="mt-3">
-                    {costEstimateStatus === "loading" ? (
-                      <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-                        {costEstimateHint}
-                      </p>
-                    ) : (
-                      <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
-                        <CircleAlert aria-hidden="true" className="mt-[3px]" />
-                        <span className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:gap-3">
-                          <span className="min-w-0 flex-1 leading-5">{costEstimateHint}</span>
-                          <Button
-                            type="button"
-                            variant="default"
-                            size="sm"
-                            className="h-7 shrink-0 text-xs"
+                    const packRows: DocumentPackRow[] = [
+                      {
+                        id: "framework_contract",
+                        anchorId: FRAMEWORK_DOCUMENT_ID,
+                        title: tx("Рамочный договор", "Rahmenvertrag"),
+                        required: true,
+                        state: inheritedContract
+                          ? "inherited"
+                          : fwOutdated
+                            ? "outdated"
+                            : fwSigned
+                              ? "signed"
+                              : demoSignatureChecks.includes("contract_signed")
+                                ? "demo"
+                                : commercialDocuments.framework_contract.length > 0
+                                  ? "current"
+                                  : !hasValidLine
+                                    ? "blocked"
+                                    : "missing",
+                        stateLabel: inheritedContract
+                          ? tx("Действующий договор", "Bestehender Vertrag")
+                          : fwOutdated
+                            ? tx("Устарел", "Veraltet")
+                            : fwSigned
+                              ? tx("Подписан", "Unterzeichnet")
+                              : demoSignatureChecks.includes("contract_signed")
+                                ? tx("DEMO-подпись", "DEMO-Unterschrift")
+                                : commercialDocuments.framework_contract.length > 0
+                                  ? tx("Создан", "Erstellt")
+                                  : tx("Не создан", "Nicht erstellt"),
+                        note: inheritedContract ? (
+                          <span>{tx("Используется подписанный договор", "Unterzeichneter Vertrag wird verwendet")}: {contract?.contract_number} · {tx("Бессрочный", "Unbefristet")}</span>
+                        ) : !hasValidLine ? (
+                          <span id="lead-framework-contract-needs-position" data-testid="lead-framework-contract-needs-position">
+                            {tx("Договор создаётся после добавления хотя бы одной услуги в «Позиции заказа».", "Der Vertrag wird erstellt, sobald mindestens eine Leistung unter „Auftragspositionen“ erfasst ist.")}
+                            <button
+                              type="button"
+                              className="ml-2 font-medium text-[var(--brand)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                              onClick={() => openValidationIssue({ key: "contract-services", step: "order_docs", subtab: "services", message: "", fieldId: ORDER_SERVICE_SELECT_ID })}
+                            >
+                              {tx("К позициям заказа", "Zu den Auftragspositionen")}
+                            </button>
+                          </span>
+                        ) : undefined,
+                        documents: commercialDocuments.framework_contract,
+                        action: leadConverted || inheritedContract ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-framework_contract"}
+                            disabled={isBusy || !hasValidLine}
+                            primary={commercialDocuments.framework_contract.length === 0 && hasValidLine}
+                            ariaDescribedBy={!hasValidLine ? "lead-framework-contract-needs-position" : undefined}
+                            label={commercialDocuments.framework_contract.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateCommercialDocument("framework_contract")}
+                          />
+                        ),
+                        details: (
+                          <>
+                            {inheritedContract ? (
+                              <p className="text-sm">{tx("Используется подписанный договор", "Unterzeichneter Vertrag wird verwendet")}: {contract?.contract_number} · {tx("Бессрочный", "Unbefristet")}</p>
+                            ) : (
+                              <WizardDocumentRows
+                                documents={commercialDocuments.framework_contract}
+                                complianceKind="framework_contract"
+                                showSignatureStatus={false}
+                                emptyLabel=""
+                                lang={lang}
+                                busy={busy}
+                                disabled={isBusy}
+                                tx={tx}
+                                onOpen={(document) => void openOrDownloadDocument(document)}
+                                onDownload={(document) => void downloadDocument(document)}
+                                onSign={(document) => void signContract(document.id)}
+                                onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                                onChanged={() => { void refreshDocumentsState(); }}
+                              />
+                            )}
+                            {renderCommercialDocumentError("framework_contract")}
+                          </>
+                        ),
+                      },
+                      {
+                        id: "single_order",
+                        anchorId: ORDER_DOCUMENT_ID,
+                        title: tx("Документ заказа", "Einzelauftrag"),
+                        required: true,
+                        state: orderOutdated
+                          ? "outdated"
+                          : signedPatient
+                            ? "signed"
+                            : demoSignatureChecks.includes("order_signed_patient")
+                              ? "demo"
+                              : commercialDocuments.single_order.length > 0
+                                ? "current"
+                                : (!hasValidLine || orderDocumentPeriodIssues.length > 0)
+                                  ? "blocked"
+                                  : "missing",
+                        stateLabel: orderOutdated
+                          ? tx("Устарел", "Veraltet")
+                          : signedPatient
+                            ? tx("Подписан", "Unterzeichnet")
+                            : demoSignatureChecks.includes("order_signed_patient")
+                              ? tx("DEMO-подпись", "DEMO-Unterschrift")
+                              : commercialDocuments.single_order.length > 0
+                                ? tx("Создан", "Erstellt")
+                                : tx("Не создан", "Nicht erstellt"),
+                        note: !leadConverted && hasValidLine && orderDocumentPeriodIssues.length > 0 ? (
+                          <span id="lead-order-document-needs-period" data-testid="lead-order-document-needs-period">
+                            {tx("Сначала укажите начало и окончание программы — после подписи период нельзя изменить без новой подписи.", "Geben Sie zuerst Beginn und Ende des Programms an – nach der Unterschrift lässt sich der Zeitraum nur mit neuer Unterschrift ändern.")}
+                            <button
+                              type="button"
+                              className="ml-2 font-medium text-[var(--brand)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                              onClick={() => openValidationIssue(orderDocumentPeriodIssues[0])}
+                            >
+                              {tx("К периоду программы", "Zum Programmzeitraum")}
+                            </button>
+                          </span>
+                        ) : !leadConverted && !hasValidLine ? (
+                          <span id="lead-order-document-needs-services" data-testid="lead-order-document-needs-services">
+                            {lines.length > 0
+                              ? tx("Проверьте позиции заказа: нужна хотя бы одна услуга с описанием, количеством больше нуля, корректной ценой и НДС.", "Prüfen Sie die Auftragspositionen: Mindestens eine Leistung mit Beschreibung, Menge > 0 sowie gültigem Preis und Steuersatz ist erforderlich.")
+                              : tx("Добавьте хотя бы одну услугу в «Позиции заказа».", "Fügen Sie mindestens eine Leistung unter „Auftragspositionen“ hinzu.")}
+                            <button
+                              type="button"
+                              className="ml-2 font-medium text-[var(--brand)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                              onClick={() => openValidationIssue({
+                                key: "order-service",
+                                step: draft.specialties.length === 0 && lines.length === 0 ? "request" : "order_docs",
+                                subtab: draft.specialties.length === 0 && lines.length === 0 ? undefined : "services",
+                                message: "",
+                                fieldId: draft.specialties.length === 0 && lines.length === 0 ? SERVICE_SPECIALTIES_ID : ORDER_SERVICE_SELECT_ID,
+                              })}
+                            >
+                              {draft.specialties.length === 0 && lines.length === 0 ? tx("К специализации", "Zur Fachrichtung") : tx("К позициям заказа", "Zu den Auftragspositionen")}
+                            </button>
+                          </span>
+                        ) : undefined,
+                        documents: commercialDocuments.single_order,
+                        action: leadConverted ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-single_order"}
+                            disabled={isBusy || !hasValidLine || orderDocumentPeriodIssues.length > 0}
+                            primary={commercialDocuments.single_order.length === 0 && hasValidLine && orderDocumentPeriodIssues.length === 0}
+                            ariaDescribedBy={!hasValidLine ? "lead-order-document-needs-services" : orderDocumentPeriodIssues.length > 0 ? "lead-order-document-needs-period" : undefined}
+                            label={commercialDocuments.single_order.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateCommercialDocument("single_order")}
+                          />
+                        ),
+                        details: (
+                          <>
+                            <WizardDocumentRows
+                              documents={commercialDocuments.single_order}
+                              signBlockedReason={orderLinesUnsavedText}
+                              emptyLabel=""
+                              lang={lang}
+                              busy={busy}
+                              disabled={isBusy}
+                              tx={tx}
+                              onOpen={(document) => void openOrDownloadDocument(document)}
+                              onDownload={(document) => void downloadDocument(document)}
+                              onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                              onChanged={() => { void refreshDocumentsState(); }}
+                            />
+                            {commercialDocuments.single_order.length > 0 && readinessChecks.get("order_document_generated") === false ? (
+                              <Banner tone="warning">{tx("Заказ изменён. Создайте актуальную версию документа и подтвердите подписи заново.", "Der Auftrag wurde geändert. Erstellen Sie die aktuelle Dokumentversion und bestätigen Sie die Unterschriften erneut.")}</Banner>
+                            ) : null}
+                            {renderCommercialDocumentError("single_order")}
+                          </>
+                        ),
+                      },
+                      {
+                        id: "order_cost_estimate",
+                        anchorId: ORDER_COST_ESTIMATE_DOCUMENT_ID,
+                        title: tx("Смета к заказу (KV)", "Kostenvoranschlag zum Einzelauftrag"),
+                        required: true,
+                        state: kvOutdated
+                          ? "outdated"
+                          : commercialDocuments.order_cost_estimate.length > 0
+                            ? "current"
+                            : !hasValidLine
+                              ? "blocked"
+                              : "missing",
+                        stateLabel: kvOutdated
+                          ? tx("Устарела", "Veraltet")
+                          : commercialDocuments.order_cost_estimate.length > 0
+                            ? tx("Создана", "Erstellt")
+                            : tx("Не создана", "Nicht erstellt"),
+                        note: commercialDocuments.order_cost_estimate.length === 0 ? (
+                          <span data-testid="lead-order-estimate-not-created">
+                            {tx("Смета к заказу ещё не создана.", "Kostenvoranschlag zum Einzelauftrag wurde noch nicht erstellt.")}
+                          </span>
+                        ) : undefined,
+                        documents: commercialDocuments.order_cost_estimate,
+                        action: leadConverted ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-order_cost_estimate"}
+                            disabled={isBusy || !hasValidLine}
+                            primary={commercialDocuments.order_cost_estimate.length === 0 && hasValidLine}
+                            label={commercialDocuments.order_cost_estimate.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateCommercialDocument("order_cost_estimate")}
+                          />
+                        ),
+                        details: (
+                          <>
+                            <WizardDocumentRows
+                              documents={commercialDocuments.order_cost_estimate}
+                              signBlockedReason={orderLinesUnsavedText}
+                              emptyLabel=""
+                              lang={lang}
+                              busy={busy}
+                              disabled={isBusy}
+                              tx={tx}
+                              onOpen={(document) => void openOrDownloadDocument(document)}
+                              onDownload={(document) => void downloadDocument(document)}
+                              onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                              onChanged={() => { void refreshDocumentsState(); }}
+                            />
+                            {isRepeatIntake && commercialDocuments.order_cost_estimate.length > 0 && readinessChecks.get("order_cost_estimate_document_generated") === false ? (
+                              <Banner tone="warning">{tx("Смета к заказу устарела. Создайте актуальную версию.", "Der Kostenvoranschlag zum Auftrag ist veraltet. Erstellen Sie eine aktuelle Version.")}</Banner>
+                            ) : null}
+                            {renderCommercialDocumentError("order_cost_estimate")}
+                          </>
+                        ),
+                      },
+                      {
+                        id: "cost_estimate",
+                        anchorId: COST_ESTIMATE_DOCUMENT_ID,
+                        title: tx("Предварительный расчёт медицинских расходов (VKS)", "Vorläufige medizinische Kostenkalkulation"),
+                        required: true,
+                        state: vksOutdated
+                          ? "outdated"
+                          : commercialDocuments.cost_estimate.length > 0
+                            ? "current"
+                            : costEstimateStatus !== "ready"
+                              ? "blocked"
+                              : "missing",
+                        stateLabel: vksOutdated
+                          ? tx("Устарел", "Veraltet")
+                          : commercialDocuments.cost_estimate.length > 0
+                            ? tx("Создан", "Erstellt")
+                            : tx("Не создан", "Nicht erstellt"),
+                        note: costEstimateHint ? (
+                          <span id={`${COST_ESTIMATE_DOCUMENT_ID}-hint`}>
+                            {costEstimateHint}
+                            {costEstimateStatus !== "loading" ? (
+                              <button
+                                type="button"
+                                className="ml-2 font-medium text-[var(--brand)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                                onClick={() => openReadinessReason(COST_ESTIMATE_WORK_TYPES_REASON)}
+                              >
+                                {tx("Перейти к видам работ", "Zu den Leistungsarten")}
+                              </button>
+                            ) : null}
+                          </span>
+                        ) : undefined,
+                        documents: commercialDocuments.cost_estimate,
+                        action: leadConverted ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-cost_estimate"}
+                            disabled={isBusy || costEstimateStatus !== "ready"}
+                            ariaDescribedBy={costEstimateHint ? `${COST_ESTIMATE_DOCUMENT_ID}-hint` : undefined}
+                            label={commercialDocuments.cost_estimate.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateCommercialDocument("cost_estimate")}
+                          />
+                        ),
+                        details: (
+                          <>
+                            <WizardDocumentRows
+                              documents={commercialDocuments.cost_estimate}
+                              emptyLabel=""
+                              lang={lang}
+                              busy={busy}
+                              disabled={isBusy}
+                              tx={tx}
+                              onOpen={(document) => void openOrDownloadDocument(document)}
+                              onDownload={(document) => void downloadDocument(document)}
+                              onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                              onChanged={() => { void refreshDocumentsState(); }}
+                            />
+                            {vksOutdated ? (
+                              <Banner tone="warning">
+                                {tx(
+                                  "Предварительный расчёт не отражает выбранные медицинские виды работ. Создайте новую версию.",
+                                  "Die vorläufige Kostenkalkulation enthält die gewählten medizinischen Leistungsarten nicht. Erstellen Sie eine neue Version.",
+                                )}
+                              </Banner>
+                            ) : null}
+                            {renderCommercialDocumentError("cost_estimate")}
+                          </>
+                        ),
+                      },
+                      {
+                        id: "privacy_consents",
+                        anchorId: PRIVACY_DOCUMENT_ID,
+                        title: draftIsMinor
+                          ? tx("Согласие на передачу данных ребёнка и освобождение от тайны", "Einverständniserklärung (Kind)")
+                          : tx("Согласие на использование и передачу персональных и медицинских данных", "Einverständniserklärung zur Datenübermittlung"),
+                        required: true,
+                        state: dsgvoSigned
+                          ? "signed"
+                          : demoSignatureChecks.includes("dsgvo_signed")
+                            ? "demo"
+                            : wizardDocuments.privacy_consents.length > 0
+                              ? "current"
+                              : "missing",
+                        stateLabel: dsgvoSigned
+                          ? tx("Подписано", "Unterzeichnet")
+                          : demoSignatureChecks.includes("dsgvo_signed")
+                            ? tx("DEMO-подпись", "DEMO-Unterschrift")
+                            : wizardDocuments.privacy_consents.length > 0
+                              ? tx("Создано", "Erstellt")
+                              : tx("Не создано", "Nicht erstellt"),
+                        documents: wizardDocuments.privacy_consents,
+                        action: leadConverted ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-privacy_consents"}
                             disabled={isBusy}
-                            onClick={() => openReadinessReason(COST_ESTIMATE_WORK_TYPES_REASON)}
-                          >
-                            {tx("Перейти к видам работ", "Zu den Leistungsarten")}
-                          </Button>
-                        </span>
-                      </StatusChip>
-                    )}
-                  </div>
-                ) : commercialDocuments.cost_estimate.length > 0
-                  && lead?.readiness.blocking_reasons.includes(COST_ESTIMATE_OUTDATED_REASON) ? (
-                  <div className="mt-3">
-                    <Banner tone="warning">
-                      {tx(
-                        "Предварительный расчёт не отражает выбранные медицинские виды работ. Создайте новую версию.",
-                        "Die vorläufige Kostenkalkulation enthält die gewählten medizinischen Leistungsarten nicht. Erstellen Sie eine neue Version.",
-                      )}
-                    </Banner>
-                  </div>
-                ) : null}
-                {renderCommercialDocumentError("cost_estimate")}
-                </Section>
-              </div>
+                            label={wizardDocuments.privacy_consents.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateLeadComplianceDocument("privacy_consents")}
+                          />
+                        ),
+                        details: (
+                          <WizardDocumentRows
+                            documents={wizardDocuments.privacy_consents}
+                            complianceKind="dsgvo"
+                            emptyLabel=""
+                            lang={lang}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onOpen={(document) => void openOrDownloadDocument(document)}
+                            onDownload={(document) => void downloadDocument(document)}
+                            onSign={(document, kind) => void signDocument(document.id, kind)}
+                            onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                            onChanged={() => { void refreshDocumentsState(); }}
+                          />
+                        ),
+                      },
+                    ];
+
+                    if (!draftIsMinor || wizardDocuments.confidentiality_release.length > 0) {
+                      packRows.push({
+                        id: "confidentiality_release",
+                        anchorId: CONFIDENTIALITY_RELEASE_ID,
+                        title: tx("Освобождение от медицинской тайны", "Schweigepflichtsentbindung"),
+                        required: !draftIsMinor,
+                        state: confSigned
+                          ? "signed"
+                          : demoSignatureChecks.includes("confidentiality_release_signed")
+                            ? "demo"
+                            : wizardDocuments.confidentiality_release.length > 0
+                              ? "current"
+                              : "missing",
+                        stateLabel: confSigned
+                          ? tx("Подписано", "Unterzeichnet")
+                          : demoSignatureChecks.includes("confidentiality_release_signed")
+                            ? tx("DEMO-подпись", "DEMO-Unterschrift")
+                            : wizardDocuments.confidentiality_release.length > 0
+                              ? tx("Создано", "Erstellt")
+                              : tx("Не создано", "Nicht erstellt"),
+                        note: (
+                          <span data-testid="lead-wizard-confidentiality-release-note">
+                            {draftIsMinor
+                              ? tx("Для несовершеннолетнего освобождение от тайны входит в согласие для ребёнка выше.", "Bei Minderjährigen ist die Schweigepflichtsentbindung Teil der Einverständniserklärung für das Kind oben.")
+                              : tx("Разрешение врачам и клиникам раскрывать сведения, составляющие медицинскую тайну.", "Entbindung der behandelnden Ärzte und Kliniken von der Schweigepflicht.")}
+                          </span>
+                        ),
+                        documents: wizardDocuments.confidentiality_release,
+                        action: leadConverted || draftIsMinor ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === "generate-confidentiality_release"}
+                            disabled={isBusy}
+                            label={wizardDocuments.confidentiality_release.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                            onClick={() => void generateLeadComplianceDocument("confidentiality_release")}
+                          />
+                        ),
+                        details: (
+                          <WizardDocumentRows
+                            documents={wizardDocuments.confidentiality_release}
+                            complianceKind="confidentiality_release"
+                            emptyLabel=""
+                            lang={lang}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onOpen={(document) => void openOrDownloadDocument(document)}
+                            onDownload={(document) => void downloadDocument(document)}
+                            onSign={(document, kind) => void signDocument(document.id, kind)}
+                            onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                            onChanged={() => { void refreshDocumentsState(); }}
+                          />
+                        ),
+                      });
+                    }
+
+                    if (leadId) {
+                      packRows.push({
+                        id: "lead_self_disclosure",
+                        anchorId: SELF_DISCLOSURE_SECTION_ID,
+                        testId: "lead-wizard-self-disclosure-section",
+                        dataAttrs: {
+                          "data-available": leadRequestSent ? "true" : "false",
+                          "data-requirement": selfDisclosureRequirement ?? undefined,
+                        },
+                        title: tx("Анкета пациента", "Patientenformular"),
+                        required: selfDisclosureRequirement === "required",
+                        state: selfSigned
+                          ? "signed"
+                          : wizardDocuments.lead_self_disclosure.length > 0
+                            ? "current"
+                            : !leadRequestSent
+                              ? "waiting"
+                              : selfDisclosureRequirement === "required"
+                                ? "missing"
+                                : "optional",
+                        stateLabel: selfSigned
+                          ? tx("Подписана", "Unterzeichnet")
+                          : wizardDocuments.lead_self_disclosure.length > 0
+                            ? tx("Создана", "Erstellt")
+                            : !leadRequestSent
+                              ? tx("Ожидает отправки анкеты", "Wartet auf Formular")
+                              : tx("Не создана", "Nicht erstellt"),
+                        note: (
+                          <div className="space-y-1.5">
+                            {selfDisclosureRequirement ? (
+                              <StatusChip
+                                tone={selfDisclosureRequirement === "required" ? "info" : "neutral"}
+                                className="w-fit"
+                                data-testid="lead-wizard-self-disclosure-requirement"
+                              >
+                                {leadSelfDisclosureRequirementLabel(selfDisclosureRequirement, tx)}
+                              </StatusChip>
+                            ) : null}
+                            <p data-testid="lead-wizard-self-disclosure-source">{leadFormSourceNote}</p>
+                            {leadFormUnavailableHint ? (
+                              <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start whitespace-normal rounded-lg px-2.5 py-1.5" data-testid="lead-wizard-self-disclosure-hint">
+                                <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                                <span>{leadFormUnavailableHint}</span>
+                              </StatusChip>
+                            ) : null}
+                          </div>
+                        ),
+                        documents: wizardDocuments.lead_self_disclosure,
+                        action: leadConverted ? null : (
+                          <DocumentPackActionButton
+                            busy={busy === `generate-${LEAD_SELF_DISCLOSURE_TEMPLATE}`}
+                            disabled={isBusy || !leadRequestSent}
+                            title={leadFormUnavailableHint ?? undefined}
+                            label={wizardDocuments.lead_self_disclosure.length > 0 ? tx("Создать новую версию", "Neue Version erstellen") : tx("Создать документ", "Dokument erstellen")}
+                            onClick={() => void generateLeadComplianceDocument(LEAD_SELF_DISCLOSURE_TEMPLATE)}
+                          />
+                        ),
+                        details: (
+                          <WizardDocumentRows
+                            documents={wizardDocuments.lead_self_disclosure}
+                            complianceKind="other"
+                            emptyLabel=""
+                            lang={lang}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onOpen={(document) => void openOrDownloadDocument(document)}
+                            onDownload={(document) => void downloadDocument(document)}
+                            onSign={(document, kind) => void signDocument(document.id, kind)}
+                            onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                            onChanged={() => { void refreshDocumentsState(); }}
+                          />
+                        ),
+                      });
+
+                      packRows.push({
+                        id: "gwg_identification",
+                        anchorId: GWG_SHEETS_SECTION_ID,
+                        title: gwgSheets.payerIsOrganisation
+                          ? tx("Листы идентификации по GwG", "Dokumentationsbögen (GwG)")
+                          : tx("Лист идентификации по GwG", "Dokumentationsbogen natürliche Personen (GwG)"),
+                        required: true,
+                        state: gwgSigned
+                          ? "signed"
+                          : wizardDocuments.gwg_identification.length > 0
+                            ? "current"
+                            : "missing",
+                        stateLabel: gwgSigned
+                          ? tx("Подписан", "Unterzeichnet")
+                          : wizardDocuments.gwg_identification.length > 0
+                            ? tx("Создан", "Erstellt")
+                            : tx("Не создан", "Nicht erstellt"),
+                        documents: wizardDocuments.gwg_identification,
+                        action: (
+                          <LeadGwgSheetActions
+                            plan={gwgSheets}
+                            documents={wizardDocuments.gwg_identification}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onGenerate={(button) => void generateGwgIdentificationSheet(button)}
+                          />
+                        ),
+                        details: (
+                          <WizardDocumentRows
+                            documents={wizardDocuments.gwg_identification}
+                            complianceKind="other"
+                            emptyLabel=""
+                            lang={lang}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onOpen={(document) => void openOrDownloadDocument(document)}
+                            onDownload={(document) => void downloadDocument(document)}
+                            onSign={(document, kind) => void signDocument(document.id, kind)}
+                            onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                            onChanged={() => { void refreshDocumentsState(); }}
+                          />
+                        ),
+                      });
+                    }
+
+                    packRows.push({
+                      id: "privacy_information",
+                      title: tx("Информационный лист о защите персональных данных", "Informationsblatt zum Datenschutz"),
+                      required: false,
+                      state: wizardDocuments.privacy_information.length > 0 ? "current" : "optional",
+                      stateLabel: wizardDocuments.privacy_information.length > 0
+                        ? tx("Создан", "Erstellt")
+                        : tx("Необязательно", "Optional"),
+                      documents: wizardDocuments.privacy_information,
+                      action: leadConverted ? null : (
+                        <DocumentPackActionButton
+                          busy={busy === "generate-privacy_information"}
+                          disabled={isBusy}
+                          label={wizardDocuments.privacy_information.length > 0 ? tx("Новая версия", "Neue Version") : tx("Создать", "Erstellen")}
+                          onClick={() => void generateLeadComplianceDocument("privacy_information")}
+                        />
+                      ),
+                      details: (
+                        <WizardDocumentRows
+                          documents={wizardDocuments.privacy_information}
+                          emptyLabel=""
+                          lang={lang}
+                          busy={busy}
+                          disabled={isBusy}
+                          tx={tx}
+                          onOpen={(document) => void openOrDownloadDocument(document)}
+                          onDownload={(document) => void downloadDocument(document)}
+                          onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                          onChanged={() => { void refreshDocumentsState(); }}
+                        />
+                      ),
+                    });
+
+                    return <WizardDocumentsPackTable rows={packRows} tx={tx} />;
+                  })()}
+
+                  {leadId ? (
+                    <LeadTemplateDocument
+                      leadId={leadId}
+                      lang={lang}
+                      disabled={isBusy}
+                      onGenerated={() => { void refreshDocumentsState(); }}
+                    />
+                  ) : null}
+
+                  {supplementaryDocuments.length > 0 ? (
+                    <WizardCollapsibleCard
+                      title={tx("Другие документы", "Weitere Dokumente")}
+                      badge={<CountBadge>{supplementaryDocuments.length}</CountBadge>}
+                      defaultOpen={false}
+                    >
+                      <WizardDocumentRows
+                        documents={supplementaryDocuments}
+                        emptyLabel=""
+                        lang={lang}
+                        busy={busy}
+                        disabled={isBusy}
+                        tx={tx}
+                        onOpen={(document) => void openOrDownloadDocument(document)}
+                        onDownload={(document) => void downloadDocument(document)}
+                        onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                        onChanged={() => { void refreshDocumentsState(); }}
+                      />
+                    </WizardCollapsibleCard>
+                  ) : null}
+                </fieldset>
+              )}
             </section>
           ) : null}
 
-          {lead && step === "release" ? (
-            <section className="space-y-2">
-              {leadId ? <LeadPayerPapersHint leadId={leadId} tx={tx} /> : null}
-              {patientDocumentReview}
-              {patientContractReview}
+          {lead && step === "signing_release" ? (
+            <section className="min-w-0 space-y-2.5">
+              {leadId ? (
+                <LeadPayerPapersHint
+                  leadId={leadId}
+                  tx={tx}
+                  predate={payer.data?.status?.identification?.papers_predate_payer ?? false}
+                />
+              ) : null}
+
+              <WizardSigningTracker
+                isMinor={draftIsMinor}
+                hasThirdPartyPayer={payer.data?.declaration?.payer_kind === "third_party" && payer.data?.status.paying_parent !== true}
+                clientSigned={signedPatient}
+                contractSigned={contract?.status === "signed"}
+                payerSigned={Boolean(payer.data?.status.cost_assumption.signed)}
+                payerRequired={Boolean(payer.data?.status.cost_assumption.required)}
+                agencySigned={signedAgency}
+                riskHeld={riskHeld}
+                demoChecks={demoSignatureChecks}
+                tx={tx}
+              />
+
+              {leadId ? (
+                <div id={WIZARD_ANCHOR_IDS.signingPackage} tabIndex={-1} className="focus:outline-none">
+                  <LeadSigningPackagePanel
+                    demoChecks={lead.readiness.demo_onboarding?.credited_checks}
+                    leadId={leadId}
+                    contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
+                    orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
+                    contractSigned={contract?.status === "signed"}
+                    inheritedContract={inheritedContract}
+                    outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
+                    onDone={() => { void refreshDocumentsState(); }}
+                  />
+                </div>
+              ) : null}
+
+              {renderPayerSignatureFlow(true)}
+
+              <div id={ORDER_SIGNATURES_ID} tabIndex={-1} className="focus:outline-none">
+                <Section icon={Signature} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Подписи заказа", "Auftragsunterschriften")}>
+                  <div className="space-y-3">
+                    {(() => {
+                      const termsChangedAt = order?.client_signature?.terms_changed_at;
+                      const { needsDocument, documentToSign, manualOnly } = orderClientSignatureState(
+                        commercialDocuments.single_order.filter((document) => (
+                          Boolean(document.signed_at)
+                          || documentMatchesOrderTerms(document.created_at, termsChangedAt)
+                        )),
+                        signedPatient,
+                      );
+                      const signedVersionNote = clientSignatureNote(
+                        order?.client_signature,
+                        signedPatient,
+                        order?.total_estimated,
+                      );
+                      return (
+                        <div
+                          data-testid="lead-order-client-signature"
+                          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/60 bg-card p-3"
+                        >
+                          <div className="min-w-0 flex-1 basis-96 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-medium text-muted-foreground">{tx("Клиент", "Kunde")}</span>
+                              <StatusChip tone={demoSignatureChecks.includes("order_signed_patient") ? "info" : signedPatient ? "success" : "warning"}>
+                                {signedPatient ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+                                {demoSignatureChecks.includes("order_signed_patient")
+                                  ? tx("DEV · Клиент подписал тестовый заказ", "DEV · Kunde hat den Testauftrag unterzeichnet")
+                                  : signedPatient
+                                    ? tx("Клиент подписал заказ", "Auftrag vom Kunden unterzeichnet")
+                                    : tx("Юридическая подпись заказа ещё не подтверждена", "Rechtswirksame Auftragsunterschrift noch nicht bestätigt")}
+                              </StatusChip>
+                            </div>
+                            {needsDocument && !manualOnly && !signedPatient && !demoSignatureChecks.includes("order_signed_patient") ? (
+                              <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-signature-needs-document">
+                                <CircleAlert aria-hidden="true" className="mt-0.5" />
+                                <span className="min-w-0 leading-5">
+                                  {tx("Сначала создайте документ заказа.", "Erstellen Sie zuerst den Einzelauftrag.")}
+                                  <button
+                                    type="button"
+                                    className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                                    onClick={() => openValidationIssue({ key: "order-document", step: "order_docs", subtab: "docs", message: "", fieldId: ORDER_DOCUMENT_ID })}
+                                  >
+                                    {tx("К документу заказа", "Zum Einzelauftrag")}
+                                  </button>
+                                </span>
+                              </StatusChip>
+                            ) : demoSignatureChecks.includes("order_signed_patient") || manualOnly || signedPatient ? (
+                              <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                                <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                                {demoSignatureChecks.includes("order_signed_patient")
+                                  ? tx("Тестовая подпись зачтена для оформления на DEV.", "Testunterschrift für die Aufnahme auf DEV angerechnet.")
+                                  : manualOnly
+                                    ? tx(
+                                        "Отмечено вручную, подписанный документ заказа отсутствует. Отметка продолжает действовать; загрузите скан подписанного экземпляра.",
+                                        "Manuell markiert, kein unterschriebener Einzelauftrag vorhanden. Die Markierung zählt weiterhin; laden Sie den Scan des unterschriebenen Exemplars hoch.",
+                                      )
+                                    : tx("По подписанному документу заказа.", "Laut unterschriebenem Einzelauftrag.")}
+                              </p>
+                            ) : null}
+                            {signedVersionNote ? (
+                              <p
+                                data-testid="lead-order-signed-version"
+                                className={cn(
+                                  "text-xs",
+                                  signedVersionNote.tone === "warning" ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground",
+                                )}
+                              >
+                                {signedVersionNote.text}
+                              </p>
+                            ) : null}
+                          </div>
+                          {documentToSign && !demoSignatureChecks.includes("order_signed_patient") ? (
+                            <span className="inline-flex flex-wrap items-center gap-2">
+                              <PaperSignatureConfirmButton
+                                documentId={documentToSign.id}
+                                title={wizardDocumentFilename(documentToSign)}
+                                lang={lang}
+                                size="sm"
+                                label={tx("Подписано на бумаге", "Auf Papier unterschrieben")}
+                                disabled={isBusy || Boolean(paperSignatureBlocker(documentToSign))}
+                                errorText={(error) => wizardSignatureErrorText(error, tx)}
+                                errorAction={signatureErrorJump}
+                                onDone={() => {
+                                  setSignedPatient(true);
+                                  void refreshDocumentsState();
+                                }}
+                              />
+                              {paperSignatureBlocker(documentToSign) ? (
+                                <span className="text-xs text-amber-800 dark:text-amber-300" data-testid="lead-order-paper-signature-blocked">
+                                  {paperSignatureBlocker(documentToSign)}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                    <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-medium text-muted-foreground">GMED</span>
+                        <StatusChip tone={demoSignatureChecks.includes("order_signed_agency") ? "info" : signedAgency ? "success" : "neutral"}>
+                          {signedAgency ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+                          {demoSignatureChecks.includes("order_signed_agency")
+                            ? tx("DEV · GMED подписал тестовый заказ", "DEV · GMED hat den Testauftrag unterzeichnet")
+                            : signedAgency
+                              ? tx("Подтверждено", "Bestätigt")
+                              : tx("Ожидает подтверждения", "Bestätigung ausstehend")}
+                        </StatusChip>
+                      </div>
+                      {demoSignatureChecks.includes("order_signed_agency") ? null : (
+                        <ToggleRow
+                          checked={signedAgency}
+                          disabled={isBusy || agencyOrderConfirmationBlocked(signedPatient, signedAgency)}
+                          onChange={(checked) => {
+                            setSignedAgency(checked);
+                            void saveFlags({ signed_agency: checked }, { signed_agency: signedAgency });
+                          }}
+                          label={tx("Агентство подтвердило заказ", "Auftrag von der Agentur bestätigt")}
+                        />
+                      )}
+                      {agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
+                        <div data-testid="lead-order-agency-confirmation-hint" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                          <span>{tx("Доступно после подписи клиента: сначала подтвердите подпись заказа клиентом (выше).", "Verfügbar nach der Unterschrift des Kunden: zuerst die Auftragsunterschrift des Kunden bestätigen (oben).")}</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </Section>
+              </div>
+
               <Section icon={isRepeatIntake ? CircleCheckBig : ClipboardPlus} title={isRepeatIntake ? tx("Завершение обращения", "Anfrage abschließen") : tx("Создание пациента", "Patient anlegen")}>
                 <div className="wizard-review-list">
-                  {/* The wizard's own steps: the server knows no "order" step
-                      and its "service" readiness is the order step's specialties. */}
                   {(lead.readiness.steps.length > 0 ? STEPS : []).map((target) => {
-                    const item = { key: target.id };
-                    const ready = isStepReady(item.key);
+                    const status = wizardStepStatuses[target.id];
+                    const done = status.kind === "done";
                     return (
                       <button
-                        key={item.key}
+                        key={target.id}
                         type="button"
                         className="flex w-full items-center justify-between gap-2 rounded-md border-b border-border/70 px-2 py-2 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                        disabled={isBusy || !target || target.id === step}
-                        onClick={() => target && navigateToStep(target.id)}
+                        disabled={isBusy || target.id === step}
+                        onClick={() => navigateToStep(target.id)}
                       >
-                        <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">{readinessStepLabel(item.key, tx, isRepeatIntake)}</span>
+                        <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">{readinessStepLabel(target.id, tx, isRepeatIntake)}</span>
                         <span className="inline-flex shrink-0 items-center gap-2">
-                          {/* As the tab bar says it: the optional medical step left empty is no "done" (owner 2026-10-22). */}
-                          {ready && ((item.key === "medical" && !medicalTabFilled) || (item.key === "service" && !serviceTabFilled))
-                            ? <StateMark done={false} label={tx("Необязательно, не заполнено", "Optional, nicht ausgefüllt")} />
-                            : <StateMark done={ready} label={ready ? tx("Выполнено", "Erledigt") : tx("Не завершено", "Noch offen")} />}
+                          <StateMark
+                            done={done}
+                            label={
+                              done
+                                ? tx("Выполнено", "Erledigt")
+                                : status.kind === "waiting"
+                                  ? status.srLabel
+                                  : status.kind === "optional"
+                                    ? tx("Необязательно, не заполнено", "Optional, nicht ausgefüllt")
+                                    : tx("Не завершено", "Noch offen")
+                            }
+                          />
                           <ArrowRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
                         </span>
                       </button>
@@ -12867,7 +13067,7 @@ ${serviceCommentLines.join("\n")}`
                   <div data-testid="completion-blockers" className="mt-2 space-y-2">
                     {STEPS.map((candidate) => {
                       const reasons = openBlockingReasons.filter((reason) => readinessReasonStep(reason) === candidate.id);
-                      const quoteMissing = candidate.id === "commercial" && !quoteAndPrepaymentReady
+                      const quoteMissing = candidate.id === "order_docs" && !quoteAndPrepaymentReady
                         && !lead.readiness.blocking_reasons.some((reason) => ["Quote is not accepted", "Required prepayment is not complete"].includes(reason));
                       const stepPeriodIssues = periodIssues.filter((issue) => issue.step === candidate.id);
                       if (!reasons.length && !quoteMissing && !stepPeriodIssues.length) return null;
@@ -12916,24 +13116,24 @@ ${serviceCommentLines.join("\n")}`
                 </Banner>
               ) : null}
               {leadConverted ? null : (
-              <label className="flex max-w-5xl items-start gap-2 rounded-lg border border-border bg-card px-3 py-2">
-                <input
-                  type="checkbox"
-                  className={cn(checkboxClass, "mt-0.5")}
-                  checked={conversionConfirmed}
-                  disabled={isBusy}
-                  onChange={(event) => setConversionConfirmed(event.target.checked)}
-                />
-                <span className="text-sm leading-5 text-foreground">
-                  {isRepeatIntake ? tx(
-                    "Я проверил данные повторного обращения.",
-                    "Ich habe die erneute Anfrage geprüft.",
-                  ) : tx(
-                    "Я проверил данные обращения и подтверждаю, что пациента можно создать.",
-                    "Ich habe die Angaben geprüft und bestätige, dass der Patient angelegt werden kann.",
-                  )}
-                </span>
-              </label>
+                <label className="flex max-w-5xl items-start gap-2 rounded-lg border border-border bg-card px-3 py-2">
+                  <input
+                    type="checkbox"
+                    className={cn(checkboxClass, "mt-0.5")}
+                    checked={conversionConfirmed}
+                    disabled={isBusy}
+                    onChange={(event) => setConversionConfirmed(event.target.checked)}
+                  />
+                  <span className="text-sm leading-5 text-foreground">
+                    {isRepeatIntake ? tx(
+                      "Я проверил данные повторного обращения.",
+                      "Ich habe die erneute Anfrage geprüft.",
+                    ) : tx(
+                      "Я проверил данные обращения и подтверждаю, что пациента можно создать.",
+                      "Ich habe die Angaben geprüft und bestätige, dass der Patient angelegt werden kann.",
+                    )}
+                  </span>
+                </label>
               )}
             </section>
           ) : null}
@@ -12974,7 +13174,7 @@ ${serviceCommentLines.join("\n")}`
                 ) : null}
               </div>
             ) : null}
-            {step === "commercial" && visibleCommercialSaveFeedback ? (
+            {step === "order_docs" && visibleCommercialSaveFeedback ? (
               <div role={visibleCommercialSaveFeedback.tone === "error" ? "alert" : "status"} className="mb-3 max-h-28 overflow-y-auto text-xs">
                 <div className={cn("rounded-lg border px-3 py-2", visibleCommercialSaveFeedback.tone === "error" ? "border-destructive/30 bg-destructive/10 text-destructive" : visibleCommercialSaveFeedback.tone === "warning" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700")}>
                   {visibleCommercialSaveFeedback.message}
@@ -12984,17 +13184,17 @@ ${serviceCommentLines.join("\n")}`
             <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
               <span className="inline-flex flex-wrap items-center gap-x-3">
                 <span>{tx("Этап", "Schritt")} {stepIndex + 1} {tx("из", "von")} {STEPS.length}</span>
-                {lead && !leadConverted && step !== "release" && completionBlockerCount > 0 ? (
+                {lead && !leadConverted && step !== "signing_release" && completionBlockerCount > 0 ? (
                   <button
                     type="button"
                     data-testid="completion-blocker-count"
                     className="font-medium text-amber-800 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     disabled={loading || isBusy}
-                    onClick={() => navigateToStep("release")}
+                    onClick={() => navigateToStep("signing_release")}
                   >
                     {isRepeatIntake ? tx("До завершения обращения осталось", "Bis zum Abschluss offen") : tx("До создания пациента осталось", "Bis zur Patientenanlage offen")}: {completionBlockerCount}
                   </button>
-                ) : lead && !leadConverted && step !== "release" && conversionReady ? (
+                ) : lead && !leadConverted && step !== "signing_release" && conversionReady ? (
                   <span className="font-medium text-emerald-700">{isRepeatIntake ? tx("Обращение можно завершить", "Anfrage kann abgeschlossen werden") : tx("Пациента можно создать", "Patient kann angelegt werden")}</span>
                 ) : null}
               </span>
@@ -13037,8 +13237,8 @@ ${serviceCommentLines.join("\n")}`
                     {tx("Требуют внимания", "Bitte prüfen")}: {validationIssues.length}
                   </Button>
                 ) : null}
-                {step === "commercial" && !leadConverted ? (
-                  <Button type="button" className="h-9" aria-label={tx("Сохранить договор и заказ", "Vertrag und Auftrag speichern")} disabled={loading || isBusy} onClick={() => void prepareCommercial()}>
+                {step === "order_docs" && !leadConverted ? (
+                  <Button type="button" variant={orderLinesUnsaved ? "default" : "outline"} className="h-9" aria-label={tx("Сохранить договор и заказ", "Vertrag und Auftrag speichern")} disabled={loading || isBusy} onClick={() => void prepareCommercial()}>
                     {busy === "commercial" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <ShieldCheck aria-hidden="true" className="size-3.5" />}
                     <span className="sm:hidden">{tx("Сохранить", "Speichern")}</span>
                     <span className="hidden sm:inline">{tx("Сохранить договор и заказ", "Vertrag und Auftrag speichern")}</span>
@@ -13047,7 +13247,7 @@ ${serviceCommentLines.join("\n")}`
                 {nextStep ? (
                   <Button type="button" variant="default" className="h-9" disabled={loading || isBusy} onClick={() => navigateToStep(nextStep.id)}>
                     {busy === "save" || busy === "intake" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-                    {step === "commercial" ? tx("Проверить готовность", "Bereitschaft prüfen") : tx("Далее", "Weiter")}
+                    {step === "order_docs" ? tx("К подписанию и готовности", "Zu Unterschrift & Abschluss") : tx("Далее", "Weiter")}
                     <ArrowRight aria-hidden="true" className="size-3.5" />
                   </Button>
                 ) : leadConverted && lead?.converted_patient_id ? (
@@ -13149,7 +13349,7 @@ ${serviceCommentLines.join("\n")}`
                     {/* The payer form's own interest and source of funds live here (owner 2026-10-19); printed as "Herkunft der eingesetzten Vermögenswerte". */}
                     <div ref={setPayerAmlSlot} data-testid="lead-wizard-payer-aml-slot" />
                     {/* Opened from another step (e.g. a new black-list country in the personal data): "Кто платит" is not mounted there. */}
-                    {step !== "documents" ? renderPayerDeclarationSection(true) : null}
+                    {step !== "payer_compliance" ? renderPayerDeclarationSection(true) : null}
                     <div className="border-t border-border/60 pt-3">
                       <AssetOriginEvidenceField
                         value={draft.amlEnhancedDueDiligence.assetOriginEvidence}
@@ -13649,6 +13849,7 @@ ${serviceCommentLines.join("\n")}`
                         {prefillNote}
                         <PendingRepresentativeDetailsForm
                           value={trustedContactPendingDetails}
+                          childAddress={draft ? { street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
                           tx={tx}
                           lang={lang}
                           disabled={isBusy}
@@ -13663,6 +13864,7 @@ ${serviceCommentLines.join("\n")}`
                       {prefillNote}
                       <LeadRepresentativeDetailsForm
                         person={person}
+                        childAddress={draft ? { street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
                         tx={tx}
                         lang={lang}
                         disabled={isBusy}
@@ -13700,6 +13902,23 @@ ${serviceCommentLines.join("\n")}`
           tx={tx}
           onClose={closeClientForm}
         />
+      ) : null}
+      {leadId && portalAccessOpen ? (
+        <Suspense fallback={null}>
+          <WizardPortalAccessDialog
+            open={portalAccessOpen}
+            onOpenChange={setPortalAccessOpen}
+            lead={lead}
+            lang={lang}
+            canIssue={canIssuePortalAccess}
+            refreshVersion={portalAccessVersion}
+            onChanged={() => {
+              setPortalAccessVersion((version) => version + 1);
+              void reloadStep1PortalState();
+              void refreshLeadState();
+            }}
+          />
+        </Suspense>
       ) : null}
       <Dialog
         open={serviceReportOpen}
@@ -14112,9 +14331,9 @@ ${serviceCommentLines.join("\n")}`
                     const target = documentPreviewJump;
                     replaceDocumentPreview(null);
                     if (target === PREVIEW_JUMP_RISK) {
-                      openValidationIssue({ key: "risk-assessment", step: "documents", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID });
+                      openValidationIssue({ key: "risk-assessment", step: "payer_compliance", message: "", fieldId: RISK_ASSESSMENT_SECTION_ID });
                     } else if (target === PREVIEW_JUMP_PAYER) {
-                      openValidationIssue({ key: "payer-declaration", step: "documents", message: "", fieldId: PAYER_SECTION_ID });
+                      openValidationIssue({ key: "payer-declaration", step: "payer_compliance", message: "", fieldId: PAYER_SECTION_ID });
                     } else if (target) {
                       const authority = target.endsWith(AUTHORITY_JUMP);
                       openRepresentativeIdData(authority ? target.slice(0, -AUTHORITY_JUMP.length) : target, authority ? "authority" : null);

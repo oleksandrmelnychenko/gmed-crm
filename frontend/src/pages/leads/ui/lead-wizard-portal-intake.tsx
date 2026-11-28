@@ -509,6 +509,7 @@ export function PatientUploadMark({ documentId, lang }: { documentId: string; la
   const state = useContext(PortalUploadsContext);
   const upload = state?.uploads.get(documentId);
   const [busy, setBusy] = useState(false);
+  const [reviewError, setReviewError] = useState("");
   if (!state || !upload) return null;
   const de = lang === "de";
   const consentOk = Boolean(upload.consent_given_at) && !upload.consent_revoked_at;
@@ -554,20 +555,28 @@ export function PatientUploadMark({ documentId, lang }: { documentId: string; la
       ) : state.canReview ? (
         <Button
           type="button"
-          variant="default"
+          variant="outline"
           size="xs"
           disabled={busy}
           onClick={() => {
             setBusy(true);
+            setReviewError("");
             void reviewLeadPortalUpload(state.leadId, documentId)
               .then(() => state.onReviewed())
-              .catch(() => undefined)
+              .catch(() => {
+                setReviewError(de ? "Prüfung konnte nicht gespeichert werden" : "Не удалось сохранить отметку");
+              })
               .finally(() => setBusy(false));
           }}
         >
           {busy ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin" /> : null}
           {de ? "Als geprüft markieren" : "Отметить просмотренным"}
         </Button>
+      ) : null}
+      {reviewError ? (
+        <span role="alert" className="text-[10.5px] font-medium text-destructive">
+          {reviewError}
+        </span>
       ) : null}
     </>
   );

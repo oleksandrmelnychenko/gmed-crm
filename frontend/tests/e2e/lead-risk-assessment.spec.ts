@@ -262,7 +262,7 @@ async function mount(page: Page, initial: RiskState, me: { id: string } = { id: 
     });</script></body></html>`,
     }),
   );
-  const open = async (tab: "Документы" | "Медицинская характеристика") => {
+  const open = async (tab: "Оплата и проверки" | "Обращение") => {
     await page.goto("/lead-risk-assessment-harness");
     await page.getByRole("button", { name: "Lead intake", exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Оформление обращения", exact: true });
@@ -275,7 +275,7 @@ async function mount(page: Page, initial: RiskState, me: { id: string } = { id: 
 test("level 2: staff see points and level, request more and release with a reason", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { calls, open } = await mount(page, levelTwoState());
-  const wizard = await open("Документы");
+  const wizard = await open("Оплата и проверки");
   const panel = wizard.getByTestId("lead-risk-assessment");
 
   await expect(panel).toBeVisible();
@@ -321,7 +321,8 @@ test("level 2: staff see points and level, request more and release with a reaso
     reason: "Angaben plausibel, Nachweis liegt vor",
   });
 
-  // Staff enter the identity document data from the scan.
+  // Staff enter the identity document data from the scan (now on Step 1 «Клиент»).
+  await wizard.getByRole("tab", { name: "Клиент", exact: false }).click();
   const idForm = wizard.getByTestId("lead-id-data");
   await idForm.scrollIntoViewIfNeeded();
   await idForm.locator('input[name="id_document_number"]').fill("FA1234567");
@@ -354,7 +355,7 @@ test("level 2: staff see points and level, request more and release with a reaso
 test("level 3: one reviewer releases at once with a mandatory reason (four-eyes removed)", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const session = await mount(page, levelThreeState());
-  const wizard = await session.open("Документы");
+  const wizard = await session.open("Оплата и проверки");
   const panel = wizard.getByTestId("lead-risk-assessment");
 
   await expect(panel.getByTestId("lead-risk-level")).toHaveText("Уровень 3");
@@ -391,7 +392,7 @@ test("level 3: an old proposal from before the change is confirmed by any review
   state.status = "proposed";
   state.proposal = { id: "d-1", decision: "release", reason: "PEP-Status geprüft, Amt seit 2019 beendet", decided_by: CEO_ID, decided_by_name: "Test CEO", decided_at: "2026-10-07T10:00:00Z" };
   const session = await mount(page, state);
-  const wizard = await session.open("Документы");
+  const wizard = await session.open("Оплата и проверки");
   const panel = wizard.getByTestId("lead-risk-assessment");
 
   const pending = panel.getByTestId("lead-risk-proposal");
@@ -416,14 +417,14 @@ test("level 3: an old proposal from before the change is confirmed by any review
 test("the lead's own reason stands above staff's concern and can be taken over", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { open } = await mount(page, levelTwoState());
-  const wizard = await open("Медицинская характеристика");
+  const wizard = await open("Обращение");
   const block = wizard.getByTestId("lead-patient-concern");
 
   await expect(block).toContainText("Со слов пациента");
   await expect(block.getByTestId("lead-patient-concern-date")).toHaveText("07.10.2026 10:00");
   await expect(block.getByTestId("lead-patient-concern-text")).toHaveText("Schmerzen im rechten Knie seit März, MRT liegt bei.");
-  await expect(block.getByTestId("lead-patient-concern-files")).toContainText("mrt-befund.pdf");
-  await expect(block.getByTestId("lead-patient-concern-files")).toContainText("06.10.2026");
+  // Medical files live once in the unified Medical Documents block below (not duplicated inside concern).
+  await expect(wizard).toContainText("mrt-befund.pdf");
 
   // Above the field "Причина обращения".
   const concern = wizard.locator("textarea#lead-wizard-concern");

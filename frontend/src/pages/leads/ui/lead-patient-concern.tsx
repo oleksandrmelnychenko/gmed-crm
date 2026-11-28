@@ -92,7 +92,7 @@ export function LeadPatientConcern({
           <Button
             type="button"
             size="sm"
-            variant="default"
+            variant="outline"
             className="h-7 rounded-lg text-xs"
             disabled={disabled || mode === "same"}
             onClick={transfer}

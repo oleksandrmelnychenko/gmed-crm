@@ -138,7 +138,7 @@ async function mount(page: Page) {
   await page.goto("/lead-aml-funds-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: "Оформление обращения", exact: true });
-  await wizard.getByRole("tab", { name: "Документы", exact: false }).click();
+  await wizard.getByRole("tab", { name: "Оплата и проверки", exact: false }).click();
   return { wizard, saves };
 }
 

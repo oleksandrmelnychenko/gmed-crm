@@ -112,7 +112,7 @@ async function mount(page: Page, setup: Setup) {
   await page.goto("/lead-payer-minor-recipient-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: setup.lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: setup.lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
+  await wizard.getByRole("tab", { name: setup.lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
   return { wizard, section: wizard.locator("#lead-wizard-payer-declaration"), saves };
 }
 

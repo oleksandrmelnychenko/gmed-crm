@@ -153,13 +153,20 @@ async function mount(page: Page, lang: "ru" | "de", portalStatements: Record<str
   await page.goto("/lead-gwg-statements-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: lang === "ru" ? "Оформление обращения" : "Lead-Aufnahme", exact: true });
-  await wizard.getByRole("tab", { name: lang === "ru" ? "Документы" : "Unterlagen", exact: false }).click();
-  return { wizard, block: wizard.getByTestId("lead-gwg-statements") };
+  await wizard.getByRole("tab", { name: lang === "ru" ? "Оплата и проверки" : "Zahlung & Prüfung", exact: false }).click();
+  const block = wizard.getByTestId("lead-gwg-statements");
+  const expand = block.getByRole("button", { name: lang === "ru" ? "Развернуть данные пациента" : "Patientenangaben ausklappen" });
+  if (await expand.count()) await expand.click();
+  const openDocsPack = async () => {
+    await wizard.getByRole("tab", { name: lang === "ru" ? "Заказ и документы" : "Auftrag & Dokumente", exact: false }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+  };
+  return { wizard, block, openDocsPack };
 }
 
 test("staff read the lead's GwG statements beside the identification sheet", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, block } = await mount(page, "ru", statements);
+  const { wizard, block, openDocsPack } = await mount(page, "ru", statements);
 
   await expect(block).toContainText("Данные от пациента");
   await expect(block.getByTestId("patient-field-badge")).toHaveText("от пациента · 05.10.2026 11:20");
@@ -192,11 +199,6 @@ test("staff read the lead's GwG statements beside the identification sheet", asy
   // Read-only beneath the sheet actions; the redundant explanatory label was removed; «Изменить» opens the client's form (2026-10-29).
   await expect(block.getByTestId("lead-gwg-statements-content").locator(":is(input, textarea, select, button):not([data-testid^='lead-upload-move-']):not([data-testid^='lead-client-form-edit-']):not([aria-hidden='true'])")).toHaveCount(0);
   await expect(wizard.getByText(/^Заполняется из заявки:/)).toHaveCount(0);
-  const actions = wizard.getByTestId("gwg-identification-actions");
-  await expect(actions).toBeVisible();
-  const blockBox = await block.boundingBox();
-  const actionsBox = await actions.boundingBox();
-  expect(actionsBox!.y + actionsBox!.height).toBeLessThanOrEqual(blockBox!.y);
 
   await block.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("lead-gwg-statements-ru-desktop.png"), animations: "disabled" });
@@ -205,6 +207,9 @@ test("staff read the lead's GwG statements beside the identification sheet", asy
   expect(await wizard.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await block.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("lead-gwg-statements-ru-mobile.png"), animations: "disabled" });
+
+  await openDocsPack();
+  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
 });
 
 test("a lead who entered nothing yet gets one line, in German too", async ({ page }) => {
@@ -224,16 +229,17 @@ test("a lead who entered nothing yet gets one line, in German too", async ({ pag
 });
 
 test("an older backend without the statements does not break the documents step", async ({ page }) => {
-  const { wizard, block } = await mount(page, "ru", {});
+  const { wizard, block, openDocsPack } = await mount(page, "ru", {});
   await expect(block.getByTestId("lead-gwg-statements-empty")).toHaveText("Пациент ещё не заполнил эти данные в кабинете");
-  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
   // Nothing about a representation or a payment route the server does not send.
   await expect(block.getByTestId("lead-gwg-representation")).toHaveCount(0);
   await expect(block.getByTestId("lead-gwg-billing")).toHaveCount(0);
+  await openDocsPack();
+  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
 });
 
 test("an adult's answers about a representative stand after the identity document", async ({ page }) => {
-  const { wizard, block } = await mount(page, "ru", {
+  const { wizard, block, openDocsPack } = await mount(page, "ru", {
     ...statements,
     representation: {
       has_representative: true,
@@ -288,12 +294,13 @@ test("an adult's answers about a representative stand after the identity documen
   ]) {
     await expect(person).toContainText(text);
   }
-  // The representative of an adult is named on the lead's own sheet: the buttons stay as they are.
+  // The lead's own badge stays the only one.
+  await expect(block.getByTestId("patient-field-badge")).toHaveText("от пациента · 05.10.2026 11:20");
+  // The representative of an adult is named on the lead's own sheet in Step 4B Document Pack.
+  await openDocsPack();
   const actions = wizard.getByTestId("gwg-identification-actions");
   await expect(actions.getByRole("button", { name: "Сформировать для пациента", exact: true })).toBeEnabled();
   await expect(actions.getByRole("button", { name: "Сформировать для плательщика", exact: true })).toBeVisible();
-  // The lead's own badge stays the only one.
-  await expect(block.getByTestId("patient-field-badge")).toHaveText("от пациента · 05.10.2026 11:20");
 });
 
 test("the parents of a minor are named before anybody opens the cabinet, and a missing one is asked for", async ({ page }) => {
@@ -317,7 +324,7 @@ test("the parents of a minor are named before anybody opens the cabinet, and a m
     has_data: false,
     contact_origin: "staff",
   };
-  const { wizard, block } = await mount(page, "ru", {
+  const { wizard, block, openDocsPack } = await mount(page, "ru", {
     ...untouched,
     representation: { has_representative: null, under_guardianship: null, custody: "joint", custody_stated: false, representatives: [mother] },
     representation_updated_at: null,
@@ -335,6 +342,7 @@ test("the parents of a minor are named before anybody opens the cabinet, and a m
   await expect(warning).toHaveAttribute("data-warning", "joint_custody_incomplete");
   await expect(warning).toContainText("Ребёнка представляют оба родителя, но указан только один");
   // The sheet is made for the parent, not for the child (this mock has no identification status).
+  await openDocsPack();
   const actions = wizard.getByTestId("gwg-identification-actions");
   await expect(actions.getByRole("button", { name: "Сформировать для Anna Muster", exact: true })).toBeEnabled();
   await expect(actions.getByRole("button", { name: /пациента/ })).toHaveCount(0);
@@ -368,7 +376,7 @@ const cashBilling = {
 
 test("the invoice recipient and the payment route follow the economic interest; cash and a third party are flagged", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const { wizard, block } = await mount(page, "ru", { ...statements, ...cashBilling });
+  const { wizard, block, openDocsPack } = await mount(page, "ru", { ...statements, ...cashBilling });
 
   const group = block.getByTestId("lead-gwg-billing");
   await expect(group).toContainText("Счёт и оплата");
@@ -405,7 +413,6 @@ test("the invoice recipient and the payment route follow the economic interest; 
   await expect(group.getByTestId("lead-gwg-billing-by-payer")).toHaveCount(0);
   // Read-only: nothing forces the EDD sheet or blocks anything; staff decide; «Изменить» opens the client's form.
   await expect(group.locator("input, textarea, select, button:not([data-testid^='lead-client-form-edit-'])")).toHaveCount(0);
-  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
 
   await group.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("lead-gwg-billing-ru-desktop.png"), animations: "disabled" });
@@ -416,6 +423,8 @@ test("the invoice recipient and the payment route follow the economic interest; 
   await group.scrollIntoViewIfNeeded();
   await expect(flag).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("lead-gwg-billing-ru-mobile.png"), animations: "disabled" });
+  await openDocsPack();
+  await expect(wizard.getByTestId("gwg-identification-actions")).toBeVisible();
 });
 
 test("a third-party payer states the payment route himself: one note instead of section 8, in German", async ({ page }) => {
@@ -453,7 +462,7 @@ test("a third-party payer states the payment route himself: one note instead of 
 });
 
 test("a minor without a parent on file: the block and the sheet ask for one", async ({ page }) => {
-  const { wizard, block } = await mount(page, "ru", {
+  const { wizard, block, openDocsPack } = await mount(page, "ru", {
     ...statements,
     minor: true,
     representation: { has_representative: null, under_guardianship: null, custody: "joint", custody_stated: false, representatives: [] },
@@ -467,6 +476,7 @@ test("a minor without a parent on file: the block and the sheet ask for one", as
   // The child's own statements stay readable.
   await expect(block).toContainText("FA1234567");
 
+  await openDocsPack();
   const actions = wizard.getByTestId("gwg-identification-actions");
   await expect(actions.getByTestId("gwg-identification-no-representative")).toHaveText(
     "Добавьте родителя или законного представителя",

@@ -96,7 +96,7 @@ async function mount(page: Page, lead: Json, handlers: Record<string, Handler> =
   await page.goto("/lead-wizard-walk-harness");
   await page.getByRole("button", { name: "Lead intake", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: "Оформление обращения", exact: true });
-  await expect(wizard.getByRole("tab", { name: /Данные клиента/ })).toBeVisible({ timeout: 45_000 });
+  await expect(wizard.getByRole("tab", { name: /Клиент/ })).toBeVisible({ timeout: 45_000 });
   return { wizard, calls };
 }
 
@@ -123,7 +123,7 @@ test("the commercial step groups package statuses and opens its withdrawn reques
       enabled: true, region: "DE", can_send: true, can_configure: false, suggested_signers: [], requests: [request],
     }),
   });
-  await wizard.getByRole("tab", { name: /Договор и смета/ }).click();
+  await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
   const card = wizard.getByTestId("lead-signing-package");
   const chips = card.locator("[data-signing-document-statuses] > span");
   await expect(chips).toHaveText(["Рамочный договор: не подписан", "Заказ: не подписан", "Запрос отозван"]);
@@ -144,19 +144,19 @@ test("the commercial step groups package statuses and opens its withdrawn reques
 
 test("each commercial blocker of the release list leads to its own field", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const reasons: [string, string, string][] = [
-    ["Order needs at least one valid service", "Добавьте в заказ хотя бы одну услугу", "lead-wizard-order-service-select"],
-    ["Customer order signature is missing", "Получите подпись клиента на заказе", "lead-wizard-order-signatures"],
-    ["Agency order signature is missing", "Подтвердите заказ со стороны агентства", "lead-wizard-order-signatures"],
-    ["Quote is not accepted", "Получите подпись клиента на смете (электронно или скан)", "lead-wizard-quote"],
+  const reasons: [string, string, RegExp, string][] = [
+    ["Order needs at least one valid service", "Добавьте в заказ хотя бы одну услугу", /Заказ и документы/, "lead-wizard-order-service-select"],
+    ["Customer order signature is missing", "Получите подпись клиента на заказе", /Подписание и завершение/, "lead-wizard-order-signatures"],
+    ["Agency order signature is missing", "Подтвердите заказ со стороны агентства", /Подписание и завершение/, "lead-wizard-order-signatures"],
+    ["Quote is not accepted", "Получите подпись клиента на смете (электронно или скан)", /Заказ и документы/, "lead-wizard-quote"],
   ];
   const lead = adultLead({ requested_specialties: ["cardiology"] });
   (lead.readiness as { blocking_reasons: string[] }).blocking_reasons = reasons.map(([reason]) => reason);
   const { wizard } = await mount(page, lead);
-  for (const [, label, fieldId] of reasons) {
-    await wizard.getByRole("tab", { name: /Создание пациента/ }).click();
+  for (const [, label, tabName, fieldId] of reasons) {
+    await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
     await wizard.getByTestId("completion-blockers").getByRole("button", { name: label, exact: true }).click();
-    await expect(wizard.getByRole("tab", { name: /Договор и смета/ })).toHaveAttribute("aria-selected", "true");
+    await expect(wizard.getByRole("tab", { name: tabName })).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe(fieldId);
   }
 });
@@ -172,7 +172,7 @@ test("a minor's release list asks for the parents' or guardian's identity docume
   });
   (lead.readiness as { blocking_reasons: string[] }).blocking_reasons = ["Identity document is not verified"];
   const { wizard } = await mount(page, lead);
-  await wizard.getByRole("tab", { name: /Создание пациента/ }).click();
+  await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
   const blockers = wizard.getByTestId("completion-blockers");
   await expect(blockers.getByRole("button", { name: "Подтвердите документы, удостоверяющие личность родителей или опекуна", exact: true })).toBeVisible();
   await expect(blockers.getByText("Подтвердите документ, удостоверяющий личность", { exact: true })).toHaveCount(0);
@@ -292,26 +292,20 @@ test("an autosave sends back every stored field as it was loaded", async ({ page
   expect(update).not.toHaveProperty("trusted_contacts");
 });
 
-test("the service and order tabs and the release checklist follow what each step shows", async ({ page }) => {
+test("the request tab and the release checklist follow what each step shows", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { wizard } = await mount(page, adultLead());
 
-  // No specialty yet: that is the order step's gap, not the service step's
-  // (which holds only the optional program period and wishes); without data the
-  // service step is "optional, not filled", never "done" (QA 2026-10-25).
-  await expect(wizard.getByRole("tab", { name: /Сервисная история — необязательно, не заполнено/ })).toBeVisible();
-  await expect(wizard.getByRole("tab", { name: /Оформление заказа — не завершено/ })).toBeVisible();
+  // Without a specialty, the Request step requires attention while Client is complete.
+  await expect(wizard.getByRole("tab", { name: /Клиент.*выполнено/ })).toBeVisible();
+  await expect(wizard.getByRole("tab", { name: /Обращение.*требует внимания/ })).toBeVisible();
 
-  await wizard.getByRole("tab", { name: /Создание пациента/ }).click();
+  await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
   const checklist = wizard.locator("section").filter({ has: page.locator(".wizard-review-list") }).first();
-  await expect(checklist.getByRole("button", { name: /Сервисная история\s*Необязательно, не заполнено/ })).toBeVisible();
-  // The empty optional medical step reads as the tab bar says it, not as done.
-  await expect(wizard.getByRole("tab", { name: /Медицинская характеристика — необязательно, не заполнено/ })).toBeVisible();
-  await expect(checklist.getByRole("button", { name: /Медицинская характеристика\s*Необязательно, не заполнено/ })).toBeVisible();
-  // Every wizard step has its row, the order step included.
-  await expect(checklist.getByRole("button", { name: /Оформление заказа\s*Не завершено/ })).toBeVisible();
-  await checklist.getByRole("button", { name: /Оформление заказа\s*Не завершено/ }).click();
-  await expect(wizard.getByRole("tab", { name: /Оформление заказа/ })).toHaveAttribute("aria-selected", "true");
+  await expect(checklist.getByRole("button", { name: /Клиент\s*Выполнено/ })).toBeVisible();
+  await expect(checklist.getByRole("button", { name: /Обращение\s*Не завершено/ })).toBeVisible();
+  await checklist.getByRole("button", { name: /Обращение\s*Не завершено/ }).click();
+  await expect(wizard.getByRole("tab", { name: /Обращение/ })).toHaveAttribute("aria-selected", "true");
 });
 
 // Staff fill in the client's form inside the wizard, without another browser

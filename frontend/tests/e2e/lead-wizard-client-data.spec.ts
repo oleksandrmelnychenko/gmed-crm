@@ -509,28 +509,27 @@ test("a contact the server refuses shows its message at that contact", async ({ 
   );
 });
 
-test("the medical tab gets its tick only once something in it is filled", async ({ page }) => {
+test("the request tab gets its tick once specialties and request data are filled", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  await mount(page, { lang: "ru", lead: { ...adultLead, readiness: { conversion_ready: false, blocking_reasons: [], steps: [{ key: "medical", label: "Medical", ready: true }], checks: [] } } });
-  const medicalTab = page.locator('[data-step="medical"]');
-  await expect(medicalTab).toContainText("2");
-  await expect(medicalTab).toContainText("необязательно, не заполнено");
-  await medicalTab.click();
+  await mount(page, { lang: "ru", lead: { ...adultLead, requested_specialties: ["orthopedics"], readiness: { conversion_ready: false, blocking_reasons: [], steps: [{ key: "medical", label: "Medical", ready: true }], checks: [] } } });
+  const requestTab = page.locator('[data-step="request"]');
+  await expect(requestTab).toContainText("выполнено");
+  await requestTab.click();
   await page.getByRole("dialog").first().getByLabel("Направивший врач").fill("Dr. Weber");
-  await expect(medicalTab).toContainText("выполнено");
+  await expect(requestTab).toContainText("выполнено");
 });
 
 test("the medical step asks for the missing legal sex in place and then opens the anamnesis", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { wizard, calls } = await mount(page, { lang: "ru", fillMode: "patient", lead: { ...adultLead, legal_sex: null } });
-  const clientTab = page.locator('[data-step="master_data"]');
-  // The patient fills in the portal, but without the legal sex step 1 is not done.
+  const clientTab = page.locator('[data-step="client"]');
+  // The patient fills in the portal, so Step 1 shows external waiting rather than done.
   await expect(page.getByTestId("step1-fill-mode").getByRole("radio", { name: "Заполнит пациент" })).toHaveAttribute("aria-checked", "true");
-  await expect(clientTab).toContainText("не завершено");
+  await expect(clientTab).toHaveAttribute("data-step-status", "waiting");
   await expect(clientTab).not.toContainText("выполнено");
   await expect(page.getByTestId("lead-master-data-open-fields")).toContainText("Пол согласно документам");
 
-  await page.locator('[data-step="medical"]').click();
+  await page.locator('[data-step="request"]').click();
   const notice = wizard.getByTestId("patient-data-pending");
   await expect(notice).toContainText("Чтобы открыть медицинскую часть (анамнез, диагнозы, аллергии, препараты), укажите пол согласно документам.");
   await expect(notice).toContainText("Пациент может указать его и сам в портале.");
@@ -542,7 +541,7 @@ test("the medical step asks for the missing legal sex in place and then opens th
   // The medical form opens in place: still step 2, the notice is gone.
   await expect(wizard.getByRole("heading", { name: "Анамнез", exact: true })).toBeVisible();
   await expect(notice).toHaveCount(0);
-  await expect(page.locator('[data-step="medical"]')).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('[data-step="request"]')).toHaveAttribute("aria-selected", "true");
   // Saved through the autosave as on step 1, and step 1 is done now.
   await expect.poll(() => calls.updates.at(-1)?.legal_sex).toBe("female");
   await expect(clientTab).toContainText("выполнено");
@@ -551,7 +550,7 @@ test("the medical step asks for the missing legal sex in place and then opens th
 test("a legal sex chosen in the medical step is stored before the anamnesis creates the prospect patient", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
   const { wizard, calls } = await mount(page, { lang: "ru", fillMode: "patient", lead: { ...adultLead, legal_sex: null } });
-  await page.locator('[data-step="medical"]').click();
+  await page.locator('[data-step="request"]').click();
   const notice = wizard.getByTestId("patient-data-pending");
   await chooseComboboxOption(page, notice.locator("#lead-wizard-pending-legal-sex"), "Женский");
   // At once, well inside the autosave delay: the anamnesis is entered and saved.
@@ -587,15 +586,14 @@ test("on a phone the step bar keeps the active step in view", async ({ page }) =
     const box = tab.getBoundingClientRect();
     return box.left >= navBox.left - 1 && box.right <= navBox.right + 1;
   }, step);
-  for (const step of ["documents", "release", "master_data"]) {
+  for (const step of ["payer_compliance", "signing_release", "client"]) {
     await nav.locator(`[data-step="${step}"]`).click();
     await expect.poll(() => inView(step)).toBe(true);
   }
   await page.getByRole("button", { name: "Далее", exact: true }).click();
-  await expect.poll(() => inView("medical")).toBe(true);
+  await expect.poll(() => inView("request")).toBe(true);
   await page.getByRole("button", { name: "Далее", exact: true }).click();
-  await page.getByRole("button", { name: "Далее", exact: true }).click();
-  await expect.poll(() => inView("documents")).toBe(true);
+  await expect.poll(() => inView("payer_compliance")).toBe(true);
   await shot(page, "steps-390");
   // The rotation case (wide → narrow window) passes locally but not on the
   // Linux CI runner (2026-10-22); it is checked by hand until made stable.

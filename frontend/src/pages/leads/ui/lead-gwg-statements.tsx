@@ -114,13 +114,14 @@ function StatementHeading({ children, icon, edit }: { children: ReactNode; icon:
   );
 }
 
-function PatientStatementsPanel({ title, marker, tx, children }: {
+function PatientStatementsPanel({ title, marker, tx, defaultOpen = true, children }: {
   title: string;
   marker?: PatientFieldMarker;
   tx: Tx;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   const contentId = useId();
 
   return (
@@ -1020,6 +1021,7 @@ function LeadGwgStatementsBody({
   tx,
   lang,
   today = appDateKey(),
+  defaultOpen = true,
 }: {
   intake: LeadPortalIntake | null;
   /** The payer declaration ("who pays"): own economic interest and the beneficial owner. */
@@ -1038,6 +1040,8 @@ function LeadGwgStatementsBody({
   lang: string;
   /** The Berlin date ("YYYY-MM-DD") the identity document must still be valid on. */
   today?: string;
+  /** Collapsed by default in the redesigned Step 3 unless expanded by staff. */
+  defaultOpen?: boolean;
 }) {
   if (!intake || intake.identification_hidden) return null;
   const identification = intake.identification;
@@ -1068,7 +1072,7 @@ function LeadGwgStatementsBody({
 
   if (!identification || !hasGwgStatements(intake)) {
     return (
-      <PatientStatementsPanel key={intake.lead_id} title={title} tx={tx}>
+      <PatientStatementsPanel key={intake.lead_id} title={title} tx={tx} defaultOpen={defaultOpen}>
         <ChangedSinceSubmitLine intake={intake} tx={tx} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground" data-testid="lead-gwg-statements-empty">
@@ -1114,7 +1118,7 @@ function LeadGwgStatementsBody({
   const paymentBackgroundShown = asked("B") || Boolean(paymentBackground);
 
   return (
-    <PatientStatementsPanel key={intake.lead_id} title={title} marker={{ at: intake.identification_updated_at, access_kind: intake.identification_updated_by ?? null }} tx={tx}>
+    <PatientStatementsPanel key={intake.lead_id} title={title} marker={{ at: intake.identification_updated_at, access_kind: intake.identification_updated_by ?? null }} tx={tx} defaultOpen={defaultOpen}>
       <ChangedSinceSubmitLine intake={intake} tx={tx} />
 
       <div className="grid grid-cols-1 items-start gap-3 @3xl/patient-statements:grid-cols-2" data-testid="lead-gwg-statements-grid">

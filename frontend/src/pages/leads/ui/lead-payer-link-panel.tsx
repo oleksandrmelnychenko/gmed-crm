@@ -68,6 +68,7 @@ export function LeadPayerLinkPanel({
   errorText,
   onSent,
   packageSummary,
+  packageStepLabel,
   leadSubmitted = true,
   onOpenDocument,
 }: {
@@ -90,6 +91,8 @@ export function LeadPayerLinkPanel({
    * (undefined) on an older server — then nothing is shown.
    */
   packageSummary?: PayerPackageSummary | null;
+  /** Label of the step where the payer signature package lives. */
+  packageStepLabel?: string;
   /** The lead has sent the request; before that "теперь можно отправить ссылку" is not said (QA 2026-10-25). */
   leadSubmitted?: boolean;
   /** Opens a document of the lead (the wizard's preview): the archived identity document of a previous payer. */
@@ -107,6 +110,7 @@ export function LeadPayerLinkPanel({
   const [issued, setIssued] = useState<{ leadId: string; data: PayerLinkIssuedCode } | null>(null);
 
   const [share, setShare] = useState<{ leadId: string; data: PayerLinkShare } | null>(null);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const link = state.link;
   const currentShare = link && share?.leadId === leadId && share.data.id === link.id
     && !["revoked", "expired", "locked", "submitted"].includes(link.status)
@@ -123,6 +127,7 @@ export function LeadPayerLinkPanel({
     setError("");
     setNotice("");
     setShare(null);
+    setShareDialogOpen(false);
     try {
       if (beforePrepare && !(await beforePrepare())) {
         throw new Error(tx(
@@ -136,6 +141,7 @@ export function LeadPayerLinkPanel({
         throw new Error(tx("Не удалось обновить статус ссылки. Подготовьте приглашение ещё раз.", "Der Linkstatus konnte nicht aktualisiert werden. Bereiten Sie die Einladung erneut vor."));
       }
       setShare({ leadId, data });
+      setShareDialogOpen(true);
       setReopen(false);
     } catch (cause) {
       setError(message(cause));
@@ -175,6 +181,7 @@ export function LeadPayerLinkPanel({
     try {
       await controller.revoke();
       setShare(null);
+      setShareDialogOpen(false);
       setNotice(tx("Ссылка отозвана", "Link widerrufen"));
     } catch (cause) {
       setError(message(cause));
@@ -319,6 +326,23 @@ export function LeadPayerLinkPanel({
                   {busy === "prepare" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Mail className="size-3.5" />}
                   {tx("Подготовить приглашение", "Einladung vorbereiten")}
                 </Button>
+                {currentShare && !shareDialogOpen ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 rounded-lg text-xs"
+                    disabled={locked}
+                    data-testid="lead-payer-link-reopen-share"
+                    onClick={() => {
+                      setError("");
+                      setShareDialogOpen(true);
+                    }}
+                  >
+                    <Mail className="size-3.5" />
+                    {tx("Открыть ссылку", "Link anzeigen")}
+                  </Button>
+                ) : null}
                 {actions.revokeEnabled ? (
                   <Button
                     type="button"
@@ -405,21 +429,21 @@ export function LeadPayerLinkPanel({
           <StatusChip tone={packageSummary?.outdated ? "warning" : packageSummary ? PACKAGE_TONES[packageSummary.status] : "neutral"}>
             {payerPackageSummaryText(packageSummary, tx)}
           </StatusChip>
-          <StatusChip>{tx("Договор и смета", "Vertrag & Angebot")}</StatusChip>
+          <StatusChip>{packageStepLabel ?? tx("Договор и смета", "Vertrag & Angebot")}</StatusChip>
         </div>
       ) : null}
 
-      {error && !currentShare ? <Banner tone="error">{error}</Banner> : null}
-      {notice && !currentShare ? (
+      {error && !(currentShare && shareDialogOpen) ? <Banner tone="error">{error}</Banner> : null}
+      {notice && !(currentShare && shareDialogOpen) ? (
         <StatusChip tone="success" role="status" data-testid="lead-payer-link-notice">
           {notice}
         </StatusChip>
       ) : null}
 
-      {currentShare && <LeadPayerLinkDialog
+      {currentShare && shareDialogOpen && <LeadPayerLinkDialog
         key={currentShare.id} share={currentShare} language={chosenLanguage} onLanguage={setLanguage}
         busy={busy === "send"} canSend={canEdit && !disabled && state.can_send && !state.risk_hold && !state.blocked_reason}
-        error={error} notice={notice} tx={tx} onSend={() => void send()} onClose={() => { setShare(null); setError(""); }}
+        error={error} notice={notice} tx={tx} onSend={() => void send()} onClose={() => { setShareDialogOpen(false); setError(""); }}
       />}
       <LeadConfirmDialog
         open={confirm === "revoke"}

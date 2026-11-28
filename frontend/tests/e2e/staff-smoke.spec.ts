@@ -1015,6 +1015,32 @@ async function installStaffApiMocks(page: Page, options: StaffMockOptions = {}) 
       return json(route, patientAssignments);
     }
 
+    if (path === `/patients/${patientId}/consent-choices`) {
+      const emptyChoices = {
+        agency_processing: true,
+        doctors_to_agency: true,
+        data_system: true,
+        named_recipients: false,
+        channel_email: false,
+        channel_threema: false,
+        channel_whatsapp: false,
+        channel_telegram: false,
+      };
+      return json(route, {
+        patient_id: patientId,
+        version: "2026-11-16",
+        max_recipients: 5,
+        minor: false,
+        can_edit: false,
+        requested: null,
+        effective: { choices: emptyChoices, recipients: [] },
+        pending: { options: [], recipients: [] },
+        history: [],
+        documents: [],
+        disclosure_text: "",
+      });
+    }
+
     if (path === `/patients/${patientId}/framework-contracts`) {
       return json(route, patientContracts);
     }
@@ -2434,7 +2460,7 @@ test.describe("lead wizard UX", () => {
       });
       await page.goto(`/leads?lead=${leadId}&view=wizard`);
       const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-      await wizard.locator('[data-step="commercial"]').click();
+      await wizard.locator('[data-step="order_docs"]').click();
       const field = wizard.getByText("Vorauszahlung fällig bis", { exact: true }).locator("xpath=ancestor::label[1]");
       const input = wizard.locator("#lead-wizard-prepayment-deadline");
       await expect(field).toBeVisible();
@@ -2586,7 +2612,7 @@ test.describe("lead wizard UX", () => {
 
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="commercial"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
     await wizard.getByRole("button", { name: "Voraussichtliche Auslagen hinzufügen" }).click();
     await wizard.getByRole("textbox", { name: "Voraussichtliche Auslagen", exact: true }).fill("50");
     await wizard.getByRole("button", { name: "Kostenvoranschlag erstellen" }).click();
@@ -2607,6 +2633,7 @@ test.describe("lead wizard UX", () => {
     });
     expect(quote?.total_gross).toBe("169.00");
 
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     const generatedRequest = page.waitForRequest((request) =>
       request.method() === "POST"
       && request.url().endsWith("/documents/generate")
@@ -2661,22 +2688,21 @@ test.describe("lead wizard UX", () => {
     await page.route(`**/api/v1/orders/${orderId}/quotes`, (route) => json(route, { id: "00000000-0000-0000-0000-000000000984" }));
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="order"]').click();
+    await wizard.locator('[data-step="request"]').click();
     await chooseComboboxOption(page, wizard.getByRole("combobox", { name: "Fachrichtung hinzufügen" }), "Orthopädie");
-    await wizard.locator('[data-step="service"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
     await setDatePickerValue(wizard.locator("#lead-wizard-program-date-from"), "2026-09-10");
     await setDatePickerValue(wizard.locator("#lead-wizard-program-date-to"), "2026-09-17");
-    await wizard.locator('[data-step="commercial"]').click();
     const first = "Individuelle Beratung bei den Fachärzten für Orthopädie im Zeitraum 10.09.2026 bis 17.09.2026.";
     await expect(wizard.getByRole("table").getByTitle(`${first}\n\n${descriptionItems[1].text}`, { exact: true })).toBeVisible();
 
-    await wizard.locator('[data-step="order"]').click();
+    await wizard.locator('[data-step="request"]').click();
     await chooseComboboxOption(page, wizard.getByRole("combobox", { name: "Fachrichtung hinzufügen" }), "Kardiologie");
-    await wizard.locator('[data-step="service"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
     await setDatePickerValue(wizard.locator("#lead-wizard-program-date-to"), "2026-09-21");
-    await wizard.locator('[data-step="commercial"]').click();
     const changed = "Individuelle Beratung bei den Fachärzten für Orthopädie und Kardiologie im Zeitraum 10.09.2026 bis 21.09.2026.";
     await expect(wizard.getByRole("table").getByTitle(`${changed}\n\n${descriptionItems[1].text}`, { exact: true })).toBeVisible();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     const generatedRequest = page.waitForRequest((request) => request.url().endsWith("/documents/generate") && request.method() === "POST");
     await wizard.locator("#lead-wizard-order-document").getByRole("button", { name: "Erstellen", exact: true }).click();
     const request = await generatedRequest;
@@ -2737,7 +2763,8 @@ test.describe("lead wizard UX", () => {
     });
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="documents"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     await wizard.getByRole("button", { name: "consent-v2.pdf", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "consent-v2.pdf", exact: true });
     await expect(preview).toBeVisible();
@@ -2766,7 +2793,7 @@ test.describe("lead wizard UX", () => {
     expect(oneClickAttempts).toBe(0);
     // The scan is a new version of the document: the preview closes and the list shows it signed.
     await expect(preview).toBeHidden();
-    await expect(wizard.getByText("Unterzeichnet", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Unterzeichnet", { exact: true }).first()).toBeVisible();
   });
 
   test("framework signature needs the signed scan and updates the contract chip without reopening the wizard", async ({ page }) => {
@@ -2818,8 +2845,11 @@ test.describe("lead wizard UX", () => {
     });
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="commercial"]').click();
-    await expect(wizard.getByRole("heading", { name: "Rahmenvertrag Unterschrift offen", exact: true })).toBeVisible();
+    await wizard.locator('[data-step="order_docs"]').click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    const frameworkRow = wizard.locator("#lead-wizard-framework-document");
+    await expect(frameworkRow.getByRole("heading", { name: "Rahmenvertrag", exact: true })).toBeVisible();
+    await expect(frameworkRow.getByText("Erstellt", { exact: true })).toBeVisible();
     await wizard.getByRole("button", { name: "framework.pdf", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "framework.pdf", exact: true });
     await expect(preview.getByRole("img", { name: "PDF, Seite 1" })).toBeVisible();
@@ -2832,7 +2862,7 @@ test.describe("lead wizard UX", () => {
     await expect(paper).toBeHidden();
     await expect(preview).toBeHidden();
     // QA 2026-10-11 C-07: the contract chip follows the signature without "Aktualisieren".
-    await expect(wizard.getByRole("heading", { name: "Rahmenvertrag Unterzeichnet", exact: true })).toBeVisible();
+    await expect(frameworkRow.getByText("Unterzeichnet", { exact: true })).toBeVisible();
     expect(statusOrMarkRequests).toBe(0);
   });
 
@@ -2867,9 +2897,14 @@ test.describe("lead wizard UX", () => {
     }
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="documents"]').click();
-    for (const testId of ["lead-wizard-enhanced-check-section", "lead-wizard-self-disclosure-section"]) {
-      const section = wizard.getByTestId(testId);
+    const targets: Array<{ step: string; docsSubtab?: boolean; testId: string }> = [
+      { step: "payer_compliance", testId: "lead-wizard-enhanced-check-section" },
+      { step: "order_docs", docsSubtab: true, testId: "lead-wizard-self-disclosure-section" },
+    ];
+    for (const target of targets) {
+      await wizard.locator(`[data-step="${target.step}"]`).click();
+      if (target.docsSubtab) await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+      const section = wizard.getByTestId(target.testId);
       await section.getByRole("button", { name: "Unterschrift bestätigen", exact: true }).click();
       const paper = page.getByRole("dialog", { name: "Unterschrift bestätigen", exact: true });
       await paper.locator('input[type="file"]').setInputFiles({ name: "signed.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 signed") });
@@ -2907,7 +2942,6 @@ test.describe("lead wizard UX", () => {
     }, 409));
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="documents"]').click();
     const tryToSign = async (testId: string) => {
       await wizard.getByTestId(testId).getByRole("button", { name: "Unterschrift bestätigen", exact: true }).click();
       const paper = page.getByRole("dialog", { name: "Unterschrift bestätigen", exact: true });
@@ -2917,6 +2951,7 @@ test.describe("lead wizard UX", () => {
       return paper;
     };
 
+    await wizard.locator('[data-step="payer_compliance"]').click();
     let paper = await tryToSign("lead-wizard-enhanced-check-section");
     await expect(paper.getByRole("alert")).toContainText("GMED unterschreibt zuletzt");
     const toPayer = paper.getByTestId("paper-signature-error-jump");
@@ -2925,6 +2960,8 @@ test.describe("lead wizard UX", () => {
     await expect(paper).toBeHidden();
     await expect(page.locator("#lead-wizard-payer-declaration")).toBeInViewport();
 
+    await wizard.locator('[data-step="order_docs"]').click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     paper = await tryToSign("lead-wizard-self-disclosure-section");
     const toRisk = paper.getByTestId("paper-signature-error-jump");
     await expect(toRisk).toHaveText("Zur Risikobewertung");
@@ -2955,7 +2992,8 @@ test.describe("lead wizard UX", () => {
     }));
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="documents"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     await wizard.getByRole("button", { name: filename, exact: true }).click();
     const preview = page.getByRole("dialog", { name: filename, exact: true });
     await expect(preview.getByRole("button", { name: "Zur Dokumentenliste", exact: true })).toBeInViewport();
@@ -2974,20 +3012,20 @@ test.describe("lead wizard UX", () => {
     await page.getByText("Lead Ready", { exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const footer = wizard.locator("footer");
-    const masterTab = wizard.locator('[data-step="master_data"]');
+    const masterTab = wizard.locator('[data-step="client"]');
     await masterTab.click();
-    await expect(footer.getByText("Schritt 1 von 7")).toBeVisible();
+    await expect(footer.getByText("Schritt 1 von 5")).toBeVisible();
     await expect(footer.getByRole("button", { name: "Zurück", exact: true })).toBeDisabled();
     await wizard.getByRole("tabpanel").evaluate((panel) => { panel.scrollTop = panel.scrollHeight; });
     await expect(footer.getByRole("button", { name: "Weiter", exact: true })).toBeInViewport();
     await footer.getByRole("button", { name: "Weiter", exact: true }).click();
-    await expect(wizard.locator('[data-step="medical"]')).toHaveAttribute("aria-selected", "true");
+    await expect(wizard.locator('[data-step="request"]')).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => wizard.getByRole("tabpanel").evaluate((panel) => panel.scrollTop)).toBe(0);
     await footer.getByRole("button", { name: "Zurück", exact: true }).click();
     await expect(masterTab).toHaveAttribute("aria-selected", "true");
     await masterTab.focus();
     await masterTab.press("ArrowRight");
-    const medicalTab = wizard.locator('[data-step="medical"]');
+    const medicalTab = wizard.locator('[data-step="request"]');
     await expect(medicalTab).toBeFocused();
     await expect(masterTab).toHaveAttribute("aria-selected", "true");
     await medicalTab.press("Enter");
@@ -2998,9 +3036,9 @@ test.describe("lead wizard UX", () => {
     expect(footerBox!.x + footerBox!.width).toBeLessThanOrEqual(390);
     expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(844);
     await page.screenshot({ path: test.info().outputPath("wizard-mobile.png") });
-    await wizard.locator('[data-step="commercial"]').click();
+    await wizard.locator('[data-step="order_docs"]').click();
     await expect(footer.getByRole("button", { name: "Vertrag und Auftrag speichern", exact: true })).toBeInViewport();
-    await expect(footer.getByRole("button", { name: "Bereitschaft prüfen", exact: true })).toBeInViewport();
+    await expect(footer.getByRole("button", { name: "Zu Unterschrift & Abschluss", exact: true })).toBeInViewport();
     expect(await wizard.getByRole("tabpanel").evaluate((panel) => panel.clientHeight)).toBeGreaterThan(180);
     await page.screenshot({ path: test.info().outputPath("wizard-commercial-mobile.png") });
   });
@@ -3010,7 +3048,7 @@ test.describe("lead wizard UX", () => {
     await page.goto("/leads");
     await page.getByRole("row").filter({ hasText: "Lead Ready" }).click();
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.locator('[data-step="master_data"]').click();
+    await wizard.locator('[data-step="client"]').click();
     const footer = wizard.locator("footer");
     await expect(footer.getByText("Daten gespeichert", { exact: true })).toBeVisible();
     let failed = false;
@@ -3033,7 +3071,7 @@ test.describe("lead wizard UX", () => {
     await wizard.getByRole("button", { name: "Schließen", exact: true }).click();
     await expect(wizard).toBeHidden();
     await page.getByRole("table").getByText("Lead Ready", { exact: true }).click();
-    await wizard.locator('[data-step="master_data"]').click();
+    await wizard.locator('[data-step="client"]').click();
     await expect(firstName).toHaveValue("Retry Ready");
   });
 
@@ -3080,7 +3118,7 @@ test.describe("lead onboarding wizard", () => {
     await setDatePickerValue(wizard.locator("#lead-wizard-birth-date"), "1985-02-03");
     await chooseComboboxOption(page, wizard.getByRole("combobox", { name: "Geschlecht laut Ausweisdokument" }), "Weiblich");
     await wizard.locator("#lead-wizard-email").fill("parent-retry@example.test");
-    await wizard.locator('[data-step="medical"]').click();
+    await wizard.locator('[data-step="request"]').click();
     await expect(wizard.getByRole("button", { name: "Erneut versuchen", exact: true })).toBeVisible();
     expect(updates).toEqual([]);
     await wizard.getByRole("button", { name: "Erneut versuchen", exact: true }).click();
@@ -3088,7 +3126,7 @@ test.describe("lead onboarding wizard", () => {
     expect(updates[0]).toMatchObject({ street_address: "Inherited parent street 4", city: "Berlin", zip_code: "10115", citizenships: ["NL"] });
     expect(creates).toBe(1);
     await expect(page.getByTestId("portal-credentials-password")).toHaveCount(0);
-    await wizard.locator('[data-step="master_data"]').click();
+    await wizard.locator('[data-step="client"]').click();
     await expect(wizard.locator("#lead-wizard-street")).toHaveValue("Inherited parent street 4");
   });
 
@@ -3159,18 +3197,18 @@ test.describe("lead onboarding wizard", () => {
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    await expect(navigation.locator('[data-step="master_data"]'))
+    await expect(navigation.locator('[data-step="client"]'))
       .toHaveAttribute("aria-current", "step");
     expect(catalogueRequests).toEqual([]);
 
-    const documentsStep = navigation.locator('[data-step="documents"]');
-    await documentsStep.click();
-    await expect(documentsStep).toHaveAttribute("aria-current", "step");
+    const payerStep = navigation.locator('[data-step="payer_compliance"]');
+    await payerStep.click();
+    await expect(payerStep).toHaveAttribute("aria-current", "step");
     await page.waitForTimeout(900);
     expect(updateRequests).toEqual([]);
     expect(catalogueRequests).toEqual([]);
 
-    await navigation.locator('[data-step="medical"]').click();
+    await navigation.locator('[data-step="request"]').click();
     await expect.poll(() => new Set(catalogueRequests)).toEqual(new Set([
       "/api/v1/providers",
       "/api/v1/doctors",
@@ -3272,7 +3310,7 @@ test.describe("lead onboarding wizard", () => {
       await wizard.locator("#lead-wizard-last-name").fill("Example");
       await setDatePickerValue(wizard.locator("#lead-wizard-birth-date"), "2016-06-15");
       await chooseComboboxOption(page, wizard.getByRole("combobox", { name: "Geschlecht laut Ausweisdokument" }), "Weiblich");
-      const medicalStep = wizard.locator('[data-step="medical"]');
+      const medicalStep = wizard.locator('[data-step="request"]');
       // A child still requires a representative with contact information.
       await medicalStep.click();
       await expect(wizard.locator("#lead-wizard-guardian")).toContainText("Für Minderjährige");
@@ -3297,7 +3335,7 @@ test.describe("lead onboarding wizard", () => {
         ...(relation === "guardian" ? { custody: "guardian" } : {}),
       });
       await expect(page.getByRole("dialog", { name: "Zugang für den Patienten angelegt" })).toHaveCount(0);
-      await wizard.locator('[data-step="master_data"]').click();
+      await wizard.locator('[data-step="client"]').click();
       await expect(wizard.locator("#lead-wizard-guardian")).toContainText({ mother: "Mutter", father: "Vater", guardian: "Vormund/Betreuer" }[relation]);
       await expect(wizard.locator("#lead-wizard-guardian")).toContainText("Alex Example");
       await wizard.locator("#lead-wizard-guardian").scrollIntoViewIfNeeded();
@@ -3329,16 +3367,16 @@ test.describe("lead onboarding wizard", () => {
     await expect(wizard.getByText("Neuer Lead", { exact: true })).toBeVisible();
     expect(createRequests).toBe(0);
 
-    const medicalStep = wizard.locator('[data-step="medical"]');
+    const medicalStep = wizard.locator('[data-step="request"]');
     const firstName = wizard.locator("#lead-wizard-first-name");
     await medicalStep.click();
     await expect(firstName).toHaveAttribute("aria-invalid", "true");
     await expect(wizard.getByText("Bitte prüfen", { exact: true })).toBeVisible();
     await expect(
-      wizard.getByRole("button", { name: "Personendaten: Vorname: Pflichtfeld", exact: true }),
+      wizard.getByRole("button", { name: "Kunde: Vorname: Pflichtfeld", exact: true }),
     ).toBeVisible();
     await expect(
-      wizard.getByRole("button", { name: "Personendaten: E-Mail-Adresse: Pflichtfeld – Login des Patienten im Portal", exact: true }),
+      wizard.getByRole("button", { name: "Kunde: E-Mail-Adresse: Pflichtfeld – Login des Patienten im Portal", exact: true }),
     ).toBeVisible();
     expect(createRequests).toBe(0);
 
@@ -3406,7 +3444,7 @@ test.describe("lead onboarding wizard", () => {
 
     expect(request.postDataJSON().repeat_patient_id).toBeUndefined();
     expect(request.postDataJSON().creation_key).toMatch(/^[0-9a-f-]{36}$/);
-    await wizard.locator('[data-step="master_data"]').click();
+    await wizard.locator('[data-step="client"]').click();
     await expect(firstName).toHaveValue("Neue");
     await expect(wizard.locator("#lead-wizard-last-name")).toHaveValue("Person");
     await expect(wizard.getByText("Daten gespeichert", { exact: true })).toBeVisible();
@@ -3415,7 +3453,7 @@ test.describe("lead onboarding wizard", () => {
     await expect(page.getByRole("table").getByText("Person Neue", { exact: true })).toBeVisible();
     await page.getByRole("table").getByText("Person Neue", { exact: true }).click();
     await expect(wizard).toBeVisible();
-    await wizard.locator('[data-step="master_data"]').click();
+    await wizard.locator('[data-step="client"]').click();
     await expect(wizard.locator("#lead-wizard-first-name")).toHaveValue("Neue");
     expect(createRequests).toBe(1);
 
@@ -3435,7 +3473,7 @@ test.describe("lead onboarding wizard", () => {
     await page.goto(`/leads?lead=${leadId}&view=wizard`);
     const germanWizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     await expect(germanWizard).toBeVisible();
-    await germanWizard.getByRole("tab", { name: "Freigabe" }).click();
+    await germanWizard.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
     await expect(germanWizard.getByText("Geschlecht laut Ausweisdokument auswählen", { exact: true })).toBeVisible();
     // The raw server text may only appear inside the technical request detail under the message.
     await expect(germanWizard.getByText("Invalid legal_sex", { exact: true })).toHaveCount(0);
@@ -3445,7 +3483,7 @@ test.describe("lead onboarding wizard", () => {
     await page.getByRole("row").filter({ hasText: "Lead Ready" }).click();
     const russianWizard = page.getByRole("dialog", { name: "Оформление обращения" });
     await expect(russianWizard).toBeVisible();
-    await russianWizard.getByRole("tab", { name: "Создание пациента" }).click();
+    await russianWizard.getByRole("tab", { name: /Подписание и завершение/i }).click();
     await expect(russianWizard.getByText("Выберите пол по документам", { exact: true })).toBeVisible();
     await expect(russianWizard.getByText("Invalid legal_sex", { exact: true })).toHaveCount(0);
   });
@@ -3456,12 +3494,12 @@ test.describe("lead onboarding wizard", () => {
       const qualifyRequests = await mockLeadAwaitingIntakeConfirmation(page, leadId, [], demoAccepted);
       await page.goto(`/leads?lead=${leadId}&view=wizard`);
       const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-      await wizard.getByRole("tab", { name: /Freigabe/i }).click();
+      await wizard.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
       await confirmIntakeFromRelease(wizard);
       if (demoAccepted) {
         await expect.poll(() => qualifyRequests).toEqual([{ status: "qualified" }]);
       } else {
-        await expect(wizard.getByRole("tab", { name: /Unterlagen/i })).toHaveAttribute("aria-current", "step");
+        await expect(wizard.getByRole("tab", { name: /Auftrag & Dokumente/i })).toHaveAttribute("aria-current", "step");
         expect(qualifyRequests).toEqual([]);
       }
     });
@@ -3481,7 +3519,7 @@ test.describe("lead onboarding wizard", () => {
 
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    await navigation.getByRole("tab", { name: /Freigabe/i }).click();
+    await navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
     const intakeCompletion = page.waitForRequest((request) =>
       request.method() === "POST" && request.url().endsWith("/intake-completion"),
     );
@@ -3492,18 +3530,18 @@ test.describe("lead onboarding wizard", () => {
 
     await expect(wizard.getByText("Bitte prüfen", { exact: true })).toBeVisible();
     await expect(
-      wizard.getByRole("button", { name: "Personendaten: Geburtsdatum angeben", exact: true }),
+      wizard.getByRole("button", { name: "Kunde: Geburtsdatum angeben", exact: true }),
     ).toBeVisible();
     await expect(
       wizard.getByRole("button", {
-        name: "Unterlagen: Einwilligung zur Verarbeitung von Gesundheitsdaten einholen",
+        name: "Auftrag & Dokumente: Einwilligung zur Verarbeitung von Gesundheitsdaten einholen",
         exact: true,
       }),
     ).toBeVisible();
     await expect(wizard.getByText("Eingegebene Daten prüfen", { exact: true })).toHaveCount(0);
   });
 
-  test("wizard renders seven onboarding stages and catalog-backed specialties", async ({
+  test("wizard renders five onboarding stages and catalog-backed specialties", async ({
     page,
   }) => {
     const readyLeadId = "00000000-0000-0000-0000-000000000902";
@@ -3520,19 +3558,22 @@ test.describe("lead onboarding wizard", () => {
     expect(Math.abs((wizardBox?.x ?? 0) + (wizardBox?.width ?? 0) / 2 - viewport.width / 2)).toBeLessThanOrEqual(2);
     expect(Math.abs((wizardBox?.y ?? 0) + (wizardBox?.height ?? 0) / 2 - viewport.height / 2)).toBeLessThanOrEqual(2);
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    await expect(navigation.getByRole("tab")).toHaveCount(7);
-    await expect(navigation.getByRole("tab", { name: "Auftragserfassung" })).toBeVisible();
+    await expect(navigation.getByRole("tab")).toHaveCount(5);
+    await expect(navigation.getByRole("tab", { name: /Auftrag & Dokumente/i })).toBeVisible();
+    // The client's own message is shown prominently; questionnaire metadata expands on demand.
+    await expect(wizard.getByText("Kundennachricht", { exact: true })).toBeVisible();
+    await expect(
+      wizard.getByText("Please coordinate an orthopedic consultation and airport transfer.", { exact: true }),
+    ).toBeVisible();
+    await wizard.getByTestId("lead-wizard-questionnaire-facts").locator("button").first().click();
     await expect(wizard.getByText("Fragebogen", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Eingangskanal", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Formulartyp", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Website-Assistent", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Russisch (ru)", { exact: true })).toBeVisible();
-    // The client's own message is part of the questionnaire facts on the first step.
-    await expect(wizard.getByText("Kundennachricht", { exact: true })).toBeVisible();
-    await expect(
-      wizard.getByText("Please coordinate an orthopedic consultation and airport transfer.", { exact: true }),
-    ).toBeVisible();
     await expect(wizard.getByRole("textbox", { name: "WhatsApp" })).toHaveValue("+49 30 100002");
+    await expect(wizard.getByText("Ausweisdokument", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Krankenversicherung vorhanden", { exact: true })).toBeVisible();
     await expect(
       wizard.getByText("Ein Patient wird erst nach der finalen Freigabe angelegt."),
     ).toHaveCount(0);
@@ -3567,8 +3608,7 @@ test.describe("lead onboarding wizard", () => {
       wizard_state: { discovery_source: "customer_referral" },
     });
 
-    await navigation.getByRole("tab", { name: /Medizinische Merkmale/i }).click();
-    await expect(wizard.getByText("Krankenversicherung vorhanden", { exact: true })).toBeVisible();
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
     await wizard.getByRole("textbox", { name: "Anliegen", exact: true }).fill("Orthopädische Beratung");
 
     // Each saved clinical entry goes straight to the lead's prospect patient record
@@ -3638,12 +3678,7 @@ test.describe("lead onboarding wizard", () => {
     expect(lastWrite("diagnoses")).toMatchObject({ items: [{ label: "Gonarthrose" }] });
     expect(lastWrite("narrative")).toMatchObject({ anamnese_aktuelle: "Beschwerden seit drei Wochen" });
 
-    await navigation.getByRole("tab", { name: /Servicehistorie/i }).click();
-    await expect(navigation.getByRole("tab", { name: /Servicehistorie/i })).toHaveAttribute("aria-current", "step");
-    await expect(wizard.getByText("Anliegen und Fachrichtungen")).toHaveCount(0);
-    await expect(
-      wizard.getByText("Wählen Sie die passenden Fachrichtungen aus dem Verzeichnis aus."),
-    ).toHaveCount(0);
+    // Service wishes and catalog-backed specialties live together on Step 2 (Anliegen).
     await expect(wizard.getByText("Unbekannter Wert", { exact: true })).toHaveCount(0);
     for (const serviceLabel of [
       "Fahrdienst und Transfer",
@@ -3701,21 +3736,7 @@ test.describe("lead onboarding wizard", () => {
       .fill("Rückruf am Dienstag");
     await internalNoteRequest;
     await expect(wizard.getByRole("button", { name: "Angaben bestätigen" })).toHaveCount(0);
-    await navigation.getByRole("tab", { name: /Unterlagen/i }).click();
-    await expect(wizard.getByText("Ausweisdokument")).toBeVisible();
-    await expect(wizard.getByText("Einverständniserklärung zur Datenübermittlung", { exact: true })).toBeVisible();
-    // Staff no longer preset the form's boxes (channels, transfer): only the person's own
-    // choice in the cabinet ticks them (2026-10-12).
-    // The long explanatory note went with the owner polish (57309ea3); the boxes stay absent.
-    await expect(wizard.getByTestId("privacy-consents-own-choice-note")).toHaveCount(0);
-    await expect(wizard.getByText("Kommunikationswege im Dokument", { exact: true })).toHaveCount(0);
-    await expect(wizard.getByRole("checkbox", { name: "WhatsApp", exact: true })).toHaveCount(0);
-    await expect(wizard.getByText("Unterlagen und Anamnese vervollständigen")).toHaveCount(0);
-    await expect(wizard.getByRole("button", { name: "Anamnese abschließen" })).toHaveCount(0);
-    // Intake completion and qualification now run when the intake is confirmed at release
-    // (see "wizard lists every server-side field blocking qualification"), not on this tab.
-    await navigation.getByRole("tab", { name: /Auftragserfassung/i }).click();
-    await expect(navigation.getByRole("tab", { name: /Auftragserfassung/i })).toHaveAttribute("aria-current", "step");
+
     const specialtySelect = wizard.getByRole("combobox", { name: "Fachrichtung hinzufügen" });
     await specialtySelect.click();
     await expect(page.getByText("Orthopädie", { exact: true })).toBeVisible();
@@ -3729,30 +3750,39 @@ test.describe("lead onboarding wizard", () => {
     expect((selectedSpecialtyBox?.y ?? 0)).toBeGreaterThan(
       (specialtySelectBox?.y ?? 0) + (specialtySelectBox?.height ?? 0),
     );
-    const orderStep = navigation.getByRole("tab", { name: /Auftragserfassung/i });
-    // The program period is entered with the service history, but completes the order step.
-    await navigation.getByRole("tab", { name: /Servicehistorie/i }).click();
+
+    const orderDocsStep = navigation.getByRole("tab", { name: /Auftrag & Dokumente/i });
+    await orderDocsStep.click();
+    await expect(orderDocsStep).toHaveAttribute("aria-current", "step");
     await setDatePickerValue(
       wizard.locator("#lead-wizard-program-date-from"),
       "2026-09-01",
     );
-    // Without an end date the order step stays open.
-    await expect(orderStep).toHaveAccessibleName(/noch offen/);
+    // Without an end date the order step requires attention.
+    await expect(orderDocsStep).toHaveAccessibleName(/erfordert Aufmerksamkeit/);
     await setDatePickerValue(
       wizard.locator("#lead-wizard-program-date-to"),
       "2026-09-15",
     );
-    await expect(orderStep).toHaveAccessibleName(/erledigt/);
-    await navigation.getByRole("tab", { name: /Vertrag & Angebot/i }).click();
-    await expect(navigation.getByRole("tab", { name: /Vertrag & Angebot/i })).toHaveAttribute("aria-current", "step");
-    await expect(wizard.getByRole("heading", { name: /^Rahmenvertrag/ })).toBeVisible();
-    await expect(
-      wizard.getByText("Diese Unterlagen gehören bis zur Freigabe dem Lead."),
-    ).toHaveCount(0);
     await expect(
       wizard.getByRole("combobox", { name: "Leistung aus dem Katalog auswählen" }),
     ).toBeVisible();
     await expect(wizard.getByText("Kundenbedarf", { exact: true })).toBeVisible();
+
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    await expect(wizard.getByText("Einverständniserklärung zur Datenübermittlung", { exact: true })).toBeVisible();
+    // Staff no longer preset the form's boxes (channels, transfer): only the person's own
+    // choice in the cabinet ticks them (2026-10-12).
+    // The long explanatory note went with the owner polish (57309ea3); the boxes stay absent.
+    await expect(wizard.getByTestId("privacy-consents-own-choice-note")).toHaveCount(0);
+    await expect(wizard.getByText("Kommunikationswege im Dokument", { exact: true })).toHaveCount(0);
+    await expect(wizard.getByRole("checkbox", { name: "WhatsApp", exact: true })).toHaveCount(0);
+    await expect(wizard.getByText("Unterlagen und Anamnese vervollständigen")).toHaveCount(0);
+    await expect(wizard.getByRole("button", { name: "Anamnese abschließen" })).toHaveCount(0);
+    await expect(wizard.getByRole("heading", { name: /^Rahmenvertrag/ })).toBeVisible();
+    await expect(
+      wizard.getByText("Diese Unterlagen gehören bis zur Freigabe dem Lead."),
+    ).toHaveCount(0);
   });
 
   test("order specialization cards scroll without hiding the wizard footer", async ({
@@ -3785,9 +3815,8 @@ test.describe("lead onboarding wizard", () => {
     await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
 
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" })
-      .getByRole("tab", { name: /Auftragserfassung/i })
-      .click();
+    const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
     const specialtySelect = wizard.getByRole("combobox", {
       name: "Fachrichtung hinzufügen",
     });
@@ -3795,6 +3824,7 @@ test.describe("lead onboarding wizard", () => {
       await chooseComboboxOption(page, specialtySelect, name);
     }
 
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
     const list = wizard.getByTestId("lead-wizard-specialization-list");
     await expect(list).toBeVisible();
     const initialMetrics = await list.evaluate((element) => ({
@@ -3808,7 +3838,7 @@ test.describe("lead onboarding wizard", () => {
     await list.focus();
     await list.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    await expect(wizard.getByRole("button", { name: "Weiter", exact: true })).toBeVisible();
+    await expect(wizard.getByRole("button", { name: "Zu Unterschrift & Abschluss", exact: true })).toBeVisible();
   });
 
   test("service checkboxes persist interpreter support and keep exclusive choices consistent", async ({
@@ -3820,7 +3850,7 @@ test.describe("lead onboarding wizard", () => {
 
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    await navigation.getByRole("tab", { name: /Servicehistorie/i }).click();
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
 
     const interpreter = wizard.getByRole("checkbox", {
       name: "Begleitung durch einen Dolmetscher",
@@ -3846,7 +3876,7 @@ test.describe("lead onboarding wizard", () => {
     expect((await disabledRequest.response())?.ok()).toBe(true);
 
     await wizard.getByRole("button", { name: "Aktualisieren" }).click();
-    await navigation.getByRole("tab", { name: /Servicehistorie/i }).click();
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
     await expect(interpreter).not.toBeChecked();
 
     const noServices = wizard.getByRole("checkbox", {
@@ -3900,29 +3930,30 @@ test.describe("lead onboarding wizard", () => {
 
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    const documentsStep = navigation.getByRole("tab", { name: /Unterlagen/i });
-    const orderStep = navigation.getByRole("tab", { name: /Auftragserfassung/i });
-    const releaseStep = navigation.getByRole("tab", { name: /Freigabe/i });
+    const requestStep = navigation.getByRole("tab", { name: /Anliegen/i });
+    const orderDocsStep = navigation.getByRole("tab", { name: /Auftrag & Dokumente/i });
+    const releaseStep = navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i });
 
-    await documentsStep.click();
-    await expect(documentsStep).toHaveAttribute("aria-current", "step");
+    await orderDocsStep.click();
+    await expect(orderDocsStep).toHaveAttribute("aria-current", "step");
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     const privacyConsent = wizard.getByRole("checkbox", {
       name: "Einwilligung zur Bearbeitung der Anfrage auf Papier erhalten",
       exact: true,
     });
     await privacyConsent.uncheck();
 
-    // The order step opens, but stays open while no specialty is chosen.
-    await orderStep.click();
-    await expect(orderStep).toHaveAttribute("aria-current", "step");
-    await expect(orderStep).toHaveAccessibleName(/noch offen/);
+    // The request step opens, but requires attention while no specialty is chosen.
+    await requestStep.click();
+    await expect(requestStep).toHaveAttribute("aria-current", "step");
+    await expect(requestStep).toHaveAccessibleName(/erfordert Aufmerksamkeit/);
 
     await releaseStep.click();
     await expect(releaseStep).toHaveAttribute("aria-current", "step");
     // The order's own issues come first, so that no lead is qualified for a
     // conversion that then stops at them (7f1c7e30).
     await confirmIntakeFromRelease(wizard);
-    await expect(orderStep).toHaveAttribute("aria-current", "step");
+    await expect(requestStep).toHaveAttribute("aria-current", "step");
     await expect(wizard.getByRole("alert").getByText("Mindestens eine Fachrichtung auswählen").first()).toBeVisible();
     expect(qualifyRequests).toEqual([]);
 
@@ -3931,10 +3962,10 @@ test.describe("lead onboarding wizard", () => {
     await releaseStep.click();
     await expect(releaseStep).toHaveAttribute("aria-current", "step");
     await confirmIntakeFromRelease(wizard);
-    await expect(documentsStep).toHaveAttribute("aria-current", "step");
+    await expect(orderDocsStep).toHaveAttribute("aria-current", "step");
     await expect(
       wizard.getByRole("button", {
-        name: "Unterlagen: Einwilligung zur Bearbeitung der Anfrage einholen (Kundenkabinett oder Papier)",
+        name: "Auftrag & Dokumente: Einwilligung zur Bearbeitung der Anfrage einholen (Kundenkabinett oder Papier)",
         exact: true,
       }),
     ).toBeVisible();
@@ -3950,7 +3981,8 @@ test.describe("lead onboarding wizard", () => {
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
     const consentName = "Einwilligung zur Verarbeitung von Gesundheitsdaten liegt vor";
 
-    await navigation.getByRole("tab", { name: /Unterlagen/i }).click();
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     const healthcareConsent = wizard.getByRole("checkbox", { name: consentName });
     await expect(healthcareConsent).toBeChecked();
     const consentRemovedRequest = page.waitForRequest((request) => {
@@ -3960,7 +3992,7 @@ test.describe("lead onboarding wizard", () => {
     await healthcareConsent.uncheck();
     await consentRemovedRequest;
 
-    await navigation.getByRole("tab", { name: /Personendaten/i }).click();
+    await navigation.getByRole("tab", { name: /Kunde/i }).click();
     const street = wizard.locator('input[name="street_address"]');
     const city = wizard.locator('input[name="city"]');
     const postalCode = wizard.locator('input[name="postal_code"]');
@@ -3971,7 +4003,8 @@ test.describe("lead onboarding wizard", () => {
     await expect(city).not.toHaveAttribute("required", "");
     await expect(postalCode).not.toHaveAttribute("required", "");
 
-    await navigation.getByRole("tab", { name: /Unterlagen/i }).click();
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
     const consentGrantedRequest = page.waitForRequest((request) => {
       if (request.method() !== "POST" || !request.url().endsWith(`/leads/${leadId}/update`)) return false;
       return (request.postDataJSON() as { consent_healthcare?: boolean }).consent_healthcare === true;
@@ -3979,9 +4012,9 @@ test.describe("lead onboarding wizard", () => {
     await wizard.getByRole("checkbox", { name: consentName }).check();
     await consentGrantedRequest;
 
-    // Step tabs navigate freely; the missing address keeps the personal data step open.
-    const masterStep = navigation.getByRole("tab", { name: /Personendaten/i });
-    await expect(masterStep).toHaveAccessibleName(/noch offen/);
+    // Step tabs navigate freely; the missing address keeps the client step needing attention.
+    const masterStep = navigation.getByRole("tab", { name: /Kunde/i });
+    await expect(masterStep).toHaveAccessibleName(/erfordert Aufmerksamkeit/);
     await masterStep.click();
     await expect(masterStep).toHaveAttribute("aria-current", "step");
     await expect(street).toHaveAttribute("required", "");
@@ -3998,7 +4031,7 @@ test.describe("lead onboarding wizard", () => {
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     await expect(wizard.locator('input[name="first_name"]')).toBeVisible();
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    // The medical step loads its specialty catalogue once, on first open, and refreshes the
+    // The request step loads its specialty catalogue once, on first open, and refreshes the
     // lead, its documents and orders and then, last, its framework contracts once
     // (refreshDocumentsState); only later reads count as repeated. Which of the two ends
     // first is a race, so the test waits for both.
@@ -4008,7 +4041,7 @@ test.describe("lead onboarding wizard", () => {
     const stepRefreshed = page.waitForRequest((request) =>
       request.method() === "GET" && new URL(request.url()).pathname.endsWith("/framework-contracts"),
     );
-    await navigation.getByRole("tab", { name: /Medizinische Merkmale/i }).click();
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
     await Promise.all([specialtiesLoaded, stepRefreshed]);
     const repeatedReads: string[] = [];
     const clinicalWrites: string[] = [];
@@ -4070,7 +4103,7 @@ test.describe("lead onboarding wizard", () => {
     await page.getByRole("row").filter({ hasText: "Lead Ready" }).click();
     const reopenedWizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     await reopenedWizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" })
-      .getByRole("tab", { name: /Medizinische Merkmale/i })
+      .getByRole("tab", { name: /Anliegen/i })
       .click();
     const reopenedAnamnese = reopenedWizard.getByRole("heading", { name: "Anamnese" }).locator("..").locator("..");
     await reopenedAnamnese.getByRole("button", { name: "Bearbeiten" }).click();
@@ -4085,11 +4118,13 @@ test.describe("lead onboarding wizard", () => {
 
     const wizard = page.getByRole("dialog", { name: "Оформление обращения" });
     const navigation = wizard.getByRole("navigation", { name: "Этапы оформления" });
-    await expect(navigation.getByRole("tab", { name: /Данные клиента/i })).toBeVisible();
+    await expect(navigation.getByRole("tab", { name: /Клиент/i })).toBeVisible();
+    await wizard.getByTestId("lead-wizard-questionnaire-facts").locator("button").first().click();
     await expect(wizard.getByText("Канал поступления", { exact: true })).toBeVisible();
     await expect(wizard.getByText("Тип формы", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Документ, удостоверяющий личность")).toBeVisible();
 
-    await navigation.getByRole("tab", { name: /Медицинская характеристика/i }).click();
+    await navigation.getByRole("tab", { name: /Обращение/i }).click();
     await wizard
       .getByRole("textbox", { name: "Причина обращения", exact: true })
       .fill("Консультация ортопеда");
@@ -4098,31 +4133,23 @@ test.describe("lead onboarding wizard", () => {
     const anamneseSheet = page.getByRole("dialog", { name: "Новая версия: Анамнез" });
     await anamneseSheet.getByRole("textbox", { name: "Актуальный анамнез" }).fill("Жалобы в течение трёх недель");
     await anamneseSheet.getByRole("button", { name: "Сохранить" }).click();
-    await navigation.getByRole("tab", { name: /Сервисная история/i }).click();
-
-    await expect(navigation.getByRole("tab", { name: /Сервисная история/i })).toHaveAttribute("aria-current", "step");
-    await expect(wizard.getByText("Причина обращения и специализации")).toHaveCount(0);
-    await expect(wizard.getByText("Выберите подходящие специализации из справочника.")).toHaveCount(0);
     await expect(wizard.getByText("Данные обращения подтверждены")).toHaveCount(0);
-
-    await navigation.getByRole("tab", { name: /Документы/i }).click();
-    await expect(wizard.getByText("Документ, удостоверяющий личность")).toBeVisible();
-    await expect(wizard.getByText("Согласие на использование и передачу персональных и медицинских данных", { exact: true })).toBeVisible();
-    await expect(wizard.getByText("Заполните документы и анамнез")).toHaveCount(0);
-    await expect(wizard.getByRole("button", { name: "Сохранить анамнез" })).toHaveCount(0);
-    await navigation.getByRole("tab", { name: /Оформление заказа/i }).click();
     await chooseComboboxOption(
       page,
       wizard.getByRole("combobox", { name: "Добавить специализацию" }),
       "Ортопедия",
     );
     await expect(wizard.getByText("Ортопедия", { exact: true })).toBeVisible();
-    await navigation.getByRole("tab", { name: /Договор и смета/i }).click();
-    // The step no longer has a summary heading; its sections carry the Russian document names.
+
+    await navigation.getByRole("tab", { name: /Заказ и документы/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    await expect(wizard.getByText("Согласие на использование и передачу персональных и медицинских данных", { exact: true })).toBeVisible();
+    await expect(wizard.getByText("Заполните документы и анамнез")).toHaveCount(0);
+    await expect(wizard.getByRole("button", { name: "Сохранить анамнез" })).toHaveCount(0);
     await expect(wizard.getByRole("heading", { name: /^Рамочный договор/ })).toBeVisible();
-    await expect(wizard.getByRole("heading", { name: "Смета к заказу", exact: true })).toBeVisible();
+    await expect(wizard.getByRole("heading", { name: /^Смета к заказу/ })).toBeVisible();
     await expect(wizard.getByText(/кошторис/i)).toHaveCount(0);
-    await expect(navigation.getByRole("tab", { name: /Создание пациента/i })).toBeVisible();
+    await expect(navigation.getByRole("tab", { name: /Подписание и завершение/i })).toBeVisible();
   });
 
   test("wizard lists uploaded lead files and deletes them with an audit reason", async ({
@@ -4170,10 +4197,7 @@ test.describe("lead onboarding wizard", () => {
     await page.goto(`/leads?lead=${leadId}`);
     await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" })
-      .getByRole("tab", { name: /Unterlagen/i })
-      .click();
-
+    // Identity documents live on Step 1 (Kunde).
     await expect(wizard.getByRole("button", { name: "passport-alfred.pdf", exact: true })).toBeVisible();
     await expect(wizard.getByText("2 MB", { exact: true })).toBeVisible();
     // An unconfirmed identity document offers its confirmation action instead of a status label.
@@ -4254,11 +4278,11 @@ test.describe("lead onboarding wizard", () => {
     await page.goto(`/leads?lead=${leadId}`);
     await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
-    await wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" })
-      .getByRole("tab", { name: /Unterlagen/i })
-      .click();
-
-    // Only the PDF offers an inline preview; the archive has download only.
+    const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
+    // Supplementary PDF and archive uploads live under "Weitere Dokumente" in Step 4B (Auftrag & Dokumente).
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    await wizard.getByRole("button", { name: /Weitere Dokumente/ }).click();
     await expect(wizard.getByRole("button", { name: "Vorschau", exact: true })).toHaveCount(1);
     await wizard.getByRole("button", { name: "Vorschau", exact: true }).click();
     const preview = page.getByRole("dialog", { name: "medical-report.pdf" });
@@ -4330,7 +4354,7 @@ test.describe("lead onboarding wizard", () => {
     await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     await wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" })
-      .getByRole("tab", { name: /Freigabe/i })
+      .getByRole("tab", { name: /Unterschrift & Abschluss/i })
       .click();
 
     await expect(wizard.getByText("Was noch fehlt")).toBeVisible();
@@ -4422,7 +4446,7 @@ test.describe("responsive staff workspace", () => {
 
     const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme" });
     const navigation = wizard.getByRole("navigation", { name: "Schritte der Lead-Aufnahme" });
-    await expect(navigation.getByRole("tab", { name: /Personendaten/i })).toBeVisible();
+    await expect(navigation.getByRole("tab", { name: /Kunde/i })).toBeVisible();
     const wizardBox = await wizard.boundingBox();
     expect(wizardBox).not.toBeNull();
     expect(wizardBox?.x ?? -1).toBeGreaterThanOrEqual(0);
@@ -4454,11 +4478,11 @@ test.describe("responsive staff workspace", () => {
     await firstNameInput.blur();
     await expect(wizard.getByText("Pflichtfeld", { exact: true }).first()).toBeVisible();
     await expect(wizard.getByText("Pflichtfelder ausfüllen", { exact: true })).toHaveCount(0);
-    // Step tabs navigate freely (8af89b04); the empty name keeps the personal data step open.
-    const masterStep = navigation.getByRole("tab", { name: /Personendaten/i });
-    await expect(masterStep).toHaveAccessibleName(/noch offen/);
-    await navigation.getByRole("tab", { name: /Medizinische Merkmale/i }).click();
-    await expect(navigation.getByRole("tab", { name: /Medizinische Merkmale/i })).toHaveAttribute("aria-current", "step");
+    // Step tabs navigate freely (8af89b04); the empty name keeps the client step needing attention.
+    const masterStep = navigation.getByRole("tab", { name: /Kunde/i });
+    await expect(masterStep).toHaveAccessibleName(/erfordert Aufmerksamkeit/);
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
+    await expect(navigation.getByRole("tab", { name: /Anliegen/i })).toHaveAttribute("aria-current", "step");
     await masterStep.click();
 
     const autosaveRequest = page.waitForRequest((request) => {
@@ -4476,7 +4500,7 @@ test.describe("responsive staff workspace", () => {
     expect(request.postDataJSON()).toMatchObject({
       first_name: "Ready Autosaved",
       wizard_state: {
-        step: "master_data",
+        step: "client",
         commercial_draft: {
           lines: expect.any(Array),
         },
@@ -4505,7 +4529,7 @@ test.describe("responsive staff workspace", () => {
       "Ready Autosaved",
     );
 
-    await navigation.getByRole("tab", { name: /Medizinische Merkmale/i }).click();
+    await navigation.getByRole("tab", { name: /Anliegen/i }).click();
     await wizard
       .getByRole("textbox", { name: "Anliegen", exact: true })
       .fill("Orthopädische Beratung");
@@ -4514,7 +4538,6 @@ test.describe("responsive staff workspace", () => {
     const anamneseSheet = page.getByRole("dialog", { name: "Neue Version: Anamnese" });
     await anamneseSheet.getByRole("textbox", { name: "Aktuelle Anamnese" }).fill("Beschwerden seit drei Wochen");
     await anamneseSheet.getByRole("button", { name: "Speichern" }).click();
-    await navigation.getByRole("tab", { name: /Servicehistorie/i }).click();
 
     const serviceCommentRequest = page.waitForRequest((candidate) => {
       if (
@@ -4541,17 +4564,14 @@ test.describe("responsive staff workspace", () => {
         service_comments: { driver: "Abholung am BER, Terminal 1" },
       },
     });
-    // The program period is entered with the service history.
-    await setDatePickerValue(
-      wizard.locator("#lead-wizard-program-date-from"),
-      "2026-09-01",
+    await chooseComboboxOption(
+      page,
+      wizard.getByRole("combobox", { name: "Fachrichtung hinzufügen" }),
+      "Orthopädie",
     );
-    await setDatePickerValue(
-      wizard.locator("#lead-wizard-program-date-to"),
-      "2026-09-15",
-    );
+    await expect(wizard.getByText("Orthopädie", { exact: true })).toBeVisible();
 
-    await navigation.getByRole("tab", { name: /Personendaten/i }).click();
+    await navigation.getByRole("tab", { name: /Kunde/i }).click();
     const discoverySourceRequest = page.waitForRequest((candidate) => {
       if (
         candidate.method() !== "POST" ||
@@ -4574,21 +4594,21 @@ test.describe("responsive staff workspace", () => {
       wizard_state: { discovery_source: "customer_referral" },
     });
 
-    await navigation.getByRole("tab", { name: /Auftragserfassung/i }).click();
-    await chooseComboboxOption(
-      page,
-      wizard.getByRole("combobox", { name: "Fachrichtung hinzufügen" }),
-      "Orthopädie",
+    const orderDocsStep = navigation.getByRole("tab", { name: /Auftrag & Dokumente/i });
+    await orderDocsStep.click();
+    // The confirmed order period lives on Step 4A (Leistungen & Kalkulation).
+    await setDatePickerValue(
+      wizard.locator("#lead-wizard-program-date-from"),
+      "2026-09-01",
     );
-    await expect(wizard.getByText("Orthopädie", { exact: true })).toBeVisible();
-
-    const commercialStep = navigation.getByRole("tab", { name: /Vertrag & Angebot/i });
-    await commercialStep.click();
-    await expect(wizard.getByRole("heading", { name: /^Rahmenvertrag/ })).toBeVisible();
+    await setDatePickerValue(
+      wizard.locator("#lead-wizard-program-date-to"),
+      "2026-09-15",
+    );
     await expect.poll(async () => {
       const [navigationBox, stepBox] = await Promise.all([
         navigation.boundingBox(),
-        commercialStep.boundingBox(),
+        orderDocsStep.boundingBox(),
       ]);
       if (!navigationBox || !stepBox) return false;
       return (
@@ -4623,7 +4643,7 @@ test.describe("responsive staff workspace", () => {
     const commercialRequest = await commercialAutosaveRequest;
     expect(commercialRequest.postDataJSON()).toMatchObject({
       wizard_state: {
-        step: "commercial",
+        step: "order_docs",
         commercial_draft: {
           lines: [
             expect.objectContaining({
@@ -4642,10 +4662,10 @@ test.describe("responsive staff workspace", () => {
     await expect(wizard).toBeHidden();
     await readyLeadCell.click();
     await expect(
-      navigation.getByRole("tab", { name: /Personendaten/i }),
+      navigation.getByRole("tab", { name: /Kunde/i }),
     ).toHaveAttribute("aria-current", "step");
     await expect(wizard.locator('input[name="first_name"]')).toBeVisible();
-    await navigation.getByRole("tab", { name: /Vertrag & Angebot/i }).click();
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
     await expect(wizard.getByText("Transport coordination", { exact: true })).toBeVisible();
     await expect(wizard.getByText(/12\.500,00\s€/).first()).toBeVisible();
 
@@ -4796,6 +4816,8 @@ test.describe("responsive staff workspace", () => {
 
     // Owner decision 2026-10-12 (QA C2-14): the client's signature is no
     // one-click checkbox; it follows the signed order document (scan or QES).
+    // Order signatures live on Step 5 (Unterschrift & Abschluss).
+    await navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
     await expect(wizard.getByRole("checkbox", { name: "Auftrag vom Kunden unterzeichnet" })).toHaveCount(0);
     await expect(wizard.getByTestId("lead-order-client-signature")).toContainText(
       "Rechtswirksame Auftragsunterschrift noch nicht bestätigt",
@@ -4812,7 +4834,12 @@ test.describe("responsive staff workspace", () => {
     await expect(wizard.getByTestId("lead-order-agency-confirmation-hint")).toContainText(
       "Verfügbar nach der Unterschrift des Kunden",
     );
+    // Contract validity lives on Step 4B (Vertrag & Dokumente), prepayment on Step 4A (Leistungen & Kalkulation).
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    await expect(wizard.getByRole("heading", { name: /^Rahmenvertrag/ })).toBeVisible();
     await setDatePickerValue(wizard.locator("#lead-contract-valid-from"), "2026-08-20");
+    await wizard.getByTestId("lead-wizard-order-subtab-services").click();
     // The first save creates the order.
     await wizard.getByRole("checkbox", { name: "Vorauszahlung erforderlich" }).check();
     await expect.poll(() => commercialBasisRequests).toBe(1);
@@ -4843,6 +4870,8 @@ test.describe("responsive staff workspace", () => {
     // After the service lines are saved, the order total is recalculated from what the server kept.
     await expect.poll(() => commercialBasisRequests).toBe(2);
     expect(commercialBasisPayloads[1]).toEqual({ total_estimated: "14875.00" });
+
+    await navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
     await expect(agencyConfirmationToggle).toBeEnabled();
     await expect(wizard.getByTestId("lead-order-agency-confirmation-hint")).toHaveCount(0);
 
@@ -4861,6 +4890,8 @@ test.describe("responsive staff workspace", () => {
     expect(commercialBasisPayloads[3]).toEqual({ signed_agency: false });
     await expect(agencyConfirmationToggle).toBeEnabled();
     // Without an amount the prepayment would block the estimate.
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-services").click();
     await wizard.getByRole("checkbox", { name: "Vorauszahlung erforderlich" }).uncheck();
     await expect.poll(() => commercialBasisRequests).toBe(5);
     expect(commercialBasisPayloads[4]).toMatchObject({ prepayment_required: false });
@@ -4907,16 +4938,16 @@ test("repeat examination is the single patient entry to the order wizard", async
   await expect(page.getByRole("button", { name: "Auftrag anlegen", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Erneute Anfrage", exact: true }).click();
   const wizard = page.getByRole("dialog", { name: "Lead-Aufnahme", exact: true });
-  await expect(wizard.getByRole("tab")).toHaveCount(7);
-  await expect(wizard.getByRole("tab", { name: /Dokumentenprüfung/ })).toBeVisible();
-  await expect(wizard.getByRole("tab", { name: /Medizinische/ })).toBeVisible();
+  await expect(wizard.getByRole("tab")).toHaveCount(5);
+  await expect(wizard.getByRole("tab", { name: /Auftrag & Prüfung/ })).toBeVisible();
+  await expect(wizard.getByRole("tab", { name: /Anliegen/ })).toBeVisible();
   await wizard.getByRole("button", { name: "Schließen", exact: true }).click();
   await expect(wizard).toBeHidden();
   await page.goto(`/patients/${patientId}?tab=orders`);
   await expect(page.getByRole("button", { name: "Erneute Anfrage", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Auftrag anlegen", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Erneute Anfrage", exact: true }).click();
-  await expect(wizard.getByRole("tab")).toHaveCount(7);
+  await expect(wizard.getByRole("tab")).toHaveCount(5);
   expect(writes.filter(path => /order-intakes|leads|prospect/.test(path))).toEqual([]);
 });
 
@@ -4936,9 +4967,10 @@ test("leads page hides patient document review for an unconverted lead linked to
   }));
   await page.goto(`/leads?lead=${leadId}&view=wizard`);
   const wizard = page.getByRole("dialog", {name: "Оформление обращения", exact: true});
-  await expect(wizard.getByRole("tab")).toHaveCount(7);
-  await expect(wizard.getByRole("tab", {name: /Проверка документов/})).toHaveCount(0);
-  await wizard.getByRole("tab", {name: /Документы/}).click();
+  await expect(wizard.getByRole("tab")).toHaveCount(5);
+  await expect(wizard.getByRole("tab", {name: /Заказ и проверка/})).toHaveCount(0);
+  await wizard.getByRole("tab", {name: /Заказ и документы/}).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   await expect(wizard.getByText("Проверка документов пациента", {exact: true})).toHaveCount(0);
   await expect(wizard.getByText("Сохранённые договоры пациента", {exact: true})).toHaveCount(0);
   await expect(wizard.getByRole("heading", {name: "Согласие на использование и передачу персональных и медицинских данных", exact: true})).toBeVisible();

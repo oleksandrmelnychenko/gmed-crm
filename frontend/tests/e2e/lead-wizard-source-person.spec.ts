@@ -217,7 +217,7 @@ test("the patient card opens a request for the mother; the wizard sends the sour
   const notice = "Данные заполнены из записи Mia Muster: дата рождения, гражданство, место рождения, данные документа";
   await expect(page.getByText(notice).first()).toBeVisible();
   // «Далее» moved on; the notice stays with step 1 while the wizard is open.
-  await wizard.getByRole("tab", { name: /Данные клиента/ }).click();
+  await wizard.getByRole("tab", { name: /Клиент/ }).click();
   await expect(wizard.getByTestId("lead-prefilled-from-source")).toContainText(notice);
   await expect(wizard.getByTestId("lead-source-pep-hint")).toContainText("В анкете ребёнка указан статус PEP — спросить снова");
 
@@ -259,8 +259,9 @@ test("a representative of an open lead gets the same request from the staff wiza
   const calls = await mount(page);
   await page.goto(`/leads?lead=${OPEN_LEAD_ID}&view=wizard`);
   const wizard = wizardOf(page);
-  await expect(wizard.getByRole("tab", { name: /Данные клиента/ })).toBeVisible({ timeout: 45_000 });
-  await wizard.getByRole("tab", { name: /Документы/ }).click();
+  await expect(wizard.getByRole("tab", { name: /Клиент/ })).toBeVisible({ timeout: 45_000 });
+  await wizard.getByRole("tab", { name: /Заказ и документы/ }).click();
+  await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
   await wizard.getByRole("button", { name: "Новая заявка для этого человека: Ben Muster" }).click();
 
   // A fresh create-mode wizard for the father, seeded from the contact row.
