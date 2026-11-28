@@ -587,7 +587,7 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   await expect(planner.getByTestId("order-visit-planner-busy")).toHaveCount(1);
   await expect(planner.getByTestId("order-visit-planner-busy")).toContainText("Занято: врач");
   expect(busyQuery).toContain("from=2026-11-16");
-  expect(busyQuery).toContain("to=2026-11-20");
+  expect(busyQuery).toContain("to=2026-11-22");
   const slot = (date: string, time: string) =>
     planner.locator(`[data-testid="order-visit-planner-day"][data-date="${date}"] [data-slot-time="${time}"]`);
   const create = planner.getByTestId("order-visit-planner-create");
@@ -606,7 +606,7 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   const choose = planner.getByTestId("order-visit-planner-choose");
   const editor = planner.getByTestId("order-visit-planner-editor");
   const pick = (name: string) => choose.getByTestId("order-visit-planner-doctor").filter({hasText: name}).click();
-  await expect(planner.getByTestId("order-visit-planner-range")).toHaveText("16.11 – 20.11.2026");
+  await expect(planner.getByTestId("order-visit-planner-range")).toHaveText("16.11 – 22.11.2026");
   await expect(planner.getByTestId("order-visit-planner-steps").locator('[aria-current="step"]')).toContainText("Кликните время");
 
   // Click a time, then the doctor: Dr. Klein is busy at 10:00 on Tuesday, the conflict shows before saving.

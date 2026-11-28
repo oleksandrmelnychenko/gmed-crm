@@ -1,15 +1,26 @@
 import { getAccessTokenSubject } from "@/lib/api";
-import { addDaysToDateKey } from "@/lib/app-time-zone";
+import { addDaysToDateKey, startOfIsoWeekKey } from "@/lib/app-time-zone";
 
 import type { PlanningDoctor } from "./order-planned-appointments";
 
-/** The grid (planning stage 6): 07:00–20:00 in half hours, Europe/Berlin wall clock. */
+/**
+ * The grid (planning stage 6): 07:00–20:00 in half hours, Europe/Berlin wall
+ * clock, one calendar week Monday to Sunday (owner 2026-11-28).
+ */
 export const GRID_START_MINUTES = 7 * 60;
 export const GRID_END_MINUTES = 20 * 60;
 export const GRID_STEP_MINUTES = 30;
-export const GRID_DAY_COUNT = 5;
+export const GRID_DAY_COUNT = 7;
 export const DEFAULT_VISIT_MINUTES = 60;
-export const VISIT_DURATIONS = [30, 45, 60, 90, 120] as const;
+/** Up to eight hours: an operation takes six to eight (owner 2026-11-28). */
+export const VISIT_DURATIONS = [30, 45, 60, 90, 120, 180, 240, 360, 480] as const;
+
+/** «90 мин» up to two hours, «3 ч» from three hours on. */
+export function visitDurationLabel(minutes: number, de: boolean): string {
+  return minutes > 120 && minutes % 60 === 0
+    ? `${minutes / 60} ${de ? "Std." : "ч"}`
+    : `${minutes} ${de ? "Min." : "мин"}`;
+}
 
 /** A visit laid out on the grid, not created yet. */
 export type DraftVisit = {
@@ -215,11 +226,13 @@ export function timeToMinutes(value: string | null | undefined): number | null {
   return hours * 60 + minutes;
 }
 
-export function gridDays(firstDay: string, count = GRID_DAY_COUNT): string[] {
-  return Array.from({ length: count }, (_, index) => addDaysToDateKey(firstDay, index));
+/** The Monday-to-Sunday week that holds `day`. */
+export function gridDays(day: string): string[] {
+  const monday = startOfIsoWeekKey(day);
+  return Array.from({ length: GRID_DAY_COUNT }, (_, index) => addDaysToDateKey(monday, index));
 }
 
-/** «13.11 – 17.11.2026»: the grid's days, short (DD.MM.YYYY at the end). */
+/** «09.11 – 15.11.2026»: the grid's days, short (DD.MM.YYYY at the end). */
 export function gridRangeLabel(days: readonly string[]): string {
   const first = days[0];
   const last = days[days.length - 1];

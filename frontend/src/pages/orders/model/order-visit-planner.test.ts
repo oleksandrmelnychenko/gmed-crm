@@ -12,6 +12,8 @@ import {
   draftConflicts,
   gridDays,
   gridRangeLabel,
+  VISIT_DURATIONS,
+  visitDurationLabel,
   gridSlots,
   minutesToTime,
   newDraft,
@@ -99,20 +101,32 @@ function busy(partial: Partial<BusySlot>): BusySlot {
 }
 
 describe("order visit planner grid", () => {
-  it("lays out 07:00–20:00 in half hours over five days across a month end", () => {
+  it("lays out 07:00–20:00 in half hours over the Monday-to-Sunday week across a month end", () => {
     const slots = gridSlots();
     expect(minutesToTime(slots[0])).toBe("07:00");
     expect(minutesToTime(slots.at(-1)!)).toBe("19:30");
-    expect(gridDays("2026-11-29")).toEqual([
-      "2026-11-29",
+    // Wednesday 02.12.2026: its week starts on Monday 30.11.
+    expect(gridDays("2026-12-02")).toEqual([
       "2026-11-30",
       "2026-12-01",
       "2026-12-02",
       "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
     ]);
+    // A Monday and a Sunday stay in their own week.
+    expect(gridDays("2026-11-30")[0]).toBe("2026-11-30");
+    expect(gridDays("2026-11-29")).toEqual(gridDays("2026-11-23"));
     expect(timeToMinutes("09:30:00")).toBe(570);
-    expect(gridRangeLabel(gridDays("2026-11-13"))).toBe("13.11 – 17.11.2026");
-    expect(gridRangeLabel(gridDays("2026-12-30"))).toBe("30.12.2026 – 03.01.2027");
+    expect(gridRangeLabel(gridDays("2026-11-13"))).toBe("09.11 – 15.11.2026");
+    expect(gridRangeLabel(gridDays("2026-12-30"))).toBe("28.12.2026 – 03.01.2027");
+    // An operation takes six to eight hours: the long durations read in hours.
+    expect(VISIT_DURATIONS.at(-1)).toBe(480);
+    expect(VISIT_DURATIONS.map((minutes) => visitDurationLabel(minutes, false))).toEqual([
+      "30 мин", "45 мин", "60 мин", "90 мин", "120 мин", "3 ч", "4 ч", "6 ч", "8 ч",
+    ]);
+    expect(visitDurationLabel(480, true)).toBe("8 Std.");
     expect(timeToMinutes(null)).toBeNull();
   });
 

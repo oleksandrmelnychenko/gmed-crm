@@ -35,6 +35,7 @@ import {
   type OrderPipelineStageKey,
 } from "../model/order-pipeline";
 import type { OrderSectionKey } from "../sections";
+import { specializationChipClass } from "./order-work-types-summary";
 
 type OrderPipelinePanelProps = {
   orderId: string;
@@ -251,13 +252,20 @@ export function OrderPipelinePanel({
             </div>
             {medical.work_types.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {medical.work_types.map((workType) => (
-                  <StatusBadge key={workType.id} tone={workType.status === "completed" ? "success" : "neutral"}>
-                    {de
-                      ? `${workType.specialization_de}: ${workType.name_de}`
-                      : `${workType.specialization_ru}: ${workType.name_ru}`}
-                  </StatusBadge>
-                ))}
+                {medical.work_types.map((workType) => {
+                  // One colour per specialization, as in the lead (owner 2026-11-28).
+                  const specialization = de ? workType.specialization_de : workType.specialization_ru;
+                  return (
+                    <StatusChip
+                      key={workType.id}
+                      className={cn("whitespace-normal", specializationChipClass(specialization))}
+                      data-testid="order-pipeline-work-type"
+                    >
+                      {workType.status === "completed" ? <Check aria-hidden /> : null}
+                      {`${specialization}: ${de ? workType.name_de : workType.name_ru}`}
+                    </StatusChip>
+                  );
+                })}
               </div>
             ) : null}
             <div>{openSection("medical", tx("План лечения", "Behandlungsplan"))}</div>

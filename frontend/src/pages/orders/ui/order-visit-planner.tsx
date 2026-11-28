@@ -10,7 +10,10 @@ import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { notifyOrderBudgetChanged, plannedVisitsDeltaGross } from "@/components/order-budget/order-budget";
 import { OrderBudgetLine, useOrderBudget } from "@/components/order-budget/order-budget-indicator";
-import { appointmentSelectControlClassName } from "@/pages/appointments/appearance/surface-appearance";
+import {
+  appointmentSelectControlClassName,
+  appointmentTextareaControlClassName,
+} from "@/pages/appointments/appearance/surface-appearance";
 import {
   assignableInterpreterOptions,
   type InterpreterOption,
@@ -24,6 +27,7 @@ import {
   GRID_START_MINUTES,
   GRID_STEP_MINUTES,
   VISIT_DURATIONS,
+  visitDurationLabel,
   DEFAULT_VISIT_MINUTES,
   existingVisitLabel,
   batchFailureText,
@@ -61,6 +65,8 @@ import { PlanningDoctorPicker } from "./order-appointment-entry";
 const ROW_PX = 28;
 /** Room the popover needs below its slot before it opens higher up. */
 const POPOVER_HEIGHT_PX = 330;
+/** The visit editor: wider, with two-line texts and the long durations. */
+const EDITOR_HEIGHT_PX = 400;
 const INTERPRETER_META_TTL_MS = 120_000;
 const DRY_RUN_DELAY_MS = 500;
 
@@ -532,7 +538,12 @@ export function OrderVisitPlanner({
     }
     if (!activeDraft) return null;
     return (
-      <div data-testid="order-visit-planner-editor" ref={revealPopover} className={shell} style={{ top }}>
+      <div
+        data-testid="order-visit-planner-editor"
+        ref={revealPopover}
+        className={cn(shell, "w-[26rem] max-w-[calc(100vw-2rem)]")}
+        style={{ top: Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX)) }}
+      >
         <div>
           <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
           <div className="text-xs text-muted-foreground tabular-nums">
@@ -559,7 +570,7 @@ export function OrderVisitPlanner({
               className="h-7 px-2 text-xs"
               onClick={() => updateDraft(activeDraft.key, { duration: minutes })}
             >
-              {minutes} {tx("мин", "Min.")}
+              {visitDurationLabel(minutes, de)}
             </Button>
           ))}
         </div>
@@ -591,19 +602,22 @@ export function OrderVisitPlanner({
             ))}
           </NativeComboboxSelect>
         ) : null}
-        <Input
+        {/* Two lines each: the whole text stays readable while typing (owner 2026-11-28). */}
+        <textarea
+          rows={2}
           value={activeDraft.patientPlanText}
           aria-label={tx("Текст для пациента", "Text für den Patienten")}
           placeholder={tx("Текст для пациента (строка в плане)", "Text für den Patienten (Zeile im Plan)")}
-          onChange={(event) => updateDraft(activeDraft.key, { patientPlanText: event.target.value })}
-          className="h-8 text-[13px]"
+          onChange={(event) => updateDraft(activeDraft.key, { patientPlanText: event.target.value.replace(/[\r\n]+/g, " ") })}
+          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-[13px]")}
         />
-        <Input
+        <textarea
+          rows={2}
           value={activeDraft.patientPreparationNote}
           aria-label={tx("Примечание", "Hinweis")}
           placeholder={tx("Примечание, напр. «Пожалуйста, не завтракайте!»", "Hinweis, z. B. «Bitte nicht frühstücken!»")}
-          onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value })}
-          className="h-8 text-[13px]"
+          onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
+          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-[13px]")}
         />
         <div className="flex items-center justify-between gap-2 pt-1">
           <Button
@@ -698,7 +712,7 @@ export function OrderVisitPlanner({
             variant="outline"
             size="sm"
             className="h-8"
-            aria-label={tx("Предыдущие дни", "Vorherige Tage")}
+            aria-label={tx("Предыдущая неделя", "Vorherige Woche")}
             onClick={() => setStartDay((day) => addDaysToDateKey(day, -GRID_DAY_COUNT))}
           >
             <ChevronLeft className="size-4" />
@@ -711,7 +725,7 @@ export function OrderVisitPlanner({
             variant="outline"
             size="sm"
             className="h-8"
-            aria-label={tx("Следующие дни", "Nächste Tage")}
+            aria-label={tx("Следующая неделя", "Nächste Woche")}
             onClick={() => setStartDay((day) => addDaysToDateKey(day, GRID_DAY_COUNT))}
           >
             <ChevronRight className="size-4" />
