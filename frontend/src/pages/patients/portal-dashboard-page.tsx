@@ -327,7 +327,8 @@ function usePatientDashboardPageContent() {
   // Open services soonest first, then the closed ones (concierge QA D-9).
   const recentServices = useMemo(() => portalUpcomingServices(services, 4), [services]);
   // The overview names only what is still to pay (owner 2026-11-28).
-  const recentInvoices = useMemo(() => invoices.filter((item) => isOpenInvoice(item)).slice(0, 4), [invoices]);
+  const openInvoices = useMemo(() => invoices.filter((item) => isOpenInvoice(item)), [invoices]);
+  const recentInvoices = useMemo(() => openInvoices.slice(0, 4), [openInvoices]);
   // An invoice to pay stands under "Unpaid invoices", not a second time here.
   const overviewActions = useMemo(
     () => nextActions.filter((item) => item.kind !== "invoice_payment"),
@@ -356,12 +357,11 @@ function usePatientDashboardPageContent() {
     [documentAlerts],
   );
   // Only recommendations still in force: closed ones stay on their own page.
-  const recentRecommendations = useMemo(
-    () => recommendations
-      .filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status))
-      .slice(0, 4),
+  const activeRecommendations = useMemo(
+    () => recommendations.filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status)),
     [recommendations],
   );
+  const recentRecommendations = useMemo(() => activeRecommendations.slice(0, 4), [activeRecommendations]);
   const recentRequests = useMemo(() => requests.slice(0, 4), [requests]);
 
   // An upcoming visit names its place like "Upcoming visits" does (clinic and
@@ -431,9 +431,9 @@ function usePatientDashboardPageContent() {
           { label: lang === "de" ? "Diagnosen" : "Диагнозы", value: medical?.diagnoses.length ?? 0, visible: Boolean(medical) },
           { label: lang === "de" ? "Medikamente" : "Медикаменты", value: medical?.medications.length ?? 0, visible: Boolean(medical) },
           { label: lang === "de" ? "Allergien" : "Аллергии", value: medical?.allergies.length ?? 0, visible: Boolean(medical) },
-          { label: t.portal_dashboard_recommendations, value: recentRecommendations.length, visible: true },
+          { label: t.portal_dashboard_recommendations, value: activeRecommendations.length, visible: true },
           { label: t.portal_dashboard_upcoming_visits, value: upcomingAppointmentItems.length, visible: true },
-          { label: lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета", value: recentInvoices.length, visible: true },
+          { label: lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета", value: openInvoices.length, visible: true },
         ]}
       />
 
