@@ -445,6 +445,13 @@ export function deliverOrderLeistung(orderId: string, leistungId: string, servic
   return serviceDate ? postJson<void>(path, { service_date: serviceDate }) : post(path);
 }
 
+/** Corrects the day a service marked delivered by hand was rendered. */
+export function setOrderLeistungServiceDate(orderId: string, leistungId: string, serviceDate: string) {
+  return postJson<void>(`/orders/${orderId}/leistungen/${leistungId}/service-date`, {
+    service_date: serviceDate,
+  });
+}
+
 export type CancelledOrderLeistung = {
   id: string;
   order_id: string;

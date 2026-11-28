@@ -170,6 +170,7 @@ fn line(
     EInvoiceLine {
         name: line.description.trim().to_string(),
         note: None,
+        service_day: None,
         quantity,
         unit_net,
         line_net: net,

@@ -15,12 +15,17 @@ import { Field } from "@/components/ui-shell";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 
-import { deliverOrderLeistung } from "../data/order-api";
+import { deliverOrderLeistung, setOrderLeistungServiceDate } from "../data/order-api";
 
 export type DeliverLeistungTarget = {
   id: string;
   /** Display name of the service line. */
   name: string;
+  /**
+   * Set for a service already marked delivered: the dialog corrects its day
+   * (`YYYY-MM-DD`, empty when none was stated) instead of marking it.
+   */
+  correctDate?: string;
 };
 
 /**
@@ -51,11 +56,13 @@ export function DeliverLeistungDialog({
   const [error, setError] = useState<string | null>(null);
   const leistungId = leistung?.id ?? null;
 
+  const correcting = leistung?.correctDate !== undefined;
+  const initialDate = leistung?.correctDate || "";
   useEffect(() => {
     if (!leistungId) return;
-    setServiceDate(appDateKey(new Date()));
+    setServiceDate(initialDate || appDateKey(new Date()));
     setError(null);
-  }, [leistungId]);
+  }, [initialDate, leistungId]);
 
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) && serviceDate <= today;
 
@@ -64,16 +71,24 @@ export function DeliverLeistungDialog({
     setBusy(true);
     setError(null);
     try {
-      await deliverOrderLeistung(orderId, leistung.id, serviceDate);
+      if (correcting) {
+        await setOrderLeistungServiceDate(orderId, leistung.id, serviceDate);
+      } else {
+        await deliverOrderLeistung(orderId, leistung.id, serviceDate);
+      }
       onDelivered();
       onClose();
     } catch (reason) {
       setError(
         reason instanceof Error
           ? reason.message
-          : de
-            ? "Die Leistung konnte nicht als erbracht markiert werden"
-            : "Не удалось отметить услугу как оказанную",
+          : correcting
+            ? de
+              ? "Das Leistungsdatum wurde nicht gespeichert"
+              : "Дата оказания не сохранена"
+            : de
+              ? "Die Leistung konnte nicht als erbracht markiert werden"
+              : "Не удалось отметить услугу как оказанную",
       );
     } finally {
       setBusy(false);
@@ -86,7 +101,9 @@ export function DeliverLeistungDialog({
         <DialogHeader>
           <DialogTitle>
             <SectionHeading icon={CheckCircle2}>
-              {de ? "Als erbracht markieren" : "Отметить как оказанную"}
+              {correcting
+                ? de ? "Leistungsdatum" : "Дата оказания"
+                : de ? "Als erbracht markieren" : "Отметить как оказанную"}
             </SectionHeading>
           </DialogTitle>
         </DialogHeader>
@@ -123,7 +140,9 @@ export function DeliverLeistungDialog({
             onClick={() => void submit()}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-            {de ? "Als erbracht markieren" : "Отметить как оказанную"}
+            {correcting
+              ? de ? "Speichern" : "Сохранить"
+              : de ? "Als erbracht markieren" : "Отметить как оказанную"}
           </Button>
         </DialogFooter>
       </DialogContent>

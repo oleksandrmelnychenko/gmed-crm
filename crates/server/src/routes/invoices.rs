@@ -15980,6 +15980,13 @@ async fn load_einvoice(
     };
     // Unit and exemption reason per line (QA3, `line_terms`).
     let terms = line_terms::invoice_line_terms(&mut *conn, &line_items).await?;
+    // The day of each position, as the printed row states it (XML = PDF):
+    // none for a third-party payer.
+    let line_days = if third_party_payer {
+        Vec::new()
+    } else {
+        line_dates::invoice_line_days(&mut *conn, &line_items).await?
+    };
     let lines = line_items
         .as_array()
         .map(Vec::as_slice)
@@ -16017,6 +16024,7 @@ async fn load_einvoice(
                     description.to_string()
                 },
                 note: line_comments::line_comment(line).filter(|_| !third_party_payer),
+                service_day: line_days.get(index).copied().flatten(),
                 quantity,
                 unit_net,
                 line_net: decimal(line.get("line_net")).unwrap_or(net),

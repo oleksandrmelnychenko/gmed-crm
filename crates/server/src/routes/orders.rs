@@ -110,6 +110,10 @@ pub fn router() -> Router<AppState> {
             post(deliver_leistung),
         )
         .route(
+            "/orders/{order_id}/leistungen/{leistung_id}/service-date",
+            post(set_leistung_service_date),
+        )
+        .route(
             "/orders/{order_id}/leistungen/{leistung_id}/planned-cost",
             post(update_leistung_planned_cost),
         )
@@ -12112,28 +12116,9 @@ async fn deliver_leistung(
         }
     };
     let today = crate::app_time::today();
-    let service_date = match request
-        .service_date
-        .as_deref()
-        .map(str::trim)
-        .filter(|raw| !raw.is_empty())
-    {
-        None => today,
-        Some(raw) => match chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-            Ok(day) if day <= today => day,
-            Ok(_) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "The service date cannot lie in the future",
-                );
-            }
-            Err(_) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Invalid service_date (YYYY-MM-DD)",
-                );
-            }
-        },
+    let service_date = match stated_service_date(request.service_date.as_deref(), today) {
+        Ok(day) => day.unwrap_or(today),
+        Err(response) => return response,
     };
     match can_access_order(&state, &auth, order_id, None).await {
         Ok(true) => {}
@@ -12251,6 +12236,135 @@ async fn deliver_leistung(
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
         }
     }
+}
+
+/// The day a service was rendered as staff state it: `None` when nothing was
+/// given, never a day still ahead.
+fn stated_service_date(
+    raw: Option<&str>,
+    today: chrono::NaiveDate,
+) -> Result<Option<chrono::NaiveDate>, axum::response::Response> {
+    let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    match chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        Ok(day) if day <= today => Ok(Some(day)),
+        Ok(_) => Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The service date cannot lie in the future",
+        )),
+        Err(_) => Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid service_date (YYYY-MM-DD)",
+        )),
+    }
+}
+
+/// `POST /orders/{id}/leistungen/{id}/service-date`: corrects (or states for
+/// the first time) the day a service marked delivered by hand was rendered
+/// (owner 2026-11-29). Only while the service is on no issued invoice — an
+/// issued invoice keeps the day it was printed with — and only for a service
+/// without a visit or an interpreter report, which is dated by that visit.
+async fn set_leistung_service_date(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<DeliverLeistungRequest>,
+) -> axum::response::Response {
+    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+        return e;
+    }
+    match can_access_order(&state, &auth, order_id, None).await {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(resp) => return resp,
+    }
+    let today = crate::app_time::today();
+    let service_date = match stated_service_date(body.service_date.as_deref(), today) {
+        Ok(Some(day)) => day,
+        Ok(None) => return err(StatusCode::UNPROCESSABLE_ENTITY, "service_date is required"),
+        Err(response) => return response,
+    };
+    let mut transaction = match state.db.begin().await {
+        Ok(transaction) => transaction,
+        Err(e) => {
+            tracing::error!(error = %e, "begin set service date");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    let updated = sqlx::query(
+        "UPDATE order_leistungen line
+         SET service_date = $3
+         FROM order_leistungen previous
+         WHERE previous.id = line.id
+           AND line.id = $2 AND line.order_id = $1
+           AND line.delivered_at IS NOT NULL
+           AND line.status IN ('delivered', 'approved')
+           AND line.source_interpreter_report_id IS NULL
+           AND line.source_medical_appointment_id IS NULL
+           AND line.source_service_group_id IS NULL
+           AND NOT EXISTS (
+               SELECT 1
+               FROM invoice_order_line_allocations allocation
+               JOIN invoices invoice ON invoice.id = allocation.invoice_id
+               WHERE allocation.order_leistung_id = line.id
+                 AND invoice.released_at IS NOT NULL
+           )
+         RETURNING previous.service_date AS previous_service_date",
+    )
+    .bind(order_id)
+    .bind(leistung_id)
+    .bind(service_date)
+    .fetch_optional(&mut *transaction)
+    .await;
+    let previous = match updated {
+        Ok(Some(row)) => row
+            .try_get::<Option<chrono::NaiveDate>, _>("previous_service_date")
+            .unwrap_or_default(),
+        Ok(None) => {
+            return err(
+                StatusCode::CONFLICT,
+                "The service date can be set only for a service delivered by hand that is on no issued invoice",
+            );
+        }
+        Err(e) => {
+            tracing::error!(error = %e, %order_id, %leistung_id, "set service date");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if let Err(e) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "set_order_service_date",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(leistung_id),
+            serde_json::json!({
+                "order_id": order_id,
+                "previous_service_date": previous.map(|day| day.to_string()),
+                "service_date": service_date.to_string(),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, %order_id, %leistung_id, "audit set service date");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(e) = transaction.commit().await {
+        tracing::error!(error = %e, %order_id, %leistung_id, "commit set service date");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.leistung_delivered",
+        order_id,
+        serde_json::json!({ "leistung_id": leistung_id }),
+    )
+    .await;
+    Json(serde_json::json!({ "ok": true, "service_date": service_date.to_string() }))
+        .into_response()
 }
 
 async fn approve_leistung(

@@ -975,7 +975,9 @@ function useLeadsPageContent() {
               data-lead-retention-countdown
               title={`${retentionDeadlineNotice(row.retention_deadline_at, days, lang)}. ${retentionCountdownHint(lang)}`}
               className={cn(
-                "whitespace-nowrap text-xs font-medium tabular-nums",
+                // Proportional digits: tabular ones of the interface font
+                // read as spaced out («12.12.2026», owner 2026-11-29).
+                "whitespace-nowrap text-xs font-medium",
                 days <= 3 ? "text-destructive" : "text-amber-700",
               )}
             >

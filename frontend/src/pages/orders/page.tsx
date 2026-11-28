@@ -83,6 +83,7 @@ import {
   Waypoints,
   X,
   type LucideIcon,
+  Pencil,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -7788,9 +7789,40 @@ function useOrdersPageContent() {
                                     // The day stated at «Отметить как оказанную»,
                                     // else the moment it was marked.
                                     value={
-                                      leistung.service_date
-                                        ? formatAppDate(leistung.service_date) || leistung.service_date
-                                        : formatDateTimeLabel(leistung.delivered_at)
+                                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                                        <span>
+                                          {leistung.service_date
+                                            ? formatAppDate(leistung.service_date) || leistung.service_date
+                                            : formatDateTimeLabel(leistung.delivered_at)}
+                                        </span>
+                                        {/* The day can be corrected (or stated for a service
+                                            delivered before the field existed) until an
+                                            invoice is issued; a visit or a report dates
+                                            its service itself. */}
+                                        {permissions.canApproveLeistung
+                                        && leistung.delivered_at
+                                        && (leistung.status === "delivered" || leistung.status === "approved")
+                                        && !leistung.source_interpreter_report_id
+                                        && !leistung.source_medical_appointment_id
+                                        && invoiceReferences.length === 0 ? (
+                                          <button
+                                            type="button"
+                                            data-testid="leistung-service-date-edit"
+                                            aria-label={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                            title={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            onClick={() =>
+                                              setDeliverLeistungTarget({
+                                                id: leistung.id,
+                                                name: normalizeLeistungDescription(leistung.description),
+                                                correctDate: leistung.service_date ?? "",
+                                              })
+                                            }
+                                          >
+                                            <Pencil aria-hidden="true" className="size-3.5" />
+                                          </button>
+                                        ) : null}
+                                      </span>
                                     }
                                   />
                                   <LineFact

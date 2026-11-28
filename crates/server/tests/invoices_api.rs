@@ -6630,6 +6630,29 @@ async fn a_service_marked_delivered_by_hand_states_its_day() {
         vec![(consulting, Some(rendered_on)), (transfer, Some(today))]
     );
 
+    // The day can be corrected while no issued invoice bills the service:
+    // typed a day too late, set right afterwards. Never a day ahead.
+    let correct = |service: Uuid, day: chrono::NaiveDate| {
+        let app = app.clone();
+        let bearer = pm_bearer.clone();
+        async move {
+            json_request(
+                &app,
+                "POST",
+                &format!("/api/v1/orders/{order}/leistungen/{service}/service-date"),
+                &bearer,
+                Some(json!({ "service_date": day.to_string() })),
+            )
+            .await
+        }
+    };
+    let (status, refused) = correct(consulting, today + chrono::Duration::days(1)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, corrected) = correct(consulting, today - chrono::Duration::days(2)).await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+    let (status, corrected) = correct(consulting, rendered_on).await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+
     let quote = create_quote(&app, &pm_bearer, order).await;
     let (status, draft) = json_request(
         &app,
@@ -6693,6 +6716,23 @@ async fn a_service_marked_delivered_by_hand_states_its_day() {
         ),
         "{text}"
     );
+
+    // The e-invoice states the same day per position (BG-26) beside the
+    // period of the invoice: two lines, one invoice.
+    release_invoice(&app, &billing_bearer, &invoice_id).await;
+    let xml = einvoice_xml(&app, &billing_bearer, &invoice_id, "service-date").await;
+    assert_eq!(
+        xml.matches("<ram:BillingSpecifiedPeriod>").count(),
+        3,
+        "{xml}"
+    );
+    assert!(
+        xml.contains(&rendered_on.format("%Y%m%d").to_string()),
+        "{xml}"
+    );
+    // An issued invoice keeps the day it was printed with.
+    let (status, refused) = correct(consulting, today).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
 }
 
 /// Owner request 2026-11-28: every position carries the day it was rendered

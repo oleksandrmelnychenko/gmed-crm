@@ -1527,3 +1527,65 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
         "{detail:?}"
     );
 }
+
+/// Owner case 2026-11-29: eight interpreter hours invoiced ahead, then
+/// reports of two and three hours. Every report is weighed against the
+/// hours the order already carries, not only the first: the second report
+/// added three billable hours on top of the eight. Only hours beyond those
+/// on the order get a line of their own.
+#[tokio::test]
+async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+
+    let services = || async {
+        sqlx::query_as::<_, (Decimal, String)>(
+            r#"SELECT quantity, status FROM order_leistungen
+               WHERE order_id = $1 AND status <> 'cancelled' ORDER BY created_at, id"#,
+        )
+        .bind(case.order_id)
+        .fetch_all(&ctx.pool)
+        .await
+        .unwrap()
+    };
+    report_hours(&ctx, &ceo, &case, 2.0, 3).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 2).await;
+    assert_eq!(
+        services().await,
+        vec![(Decimal::from(8), "invoiced".to_string())],
+        "five reported hours lie within the eight invoiced"
+    );
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert_eq!(
+        quote["delivered_services_outside_quote"],
+        json!([]),
+        "{quote:?}"
+    );
+    // The scheduler meets the covered report again: still nothing to add.
+    gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&ctx.state)
+        .await
+        .unwrap();
+    assert_eq!(services().await.len(), 1);
+
+    // Four more hours: nine in all, one beyond the eight.
+    report_hours(&ctx, &ceo, &case, 4.0, 1).await;
+    assert_eq!(
+        services().await,
+        vec![
+            (Decimal::from(8), "invoiced".to_string()),
+            (Decimal::from(1), "approved".to_string()),
+        ]
+    );
+}

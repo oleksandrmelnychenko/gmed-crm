@@ -11016,6 +11016,31 @@ async fn sync_interpreter_report_billing_candidate(
         });
     }
 
+    // Every report, not only the first, is weighed against the hours the
+    // order already carries (owner case 2026-11-29: eight hours invoiced
+    // ahead, reports of two and three hours — the second report added three
+    // billable hours on top of the eight). Only reported hours beyond those
+    // on the order's lines get a new line. Reports of one order are weighed
+    // one after another.
+    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let beyond = interpreter_hours_beyond_order_lines(
+        &mut tx,
+        order_id,
+        catalog_item.as_ref().map(|item| item.service_name.as_str()),
+        catalog_item.as_ref().map(|item| item.unit_price),
+        catalog_item.as_ref().map(|item| item.vat_rate),
+    )
+    .await?;
+    if beyond <= rust_decimal::Decimal::ZERO {
+        // Covered by hours already on the order: nothing to add.
+        tx.commit().await?;
+        return Ok(InterpreterReportBillingOutcome::AlreadySynced);
+    }
+    let new_hours = candidate.hours.min(beyond);
+
     let Some(catalog_item) = catalog_item else {
         return Ok(InterpreterReportBillingOutcome::MissingCatalog);
     };
@@ -11048,7 +11073,7 @@ async fn sync_interpreter_report_billing_candidate(
     .bind(order_id)
     .bind(candidate.patient_id)
     .bind(description)
-    .bind(candidate.hours - invoiced_hours)
+    .bind(new_hours)
     .bind(catalog_item.unit_price)
     .bind(&catalog_item.currency)
     .bind(catalog_item.vat_rate)
@@ -11068,6 +11093,50 @@ async fn sync_interpreter_report_billing_candidate(
         },
         None => InterpreterReportBillingOutcome::AlreadySynced,
     })
+}
+
+/// Hours of the order's approved interpreter reports that its lines do not
+/// carry yet. The lines that carry reported hours: those created from or
+/// linked to a report, and interpreter hours invoiced ahead of their delivery
+/// (an issued invoice keeps their quantity). A line delivered by hand is
+/// work of its own and carries no report (QA3 C S1-2).
+async fn interpreter_hours_beyond_order_lines(
+    conn: &mut sqlx::PgConnection,
+    order_id: Uuid,
+    service_name: Option<&str>,
+    unit_price: Option<rust_decimal::Decimal>,
+    vat_rate: Option<rust_decimal::Decimal>,
+) -> Result<rust_decimal::Decimal, sqlx::Error> {
+    sqlx::query_scalar::<_, rust_decimal::Decimal>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT COALESCE((
+                   SELECT SUM(report.hours)
+                   FROM interpreter_reports report
+                   JOIN appointments visit ON visit.id = report.appointment_id
+                   WHERE visit.order_id = $1
+                     AND report.approval_status = 'approved'
+                     AND report.billing_reversed_at IS NULL
+               ), 0) - COALESCE((
+                   SELECT SUM(ol.quantity)
+                   FROM order_leistungen ol
+                   LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
+                   WHERE ol.order_id = $1
+                     AND ol.status IN ('delivered', 'approved', 'invoiced')
+                     AND ol.source_medical_appointment_id IS NULL
+                     AND (ol.source_interpreter_report_id IS NOT NULL
+                          OR (ol.status = 'invoiced'
+                              AND ol.delivered_at IS NULL
+                              AND ol.approved_at IS NULL))
+                     AND {service}
+               ), 0)"#,
+        service = order_line_is_catalog_service_sql("$2", "$3", "$4", "$5"),
+    )))
+    .bind(order_id)
+    .bind(INTERPRETER_HOURS_SERVICE_KEY)
+    .bind(service_name)
+    .bind(unit_price)
+    .bind(vat_rate)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 async fn load_interpreter_report_billing_projection(
@@ -11100,11 +11169,34 @@ async fn load_interpreter_report_billing_projection(
         ));
     }
 
-    let Some(_) = order_id else {
+    let Some(order_id) = order_id else {
         return Ok((None, Some("missing_order".to_string()), None));
     };
 
     let catalog = load_interpreter_hours_catalog_item(state, appointment_date).await?;
+    // A report without a line of its own whose hours the order already
+    // carries (hours invoiced ahead) is billed: nothing is pending.
+    let mut conn = state.db.acquire().await?;
+    let beyond = interpreter_hours_beyond_order_lines(
+        &mut conn,
+        order_id,
+        catalog.as_ref().map(|item| item.service_name.as_str()),
+        catalog.as_ref().map(|item| item.unit_price),
+        catalog.as_ref().map(|item| item.vat_rate),
+    )
+    .await?;
+    drop(conn);
+    if beyond <= rust_decimal::Decimal::ZERO {
+        return Ok((
+            None,
+            Some("synced".to_string()),
+            Some(
+                catalog
+                    .map(|item| item.service_key)
+                    .unwrap_or_else(|| INTERPRETER_HOURS_SERVICE_KEY.to_string()),
+            ),
+        ));
+    }
     Ok((
         None,
         Some(if catalog.is_some() {
