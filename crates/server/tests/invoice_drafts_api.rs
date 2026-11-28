@@ -1584,7 +1584,7 @@ async fn an_interim_keeps_its_chosen_period_and_an_empty_one_is_the_programme() 
 }
 
 #[tokio::test]
-async fn an_invoice_before_the_services_states_the_order_period_as_expected() {
+async fn a_final_invoice_states_the_order_period_as_its_service_period() {
     let Some(fixture) = fixture("expected-period", SERVICES).await else {
         return;
     };
@@ -1614,8 +1614,11 @@ async fn an_invoice_before_the_services_states_the_order_period_as_expected() {
     let (status, issued) = issue(&fixture, &fixture.billing, &invoice_id, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{issued}");
     let text = pdf_text(&fixture, &invoice_id).await;
-    assert!(text.contains("Leistung noch nicht erbracht"), "{text}");
-    assert!(text.contains("Voraussichtlicher"), "{text}");
+    // A final invoice settles the order: «Leistungszeitraum», never «noch
+    // nicht erbracht» or an expected period (owner 2026-11-28).
+    assert!(!text.contains("noch nicht erbracht"), "{text}");
+    assert!(!text.contains("Voraussichtlich"), "{text}");
+    assert!(text.contains("Leistungszeitraum"), "{text}");
     assert!(
         text.contains("20.11.2026") && text.contains("25.11.2026"),
         "{text}"

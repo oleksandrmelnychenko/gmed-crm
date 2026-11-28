@@ -472,6 +472,29 @@ test("a double click on create leaves no dialog behind the invoice's sheet", asy
   expect(fixture.writes).toHaveLength(1);
 });
 
+// Owner 2026-11-28: the document card shows the PDF icon and the invoice
+// type as a chip; a payment through the pay link says so in a chip, next to
+// who booked it.
+test("the invoice sheet shows the type and a pay-link payment as chips", async ({ page }) => {
+  const fixture = await prepare(page);
+  Object.assign(fixture.invoice, { status: "paid", released_at: "2026-09-07T10:00:00Z", paid_amount: "1428", balance_due: "0" });
+  await page.route(`**/api/v1/invoices/${invoiceId}/payments`, route => route.fulfill({ json: { items: [{
+    id: "payment-1", invoice_id: invoiceId, transaction_type: "payment", reverses_transaction_id: null, reversed_by_transaction_id: null,
+    is_reversed: false, amount_gross: "1428", effective_amount_gross: "1428", payment_method: "mollie", payment_reference: "tr_test",
+    received_on: "2026-09-08", note: "Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)", created_by_name: "Ivan Testov", created_at: "2026-09-08T10:00:00Z",
+  }] } }));
+  await page.goto(`/invoices?invoice=${invoiceId}`);
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.locator('[data-slot="pdf-file-icon"]').first()).toBeVisible();
+  await expect(sheet.getByText("· PDF")).toHaveCount(0);
+  const chip = sheet.getByTestId("payment-pay-link-chip");
+  await chip.scrollIntoViewIfNeeded();
+  await expect(chip).toHaveText("Онлайн-оплата через Mollie (ссылка на оплату без входа)");
+  await expect(chip).toHaveClass(/rounded-full/);
+  await expect(chip.locator("xpath=following-sibling::span")).toHaveText("Ivan Testov");
+  expect(fixture.errors).toEqual([]);
+});
+
 // Owner 2026-11-28: after a `?create=1…` link («Промежуточный счёт» of a
 // patient) the dialog closed on the list and the new draft never opened, so
 // it was not released and kept the positions of the order reserved.

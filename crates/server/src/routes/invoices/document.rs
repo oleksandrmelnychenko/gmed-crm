@@ -686,21 +686,25 @@ async fn load_rendered_service_period(
 /// The time of supply an invoice states (§ 14 Abs. 4 Nr. 6 UStG): the period
 /// of its services and whether it bills services still ahead.
 ///
-/// A settlement invoice (interim or final) that bills a service neither
-/// delivered nor approved says so. When none of its services is rendered it
-/// claims no date at all — not from planned appointments either; when some
-/// are, the period is the one of the rendered services. An advance invoice is
-/// a prepayment request by its title and keeps the period of the order.
+/// An interim invoice that bills a service neither delivered nor approved
+/// says so. When none of its services is rendered it claims no date at all —
+/// not from planned appointments either; when some are, the period is the one
+/// of the rendered services. An advance invoice is a prepayment request by
+/// its title and keeps the period of the order.
+///
+/// A final invoice settles the order: what it bills counts as rendered. It
+/// never prints «Leistung noch nicht erbracht» or an expected period, only
+/// the service period of its services, else of the order (owner 2026-11-28).
 pub(super) async fn load_invoice_service_timing(
     conn: &mut PgConnection,
     invoice_type: &str,
     order_id: Option<Uuid>,
     line_items: &Value,
 ) -> Result<(Option<(NaiveDate, NaiveDate)>, ServicesNotRendered), sqlx::Error> {
-    let not_rendered = if invoice_type == "advance" {
-        ServicesNotRendered::None
-    } else {
+    let not_rendered = if invoice_type == "interim" {
         services_not_rendered(conn, line_items).await?
+    } else {
+        ServicesNotRendered::None
     };
     let period = match not_rendered {
         ServicesNotRendered::None => {

@@ -63,6 +63,7 @@ import {
   PencilLine,
 } from "lucide-react";
 import { StatusChip } from "@/components/ui/status-chip";
+import { PdfFileIcon } from "@/components/pdf-file-icon";
 
 import { AdminSheetScaffold } from "@/components/admin-page-patterns";
 import {
@@ -290,6 +291,8 @@ import type {
 } from "./model/types";
 const selectClassName = shellSelectClassName;
 const textareaClassName = shellTextareaClass;
+/** The note the server books with a Mollie payment made through the link on the PDF (`online_payment.rs`). */
+const MOLLIE_PAY_LINK_NOTE = "Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)";
 const INVOICE_DEFAULT_FROZEN_COLUMNS = ["invoice_number", "patient_name"];
 /** Amount cells wrap their sub-lines instead of cutting them (QA C-3). */
 const INVOICE_AMOUNT_CELL_CLASS = "min-w-0";
@@ -3334,8 +3337,8 @@ function useStaffInvoicesPageContent() {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
-                        <div className="flex shrink-0 items-center justify-center text-foreground">
-                          <FileText aria-hidden="true" className="size-5" />
+                        <div className="flex shrink-0 items-center justify-center">
+                          <PdfFileIcon className="size-6" />
                         </div>
                         <div className="min-w-[12rem] flex-1">
                           <p className="truncate text-sm font-medium text-foreground">
@@ -3343,9 +3346,11 @@ function useStaffInvoicesPageContent() {
                               ? `${detail.invoice_number}.pdf`
                               : t.revenue_invoices_draft_preview_pdf}
                           </p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {invoiceTypeLabel(detail.invoice_type)} · PDF
-                          </p>
+                          <div className="mt-1">
+                            <StatusBadge tone={invoiceTypeTone(detail.invoice_type)}>
+                              {invoiceTypeLabel(detail.invoice_type)}
+                            </StatusBadge>
+                          </div>
                         </div>
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <Button
@@ -3914,7 +3919,7 @@ function useStaffInvoicesPageContent() {
                                         payment.payment_reference ?? "—",
                                       )}
                                     </div>
-                                  ) : payment.note ? (
+                                  ) : payment.note === MOLLIE_PAY_LINK_NOTE ? null : payment.note ? (
                                     <div className="mt-2 text-xs text-muted-foreground">
                                       {payment.transaction_type === "payment" &&
                                       payment.payment_method === "legacy_import" &&
@@ -3923,9 +3928,18 @@ function useStaffInvoicesPageContent() {
                                         : payment.note.replace(/^Correction: /, text.correctionNotePrefix)}
                                     </div>
                                   ) : null}
-                                  {payment.created_by_name ? (
-                                    <div className="mt-1 text-xs text-muted-foreground">
-                                      {payment.created_by_name}
+                                  {/* Who booked it and, for a payment through the link on the
+                                      PDF, that nobody was signed in: chips (owner 2026-11-28). */}
+                                  {payment.note === MOLLIE_PAY_LINK_NOTE || payment.created_by_name ? (
+                                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                      {payment.note === MOLLIE_PAY_LINK_NOTE ? (
+                                        <StatusChip tone="info" data-testid="payment-pay-link-chip">
+                                          {lang === "de" ? MOLLIE_PAY_LINK_NOTE : "Онлайн-оплата через Mollie (ссылка на оплату без входа)"}
+                                        </StatusChip>
+                                      ) : null}
+                                      {payment.created_by_name ? (
+                                        <StatusChip>{payment.created_by_name}</StatusChip>
+                                      ) : null}
                                     </div>
                                   ) : null}
                                 </div>

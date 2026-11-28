@@ -6543,9 +6543,10 @@ async fn invoice_recipient_is_the_payer_in_pdf_and_einvoice() {
 /// QA 2026-11-10, D-01: the release check announced "Leistung noch nicht
 /// erbracht" and the issued invoice printed a service date taken from the
 /// order's planned appointments. One condition for the warning, the printed
-/// invoice and the e-invoice: an interim or final invoice that bills a service
-/// neither delivered nor approved says so; without a rendered service it
-/// claims no date, with one it keeps that service's date.
+/// invoice and the e-invoice: an interim invoice that bills a service neither
+/// delivered nor approved says so; without a rendered service it claims no
+/// date, with one it keeps that service's date. A final invoice settles the
+/// order and states the service period instead (owner 2026-11-28).
 #[tokio::test]
 async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does() {
     let Some((app, pool, admin_id)) = test_context().await else {
@@ -6603,9 +6604,9 @@ async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does(
         "POST",
         &format!("/api/v1/quotes/{}/invoices", quote["id"].as_str().unwrap()),
         &billing_bearer,
-        // Billed ahead: the planned service proposes nothing (S1-2).
+        // Billed ahead of the service.
         Some(json!({
-            "invoice_type": "final",
+            "invoice_type": "interim",
             "line_items": [{ "line_index": 0, "quantity": 1 }],
         })),
     )
@@ -6633,7 +6634,7 @@ async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does(
         &app,
         &billing_bearer,
         &planned_invoice,
-        "final-not-rendered",
+        "interim-not-rendered",
     )
     .await;
     assert!(
@@ -6661,7 +6662,7 @@ async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does(
         &format!("/api/v1/quotes/{}/invoices", quote["id"].as_str().unwrap()),
         &billing_bearer,
         Some(json!({
-            "invoice_type": "final",
+            "invoice_type": "interim",
             "line_items": [
                 { "line_index": 0, "quantity": 1 },
                 { "line_index": 1, "quantity": 1 },
@@ -6686,6 +6687,54 @@ async fn an_invoice_for_services_not_rendered_says_so_as_its_release_check_does(
     assert!(text.contains("03.09.2026"), "{text}");
     assert!(text.contains("Übrige Leistungen"), "{text}");
     assert!(text.contains("Leistung noch nicht erbracht"), "{text}");
+
+    // A final invoice for a service still planned: no warning, no «noch
+    // nicht erbracht», the appointment of the order is its service date.
+    let final_order = seed_order(&pool, patient_id, admin_id, &format!("{tag}-c")).await;
+    seed_order_leistung(&pool, final_order, "Geplante Leistung", 100.0, "planned").await;
+    sqlx::query(
+        r#"INSERT INTO appointments (
+               patient_id, order_id, appointment_type, title, date, status, created_by
+           ) VALUES ($1, $2, 'non_medical', 'Geplanter Termin', '2027-03-16', 'planned', $3)"#,
+    )
+    .bind(patient_id)
+    .bind(final_order)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let quote = create_quote(&app, &pm_bearer, final_order).await;
+    let (status, draft) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{}/invoices", quote["id"].as_str().unwrap()),
+        &billing_bearer,
+        // The planned service proposes nothing (S1-2): staff type the quantity.
+        Some(json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let final_invoice = draft["id"].as_str().unwrap().to_string();
+    assert_eq!(warning_scope(&draft), None, "{draft}");
+    release_invoice(&app, &billing_bearer, &final_invoice).await;
+    let (status, _, bytes) = binary_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{final_invoice}/pdf"),
+        &billing_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    assert!(!text.contains("noch nicht erbracht"), "{text}");
+    assert!(!text.contains("Voraussichtlich"), "{text}");
+    assert!(text.contains("Leistungsdatum"), "{text}");
+    assert!(text.contains("16.03.2027"), "{text}");
+    let xml = einvoice_xml(&app, &billing_bearer, &final_invoice, "final-planned").await;
+    assert!(!xml.contains("noch nicht erbracht"), "{xml}");
 }
 
 /// Owner 2026-11-10: the patient is told when an invoice is issued and when
