@@ -304,10 +304,8 @@ test.describe("appointments recurring flows", () => {
     await expect(statusScopeSelect).toBeVisible(lazyPageLoad);
     await chooseComboboxOption(page, statusScopeSelect, /Ganze Serie|Вся серия/i);
 
-    const cancelWholeSeriesButton = page
-      .getByRole("button", { name: /Ganze Serie absagen/i })
-      .last();
-    await expect(cancelWholeSeriesButton).toBeVisible();
+    const statusSelect = page.getByTestId("appointment-status-select").last();
+    await expect(statusSelect).toBeVisible();
     const statusChangeRequest = page.waitForRequest((request) => {
       if (
         request.method() !== "POST" ||
@@ -321,7 +319,7 @@ test.describe("appointments recurring flows", () => {
       };
       return payload.status === "cancelled" && payload.recurrence_scope === "series";
     });
-    await cancelWholeSeriesButton.click();
+    await chooseComboboxOption(page, statusSelect, /Ganze Serie absagen/i);
     // Cancelling asks for confirmation and names the affected count (762ee6c4).
     const confirmation = page.getByRole("alertdialog", { name: /Termin wirklich absagen\?/i });
     await expect(confirmation).toContainText("(3)");
@@ -333,9 +331,9 @@ test.describe("appointments recurring flows", () => {
 
     // The refreshed appointment is cancelled; with no active occurrence left the
     // scope is back to this appointment.
-    await expect(
-      page.getByRole("button", { name: /Diesen Termin absagen/i }).last(),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("appointment-status-select").last()).toContainText(
+      /Abgesagt|Storniert/i,
+    );
   });
 
   test("staff can save recurring rule edits and refresh the appointment list", async ({

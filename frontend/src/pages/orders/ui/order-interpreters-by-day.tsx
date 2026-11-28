@@ -567,7 +567,7 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                 <li
                   key={appointment.id}
                   data-testid="order-interpreter-row"
-                  className="grid min-w-0 grid-cols-1 items-start gap-2 px-3 py-2.5 text-sm @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]"
+                  className="grid min-w-0 grid-cols-1 items-start gap-2 px-3 py-2.5 text-sm @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]"
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words">
                     <PortalDateChip icon={Clock3}>{plannedTimeLabel(appointment)}</PortalDateChip>
@@ -578,8 +578,10 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                       <span className="text-xs text-muted-foreground">{appointment.doctor_name}</span>
                     ) : null}
                   </div>
-                  {/* Wraps on a phone, so the answer badge stays inside the card. */}
-                  <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  {/* Who and the answer in one line, the CEO's buttons under it,
+                      then the interpreter's words (owner 2026-11-28). */}
+                  <div className="flex min-w-0 max-w-full flex-col gap-1.5 text-xs">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     {appointment.interpreter_name ? (
                       <span className="min-w-0 break-words text-foreground">
                         {appointment.interpreter_name}
@@ -599,13 +601,13 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                         {de ? response.de : response.ru}
                       </StatusBadge>
                     ) : null}
+                    </div>
                     {answerable ? (
-                      <>
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
                           size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 rounded-lg px-2 text-xs"
+                          className="h-7 gap-1 rounded-lg px-2.5 text-xs bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30"
                           data-testid="order-interpreter-accept"
                           disabled={Boolean(answerBusy)}
                           onClick={() => onAnswer?.(appointment.id, "accepted")}
@@ -620,8 +622,8 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                         <Button
                           type="button"
                           size="sm"
-                          variant="outline"
-                          className="h-7 gap-1 rounded-lg px-2 text-xs text-destructive hover:text-destructive"
+                          variant="destructive"
+                          className="h-7 gap-1 rounded-lg px-2.5 text-xs"
                           data-testid="order-interpreter-decline"
                           disabled={Boolean(answerBusy)}
                           onClick={() => onAnswer?.(appointment.id, "declined")}
@@ -633,7 +635,7 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                           )}
                           {tx("Отклонить", "Ablehnen")}
                         </Button>
-                      </>
+                      </div>
                     ) : null}
                     {/* The interpreter's question or reason, in full (owner 2026-11-28). */}
                     {appointment.interpreter_name && appointment.interpreter_response_comment ? (

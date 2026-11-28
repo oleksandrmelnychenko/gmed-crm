@@ -86,7 +86,6 @@ import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
 import { useScheduleWarnings } from "@/pages/appointments/model/schedule-warnings";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
-  appointmentStatusBadgeClassName,
   interpreterResponseBadgeClassName,
 } from "@/pages/appointments/appearance/status-appearance";
 import {
@@ -1134,8 +1133,8 @@ function InterpreterResponseControls({
             <Button
               key={value}
               type="button"
-              variant={value === "accepted" && answered !== "accepted" ? "default" : "outline"}
-              className={value === "declined" ? "text-destructive hover:text-destructive" : undefined}
+              variant={value === "accepted" ? "default" : value === "declined" ? "destructive" : "outline"}
+              className={value === "accepted" ? "bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30" : undefined}
               data-testid={`interpreter-response-${value}`}
               aria-pressed={interpreterResponse === value}
               disabled={
@@ -2209,135 +2208,98 @@ export function AppointmentStatusToggleControl({
     }
   }
 
+  const recurring = Boolean(detail.recurrence_frequency);
+  const recurrenceScope: AppointmentRecurringActionScope = recurring
+    ? statusRecurrenceScope
+    : "single";
+  const statusOptions = STATUS_OPTIONS.map((status) => {
+    const active = visibleStatus === status;
+    const isNoop = selectedRecurringStatusTargets.every((item) => item.status === status);
+    const transitionAllowed = selectedRecurringStatusTargets.every((item) =>
+      canTransitionAppointmentStatus(item.status as AppointmentStatus, status),
+    );
+    const completionBlocked = status === "completed" && completionScopeBlockers.length > 0;
+    const completionTooEarly = status === "completed" && completionDateBlockers.length > 0;
+    // The current status names the state; "cancel" names the action and how
+    // far it reaches in a series.
+    const label =
+      recurring && status === "cancelled" && !active
+        ? statusRecurrenceScope === "following"
+          ? t.appointments_cancel_this_and_following
+          : statusRecurrenceScope === "series"
+            ? t.appointments_cancel_whole_series
+            : appointmentText("appointments_cancel_this_occurrence")
+        : statusLabel(status);
+    return {
+      status,
+      label,
+      disabled: !active && (isNoop || !transitionAllowed || completionBlocked || completionTooEarly),
+    };
+  });
+  // One combobox instead of a row of chips (owner 2026-11-28).
+  const statusSelect = (
+    <NativeComboboxSelect
+      value={visibleStatus}
+      aria-label={t.users_status}
+      data-testid="appointment-status-select"
+      disabled={Boolean(busyAction)}
+      onChange={(event) => {
+        const status = event.target.value as AppointmentStatus;
+        if (status === "cancelled") {
+          setPendingCancellation({
+            scope: recurrenceScope,
+            targetCount: selectedRecurringStatusTargets.length,
+          });
+          return;
+        }
+        void handleStatusChange(status, recurrenceScope);
+      }}
+      className={selectClassName}
+    >
+      {statusOptions.map((option) => (
+        <option key={option.status} value={option.status} disabled={option.disabled}>
+          {option.label}
+        </option>
+      ))}
+    </NativeComboboxSelect>
+  );
+
   return (
-    <div className={cn("space-y-4", className)}>
-      {detail.recurrence_frequency ? (
-        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-end">
-          <div className="w-full md:w-[240px]">
-            <Field label={t.appointments_scope_apply_status}>
-              <NativeComboboxSelect
-                value={statusRecurrenceScope}
-                onChange={(event) =>
-                  setStatusRecurrenceScope(
-                    event.target.value as AppointmentRecurringActionScope,
-                  )
-                }
-                className={selectClassName}
-              >
-                <option value="single">{t.appointments_scope_single}</option>
-                <option value="following">{t.appointments_scope_following}</option>
-                <option value="series">{t.appointments_scope_series}</option>
-              </NativeComboboxSelect>
-            </Field>
+    <div className={cn("space-y-3", className)}>
+      {/* Two comboboxes in one line, no labels of their own: the place that
+          shows the control names it «Статус»; in a series the second one says
+          how far the change reaches. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-[240px]">{statusSelect}</div>
+        {recurring ? (
+          <div className="w-full sm:w-[240px]">
+            <NativeComboboxSelect
+              value={statusRecurrenceScope}
+              aria-label={t.appointments_scope_apply_status}
+              onChange={(event) =>
+                setStatusRecurrenceScope(
+                  event.target.value as AppointmentRecurringActionScope,
+                )
+              }
+              className={selectClassName}
+            >
+              <option value="single">{t.appointments_scope_single}</option>
+              <option value="following">{t.appointments_scope_following}</option>
+              <option value="series">{t.appointments_scope_series}</option>
+            </NativeComboboxSelect>
           </div>
-        </div>
-      ) : null}
-      <div className="pb-1">
-        <div
-          className="flex w-full flex-wrap gap-1.5"
-          role="group"
-          aria-label={t.users_status}
-        >
-          {STATUS_OPTIONS.map((status) => {
-            const recurrenceScope = detail.recurrence_frequency
-              ? statusRecurrenceScope
-              : "single";
-            const nextBusyAction = statusActionKey(detail.id, status, recurrenceScope);
-            const active = visibleStatus === status;
-            const isNoop = selectedRecurringStatusTargets.every(
-              (item) => item.status === status,
-            );
-            const transitionAllowed = selectedRecurringStatusTargets.every(
-              (item) =>
-                canTransitionAppointmentStatus(
-                  item.status as AppointmentStatus,
-                  status,
-                ),
-            );
-            const completionBlocked =
-              status === "completed" && completionScopeBlockers.length > 0;
-            const completionTooEarly =
-              status === "completed" && completionDateBlockers.length > 0;
-            const statusDisabled =
-              Boolean(busyAction) ||
-              isNoop ||
-              !transitionAllowed ||
-              completionBlocked ||
-              completionTooEarly;
-            const statusOptionLabel =
-              detail.recurrence_frequency && status === "cancelled"
-                ? statusRecurrenceScope === "following"
-                  ? t.appointments_cancel_this_and_following
-                  : statusRecurrenceScope === "series"
-                    ? t.appointments_cancel_whole_series
-                    : appointmentText("appointments_cancel_this_occurrence")
-                : statusLabel(status);
-            return (
-              <button
-                key={status}
-                type="button"
-                title={
-                  completionTooEarly && transitionAllowed
-                    ? appointmentText("appointments_status_completion_not_before_date")
-                    : completionBlocked
-                    ? appointmentText("appointments_status_completion_blocked")
-                    : !transitionAllowed
-                      ? appointmentText("appointments_status_transition_not_allowed")
-                      : statusOptionLabel
-                }
-                aria-pressed={active}
-                disabled={statusDisabled}
-                onClick={() => {
-                  if (status === "cancelled") {
-                    setPendingCancellation({
-                      scope: recurrenceScope,
-                      targetCount: selectedRecurringStatusTargets.length,
-                    });
-                    return;
-                  }
-                  void handleStatusChange(status, recurrenceScope);
-                }}
-                className={cn(
-                  "relative inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-full border px-3 font-mono text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-70",
-                  active
-                    ? cn(
-                        "font-semibold",
-                        status === "cancelled"
-                          ? "border-rose-200 bg-rose-50 text-rose-700"
-                          : appointmentStatusBadgeClassName(status),
-                      )
-                    : "border-border/60 bg-card text-muted-foreground hover:bg-muted/30 hover:text-foreground",
-                )}
-              >
-                {busyAction === nextBusyAction ? (
-                  <LoaderCircle className="absolute left-2 size-3.5 animate-spin" />
-                ) : null}
-                <span className="min-w-0 truncate">{statusOptionLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-        {completionDateBlockers.length > 0 ? (
-          <p
-            className={cn(tokens.text.muted, "mt-2")}
-            data-testid="appointment-status-completion-date-hint"
-          >
-            {appointmentText("appointments_status_completion_not_before_date")}
-          </p>
+        ) : null}
+        {busyAction ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
         ) : null}
       </div>
-      {detail.recurrence_frequency ? (
+      {completionDateBlockers.length > 0 ? (
+        <p className={tokens.text.muted} data-testid="appointment-status-completion-date-hint">
+          {appointmentText("appointments_status_completion_not_before_date")}
+        </p>
+      ) : null}
+      {recurring ? (
         <div className="space-y-3">
-          <p className={tokens.text.muted}>
-            {t.appointments_scope_targets}{" "}
-            <span className="font-semibold text-foreground">
-              {selectedRecurringStatusTargets.length}
-            </span>{" "}
-            {selectedRecurringStatusTargets.length === 1
-              ? t.appointments_active_occurrence
-              : t.appointments_active_occurrences}
-            .
-          </p>
           {completionScopeBlockers.length > 0 ? (
             <Banner tone="warning" withIcon>
               {t.appointments_workflow_completion_scope_blocked}{" "}

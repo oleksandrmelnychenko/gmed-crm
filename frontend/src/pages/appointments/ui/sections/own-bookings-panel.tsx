@@ -150,7 +150,7 @@ export function OwnInterpreterBookingsPanel({
                       <Button
                         type="button"
                         size="sm"
-                        className="h-8 rounded-lg"
+                        className="h-8 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30"
                         data-testid="own-booking-accept"
                         disabled={Boolean(busy)}
                         onClick={() => void answer(booking.id, "accepted")}
@@ -165,8 +165,8 @@ export function OwnInterpreterBookingsPanel({
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        className="h-8 rounded-lg text-destructive hover:text-destructive"
+                        variant="destructive"
+                        className="h-8 rounded-lg"
                         data-testid="own-booking-decline"
                         disabled={Boolean(busy)}
                         onClick={() => void answer(booking.id, "declined")}
