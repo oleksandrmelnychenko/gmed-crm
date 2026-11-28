@@ -1416,3 +1416,114 @@ async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundabl
         "{advance:?}"
     );
 }
+
+/// Owner request 2026-11-28: «послуга перекладу 2 години були вчора … завтра
+/// 3 години відпрацює». Every approved report is a position of its own,
+/// dated by the day of its visit — in what the dialog offers, in the invoice
+/// and in the «Datum» column of the printed one. A position of more hours
+/// than its report (hours invoiced ahead) states no single day.
+#[tokio::test]
+async fn interpreter_hours_of_two_days_are_two_dated_positions() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    report_hours(&ctx, &ceo, &case, 2.0, 2).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 1).await;
+    let day = |days_ago: i64| gmed_server::app_time::today() - chrono::Duration::days(days_ago);
+
+    // What the create dialog is offered: both reports with their day.
+    let dated_positions = |lists: &[&Value]| {
+        let mut dated = lists
+            .iter()
+            .flat_map(|list| list.as_array().into_iter().flatten())
+            .filter_map(|line| {
+                Some((
+                    line["service_date"].as_str()?.to_string(),
+                    money(&line["quantity"]),
+                ))
+            })
+            .collect::<Vec<_>>();
+        dated.sort();
+        dated
+    };
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    let offered = dated_positions(&[
+        &quote["line_items"],
+        &quote["delivered_services_outside_quote"],
+    ]);
+    assert_eq!(
+        offered
+            .iter()
+            .map(|(date, _)| date.clone())
+            .collect::<Vec<_>>(),
+        vec![day(2).to_string(), day(1).to_string()],
+        "{quote:?}"
+    );
+
+    // The final invoice: two hours of the first day on the quote line, the
+    // three of the second as the service outside it.
+    let second_report = quote["delivered_services_outside_quote"][0]["order_leistung_id"]
+        .as_str()
+        .expect("the second report is offered as a service of its own")
+        .to_string();
+    let (status, invoice) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 2 }],
+            "order_services": [{ "order_leistung_id": second_report, "quantity": 3 }],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let detail = invoice_detail(&ctx, &ceo, &invoice_id).await;
+    assert_eq!(
+        dated_positions(&[&detail["line_items"]]),
+        vec![
+            (day(2).to_string(), Decimal::from(2)),
+            (day(1).to_string(), Decimal::from(3)),
+        ],
+        "{detail:?}"
+    );
+
+    let (status, pdf) = raw_get(
+        &ctx.app,
+        &format!("/api/v1/invoices/{invoice_id}/pdf"),
+        &ceo,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
+    assert!(text.contains("DATUM"), "{text}");
+    // Each day stands in the period of the header and again in its row (the
+    // second report also carries its day in the description of its line).
+    let printed =
+        |date: chrono::NaiveDate| text.matches(&date.format("%d.%m.%Y").to_string()).count();
+    assert!(printed(day(2)) >= 2, "{text}");
+    assert!(printed(day(1)) >= 3, "{text}");
+
+    // Hours invoiced ahead with the first report linked afterwards: eight
+    // hours are not the work of that one day.
+    sqlx::query(
+        r#"UPDATE order_leistungen SET quantity = 8
+           WHERE order_id = $1
+             AND source_interpreter_report_id IN (
+                 SELECT report.id FROM interpreter_reports report WHERE report.hours = 2
+             )"#,
+    )
+    .bind(case.order_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let detail = invoice_detail(&ctx, &ceo, &invoice_id).await;
+    assert_eq!(
+        dated_positions(&[&detail["line_items"]]),
+        vec![(day(1).to_string(), Decimal::from(3))],
+        "{detail:?}"
+    );
+}

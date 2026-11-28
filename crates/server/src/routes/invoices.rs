@@ -6208,10 +6208,6 @@ async fn load_invoice_detail(
     let direct_document_ids = extract_external_document_ids(&raw_line_items);
     let source_line_ids = extract_source_line_ids(&raw_line_items);
     let mut line_items = enrich_invoice_line_items(state, &raw_line_items).await?;
-    // The day each position was rendered, as the printed invoice dates it.
-    if let Err(e) = line_dates::attach_invoice_line_days(&state.db, &mut line_items).await {
-        tracing::error!(error = %e, "load the service days of invoice positions");
-    }
 
     let supporting_documents = if direct_document_ids.is_empty() && source_line_ids.is_empty() {
         Vec::new()
@@ -6618,8 +6614,17 @@ async fn load_invoice_detail(
     .map_err(|e| {
         tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice recipient");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load invoice")
-    })?
-    .map(|recipient| recipient.to_json());
+    })?;
+    // The day each position was rendered, exactly as the printed invoice
+    // dates it: the invoice of a third-party payer carries no visit days.
+    if !recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.is_third_party_payer())
+        && let Err(e) = line_dates::attach_invoice_line_days(&state.db, &mut line_items).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "load the service days of invoice positions");
+    }
+    let recipient = recipient.map(|recipient| recipient.to_json());
     // A draft shows what its release will check about the recipient (missing
     // address, minor patient, recipient other than the contracting party).
     let release_checks = if row
@@ -7627,7 +7632,7 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
 }
 
 /// Width of «Datum» in the positions table: `dd.mm.yyyy` on one line.
-const INVOICE_PDF_DATE_COLUMN_MM: f32 = 22.0;
+const INVOICE_PDF_DATE_COLUMN_MM: f32 = 21.0;
 
 fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static str> {
     let language = context.language.as_str();
@@ -7922,7 +7927,8 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             .line_items
             .iter()
             .any(|item| item.service_day.is_some());
-        let description_width = if dated { 60.0 } else { 82.0 };
+        // The date takes its width from the description and the quantity.
+        let (description_width, quantity_width) = if dated { (65.0, 14.0) } else { (82.0, 18.0) };
         let mut header = Vec::with_capacity(6);
         if dated {
             header.push((
@@ -7939,7 +7945,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             ),
             (
                 invoice_pdf_label(language, "item_quantity"),
-                18.0,
+                quantity_width,
                 InvoicePdfCellAlign::Right,
             ),
             (
@@ -8001,7 +8007,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                     description_width,
                     InvoicePdfCellAlign::Left,
                 ),
-                (quantity, 18.0, InvoicePdfCellAlign::Right),
+                (quantity, quantity_width, InvoicePdfCellAlign::Right),
                 (unit_price.as_str(), 27.0, InvoicePdfCellAlign::Right),
                 (vat_rate.as_str(), 18.0, InvoicePdfCellAlign::Right),
                 (total.as_str(), 29.0, InvoicePdfCellAlign::Right),
@@ -8017,7 +8023,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                 }
                 cells.extend([
                     (text.as_str(), description_width, InvoicePdfCellAlign::Left),
-                    ("", 18.0, InvoicePdfCellAlign::Right),
+                    ("", quantity_width, InvoicePdfCellAlign::Right),
                     ("", 27.0, InvoicePdfCellAlign::Right),
                     ("", 18.0, InvoicePdfCellAlign::Right),
                     ("", 29.0, InvoicePdfCellAlign::Right),

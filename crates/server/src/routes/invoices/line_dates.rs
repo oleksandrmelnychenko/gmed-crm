@@ -7,14 +7,20 @@
 //! own, dated by its appointment — so a position is dated by its service:
 //!
 //! - an order service: the day of its appointment (the visit, the visit an
-//!   interpreter report covers, the service group's visit), else the day it
-//!   was marked delivered ([`ORDER_SERVICE_DAY_SQL`]);
+//!   interpreter report covers, the service group's visit). A service
+//!   without one keeps the day it was marked delivered only in an order
+//!   without a planned period — the rule the invoice's «Leistungszeitraum»
+//!   follows (`document::load_invoice_service_period`), so a position never
+//!   states a day outside the period printed above it;
 //! - a Concierge service: the day it started;
 //! - a re-billed receipt or supplier invoice: the date of that document.
 //!
 //! A position without a rendered service has no day: an advance, a service
 //! still planned, a planned block whose units were delivered on positions of
-//! their own, the credit for what was not delivered. Nothing is stored: the
+//! their own, the credit for what was not delivered. Neither has a position
+//! of more hours than the interpreter report it is linked to (hours invoiced
+//! ahead, the first report linked afterwards): one day would stand for hours
+//! of other days. Nothing is stored: the
 //! days are read when the invoice is printed or shown, and the stored PDF of
 //! a released invoice keeps what it was printed with.
 
@@ -25,7 +31,9 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::document::{ORDER_SERVICE_DAY_SQL, SERVICE_NOT_RENDERED_SQL};
+use super::document::{
+    ORDER_PLANNED_PERIOD_SQL, ORDER_SERVICE_APPOINTMENT_DAY_SQL, SERVICE_NOT_RENDERED_SQL,
+};
 use super::final_delivery::NOT_DELIVERED_CREDIT_SOURCE;
 
 /// The key a position carries in API answers: `YYYY-MM-DD`.
@@ -71,8 +79,26 @@ where
         return Ok(HashMap::new());
     }
     let sql = format!(
-        r#"SELECT service.id, {ORDER_SERVICE_DAY_SQL} AS service_day
+        r#"SELECT service.id,
+                  CASE
+                      -- More hours than the linked report: not one day's work.
+                      WHEN EXISTS (
+                          SELECT 1 FROM interpreter_reports report
+                          WHERE report.id = service.source_interpreter_report_id
+                            AND report.hours < service.quantity
+                      ) THEN NULL
+                      ELSE COALESCE(
+                          dated.appointment_day,
+                          CASE WHEN planned.first_day IS NULL THEN dated.delivered_day END
+                      )
+                  END AS service_day
            FROM order_leistungen service
+           LEFT JOIN orders o ON o.id = service.order_id
+           CROSS JOIN LATERAL (
+               SELECT {ORDER_SERVICE_APPOINTMENT_DAY_SQL} AS appointment_day,
+                      (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date AS delivered_day
+           ) dated
+           CROSS JOIN {ORDER_PLANNED_PERIOD_SQL}
            WHERE service.id = ANY($1)
              AND service.status <> 'cancelled'
              AND NOT {SERVICE_NOT_RENDERED_SQL}"#

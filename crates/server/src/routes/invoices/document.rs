@@ -539,7 +539,7 @@ pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
 
 /// [`ORDER_SERVICE_DAY_SQL`] without the fallback to the day the service was
 /// marked delivered: NULL for a service without an appointment.
-const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
+pub(super) const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
     (SELECT appointment.date FROM appointments appointment
       WHERE appointment.id = service.source_medical_appointment_id
         AND appointment.status <> 'cancelled'),
