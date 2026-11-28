@@ -230,6 +230,22 @@ export function fetchPortalInvoiceDetail(invoiceId: string) {
   return apiFetch<PortalInvoiceItem>(`/me/invoices/${invoiceId}`);
 }
 
+/** Starts (or reuses) the Mollie checkout of the amount to pay. */
+export function startPortalMolliePayment(invoiceId: string) {
+  return apiFetch<{ payment_id: string; checkout_url: string }>(`/me/invoices/${invoiceId}/mollie-payment`, {
+    method: "POST",
+    timeoutMs: 30_000,
+  });
+}
+
+/** The payment's status after the return from Mollie (books a paid one). */
+export function fetchPortalMolliePaymentStatus(invoiceId: string, paymentId: string) {
+  return apiFetch<{ status: string }>(`/me/invoices/${invoiceId}/mollie-payment/${paymentId}`, {
+    forceFresh: true,
+    timeoutMs: 30_000,
+  });
+}
+
 export function fetchPortalInvoicePayments(invoiceId: string) {
   return apiFetch<PortalInvoicePaymentHistoryResponse>(
     `/me/invoices/${invoiceId}/payments`,

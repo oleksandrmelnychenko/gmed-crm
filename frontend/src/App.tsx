@@ -302,6 +302,11 @@ const LeadTrustedPersonsPage = lazy(() =>
     default: module.LeadTrustedPersonsPage,
   })),
 );
+const PayLinkPage = lazy(() =>
+  import("@/pages/pay/pay-link-page").then((module) => ({
+    default: module.PayLinkPage,
+  })),
+);
 const PayerLinkPage = lazy(() =>
   import("@/pages/payer-link/payer-link-page").then((module) => ({
     default: module.PayerLinkPage,
@@ -486,6 +491,7 @@ function AppRoutes() {
           <Route path="/account/two-factor-required" element={<AccountTwoFactorRequiredPage />} />
           <Route path="/payer" element={<PayerLinkPage />} />
           <Route path="/payer/completed" element={<PayerLinkPage />} />
+          <Route path="/pay/:token" element={<PayLinkPage />} />
           <Route element={<AppLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="notifications" element={<PatientNotificationsPage />} />

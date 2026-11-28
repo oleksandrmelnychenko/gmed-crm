@@ -50,6 +50,7 @@ mod final_preview;
 mod ledger_text;
 pub(crate) mod line_comments;
 pub(crate) mod line_terms;
+pub(crate) mod online_payment;
 mod patient_notices;
 pub mod payer;
 pub(crate) mod rebilling_waivers;
@@ -966,6 +967,9 @@ struct InvoicePdfContext {
     order_number: String,
     quote_number: Option<String>,
     language: String,
+    /// The Mollie pay link printed as a QR code (issued invoices with money
+    /// to pay while Mollie is connected; owner 2026-11-28).
+    pay_link_url: Option<String>,
     line_items: Vec<InvoicePdfLineItem>,
     agency: InvoicePdfAgency,
 }
@@ -3502,6 +3506,14 @@ fn invoice_pdf_label<'a>(language: &str, key: &'a str) -> &'a str {
         ("ru", "payment_details") => "Платёжные реквизиты",
         ("en", "payment_details") => "Payment details",
         (_, "payment_details") => "Zahlungsdaten",
+        ("uk", "pay_online") => "Оплатити онлайн",
+        ("ru", "pay_online") => "Оплатить онлайн",
+        ("en", "pay_online") => "Pay online",
+        (_, "pay_online") => "Online bezahlen",
+        ("uk", "pay_online_hint") => "Скануйте QR-код або відкрийте посилання",
+        ("ru", "pay_online_hint") => "Отсканируйте QR-код или откройте ссылку",
+        ("en", "pay_online_hint") => "Scan the QR code or open the link",
+        (_, "pay_online_hint") => "QR-Code scannen oder Link öffnen",
         ("uk", "bank_holder") => "Одержувач",
         ("ru", "bank_holder") => "Получатель",
         ("en", "bank_holder") => "Account holder",
@@ -7163,6 +7175,7 @@ async fn load_invoice_pdf_context_on(
             .try_get::<Option<String>, _>("quote_number")
             .unwrap_or_default(),
         language: resolve_invoice_pdf_language(&languages),
+        pay_link_url: None,
         line_items: pdf_lines,
         agency: InvoicePdfAgency {
             name: setting("agency_name")
@@ -7524,6 +7537,71 @@ fn invoice_pdf_issue_and_due_dates(context: &InvoicePdfContext) -> (NaiveDate, O
         .due_date
         .or_else(|| today.checked_add_days(chrono::Days::new(context.payment_term_days)));
     (today, due_date)
+}
+
+/// The Mollie pay link as a QR code with the link beside it (owner
+/// 2026-11-28): 25 mm square, kept on one page with its caption.
+fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url: &str) {
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::M)
+    else {
+        tracing::warn!("pay link does not fit a QR code");
+        return;
+    };
+    const SIZE_MM: f32 = 25.0;
+    // The quiet zone the scanners need: two modules each side.
+    let modules = code.width();
+    let module_mm = SIZE_MM / (modules as f32 + 4.0);
+    layout.ensure_space(SIZE_MM + 4.0);
+    let top_mm = layout.y_mm;
+    let left_mm = INVOICE_PDF_LEFT_MARGIN_MM;
+    // Pure black on white: scanners need the contrast.
+    let dark = Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None));
+    for (index, color) in code.to_colors().into_iter().enumerate() {
+        if color != qrcode::Color::Dark {
+            continue;
+        }
+        let column = (index % modules) as f32 + 2.0;
+        let row = (index / modules) as f32 + 2.0;
+        append_invoice_pdf_filled_rect(
+            &mut layout.page_ops,
+            left_mm + column * module_mm,
+            top_mm - (row + 1.0) * module_mm,
+            module_mm,
+            module_mm,
+            dark.clone(),
+        );
+    }
+    let text_left_mm = left_mm + SIZE_MM + 4.0;
+    let regular = layout.regular_font.clone();
+    let bold = layout.bold_font.clone();
+    append_invoice_pdf_text_line(
+        &mut layout.page_ops,
+        invoice_pdf_label(language, "pay_online"),
+        text_left_mm,
+        top_mm - 7.0,
+        11.0,
+        &bold,
+        InvoicePdfColor::Body,
+    );
+    append_invoice_pdf_text_line(
+        &mut layout.page_ops,
+        invoice_pdf_label(language, "pay_online_hint"),
+        text_left_mm,
+        top_mm - 12.5,
+        8.5,
+        &regular,
+        InvoicePdfColor::Muted,
+    );
+    append_invoice_pdf_text_line(
+        &mut layout.page_ops,
+        url,
+        text_left_mm,
+        top_mm - 17.5,
+        8.0,
+        &regular,
+        InvoicePdfColor::Body,
+    );
+    layout.y_mm = top_mm - SIZE_MM - 4.0;
 }
 
 fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static str> {
@@ -8089,6 +8167,10 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         layout.spacer(6.0);
     }
 
+    if let Some(url) = context.pay_link_url.as_deref() {
+        render_invoice_pdf_pay_qr(&mut layout, language, url);
+    }
+
     if let Some(notes) = &context.notes {
         layout.text_block(
             invoice_pdf_label(language, "notes_heading"),
@@ -8201,7 +8283,7 @@ async fn list_my_invoices(
     .await
     {
         Ok(rows) => {
-            let items = rows
+            let mut items = rows
                 .into_iter()
                 .map(|row| {
                     let total_gross = row
@@ -8270,6 +8352,7 @@ async fn list_my_invoices(
                     invoice
                 })
                 .collect::<Vec<_>>();
+            online_payment::mark_online_payment(&state, auth.user_id, patient_id, &mut items).await;
             Json(items).into_response()
         }
         Err(e) => {
@@ -8384,6 +8467,9 @@ async fn get_my_invoice(
     }
 
     redact_patient_invoice_payload(&mut invoice);
+    let mut single = vec![invoice];
+    online_payment::mark_online_payment(&state, auth.user_id, patient_id, &mut single).await;
+    let invoice = single.pop().unwrap_or(Value::Null);
     Json(invoice).into_response()
 }
 
@@ -18495,6 +18581,7 @@ async fn update_invoice_status(
                     invoice_id,
                     stored_documents::TRIGGER_RELEASE,
                     Some(auth.user_id),
+                    state.mail_config.console_url.as_deref(),
                 )
                 .await
                 {
@@ -18783,6 +18870,7 @@ mod tests {
             order_number: "ORD-UNIT-1".to_string(),
             quote_number: Some("Q-UNIT-1".to_string()),
             language: "ru".to_string(),
+            pay_link_url: None,
             line_items: super::parse_invoice_pdf_line_items(&serde_json::json!([{
                 "description": "Медицинская консультация",
                 "quantity": "1", "unit_price": "145.00", "vat_rate": "0",
@@ -18810,6 +18898,23 @@ mod tests {
     fn pdf_text(context: &InvoicePdfContext) -> String {
         let bytes = build_invoice_pdf(context).unwrap();
         pdf_extract::extract_text_from_mem(&bytes).unwrap()
+    }
+
+    /// Owner 2026-11-28: the Mollie pay link goes on the invoice as a QR code
+    /// with its caption and the link itself; without one nothing is printed.
+    #[test]
+    fn the_pay_link_prints_as_qr_code_with_caption_and_link() {
+        let mut context = sample_context();
+        context.language = "de".to_string();
+        let url = format!("https://console.gmed-health.com/pay/{}", "ab".repeat(32));
+        context.pay_link_url = Some(url.clone());
+        let text = pdf_text(&context);
+        assert!(text.contains("Online bezahlen"), "{text}");
+        assert!(text.contains("QR-Code scannen oder Link öffnen"), "{text}");
+        assert!(text.contains(&url), "{text}");
+
+        context.pay_link_url = None;
+        assert!(!pdf_text(&context).contains("Online bezahlen"));
     }
 
     #[test]

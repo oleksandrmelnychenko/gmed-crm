@@ -4,6 +4,7 @@ import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalStatCard as
 import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
 import {
   Bell,
+  CreditCard,
   Download,
   FileCheck,
   FileMinus,
@@ -49,6 +50,8 @@ import {
   fetchPortalInvoiceRefunds,
   fetchPortalInvoiceDunningLetters,
   fetchPortalInvoices,
+  fetchPortalMolliePaymentStatus,
+  startPortalMolliePayment,
   uploadPortalPaymentProof,
 } from "@/pages/patients/data/portal-api";
 import {
@@ -63,6 +66,7 @@ import {
   portalInvoiceNothingToPay,
   portalInvoiceShownStatus,
   portalInvoicePaidByRepresentative,
+  portalMollieReturnNotice,
   portalThirdPartyPayerLabel,
   portalOwnOpenBalances,
   portalStatementAvailableCredit,
@@ -99,6 +103,7 @@ function invoiceTypeBadgeTone(invoiceType: string): StatusTone {
 
 function portalPaymentMethodLabel(method: string, lang: string) {
   const labels: Record<string, [string, string]> = {
+    mollie: ["Online (Mollie)", "Онлайн (Mollie)"],
     bank_transfer: ["Überweisung", "Банковский перевод"],
     card: ["Karte", "Карта"],
     cash: ["Bar", "Наличные"],
@@ -415,6 +420,81 @@ function usePatientInvoicesPageContent() {
   // Owner decision 2026-11-13: the other parent pays it — no amount due here.
   const detailListItem = detail ? invoices.find((item) => item.id === detail.id) ?? null : null;
   const detailPaidByRepresentative = Boolean(detailListItem && portalInvoicePaidByRepresentative(detailListItem));
+
+  // Online payment through Mollie (owner 2026-11-28): the button leaves for
+  // Mollie's checkout; Mollie sends the patient back with `?mollie=`.
+  const [payBusyId, setPayBusyId] = useState("");
+  async function payOnline(invoiceId: string) {
+    if (payBusyId) return;
+    setPayBusyId(invoiceId);
+    dispatchInvoicesState({ error: "", notice: "" });
+    try {
+      const started = await startPortalMolliePayment(invoiceId);
+      window.location.assign(started.checkout_url);
+    } catch {
+      setPayBusyId("");
+      dispatchInvoicesState({
+        error: lang === "de"
+          ? "Die Online-Zahlung ist gerade nicht möglich. Bitte später erneut versuchen."
+          : "Онлайн-оплата сейчас недоступна. Повторите попытку позже.",
+      });
+    }
+  }
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentId = params.get("mollie");
+    const invoiceId = params.get("invoice");
+    if (!paymentId || !invoiceId) return;
+    let cancelled = false;
+    params.delete("mollie");
+    params.delete("invoice");
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    dispatchInvoicesState({ selectedInvoiceId: invoiceId });
+    void (async () => {
+      let status = "unknown";
+      // Mollie may still be confirming the payment right after the return.
+      for (let attempt = 0; attempt < 4 && !cancelled; attempt += 1) {
+        try {
+          status = (await fetchPortalMolliePaymentStatus(invoiceId, paymentId)).status;
+        } catch {
+          status = "unknown";
+        }
+        if (!["open", "pending", "authorized", "unknown"].includes(status)) break;
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      }
+      if (cancelled) return;
+      const message = portalMollieReturnNotice(status, lang);
+      clearApiCache("/me/invoices");
+      dispatchInvoicesState((current) => ({
+        notice: message.tone === "error" ? "" : message.text,
+        error: message.tone === "error" ? message.text : "",
+        version: current.version + 1,
+      }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Only on arrival from Mollie.
+  }, []);
+  const payOnlineLabel = lang === "de" ? "Online bezahlen" : "Оплатить онлайн";
+  const payOnlineButton = (invoice: PortalInvoiceItem, compact = false) =>
+    invoice.online_payment_available ? (
+      <Button
+        type="button"
+        size="sm"
+        className={cn(compact ? "mt-1.5 h-7 gap-1 rounded-md px-2 text-xs" : tokens.control.primaryButton)}
+        disabled={Boolean(payBusyId)}
+        data-testid="portal-invoice-pay-online"
+        onClick={(event) => {
+          event.stopPropagation();
+          void payOnline(invoice.id);
+        }}
+      >
+        {payBusyId === invoice.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
+        {payOnlineLabel}
+      </Button>
+    ) : null;
 
   async function handlePaymentProofUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -870,7 +950,7 @@ function usePatientInvoicesPageContent() {
                         {amountsVisible ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency) : t.portal_invoices_hidden}
                         {amountsVisible ? portalInvoiceCreditLine(invoice, lang, formatPortalCurrency) ? <div className="mt-0.5 text-xs font-sans text-muted-foreground">{portalInvoiceCreditLine(invoice, lang, formatPortalCurrency)}</div> : null : null}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums text-foreground">{openAmountText(invoice)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums text-foreground">{openAmountText(invoice)}{payOnlineButton(invoice, true)}</td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">{paymentProofText(invoice)}</td>
                     </tr>
                   );
@@ -928,6 +1008,7 @@ function usePatientInvoicesPageContent() {
                       value={paymentProofText(invoice)}
                     />
                   </div>
+                  {payOnlineButton(invoice)}
                 </ListItem>
               );
             })}
@@ -967,6 +1048,7 @@ function usePatientInvoicesPageContent() {
                       </h2>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      {payOnlineButton(detail)}
                       <Button
                         type="button"
                         variant="default"

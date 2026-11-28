@@ -28,6 +28,7 @@ pub mod mail;
 pub mod money;
 pub(crate) mod order_document_texts;
 pub(crate) mod patient_notice_language;
+pub mod payments;
 pub(crate) mod pdf_logo;
 pub(crate) mod pdf_text;
 pub mod rate_limit;
@@ -101,6 +102,7 @@ fn build_app_inner(app_state: state::AppState) -> Router {
             .merge(datev::public_router())
             .merge(routes::leads::public_router())
             .merge(routes::lead_payer_link::public_router())
+            .merge(payments::public_router())
             .merge(routes::legal::public_router())
             .merge(routes::messages::public_router())
             .merge(routes::realtime::public_router())

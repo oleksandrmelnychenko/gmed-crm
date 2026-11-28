@@ -153,6 +153,9 @@ export type PortalInvoiceItem = {
   updated_at: string;
   payment_proof_count?: number;
   last_payment_proof_at?: string | null;
+  /** Mollie is connected, the invoice is the viewer's own debt and money is
+   *  left to pay: the «pay online» button shows (owner 2026-11-28). */
+  online_payment_available?: boolean;
   line_items?: PortalInvoiceLineItem[];
   portal_visibility?: InvoicePortalVisibility;
   /** A third party (Kostenübernehmer) receives and pays the invoice: not the patient's own debt. */
@@ -1612,4 +1615,30 @@ export const PORTAL_LANGUAGE_HELPERS = {
 
 export function usePortalLabels() {
   return useLanguageBound(PORTAL_LANGUAGE_HELPERS);
+}
+
+/** What Mollie reports after the return to «Мои счета». */
+export type PortalMollieStatus = "paid" | "open" | "pending" | "authorized" | "canceled" | "expired" | "failed" | "unknown";
+
+/** The notice after the return from Mollie: paid, still processing, or not paid. */
+export function portalMollieReturnNotice(
+  status: PortalMollieStatus | string,
+  lang: string,
+): { tone: "success" | "info" | "error"; text: string } {
+  const de = lang === "de";
+  if (status === "paid") {
+    return { tone: "success", text: de ? "Zahlung erhalten. Vielen Dank!" : "Оплата получена. Спасибо!" };
+  }
+  if (status === "canceled" || status === "expired" || status === "failed") {
+    return {
+      tone: "error",
+      text: de ? "Die Zahlung wurde nicht abgeschlossen." : "Оплата не завершена.",
+    };
+  }
+  return {
+    tone: "info",
+    text: de
+      ? "Die Zahlung wird noch bearbeitet. Der Status wird automatisch aktualisiert."
+      : "Оплата ещё обрабатывается. Статус обновится автоматически.",
+  };
 }

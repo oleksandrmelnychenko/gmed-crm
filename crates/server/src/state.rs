@@ -37,6 +37,10 @@ pub struct AppState {
     pub mail_connection_cache: Arc<crate::mail::connection::Cache>,
     pub document_signatures: Option<Arc<crate::document_signatures::provider::Provider>>,
     pub document_signature_cache: Arc<crate::document_signatures::connection::Cache>,
+    /// Mollie API base ([`crate::payments::mollie_client::MOLLIE_DEFAULT_API_URL`]
+    /// unless `GMED_MOLLIE_API_URL` overrides it, tests only).
+    pub mollie_api_url: Arc<String>,
+    pub mollie_connection_cache: Arc<crate::payments::mollie_connection::Cache>,
     pub dev_demo_onboarding: bool,
 }
 
@@ -79,6 +83,10 @@ impl AppState {
             mail_connection_cache: Arc::new(Mutex::new(None)),
             document_signatures: None,
             document_signature_cache: Arc::new(Mutex::new(None)),
+            mollie_api_url: Arc::new(
+                crate::payments::mollie_client::MOLLIE_DEFAULT_API_URL.to_string(),
+            ),
+            mollie_connection_cache: Arc::new(Mutex::new(None)),
             dev_demo_onboarding: false,
         }
     }
@@ -103,6 +111,14 @@ impl AppState {
     pub fn with_mailer(mut self, config: MailConfig) -> Self {
         self.mailer = Arc::new(Mailer::new(config.clone()));
         self.mail_config = Arc::new(config);
+        self
+    }
+
+    /// Points the Mollie client elsewhere (a fake API in tests).
+    pub fn with_mollie_api_url(mut self, api_url: Option<String>) -> Self {
+        if let Some(api_url) = api_url.filter(|value| !value.trim().is_empty()) {
+            self.mollie_api_url = Arc::new(api_url);
+        }
         self
     }
 

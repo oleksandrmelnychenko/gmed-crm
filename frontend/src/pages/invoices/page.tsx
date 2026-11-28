@@ -861,6 +861,7 @@ function useStaffInvoicesPageContent() {
       other: lang === "de" ? "Sonstige" : "Другое",
       legacy_import: lang === "de" ? "Übernommener Bestand" : "Перенесённый остаток",
       credit_transfer: t.finance_payment_method_credit_transfer,
+      mollie: lang === "de" ? "Online (Mollie)" : "Онлайн (Mollie)",
     } as Record<string, string>,
     sendDunning: (level: string) => t.invoices_workspace_send_dunning.replace("{level}", level),
   };

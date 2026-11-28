@@ -47,6 +47,8 @@ pdf-extract = "0.12.0"
 lopdf = { version = "0.47.0", default-features = false }
 ttf-parser = "0.25.1"
 datamatrix = "0.3"
+# QR code of the Mollie pay link on invoices (matrix only, drawn with printpdf).
+qrcode = { version = "0.14", default-features = false }
 zip = { version = "9.0.3", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1"
 regex = "1"

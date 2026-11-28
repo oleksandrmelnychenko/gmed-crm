@@ -138,3 +138,14 @@ describe("payment proof of a settled invoice (QA 2026-11-15, A-7)", () => {
     expect(portalInvoiceNeedsNoPaymentProof({ status: "overdue" })).toBe(false);
   });
 });
+
+describe("portalMollieReturnNotice", () => {
+  it("tells paid, still processing and not paid apart", async () => {
+    const { portalMollieReturnNotice } = await import("./portal-shared");
+    expect(portalMollieReturnNotice("paid", "de")).toEqual({ tone: "success", text: "Zahlung erhalten. Vielen Dank!" });
+    expect(portalMollieReturnNotice("open", "ru").tone).toBe("info");
+    expect(portalMollieReturnNotice("pending", "ru").tone).toBe("info");
+    expect(portalMollieReturnNotice("canceled", "ru")).toEqual({ tone: "error", text: "Оплата не завершена." });
+    expect(portalMollieReturnNotice("expired", "de").tone).toBe("error");
+  });
+});

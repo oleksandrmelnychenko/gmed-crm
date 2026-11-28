@@ -247,6 +247,8 @@ pub(super) async fn store_invoice_pdf(
     invoice_id: Uuid,
     trigger: &'static str,
     generated_by: Option<Uuid>,
+    // The console origin when the Mollie pay link may go on it (release).
+    pay_link_base: Option<&str>,
 ) -> Result<(Vec<u8>, String, Option<PendingBlob>), axum::response::Response> {
     let failed = |error: sqlx::Error| {
         tracing::error!(%error, %invoice_id, "store invoice document");
@@ -255,7 +257,7 @@ pub(super) async fn store_invoice_pdf(
             "Failed to store the invoice document",
         )
     };
-    let Some(context) = super::load_invoice_pdf_context_on(conn, invoice_id)
+    let Some(mut context) = super::load_invoice_pdf_context_on(conn, invoice_id)
         .await
         .map_err(failed)?
     else {
@@ -266,6 +268,12 @@ pub(super) async fn store_invoice_pdf(
             StatusCode::CONFLICT,
             "Only released invoices are stored",
         ));
+    }
+    if pay_link_base.is_some() {
+        context.pay_link_url =
+            crate::payments::pay_link::pay_link_for_pdf(conn, invoice_id, pay_link_base)
+                .await
+                .map_err(failed)?;
     }
     let bytes = super::render_invoice_pdf_on(conn, &context)
         .await
@@ -339,7 +347,7 @@ pub(super) async fn released_invoice_pdf(
         return Ok((bytes, document.file_name, InvoicePdfSource::Stored));
     }
     let (bytes, file_name, blob) =
-        store_invoice_pdf(conn, invoice_id, TRIGGER_FIRST_DOWNLOAD, Some(actor)).await?;
+        store_invoice_pdf(conn, invoice_id, TRIGGER_FIRST_DOWNLOAD, Some(actor), None).await?;
     if blob.is_some() {
         return Ok((bytes, file_name, InvoicePdfSource::StoredOnFirstDownload));
     }
