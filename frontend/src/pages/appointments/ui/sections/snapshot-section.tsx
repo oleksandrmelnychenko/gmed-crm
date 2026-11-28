@@ -1,3 +1,4 @@
+import { InterpreterComment } from "@/pages/appointments/ui/shared/interpreter-comment";
 import { ClipboardList } from "lucide-react";
 import { memo } from "react";
 
@@ -103,12 +104,9 @@ function AppointmentSnapshotSection({
               </dd>
             ) : null}
             {card.note ? (
-              <dd
-                data-testid="appointment-interpreter-comment"
-                className="mt-1 min-w-0 whitespace-pre-wrap break-words rounded-md border-l-2 border-amber-400 bg-amber-50 px-2 py-1 text-sm leading-snug text-foreground dark:bg-amber-950/30"
-              >
+              <InterpreterComment as="dd" testId="appointment-interpreter-comment" className="mt-1.5 text-sm">
                 {card.note}
-              </dd>
+              </InterpreterComment>
             ) : null}
           </div>
         ))}

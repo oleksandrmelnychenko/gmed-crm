@@ -21,6 +21,7 @@ import {
   type InterpreterOption,
 } from "@/pages/appointments/model/types";
 import { InterpreterSuggestionsPanel } from "@/pages/appointments/ui/sections/interpreter-suggestions-panel";
+import { InterpreterComment } from "@/pages/appointments/ui/shared/interpreter-comment";
 import { AppointmentEditorSheet, Field } from "@/pages/appointments/ui/shared/workspace-primitives";
 
 import {
@@ -636,12 +637,9 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                     ) : null}
                     {/* The interpreter's question or reason, in full (owner 2026-11-28). */}
                     {appointment.interpreter_name && appointment.interpreter_response_comment ? (
-                      <p
-                        data-testid="order-interpreter-comment"
-                        className="basis-full whitespace-pre-wrap break-words rounded-md border-l-2 border-amber-400 bg-amber-50 px-2 py-1 text-xs leading-snug text-foreground dark:bg-amber-950/30"
-                      >
+                      <InterpreterComment testId="order-interpreter-comment" className="basis-full">
                         {appointment.interpreter_response_comment}
-                      </p>
+                      </InterpreterComment>
                     ) : null}
                   </div>
                 </li>
