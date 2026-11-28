@@ -8404,6 +8404,7 @@ async fn list_patient_appointments(
     let scope = crate::access::AppointmentScope::for_role(auth.role);
     let rows = sqlx::query(
         r#"SELECT a.id, a.title, a.date, a.time_start, a.appointment_type, a.care_path_kind, a.status,
+                  a.interpreter_id, a.interpreter_response,
                   p.name AS provider_name, d.name AS doctor_name
            FROM appointments a
            LEFT JOIN providers p ON p.id = a.provider_id
@@ -8449,6 +8450,10 @@ async fn list_patient_appointments(
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "provider_name": if blocked { None } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
                 "doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
+                // The booked interpreter and their answer (the interpreter
+                // reads its own answer per visit, owner 2026-11-28).
+                "interpreter_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default() },
+                "interpreter_response": if blocked { None } else { row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default() },
                 "is_blocked": blocked,
             })
         })

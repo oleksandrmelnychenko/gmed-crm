@@ -12441,6 +12441,156 @@ async fn assigned_interpreter_can_update_response_and_non_assignee_cannot() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// The CEO answers a booking in the interpreter's place (owner 2026-11-28):
+/// the interpreter said yes or no by phone. The interpreter is told, a
+/// clarification stays the interpreter's own question, and the patient card
+/// shows each visit with the answer given to it.
+#[tokio::test]
+async fn the_ceo_answers_a_booking_in_the_interpreters_place() {
+    let Some((app, pool, admin_id, bearer)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("ceo-answers-booking");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
+    let manager_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
+
+    let appointment_id = seed_appointment_slot(
+        &pool,
+        patient_id,
+        provider_id,
+        doctor_id,
+        admin_id,
+        &format!("Appointment {tag}"),
+        "planned",
+        "2027-04-21",
+        "medical",
+        Some("10:00"),
+        Some("11:00"),
+        Some(interpreter_id),
+    )
+    .await;
+    let path = format!("/api/v1/appointments/{appointment_id}/interpreter-response");
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &path,
+        &auth_header_for(manager_id, "patient_manager"),
+        Some(json!({ "response": "accepted" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({ "response": "discussion_requested", "comment": "?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({ "response": "accepted" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response: Option<String> =
+        sqlx::query_scalar("SELECT interpreter_response FROM appointments WHERE id = $1")
+            .bind(appointment_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(response.as_deref(), Some("accepted"));
+    assert_eq!(
+        notifications_of(
+            &pool,
+            interpreter_id,
+            "interpreter_booking_accepted_by_staff"
+        )
+        .await
+        .len(),
+        1
+    );
+
+    // The same answer again tells the interpreter nothing new.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({ "response": "accepted" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        notifications_of(
+            &pool,
+            interpreter_id,
+            "interpreter_booking_accepted_by_staff"
+        )
+        .await
+        .len(),
+        1
+    );
+
+    // The interpreter reads the answer per visit in the patient card.
+    let interpreter_bearer = auth_header_for(interpreter_id, "interpreter");
+    let (status, visits) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/appointments"),
+        &interpreter_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{visits}");
+    let visit = visits
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == appointment_id.to_string())
+        .expect("the booked visit is listed");
+    assert_eq!(visit["interpreter_response"], "accepted");
+    assert_eq!(visit["interpreter_id"], interpreter_id.to_string());
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({ "response": "declined" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response: Option<String> =
+        sqlx::query_scalar("SELECT interpreter_response FROM appointments WHERE id = $1")
+            .bind(appointment_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(response.as_deref(), Some("declined"));
+    assert_eq!(
+        notifications_of(
+            &pool,
+            interpreter_id,
+            "interpreter_booking_declined_by_staff"
+        )
+        .await
+        .len(),
+        1
+    );
+}
+
 async fn notifications_of(pool: &PgPool, user_id: Uuid, kind: &str) -> Vec<Value> {
     sqlx::query_scalar::<_, String>(
         r#"SELECT body FROM user_notifications

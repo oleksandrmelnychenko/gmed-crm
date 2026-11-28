@@ -8148,13 +8148,19 @@ async fn interpreter_response(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<InterpreterResponseReq>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter]) {
+    // The CEO may answer in the interpreter's place (owner 2026-11-28): the
+    // interpreter said yes or no by phone. A clarification stays the
+    // interpreter's own question.
+    let on_behalf = auth.role == Role::Ceo;
+    if !on_behalf
+        && let Err(e) = auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter])
+    {
         return e;
     }
     match body.response.as_str() {
         "accepted" => {}
         "declined" => {}
-        "discussion_requested" => {}
+        "discussion_requested" if !on_behalf => {}
         _ => {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -8203,9 +8209,14 @@ async fn interpreter_response(
     };
     let assigned_interpreter: Option<Uuid> =
         appointment.try_get("interpreter_id").unwrap_or_default();
-    if assigned_interpreter != Some(auth.user_id) {
-        return err(StatusCode::FORBIDDEN, "Not assigned to you");
-    }
+    let interpreter_id = match assigned_interpreter {
+        Some(id) if on_behalf || id == auth.user_id => id,
+        Some(_) => return err(StatusCode::FORBIDDEN, "Not assigned to you"),
+        None if on_behalf => {
+            return err(StatusCode::CONFLICT, "No interpreter is booked");
+        }
+        None => return err(StatusCode::FORBIDDEN, "Not assigned to you"),
+    };
     let status: String = appointment.try_get("status").unwrap_or_default();
     if matches!(status.as_str(), "completed" | "cancelled") {
         return err(
@@ -8226,7 +8237,7 @@ async fn interpreter_response(
                )"#,
         )
         .bind(apt_id)
-        .bind(auth.user_id)
+        .bind(interpreter_id)
         .fetch_one(&mut *tx)
         .await
         {
@@ -8253,7 +8264,7 @@ async fn interpreter_response(
     )
     .bind(apt_id)
     .bind(&body.response)
-    .bind(auth.user_id)
+    .bind(interpreter_id)
     .bind(comment.as_deref())
     .execute(&mut *tx)
     .await;
@@ -8275,7 +8286,7 @@ async fn interpreter_response(
     let Ok(patient_id) = appointment.try_get::<Uuid, _>("patient_id") else {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     };
-    let pair = [(patient_id, auth.user_id)];
+    let pair = [(patient_id, interpreter_id)];
     let link_change = if body.response == "declined" {
         booking_links::end_unbooked_in_tx(
             &mut tx,
@@ -8318,6 +8329,32 @@ async fn interpreter_response(
     } else {
         Vec::new()
     };
+    // The interpreter learns that somebody answered in their place.
+    let interpreter_notifications = if on_behalf
+        && previous_response.as_deref() != Some(body.response.as_str())
+    {
+        let notice = if body.response == "declined" {
+            InterpreterBookingNotice::DeclinedByStaff
+        } else {
+            InterpreterBookingNotice::AcceptedByStaff
+        };
+        match insert_interpreter_booking_notifications(
+            &mut tx,
+            notice,
+            &[BookingNoticeTarget::new(apt_id, interpreter_id)],
+            auth.user_id,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "notify the interpreter about an answer given for them");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    } else {
+        Vec::new()
+    };
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, appointment_id = %apt_id, "interpreter response: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -8330,9 +8367,12 @@ async fn interpreter_response(
         serde_json::json!({
             "from": previous_response,
             "to": body.response,
+            "interpreter_id": interpreter_id,
+            "answered_for_interpreter": on_behalf,
         }),
     ));
     publish_interpreter_work_notifications(&state, apt_id, &notifications).await;
+    publish_appointment_notifications(&state, &interpreter_notifications).await;
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
@@ -9579,6 +9619,10 @@ enum InterpreterBookingNotice {
     Rescheduled,
     /// The interpreter's pending report was rejected without a reviewer.
     ReportAutoRejected,
+    /// The CEO accepted the booking in the interpreter's place.
+    AcceptedByStaff,
+    /// The CEO declined the booking in the interpreter's place.
+    DeclinedByStaff,
 }
 
 impl InterpreterBookingNotice {
@@ -9589,6 +9633,8 @@ impl InterpreterBookingNotice {
             InterpreterBookingNotice::AppointmentCancelled => "interpreter_appointment_cancelled",
             InterpreterBookingNotice::Rescheduled => "interpreter_appointment_rescheduled",
             InterpreterBookingNotice::ReportAutoRejected => "interpreter_report_auto_rejected",
+            InterpreterBookingNotice::AcceptedByStaff => "interpreter_booking_accepted_by_staff",
+            InterpreterBookingNotice::DeclinedByStaff => "interpreter_booking_declined_by_staff",
         }
     }
 
@@ -9602,6 +9648,8 @@ impl InterpreterBookingNotice {
             InterpreterBookingNotice::ReportAutoRejected => {
                 "Interpreter report rejected automatically"
             }
+            InterpreterBookingNotice::AcceptedByStaff => "Your booking was accepted for you",
+            InterpreterBookingNotice::DeclinedByStaff => "Your booking was declined for you",
         }
     }
 }

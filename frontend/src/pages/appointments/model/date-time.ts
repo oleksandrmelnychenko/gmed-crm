@@ -71,12 +71,32 @@ export function readStoredCalendarView(): CalendarView {
   return "timeGridWeek";
 }
 
+/**
+ * The week last looked at is kept for the browser tab only: a new sign-in
+ * opens the calendar on today, not on a week somebody browsed weeks ago
+ * (owner 2026-11-28).
+ */
 export function readStoredCalendarDate(): string {
   if (typeof window === "undefined") return currentDateInput();
-  return (
-    window.localStorage.getItem(CALENDAR_STORAGE_DATE_KEY) ||
-    currentDateInput()
-  );
+  try {
+    return (
+      window.sessionStorage.getItem(CALENDAR_STORAGE_DATE_KEY) ||
+      currentDateInput()
+    );
+  } catch {
+    return currentDateInput();
+  }
+}
+
+export function storeCalendarDate(date: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(CALENDAR_STORAGE_DATE_KEY, date);
+    // The date older versions kept for good.
+    window.localStorage.removeItem(CALENDAR_STORAGE_DATE_KEY);
+  } catch {
+    // Storage blocked: the calendar opens on today.
+  }
 }
 
 /**

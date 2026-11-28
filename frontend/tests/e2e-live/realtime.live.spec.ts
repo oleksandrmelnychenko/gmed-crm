@@ -190,7 +190,7 @@ test.describe("realtime live propagation", () => {
       // Open the week containing the new appointment. On Sundays, tomorrow
       // is outside the default current-week query and cannot appear in it.
       await page.evaluate((date) => {
-        window.localStorage.setItem("gmed_appointments_calendar_date", date);
+        window.sessionStorage.setItem("gmed_appointments_calendar_date", date);
         window.localStorage.setItem("gmed_appointments_calendar_view", "timeGridWeek");
       }, appointmentDate);
       const initialAppointmentsResponsePromise = waitForApiGet(

@@ -582,6 +582,15 @@ const INTERPRETER_WORK_TITLES: Record<string, { de: string; ru: string }> = {
     de: "Ihre Dolmetscherbuchung wurde aufgehoben",
     ru: "Вас сняли с назначения",
   },
+  // The CEO answered in the interpreter's place.
+  interpreter_booking_accepted_by_staff: {
+    de: "Ihr Einsatz wurde für Sie zugesagt",
+    ru: "Назначение подтвердили за вас",
+  },
+  interpreter_booking_declined_by_staff: {
+    de: "Ihr Einsatz wurde für Sie abgelehnt",
+    ru: "Назначение отклонили за вас",
+  },
   interpreter_appointment_cancelled: {
     de: "Gebuchter Termin abgesagt",
     ru: "Приём, на который вы назначены, отменён",
@@ -1015,6 +1024,8 @@ export function notificationHrefForRole(item: Notification, role: string) {
     return role === "concierge" ? "/concierge" : null;
   }
   if (item.entity_type === "document") return `/documents?document=${item.entity_id}`;
+  // A translation the patient asked for in the portal: the translation queue.
+  if (item.entity_type === "translation_request") return "/documents/translation-requests";
   if (item.entity_type === "invoice") return `/invoices?invoice=${item.entity_id}`;
   if (item.entity_type === "external_invoice") {
     return `/company-finance?provider_invoice=${item.entity_id}`;

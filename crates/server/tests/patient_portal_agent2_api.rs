@@ -884,6 +884,155 @@ async fn portal_translation_requests_leave_out_staff_working_data() {
     assert_eq!(staff_row["note"], "Intern: Glossar pruefen");
 }
 
+/// Owner request 2026-11-28: a translation the patient asks for in the portal
+/// becomes a task of the patient's manager (the CEO without one), the staff
+/// are notified, and the task ends with the request.
+#[tokio::test]
+async fn a_portal_translation_request_becomes_a_task_and_a_notification() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("translation-task");
+    let pm_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
+    let patient_user_id = seed_user(&pool, &tag, "patient").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    seed_patient_assignment(&pool, patient_id, patient_user_id, admin_id).await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let document_id = seed_document(
+        &pool,
+        patient_id,
+        admin_id,
+        &format!("Befund {tag}"),
+        "patient_visible",
+    )
+    .await;
+    share_document_with_user(&pool, document_id, patient_user_id, admin_id).await;
+
+    let patient_auth = auth_header_for(patient_user_id, "patient");
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/me/documents/{document_id}/translation-requests"),
+        &patient_auth,
+        Some(json!({ "requested_language": "ru" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let request_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+
+    let (task_id, assigned_to, assigned_by, title, task_patient, task_status): (
+        Uuid,
+        Uuid,
+        Uuid,
+        String,
+        Option<Uuid>,
+        String,
+    ) = sqlx::query_as(
+        r#"SELECT id, assigned_to, assigned_by, title, patient_id, status
+           FROM tasks WHERE source_translation_request_id = $1"#,
+    )
+    .bind(request_id)
+    .fetch_one(&pool)
+    .await
+    .expect("the request has its task");
+    assert_eq!(assigned_to, pm_id);
+    assert_eq!(assigned_by, pm_id, "a patient never authors a task");
+    assert_eq!(task_patient, Some(patient_id));
+    assert_eq!(task_status, "open");
+    assert!(title.starts_with("Übersetzung angefragt"), "{title}");
+    assert!(title.ends_with("(RU)"), "{title}");
+
+    let notified: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM user_notifications
+           WHERE user_id = $1 AND kind = 'translation_request' AND entity_id = $2"#,
+    )
+    .bind(pm_id)
+    .bind(request_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notified, 1);
+
+    // The manager's work center lists it.
+    let pm_auth = auth_header_for(pm_id, "patient_manager");
+    let (status, items) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/concierge-operational-items?assigned_to={pm_id}"),
+        &pm_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    assert!(
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == task_id.to_string()),
+        "{items}"
+    );
+
+    // Fulfilled: the task is done too.
+    let admin_auth = auth_header_for(admin_id, "ceo");
+    let (status, updated) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/translation-requests/{request_id}/update"),
+        &admin_auth,
+        Some(json!({ "status": "completed", "translated_text": "Перевод" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let task_status: String = sqlx::query_scalar("SELECT status FROM tasks WHERE id = $1")
+        .bind(task_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(task_status, "completed");
+
+    // Without a manager the CEO gets the task and the notification.
+    let lone_tag = unique_tag("translation-task-ceo");
+    let lone_user_id = seed_user(&pool, &lone_tag, "patient").await;
+    let lone_patient_id = seed_patient(&pool, admin_id, &lone_tag).await;
+    seed_patient_assignment(&pool, lone_patient_id, lone_user_id, admin_id).await;
+    let lone_document_id = seed_document(
+        &pool,
+        lone_patient_id,
+        admin_id,
+        &format!("Befund {lone_tag}"),
+        "patient_visible",
+    )
+    .await;
+    share_document_with_user(&pool, lone_document_id, lone_user_id, admin_id).await;
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/me/documents/{lone_document_id}/translation-requests"),
+        &auth_header_for(lone_user_id, "patient"),
+        Some(json!({ "requested_language": "ru" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let lone_request_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let (assignee_role, assignee_notified): (String, i64) = sqlx::query_as(
+        r#"SELECT assignee.role::text,
+                  (SELECT count(*) FROM user_notifications notice
+                   WHERE notice.user_id = task.assigned_to
+                     AND notice.kind = 'translation_request'
+                     AND notice.entity_id = $1)
+           FROM tasks task
+           JOIN users assignee ON assignee.id = task.assigned_to
+           WHERE task.source_translation_request_id = $1"#,
+    )
+    .bind(lone_request_id)
+    .fetch_one(&pool)
+    .await
+    .expect("the request without a manager has its task");
+    assert_eq!(assignee_role, "ceo");
+    assert_eq!(assignee_notified, 1);
+}
+
 /// Owner request 2026-11-28: a doctor's dated instruction is tracked as a
 /// task of the patient's manager and reminded on its due day.
 #[tokio::test]

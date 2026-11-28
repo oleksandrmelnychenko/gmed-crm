@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   BellRing,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   ClipboardPlus,
@@ -20,12 +21,15 @@ import {
   ListPlus,
   LoaderCircle,
   MessageCircle,
+  MessageCircleQuestion,
   Plus,
+  X,
   type LucideIcon,
 } from "lucide-react";
 
 import { WritableScope } from "@/components/read-only-scope";
 import { Button } from "@/components/ui/button";
+import { StatusChip } from "@/components/ui/status-chip";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
 import {
@@ -1094,32 +1098,59 @@ function InterpreterResponseControls({
   onResponse: (response: InterpreterResponse, comment: string) => void | Promise<void>;
 }) {
   const { appointmentText, responseLabel } = useAppointmentLabels();
+  const { lang } = useLang();
+  const de = lang === "de";
   const [comment, setComment] = useState(savedComment ?? "");
   useEffect(() => setComment(savedComment ?? ""), [savedComment]);
   const commentMissing = !comment.trim();
+  // What the button does, not the state it leaves: «Подтверждено» beside
+  // «Отклонено» read like two tabs, not like an answer to give (owner
+  // 2026-11-28).
+  const actions: Record<Exclude<InterpreterResponse, "pending">, { label: string; icon: LucideIcon }> = {
+    accepted: { label: de ? "Annehmen" : "Принять", icon: Check },
+    declined: { label: de ? "Ablehnen" : "Отклонить", icon: X },
+    discussion_requested: { label: de ? "Rückfrage" : "Нужно обсудить", icon: MessageCircleQuestion },
+  };
+  const answered = interpreterResponse && interpreterResponse !== "pending" ? interpreterResponse : null;
   return (
     <Section icon={MessageCircle} title={appointmentText("appointments_interpreter_response")}>
+      <div className="mb-3">
+        <StatusChip
+          data-testid="interpreter-response-state"
+          tone={answered === "accepted" ? "success" : answered === "declined" ? "error" : "warning"}
+        >
+          {answered ? responseLabel(answered) : (de ? "Antwort steht aus" : "Ждёт вашего ответа")}
+        </StatusChip>
+      </div>
       <div className="flex flex-wrap gap-2">
         {/* "pending" is the state before an answer, not an answer. */}
-        {INTERPRETER_RESPONSE_OPTIONS.filter((value) => value !== "pending").map((value) => (
-          <Button
-            key={value}
-            variant="ghost"
-            data-workspace-tab
-            aria-pressed={interpreterResponse === value}
-            disabled={
-              closed
-              || Boolean(busyAction)
-              || (value === "discussion_requested" && commentMissing)
-            }
-            onClick={() => void onResponse(value, comment.trim())}
-          >
-            {busyAction === `response:${value}` ? (
-              <LoaderCircle className="size-4 animate-spin" />
-            ) : null}
-            {responseLabel(value)}
-          </Button>
-        ))}
+        {INTERPRETER_RESPONSE_OPTIONS.filter((value): value is Exclude<InterpreterResponse, "pending"> => value !== "pending").map((value) => {
+          const Icon = actions[value].icon;
+          return (
+            <Button
+              key={value}
+              type="button"
+              variant={value === "accepted" && answered !== "accepted" ? "default" : "outline"}
+              className={value === "declined" ? "text-destructive hover:text-destructive" : undefined}
+              data-testid={`interpreter-response-${value}`}
+              aria-pressed={interpreterResponse === value}
+              disabled={
+                closed
+                || Boolean(busyAction)
+                || interpreterResponse === value
+                || (value === "discussion_requested" && commentMissing)
+              }
+              onClick={() => void onResponse(value, comment.trim())}
+            >
+              {busyAction === `response:${value}` ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : (
+                <Icon aria-hidden="true" className="size-4" />
+              )}
+              {actions[value].label}
+            </Button>
+          );
+        })}
       </div>
       <label className="mt-3 block space-y-1.5">
         <span className="text-xs font-medium text-muted-foreground">

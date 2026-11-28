@@ -41,6 +41,9 @@ export type AppointmentItem = {
   status: string;
   provider_name?: string | null;
   doctor_name?: string | null;
+  /** The booked interpreter and their answer; `null` on a blocked slot. */
+  interpreter_id?: string | null;
+  interpreter_response?: string | null;
   /** A medical appointment shown to the concierge without its details. */
   is_blocked?: boolean;
 };

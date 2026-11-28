@@ -35688,6 +35688,14 @@ async fn update_document_translation_request(
         }),
     )
     .await;
+    // The task of a request the patient sent from the portal ends with it.
+    crate::routes::patient_document_requests::close_translation_request_task(
+        &state,
+        request_id,
+        next_status,
+        auth.user_id,
+    )
+    .await;
 
     let response_row = match sqlx::query(
         r#"SELECT dtr.id, dtr.document_id, dtr.patient_id, dtr.requested_language,

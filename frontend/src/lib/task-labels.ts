@@ -63,6 +63,15 @@ const FOLLOW_UP_REMINDER_NOTE_PATTERNS: Array<[RegExp, string]> = [
 export function localizeTaskTitle(title: string, lang: Lang): string {
   const followUpKey = FOLLOW_UP_REMINDER_TITLE_KEYS[title?.trim() ?? ""];
   if (followUpKey) return uiText(followUpKey, lang);
+  // The task of a translation the patient asked for in the portal.
+  if (lang !== "de") {
+    const translation = title?.trim().match(/^Übersetzung angefragt(?:: ([\s\S]+))? \(([A-Z]{2})\)$/);
+    if (translation) {
+      return translation[1]
+        ? `Пациент запросил перевод: ${translation[1]} (${translation[2]})`
+        : `Пациент запросил перевод (${translation[2]})`;
+    }
+  }
   return localizeTimelineTitle(title, (key) => uiText(key, lang));
 }
 

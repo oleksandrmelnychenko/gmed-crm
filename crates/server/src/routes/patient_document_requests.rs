@@ -183,15 +183,56 @@ async fn create_my_document_translation_request(
         }),
     ));
 
+    // The request becomes a task of the patient's manager (owner
+    // 2026-11-28): the work center shows it, not only the translation queue.
+    let document_name = document
+        .try_get::<Option<String>, _>("auto_name")
+        .unwrap_or_default()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            document
+                .try_get::<Option<String>, _>("original_filename")
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let task = match create_translation_request_task(
+        &state,
+        request_id,
+        patient_id,
+        &document_name,
+        requested_language,
+        auth.user_id,
+    )
+    .await
+    {
+        Ok(task) => task,
+        Err(e) => {
+            // The request stands; the translation queue still lists it.
+            tracing::error!(error = %e, request_id = %request_id, "create the task of a patient translation request");
+            None
+        }
+    };
+
     notify_assigned_staff(
         &state,
         patient_id,
         request_id,
+        task.map(|(_, assigned_to)| assigned_to),
         "translation_request",
         "Patient requested document translation",
         "A patient submitted a translation request through the portal.",
     )
     .await;
+    if let Some((task_id, assigned_to)) = task {
+        crate::realtime::publish_task_event(
+            &state,
+            None,
+            "task.created",
+            task_id,
+            json!({ "assigned_to": assigned_to, "status": "open" }),
+        )
+        .await;
+    }
 
     crate::realtime::publish_document_event(
         &state,
@@ -349,10 +390,200 @@ fn normalize_optional_text(value: Option<&str>) -> Option<String> {
     }
 }
 
+/// Title of the task of a portal translation request. German like the other
+/// generated portal tasks; the task lists show it in the user's language.
+fn translation_request_task_title(document_name: &str, language: &str) -> String {
+    let language = language.to_uppercase();
+    let name: String = document_name.trim().chars().take(180).collect();
+    if name.is_empty() {
+        format!("Übersetzung angefragt ({language})")
+    } else {
+        format!("Übersetzung angefragt: {name} ({language})")
+    }
+}
+
+/// Creates the task of a translation request the patient sent from the
+/// portal: assigned to the patient's manager (the earliest active
+/// assignment), else to the CEO. The patient never authors an internal task,
+/// so the assignee is also its author. Returns `(task id, assignee)`, or
+/// `None` when nobody can be named.
+async fn create_translation_request_task(
+    state: &AppState,
+    request_id: Uuid,
+    patient_id: Uuid,
+    document_name: &str,
+    language: &str,
+    actor: Uuid,
+) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let assigned_to: Option<Uuid> = sqlx::query_scalar(
+        r#"SELECT candidate.id
+           FROM (
+               SELECT manager.id, 0 AS priority, assignment.assigned_at AS since
+               FROM patient_assignments assignment
+               JOIN users manager ON manager.id = assignment.user_id
+               WHERE assignment.patient_id = $1
+                 AND assignment.revoked_at IS NULL
+                 AND manager.is_active = true
+                 AND manager.role = 'patient_manager'
+               UNION ALL
+               SELECT ceo.id, 1 AS priority, ceo.created_at AS since
+               FROM users ceo
+               WHERE ceo.is_active = true AND ceo.role = 'ceo'
+           ) candidate
+           ORDER BY candidate.priority, candidate.since, candidate.id
+           LIMIT 1"#,
+    )
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(assigned_to) = assigned_to else {
+        tracing::warn!(request_id = %request_id, "translation request task: nobody to assign");
+        return Ok(None);
+    };
+    let title = translation_request_task_title(document_name, language);
+    let description = format!(
+        "Anfrage aus dem Patientenportal: Übersetzung des Dokuments ins {}.\n\nAnfrage öffnen: /documents/translation-requests",
+        language.to_uppercase()
+    );
+    let task_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO tasks (
+               title, description, assigned_to, assigned_by, patient_id,
+               source_translation_request_id
+           ) VALUES ($1, $2, $3, $3, $4, $5)
+           RETURNING id"#,
+    )
+    .bind(&title)
+    .bind(&description)
+    .bind(assigned_to)
+    .bind(patient_id)
+    .bind(request_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
+           VALUES ($1, 'created', NULL, $2)"#,
+    )
+    .bind(task_id)
+    .bind(json!({
+        "assigned_to": assigned_to,
+        "kind": "task",
+        "status": "open",
+        "task_audience": "internal",
+        "patient_id": patient_id,
+        "system": true,
+        "source_translation_request_id": request_id,
+    }))
+    .execute(&mut *tx)
+    .await?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "create_task",
+            Some(actor),
+            "task",
+            Some(task_id),
+            json!({
+                "assigned_to": assigned_to,
+                "patient_id": patient_id,
+                "source_translation_request_id": request_id,
+            }),
+        ),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Some((task_id, assigned_to)))
+}
+
+/// Closes the task of a translation request that was fulfilled or cancelled
+/// and tells the work center. A request without a task (asked by staff, or
+/// older than the tasks) changes nothing.
+pub(crate) async fn close_translation_request_task(
+    state: &AppState,
+    request_id: Uuid,
+    request_status: &str,
+    actor: Uuid,
+) {
+    let task_status = match request_status {
+        "completed" => "completed",
+        "cancelled" => "cancelled",
+        _ => return,
+    };
+    let closed = async {
+        let mut tx = state.db.begin().await?;
+        let row = sqlx::query(
+            r#"UPDATE tasks
+               SET status = $2,
+                   completed_at = CASE WHEN $2 = 'completed' THEN COALESCE(completed_at, now()) END,
+                   updated_at = now()
+               WHERE source_translation_request_id = $1
+                 AND deleted_at IS NULL
+                 AND status NOT IN ('completed', 'cancelled')
+               RETURNING id, assigned_to"#,
+        )
+        .bind(request_id)
+        .bind(task_status)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        let task_id: Uuid = row.try_get("id")?;
+        let assigned_to: Uuid = row.try_get("assigned_to")?;
+        sqlx::query(
+            r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
+               VALUES ($1, 'status_changed', $2, $3)"#,
+        )
+        .bind(task_id)
+        .bind(actor)
+        .bind(json!({
+            "assigned_to": assigned_to,
+            "status": task_status,
+            "system": true,
+            "source_translation_request_id": request_id,
+        }))
+        .execute(&mut *tx)
+        .await?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "translation_request_task_closed",
+                Some(actor),
+                "task",
+                Some(task_id),
+                json!({ "request_id": request_id, "status": task_status }),
+            ),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(Some((task_id, assigned_to)))
+    }
+    .await;
+    match closed {
+        Ok(Some((task_id, assigned_to))) => {
+            crate::realtime::publish_task_event(
+                state,
+                Some(actor),
+                "task.status_changed",
+                task_id,
+                json!({ "assigned_to": assigned_to, "status": task_status }),
+            )
+            .await;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!(error = %e, request_id = %request_id, "close the task of a translation request");
+        }
+    }
+}
+
 async fn notify_assigned_staff(
     state: &AppState,
     patient_id: Uuid,
     request_id: Uuid,
+    // The assignee of the request's task hears about it too (the CEO when
+    // the patient has no manager).
+    task_assignee: Option<Uuid>,
     kind: &str,
     title: &str,
     body: &str,
@@ -374,6 +605,8 @@ async fn notify_assigned_staff(
                JOIN users u ON u.id = dtr.assigned_to
                WHERE dtr.id = $5
                  AND u.is_active = true
+               UNION
+               SELECT $6::uuid WHERE $6::uuid IS NOT NULL
            ) AS recipients
            RETURNING id, user_id"#,
     )
@@ -382,6 +615,7 @@ async fn notify_assigned_staff(
     .bind(title)
     .bind(body)
     .bind(request_id)
+    .bind(task_assignee)
     .fetch_all(&state.db)
     .await
     {

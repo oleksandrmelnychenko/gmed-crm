@@ -15,10 +15,13 @@ import {
   EmptyCell,
   TabLoader,
 } from "@/components/ui-shell";
+import { StatusChip } from "@/components/ui/status-chip";
+import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { appointmentStatusBadgeClassName } from "@/pages/appointments/appearance/status-appearance";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
+import { ownBookingLabel, ownBookingTone, type OwnBookingResponse } from "@/pages/appointments/model/own-bookings";
 import type { AppointmentStatus } from "@/pages/appointments/model/types";
 
 import type { AppointmentItem } from "../../model/detail-tab-types";
@@ -67,7 +70,10 @@ export function PatientAppointmentsTab({
   tabLoading,
 }: PatientAppointmentsTabProps) {
   const { statusLabel: appointmentStatusLabel } = useAppointmentLabels();
-  const { t: dict } = useLang();
+  const { t: dict, lang } = useLang();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const de = lang === "de";
   const appointmentPagination = useDataTablePagination(
     appointments,
     patientId ?? "",
@@ -155,18 +161,40 @@ export function PatientAppointmentsTab({
         // Same wording and colours as the appointments module.
         accessor: (item) => appointmentStatusLabel(item.status),
         sortable: true,
-        width: 160,
-        render: (item) => (
-          <Badge
-            variant="outline"
-            className={cn(
-              "rounded-full font-mono text-[10px]",
-              appointmentStatusBadgeClassName(item.status as AppointmentStatus),
-            )}
-          >
-            {appointmentStatusLabel(item.status)}
-          </Badge>
-        ),
+        width: 280,
+        render: (item) => {
+          // The interpreter reads its own answer per visit (owner
+          // 2026-11-28): «Запланирован» alone hid a declined booking.
+          const ownAnswer: OwnBookingResponse | null =
+            userId
+            && item.interpreter_id === userId
+            && item.status !== "completed"
+            && item.status !== "cancelled"
+              ? item.interpreter_response === "accepted"
+                || item.interpreter_response === "declined"
+                || item.interpreter_response === "discussion_requested"
+                ? item.interpreter_response
+                : "pending"
+              : null;
+          return (
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "rounded-full font-mono text-[10px]",
+                  appointmentStatusBadgeClassName(item.status as AppointmentStatus),
+                )}
+              >
+                {appointmentStatusLabel(item.status)}
+              </Badge>
+              {ownAnswer ? (
+                <StatusChip tone={ownBookingTone(ownAnswer)} data-testid="patient-appointment-own-answer">
+                  {ownBookingLabel(ownAnswer, de)}
+                </StatusChip>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         id: "provider",
@@ -182,7 +210,7 @@ export function PatientAppointmentsTab({
         ),
       },
     ];
-  }, [appointmentCarePathKindLabel, appointmentTypeLabel, dict, formatDate]);
+  }, [appointmentCarePathKindLabel, appointmentStatusLabel, appointmentTypeLabel, de, dict, formatDate, userId]);
 
   return (
     <TabsContent value="appointments" className="space-y-4 mt-4 min-h-[400px]">

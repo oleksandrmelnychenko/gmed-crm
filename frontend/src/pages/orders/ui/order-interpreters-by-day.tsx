@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Clock3, LoaderCircle, Languages, UserRoundPlus } from "lucide-react";
+import { Check, Clock3, LoaderCircle, Languages, UserRoundPlus, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
@@ -98,6 +98,27 @@ export function OrderInterpretersByDay({
   const savingRef = useRef(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The CEO answers a booking in the interpreter's place (owner 2026-11-28).
+  const canAnswerForInterpreter = user?.role === "ceo";
+  const [answerBusy, setAnswerBusy] = useState("");
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  const answerForInterpreter = async (appointmentId: string, response: "accepted" | "declined") => {
+    if (answerBusy) return;
+    setAnswerBusy(`${appointmentId}:${response}`);
+    setAnswerError(null);
+    try {
+      await apiFetch(`/appointments/${appointmentId}/interpreter-response`, {
+        method: "POST",
+        body: JSON.stringify({ response }),
+      });
+      setLocalNonce((value) => value + 1);
+      onChanged?.();
+    } catch (reason) {
+      setAnswerError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setAnswerBusy("");
+    }
+  };
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [conflictState, setConflicts] = useState<{
     interpreterId: string;
@@ -324,12 +345,15 @@ export function OrderInterpretersByDay({
             {tx("Загружаем приёмы…", "Termine werden geladen…")}
           </div>
         ) : null}
+        {answerError ? <Banner tone="error">{answerError}</Banner> : null}
         {appointments ? (
           <InterpreterDaysTable
             days={days}
             lang={lang}
             locked={locked}
             onAssignDay={openDay}
+            onAnswer={canAnswerForInterpreter && !locked ? (id, response) => void answerForInterpreter(id, response) : undefined}
+            answerBusy={answerBusy}
           />
         ) : null}
       </div>
@@ -476,10 +500,17 @@ type InterpreterDaysTableProps = {
   lang: string;
   locked: boolean;
   onAssignDay: (day: InterpreterDay) => void;
+  /**
+   * The CEO answers in the interpreter's place (owner 2026-11-28); absent for
+   * everybody else.
+   */
+  onAnswer?: (appointmentId: string, response: "accepted" | "declined") => void;
+  /** `<appointment id>:<response>` while an answer is being saved. */
+  answerBusy?: string;
 };
 
 /** The day table itself, without data loading (rendered by tests as is). */
-export function InterpreterDaysTable({ days, lang, locked, onAssignDay }: InterpreterDaysTableProps) {
+export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer, answerBusy = "" }: InterpreterDaysTableProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
   if (days.length === 0) {
@@ -524,6 +555,13 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay }: Interp
                 ? RESPONSE_LABELS[appointment.interpreter_response]
                 : null;
               const missing = needsInterpreter(appointment);
+              const answerable =
+                Boolean(onAnswer)
+                && appointment.status !== "completed"
+                && appointment.status !== "cancelled"
+                && Boolean(appointment.interpreter_name)
+                && (appointment.interpreter_response === "pending"
+                  || appointment.interpreter_response === "discussion_requested");
               return (
                 <li
                   key={appointment.id}
@@ -559,6 +597,42 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay }: Interp
                       >
                         {de ? response.de : response.ru}
                       </StatusBadge>
+                    ) : null}
+                    {answerable ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 rounded-lg px-2 text-xs"
+                          data-testid="order-interpreter-accept"
+                          disabled={Boolean(answerBusy)}
+                          onClick={() => onAnswer?.(appointment.id, "accepted")}
+                        >
+                          {answerBusy === `${appointment.id}:accepted` ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <Check aria-hidden="true" className="size-3.5" />
+                          )}
+                          {tx("Принять", "Zusagen")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 rounded-lg px-2 text-xs text-destructive hover:text-destructive"
+                          data-testid="order-interpreter-decline"
+                          disabled={Boolean(answerBusy)}
+                          onClick={() => onAnswer?.(appointment.id, "declined")}
+                        >
+                          {answerBusy === `${appointment.id}:declined` ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <X aria-hidden="true" className="size-3.5" />
+                          )}
+                          {tx("Отклонить", "Ablehnen")}
+                        </Button>
+                      </>
                     ) : null}
                     {/* The interpreter's question or reason, in full (owner 2026-11-28). */}
                     {appointment.interpreter_name && appointment.interpreter_response_comment ? (

@@ -49,6 +49,7 @@ import {
   endOfWeekInput,
   initialCalendarVisibleRange,
   readStoredCalendarDate,
+  storeCalendarDate,
   readStoredCalendarView,
   startOfWeekInput,
 } from "@/pages/appointments/model/date-time";
@@ -131,6 +132,7 @@ import {
 } from "@/pages/appointments/ui/scheduler/appointments-scheduler-surface";
 import type { QueueScheduleDraft } from "@/pages/appointments/ui/sheets/queue-sheet";
 import { CreateSheetLayer, preloadCreateSheetLayer } from "@/pages/appointments/ui/sheets/create-sheet-layer";
+import { OwnInterpreterBookingsPanel } from "@/pages/appointments/ui/sections/own-bookings-panel";
 import { OwnInterpreterReportsPanel } from "@/pages/appointments/ui/sections/own-reports-panel";
 import {
   LinkedDocumentsSheetLayer,
@@ -162,7 +164,6 @@ import type {
 } from "@/pages/appointments/model/types";
 import {
   BILLING_HANDOFF_PREFIX,
-  CALENDAR_STORAGE_DATE_KEY,
   CALENDAR_STORAGE_VIEW_KEY,
   DOCTOR_FOLLOW_UP_PREFIX,
   EXTERNAL_HANDOFF_PREFIX,
@@ -1231,7 +1232,7 @@ function useStaffAppointmentsPageContent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(CALENDAR_STORAGE_VIEW_KEY, calendarView);
-    window.localStorage.setItem(CALENDAR_STORAGE_DATE_KEY, calendarDate);
+    storeCalendarDate(calendarDate);
   }, [calendarDate, calendarView]);
 
   const handleCreateSheetOpenChange = useCallback(
@@ -1830,6 +1831,14 @@ function useStaffAppointmentsPageContent() {
           appointmentsNotice={appointmentsNotice}
           appointmentsAuxiliaryError={appointmentsAuxiliaryError}
           metadataError={metadataError}
+        />
+
+        {/* The interpreter's bookings of the next weeks with the answer to
+            each: the calendar below shows one week only. */}
+        <OwnInterpreterBookingsPanel
+          onOpenAppointment={openDetailSheet}
+          onChanged={refreshAppointments}
+          reloadToken={appointments}
         />
 
         {/* "Hours and reports" (cabinet link `?focus=reports`): the interpreter's

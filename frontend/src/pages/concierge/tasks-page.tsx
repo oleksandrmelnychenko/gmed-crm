@@ -9,6 +9,8 @@ import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
 import { useLang, type Lang } from "@/lib/i18n";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
+import { OwnInterpreterBookingsPanel } from "@/pages/appointments/ui/sections/own-bookings-panel";
 import { useTaskRealtimeRefresh } from "./use-task-realtime";
 
 import {
@@ -95,6 +97,7 @@ const copy = {
 export function ConciergeTaskManagerPage() {
   const { lang } = useLang();
   const { user } = useAuth();
+  const { staffGo } = useStaffNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const labels = copy[lang];
   const [tasks, setTasks] = useState<ConciergeTask[]>([]);
@@ -526,6 +529,11 @@ export function ConciergeTaskManagerPage() {
           ) : null}
         </div>
       ) : null}
+
+      {/* An interpreter's work is its bookings: they come before the tasks. */}
+      <OwnInterpreterBookingsPanel
+        onOpenAppointment={(id) => staffGo(`/appointments?appointment=${encodeURIComponent(id)}`)}
+      />
 
       <ConciergeTaskManager
         tasks={tasks}
