@@ -116,7 +116,7 @@ import {
 } from "@/components/ui-shell";
 import { apiFetch, clearApiCache, type ApiRequestError } from "@/lib/api";
 import { localizeTaskTitle } from "@/lib/task-labels";
-import { appDateKey, berlinLocalInputToIso } from "@/lib/app-time-zone";
+import { appDateKey, berlinLocalInputToIso, formatAppDate } from "@/lib/app-time-zone";
 import { hasFormChanges } from "@/lib/form-changes";
 import { paymentStatusLabel } from "@/lib/payment-status";
 import {
@@ -233,7 +233,6 @@ import {
 } from "./model/leistung-cancellation";
 import {
   approveOrderLeistung,
-  deliverOrderLeistung,
   completeWorkflowChecklistItem,
   markWorkflowChecklistItemNotRequired,
   reopenWorkflowChecklistItem,
@@ -362,6 +361,10 @@ import {
   CancelLeistungDialog,
   type CancelLeistungTarget,
 } from "./ui/cancel-leistung-dialog";
+import {
+  DeliverLeistungDialog,
+  type DeliverLeistungTarget,
+} from "./ui/deliver-leistung-dialog";
 import {
   OrderCancellationBanner,
   OrderCancellationDialog,
@@ -1287,6 +1290,8 @@ function useOrdersPageContent() {
   const [completeOrderOpenServices, setCompleteOrderOpenServices] = useState<string[]>([]);
   const [cancelLeistungTarget, setCancelLeistungTarget] =
     useState<CancelLeistungTarget | null>(null);
+  const [deliverLeistungTarget, setDeliverLeistungTarget] =
+    useState<DeliverLeistungTarget | null>(null);
   const [agencyServices, setAgencyServices] = useState<AgencyServiceItem[]>([]);
   const [agencyServicesLoaded, setAgencyServicesLoaded] = useState(false);
   // «Добавить в смету» at a visit: the new line belongs to that appointment.
@@ -3383,20 +3388,15 @@ function useOrdersPageContent() {
     }
   }
 
-  async function handleDeliverLeistung(leistungId: string) {
+  // «Отметить как оказанную» asks for the day the service was rendered
+  // (owner 2026-11-28); the dialog sends it.
+  function handleDeliverLeistung(leistungId: string) {
     if (!selectedOrderId) return;
-
-    setApprovingLeistungId(leistungId);
-    try {
-      await deliverOrderLeistung(selectedOrderId, leistungId);
-      triggerReload();
-    } catch (error) {
-      setDetailError(
-        error instanceof Error ? error.message : l("orders_error_approve_leistung"),
-      );
-    } finally {
-      setApprovingLeistungId(null);
-    }
+    const line = orderDetail?.leistungen?.find((item) => item.id === leistungId);
+    setDeliverLeistungTarget({
+      id: leistungId,
+      name: line ? normalizeLeistungDescription(line.description) : "",
+    });
   }
 
   async function handleApproveLeistung(leistungId: string) {
@@ -7785,9 +7785,13 @@ function useOrdersPageContent() {
                                   /> : null}
                                   <LineFact
                                     label={l("orders_erbracht")}
-                                    value={formatDateTimeLabel(
-                                      leistung.delivered_at,
-                                    )}
+                                    // The day stated at «Отметить как оказанную»,
+                                    // else the moment it was marked.
+                                    value={
+                                      leistung.service_date
+                                        ? formatAppDate(leistung.service_date) || leistung.service_date
+                                        : formatDateTimeLabel(leistung.delivered_at)
+                                    }
                                   />
                                   <LineFact
                                     label={l("orders_freigegeben_2")}
@@ -8660,6 +8664,13 @@ function useOrdersPageContent() {
         </SheetContent>
       </Sheet>
 
+      <DeliverLeistungDialog
+        orderId={selectedOrderId}
+        leistung={deliverLeistungTarget}
+        lang={lang}
+        onClose={() => setDeliverLeistungTarget(null)}
+        onDelivered={triggerReload}
+      />
       <CancelLeistungDialog
         orderId={selectedOrderId}
         leistung={cancelLeistungTarget}

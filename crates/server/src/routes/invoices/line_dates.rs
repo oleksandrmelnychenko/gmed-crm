@@ -7,9 +7,10 @@
 //! own, dated by its appointment — so a position is dated by its service:
 //!
 //! - an order service: the day of its appointment (the visit, the visit an
-//!   interpreter report covers, the service group's visit). A service
-//!   without one keeps the day it was marked delivered only in an order
-//!   without a planned period — the rule the invoice's «Leistungszeitraum»
+//!   interpreter report covers, the service group's visit), else the day
+//!   staff stated when marking it delivered (`order_leistungen.service_date`).
+//!   A service with neither keeps the day it was marked delivered only in an
+//!   order without a planned period — the rule the invoice's «Leistungszeitraum»
 //!   follows (`document::load_invoice_service_period`), so a position never
 //!   states a day outside the period printed above it;
 //! - a Concierge service: the day it started;
@@ -89,6 +90,7 @@ where
                       ) THEN NULL
                       ELSE COALESCE(
                           dated.appointment_day,
+                          service.service_date,
                           CASE WHEN planned.first_day IS NULL THEN dated.delivered_day END
                       )
                   END AS service_day

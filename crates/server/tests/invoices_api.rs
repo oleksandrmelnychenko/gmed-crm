@@ -6540,6 +6540,161 @@ async fn invoice_recipient_is_the_payer_in_pdf_and_einvoice() {
     assert!(text.contains("03.09.2026"), "{text}");
 }
 
+/// Owner decision 2026-11-28: «Отметить как оказанную» states the day the
+/// service was rendered. The position of the invoice carries that day and the
+/// «Leistungszeitraum» counts it, also in an order with planned visits (where
+/// the day of the click alone would give no date). A day still ahead is
+/// refused; without a day the service is rendered today.
+#[tokio::test]
+async fn a_service_marked_delivered_by_hand_states_its_day() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("service-date");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    sqlx::query(
+        r#"UPDATE patients
+           SET address_street = 'Hauptstraße 1', address_zip = '80331',
+               address_city = 'München', address_country = 'Deutschland'
+           WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_agency_invoice_settings(&pool, admin_id).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let billing_bearer = auth_header_for(billing_id, "billing");
+    let today = gmed_server::app_time::today();
+    let rendered_on = today - chrono::Duration::days(3);
+
+    // The order has a visit, so it has a planned period of its own.
+    let order = seed_order(&pool, patient_id, admin_id, &tag).await;
+    sqlx::query(
+        r#"INSERT INTO appointments (
+               patient_id, order_id, appointment_type, title, date, status, created_by
+           ) VALUES ($1, $2, 'non_medical', 'Termin', $3, 'planned', $4)"#,
+    )
+    .bind(patient_id)
+    .bind(order)
+    .bind(today - chrono::Duration::days(10))
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let consulting = seed_order_leistung(&pool, order, "Beratungsleistung", 108.0, "planned").await;
+    let transfer = seed_order_leistung(&pool, order, "Transferorganisation", 50.0, "planned").await;
+    let deliver = |service: Uuid, body: Option<Value>| {
+        let app = app.clone();
+        let bearer = pm_bearer.clone();
+        async move {
+            json_request(
+                &app,
+                "POST",
+                &format!("/api/v1/orders/{order}/leistungen/{service}/deliver"),
+                &bearer,
+                body,
+            )
+            .await
+        }
+    };
+
+    let (status, refused) = deliver(
+        consulting,
+        Some(json!({ "service_date": (today + chrono::Duration::days(1)).to_string() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, delivered) = deliver(
+        consulting,
+        Some(json!({ "service_date": rendered_on.to_string() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{delivered}");
+    // No day given: rendered today.
+    let (status, delivered) = deliver(transfer, None).await;
+    assert_eq!(status, StatusCode::OK, "{delivered}");
+    let stored: Vec<(Uuid, Option<chrono::NaiveDate>)> = sqlx::query_as(
+        "SELECT id, service_date FROM order_leistungen WHERE order_id = $1 ORDER BY created_at, id",
+    )
+    .bind(order)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        vec![(consulting, Some(rendered_on)), (transfer, Some(today))]
+    );
+
+    let quote = create_quote(&app, &pm_bearer, order).await;
+    let (status, draft) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{}/invoices", quote["id"].as_str().unwrap()),
+        &billing_bearer,
+        Some(json!({
+            "invoice_type": "interim",
+            "line_items": [
+                { "line_index": 0, "quantity": 1 },
+                { "line_index": 1, "quantity": 1 },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let invoice_id = draft["id"].as_str().unwrap().to_string();
+    let (status, detail) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}"),
+        &billing_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let mut days = detail["line_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|line| line["service_date"].as_str().map(str::to_string))
+        .collect::<Vec<_>>();
+    days.sort();
+    assert_eq!(
+        days,
+        vec![rendered_on.to_string(), today.to_string()],
+        "{detail}"
+    );
+
+    let (status, _, bytes) = binary_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}/pdf"),
+        &billing_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    assert!(text.contains("DATUM"), "{text}");
+    // Once in the period of the header, once in its row.
+    for day in [rendered_on, today] {
+        let printed = day.format("%d.%m.%Y").to_string();
+        assert!(text.matches(&printed).count() >= 2, "{printed}: {text}");
+    }
+    // The planned visit of ten days ago is no service day of this invoice.
+    assert!(
+        !text.contains(
+            &(today - chrono::Duration::days(10))
+                .format("%d.%m.%Y")
+                .to_string()
+        ),
+        "{text}"
+    );
+}
+
 /// Owner request 2026-11-28: every position carries the day it was rendered
 /// («Datum» leads the positions table), so hours of two days are two dated
 /// rows; a position still planned has no day, and an invoice without any

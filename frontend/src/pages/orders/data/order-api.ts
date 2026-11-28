@@ -439,8 +439,10 @@ export function approveOrderLeistung(orderId: string, leistungId: string) {
   return post(`/orders/${orderId}/leistungen/${leistungId}/approve`);
 }
 
-export function deliverOrderLeistung(orderId: string, leistungId: string) {
-  return post(`/orders/${orderId}/leistungen/${leistungId}/deliver`);
+/** Marks a service delivered; `serviceDate` (`YYYY-MM-DD`) is the day it was rendered. */
+export function deliverOrderLeistung(orderId: string, leistungId: string, serviceDate?: string) {
+  const path = `/orders/${orderId}/leistungen/${leistungId}/deliver`;
+  return serviceDate ? postJson<void>(path, { service_date: serviceDate }) : post(path);
 }
 
 export type CancelledOrderLeistung = {

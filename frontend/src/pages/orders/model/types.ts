@@ -110,6 +110,8 @@ export type Leistung = {
   is_cost_passthrough: boolean;
   status: LeistungStatus;
   delivered_at?: string | null;
+  /** The day stated when the service was marked delivered by hand (`YYYY-MM-DD`). */
+  service_date?: string | null;
   approved_at?: string | null;
   cancelled_at?: string | null;
   cancellation_reason?: string | null;

@@ -1,0 +1,132 @@
+import { useEffect, useId, useState } from "react";
+import { CheckCircle2, LoaderCircle } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { Field } from "@/components/ui-shell";
+import { appDateKey } from "@/lib/app-time-zone";
+import type { Lang } from "@/lib/i18n";
+
+import { deliverOrderLeistung } from "../data/order-api";
+
+export type DeliverLeistungTarget = {
+  id: string;
+  /** Display name of the service line. */
+  name: string;
+};
+
+/**
+ * «Отметить как оказанную» asks for the day the service was rendered (owner
+ * 2026-11-28): a service without a visit or an interpreter report has no
+ * other source for the «Datum» of its invoice position. Today is proposed; a
+ * day still ahead is refused.
+ */
+export function DeliverLeistungDialog({
+  orderId,
+  leistung,
+  lang,
+  onClose,
+  onDelivered,
+}: {
+  orderId: string | null;
+  /** The service line to mark; `null` closes the dialog. */
+  leistung: DeliverLeistungTarget | null;
+  lang: Lang;
+  onClose: () => void;
+  onDelivered: () => void;
+}) {
+  const de = lang === "de";
+  const fieldId = useId();
+  const today = appDateKey(new Date());
+  const [serviceDate, setServiceDate] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const leistungId = leistung?.id ?? null;
+
+  useEffect(() => {
+    if (!leistungId) return;
+    setServiceDate(appDateKey(new Date()));
+    setError(null);
+  }, [leistungId]);
+
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) && serviceDate <= today;
+
+  async function submit() {
+    if (!orderId || !leistung || !valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deliverOrderLeistung(orderId, leistung.id, serviceDate);
+      onDelivered();
+      onClose();
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : de
+            ? "Die Leistung konnte nicht als erbracht markiert werden"
+            : "Не удалось отметить услугу как оказанную",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(leistung)} onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+      <DialogContent className="sm:max-w-md" data-testid="deliver-leistung-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            <SectionHeading icon={CheckCircle2}>
+              {de ? "Als erbracht markieren" : "Отметить как оказанную"}
+            </SectionHeading>
+          </DialogTitle>
+        </DialogHeader>
+        <p className="break-words text-sm font-medium text-foreground">{leistung?.name}</p>
+        <Field htmlFor={fieldId} label={de ? "Leistungsdatum" : "Дата оказания"}>
+          <Input
+            id={fieldId}
+            type="date"
+            max={today}
+            value={serviceDate}
+            disabled={busy}
+            aria-invalid={!valid || undefined}
+            onChange={(event) => setServiceDate(event.target.value)}
+          />
+        </Field>
+        {serviceDate > today ? (
+          <p role="alert" className="text-xs text-destructive">
+            {de ? "Das Datum darf nicht in der Zukunft liegen." : "Дата не может быть в будущем."}
+          </p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            {de ? "Abbrechen" : "Отмена"}
+          </Button>
+          <Button
+            type="button"
+            disabled={!valid || busy}
+            data-testid="deliver-leistung-confirm"
+            onClick={() => void submit()}
+          >
+            {busy ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+            {de ? "Als erbracht markieren" : "Отметить как оказанную"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
