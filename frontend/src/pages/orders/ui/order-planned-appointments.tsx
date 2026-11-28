@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Stethoscope, CalendarDays, Clock3, Info, LayoutGrid, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Stethoscope, CalendarDays, Check, Clock3, Info, LayoutGrid, LoaderCircle, TriangleAlert } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { buttonVariants } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { StaffLink } from "@/components/staff-link";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { Banner, StatusBadge } from "@/components/ui-shell";
 import { apiFetch } from "@/lib/api";
+import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-mutations";
 
 import {
   groupAppointmentsByDay,
@@ -274,6 +275,43 @@ export function OrderPlannedAppointments({
   const careTeam = loaded?.orderId === orderId ? loaded.careTeam : null;
   const extraDoctors = addedDoctors.orderId === orderId ? addedDoctors.doctors : [];
   const unreleased = appointments ? unreleasedPlanCount(appointments) : 0;
+  // «Запланирован» is GMED's plan; «Подтверждён» says the clinic confirmed the
+  // slot. The planner sets it here, one visit or all at once (owner 2026-11-28:
+  // visits just created read as «не подтверждены» with no way to confirm them).
+  const unconfirmed = (appointments ?? []).filter(
+    (appointment) => appointment.status === "planned" && !appointment.is_blocked,
+  );
+  const [confirming, setConfirming] = useState<string[] | null>(null);
+  const [confirmAllOpen, setConfirmAllOpen] = useState(false);
+  const confirmingRef = useRef(false);
+  const confirmVisits = async (ids: string[]) => {
+    setConfirmAllOpen(false);
+    if (confirmingRef.current || ids.length === 0) return;
+    confirmingRef.current = true;
+    setConfirming(ids);
+    setError(null);
+    let failed = 0;
+    let firstError = "";
+    for (const id of ids) {
+      try {
+        await updateAppointmentStatus(id, "confirmed");
+      } catch (reason) {
+        failed += 1;
+        if (!firstError) firstError = reason instanceof Error ? reason.message : String(reason);
+      }
+    }
+    confirmingRef.current = false;
+    setConfirming(null);
+    if (failed > 0) {
+      setError(
+        ids.length === 1
+          ? firstError
+          : `${tx("Не подтверждено приёмов", "Nicht bestätigte Termine")}: ${failed}. ${firstError}`,
+      );
+    }
+    if (onChanged) onChanged();
+    else setReleaseNonce((value) => value + 1);
+  };
   const outsideQuoteCount = (appointments ?? []).filter(
     (appointment) => appointment.outside_signed_quote && appointment.status !== "cancelled",
   ).length;
@@ -365,6 +403,35 @@ export function OrderPlannedAppointments({
           <SectionHeading icon={CalendarDays}>{tx("Приёмы заказа", "Termine des Auftrags")}</SectionHeading>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {planning && unconfirmed.length > 0 ? (
+            <button
+              type="button"
+              data-testid="order-planned-appointments-confirm-all"
+              disabled={confirming !== null}
+              onClick={() => setConfirmAllOpen(true)}
+              data-slot="button" data-variant="outline" data-size="sm" className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              {confirming && confirming.length > 1 ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Check aria-hidden="true" className="size-3.5" />
+              )}
+              {tx(`Подтвердить все (${unconfirmed.length})`, `Alle bestätigen (${unconfirmed.length})`)}
+            </button>
+          ) : null}
+          <DirtyDismissConfirmDialog
+            open={confirmAllOpen && unconfirmed.length > 0}
+            title={tx("Клиника подтвердила приёмы?", "Hat die Klinik die Termine bestätigt?")}
+            message={tx(
+              `Приёмы (${unconfirmed.length}) получат статус «Подтверждён».`,
+              `Die Termine (${unconfirmed.length}) erhalten den Status „Bestätigt“.`,
+            )}
+            cancelLabel={tx("Отмена", "Abbrechen")}
+            confirmLabel={tx("Подтвердить", "Bestätigen")}
+            confirmDisabled={confirming !== null}
+            onCancel={() => setConfirmAllOpen(false)}
+            onConfirm={() => void confirmVisits(unconfirmed.map((appointment) => appointment.id))}
+          />
           {canReleasePlan ? (
             <PlanReleaseButton
               count={unreleased}
@@ -518,6 +585,22 @@ export function OrderPlannedAppointments({
                       <StatusBadge tone={status?.tone ?? "neutral"}>
                         {status ? (de ? status.de : status.ru) : appointment.status}
                       </StatusBadge>
+                      {planning && appointment.status === "planned" && !appointment.is_blocked ? (
+                        <button
+                          type="button"
+                          data-testid="order-planned-appointment-confirm"
+                          disabled={confirming !== null}
+                          onClick={() => void confirmVisits([appointment.id])}
+                          data-slot="button" data-variant="outline" data-size="sm" className={buttonVariants({ variant: "outline", size: "sm" })}
+                        >
+                          {confirming?.includes(appointment.id) ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <Check aria-hidden="true" className="size-3.5" />
+                          )}
+                          {tx("Подтвердить", "Bestätigen")}
+                        </button>
+                      ) : null}
                     </div>
                   </li>
                 );

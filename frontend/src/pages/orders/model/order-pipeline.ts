@@ -150,7 +150,7 @@ const MISSING_LABELS: Record<string, Localized> = {
   provider_missing: { de: "Kein Anbieter ausgewählt", ru: "Провайдер не выбран" },
   doctor_missing: { de: "Kein Arzt ausgewählt", ru: "Врач не выбран" },
   appointment_missing: { de: "Noch kein Termin angelegt", ru: "Приёмы ещё не созданы" },
-  appointment_unconfirmed: { de: "Es gibt unbestätigte Termine", ru: "Есть неподтверждённые приёмы" },
+  appointment_unconfirmed: { de: "Die Klinik hat Termine noch nicht bestätigt", ru: "Клиника ещё не подтвердила приёмы" },
   nothing_to_execute: { de: "Keine Termine oder Leistungen vorhanden", ru: "Нет приёмов и услуг для выполнения" },
   appointment_not_completed: { de: "Nicht alle Termine sind abgeschlossen", ru: "Не все приёмы завершены" },
   service_not_delivered: { de: "Nicht alle Leistungen sind erbracht", ru: "Не все услуги оказаны" },
