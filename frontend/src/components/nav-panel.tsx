@@ -16,6 +16,8 @@ import {
   listLeadPortalNavItems,
   listPatientPortalNavItems,
   listStaffNavItems,
+  PATIENT_PORTAL_NAV_GROUPS,
+  type PatientPortalNavGroup,
   type PatientPortalNavItem,
   type StaffNavItem,
   type StaffNavSection,
@@ -38,6 +40,8 @@ interface NavItem {
   /** Said instead of the catalog text (the lead cabinet's shell in its own language). */
   label?: string;
   locked?: boolean;
+  /** The heading the entry stands under in the patient portal. */
+  group?: PatientPortalNavGroup;
 }
 
 const STAFF_NAV_SECTIONS: StaffNavSection[] = [
@@ -73,7 +77,7 @@ function toNavItem(item: StaffNavItem): NavItem {
 }
 
 function toPatientNavItem(item: PatientPortalNavItem): NavItem {
-  return { id: item.id, to: item.to, labelKey: item.labelKey };
+  return { id: item.id, to: item.to, labelKey: item.labelKey, group: item.group };
 }
 
 export function NavPanel() {
@@ -180,7 +184,7 @@ export function NavPanel() {
         {shellPending ? (
           <NavSkeleton collapsed={collapsed} />
         ) : isPatientPortal ? (
-          <NavGroup
+          <PatientNavGroups
             items={patientPortalNav}
             tr={tr}
             translations={t}
@@ -298,6 +302,40 @@ function StaffNavGroups({
         </div>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * The patient portal menu under the headings of the staff patient card
+ * (owner 2026-11-28). The lead cabinet has no groups: one plain list.
+ */
+function PatientNavGroups({ items, collapsed, tr, translations, ...rest }: Parameters<typeof NavGroup>[0]) {
+  const groups = PATIENT_PORTAL_NAV_GROUPS
+    .map((group) => ({ ...group, items: items.filter((item) => item.group === group.id) }))
+    .filter((group) => group.items.length > 0);
+  const ungrouped = items.filter((item) => !item.group);
+  if (groups.length === 0) {
+    return <NavGroup items={items} collapsed={collapsed} tr={tr} translations={translations} {...rest} />;
+  }
+  return (
+    <div className="navigation-groups flex flex-col gap-3">
+      {groups.map((group, index) => (
+        <section key={group.id} data-testid={`portal-nav-group-${group.id}`} className="flex flex-col gap-1">
+          {collapsed
+            ? index > 0 ? <SectionDivider /> : null
+            : <h2 className="navigation-section-label px-3 text-xs font-medium text-muted-foreground">
+                {tr[group.labelKey] ?? formatUnknownValue(group.labelKey, translations)}
+              </h2>}
+          <NavGroup items={group.items} collapsed={collapsed} tr={tr} translations={translations} {...rest} />
+        </section>
+      ))}
+      {ungrouped.length > 0 ? (
+        <div className={cn(!collapsed && "border-t border-sidebar-border pt-3")}>
+          {collapsed ? <SectionDivider /> : null}
+          <NavGroup items={ungrouped} collapsed={collapsed} tr={tr} translations={translations} {...rest} />
+        </div>
+      ) : null}
     </div>
   );
 }

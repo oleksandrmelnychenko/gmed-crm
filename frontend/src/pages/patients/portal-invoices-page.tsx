@@ -1043,18 +1043,19 @@ function usePatientInvoicesPageContent() {
             ) : (
               <>
                 <section className={cn("rounded-xl p-3", tokens.surface.card)}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className={cn(tokens.text.sectionTitle, "inline-flex items-center gap-2")}>
                         <SectionHeading icon={ReceiptText}>{t.portal_invoices_invoice_overview}</SectionHeading>
                       </h2>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {payOnlineButton(detail)}
                       <Button
                         type="button"
                         variant="default"
-                        className={cn(tokens.control.primaryButton, !invoicePdfVisible(detail) && "hidden")}
+                        size="sm"
+                        className={cn(!invoicePdfVisible(detail) && "hidden")}
                         onClick={() =>
                           void openPortalInvoicePdf(detail.id).catch((err) => {
                             dispatchInvoicesState({
@@ -1068,7 +1069,8 @@ function usePatientInvoicesPageContent() {
                       <Button
                         type="button"
                         variant="default"
-                        className={cn(tokens.control.primaryButton, !invoicePdfVisible(detail) && "hidden")}
+                        size="sm"
+                        className={cn(!invoicePdfVisible(detail) && "hidden")}
                         onClick={() =>
                           void downloadPortalInvoicePdf(detail.id, `${detail.invoice_number}.pdf`).catch((err) => {
                             dispatchInvoicesState({

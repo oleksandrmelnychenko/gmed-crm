@@ -113,7 +113,7 @@ function AuthenticatedAppShellContent() {
     <AppShellFrame key={accountPage ? "account" : patientId ?? "account"} workspaceRailKind={workspaceRailKind}>
       <TwoFactorReminder />
       {!accountPage && patients.length > 1 && (
-        <div className="flex flex-wrap items-center gap-3 border-b bg-card px-4 py-3">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2">
           <label htmlFor="portal-patient" className="text-sm font-medium">
             {lang === "de" ? "Patient / Patientin" : "Пациент"}
           </label>
@@ -133,7 +133,7 @@ function AuthenticatedAppShellContent() {
           >
             <option value="" disabled>{lang === "de" ? "Bitte auswählen" : "Выберите пациента"}</option>
             {patients.map((patient) => (
-              <option key={patient.id} value={patient.id}>{patient.name} · {patient.patient_number}</option>
+              <option key={patient.id} value={patient.id}>{patient.name}</option>
             ))}
           </NativeComboboxSelect>
         </div>

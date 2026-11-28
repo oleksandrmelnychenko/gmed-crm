@@ -531,18 +531,27 @@ describe("patient portal routes", () => {
   it("keeps the canonical portal navigation order", () => {
     expect(listPatientPortalNavItems().map((item) => item.to)).toEqual([
       "/",
-      "/notifications",
-      "/chat",
-      "/appointments",
-      "/recommendations",
       "/documents",
-      "/services",
-      "/subscriptions",
-      "/invoices",
-      "/feedback",
       "/privacy",
       "/account",
+      "/appointments",
+      "/services",
+      "/subscriptions",
+      "/chat",
+      "/notifications",
+      "/feedback",
+      "/invoices",
       "/legal",
+    ]);
+    // Recommendations stand on the overview: no menu entry, the page stays.
+    expect(canAccessPatientPortalRoute("/recommendations")).toBe(true);
+    // The groups of the staff patient card; the legal notice stands below them.
+    expect(listPatientPortalNavItems().map((item) => item.group ?? null)).toEqual([
+      "patient", "patient", "patient", "patient",
+      "medicine",
+      "coordination", "coordination", "coordination", "coordination", "coordination",
+      "finance",
+      null,
     ]);
   });
 });

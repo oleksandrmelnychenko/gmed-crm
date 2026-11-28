@@ -228,10 +228,25 @@ export type StaffNavSection =
   | "security"
   | "dsgvo"
   | "admin";
+/**
+ * The groups of the patient portal menu: the same ones as the rail of the
+ * staff patient card (owner 2026-11-28). An entry without a group stands
+ * below them, without a heading.
+ */
+export type PatientPortalNavGroup = "patient" | "medicine" | "coordination" | "finance";
+export const PATIENT_PORTAL_NAV_GROUPS: readonly { id: PatientPortalNavGroup; labelKey: string }[] = [
+  { id: "patient", labelKey: "nav_portal_group_patient" },
+  { id: "medicine", labelKey: "nav_medicine" },
+  { id: "coordination", labelKey: "nav_portal_group_coordination" },
+  { id: "finance", labelKey: "nav_portal_group_finance" },
+];
 export type PatientPortalNavItem = {
   id: string;
   to: string;
   labelKey: string;
+  group?: PatientPortalNavGroup;
+  /** A page of the portal that has no menu entry: reached from the overview and from notifications. */
+  hidden?: boolean;
 };
 export type StaffNavItem = {
   id: string;
@@ -686,18 +701,19 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
 ];
 
 const PATIENT_PORTAL_NAV_ITEMS: readonly PatientPortalNavItem[] = [
-  { id: "dashboard", to: "/", labelKey: "nav_dashboard" },
-  { id: "notifications", to: "/notifications", labelKey: "nav_my_notifications" },
-  { id: "chat", to: "/chat", labelKey: "nav_chat" },
-  { id: "appointments", to: "/appointments", labelKey: "nav_my_appointments" },
-  { id: "recommendations", to: "/recommendations", labelKey: "nav_my_recommendations" },
-  { id: "documents", to: "/documents", labelKey: "nav_my_documents" },
-  { id: "services", to: "/services", labelKey: "nav_my_services" },
-  { id: "subscriptions", to: "/subscriptions", labelKey: "nav_my_subscriptions" },
-  { id: "invoices", to: "/invoices", labelKey: "nav_my_invoices" },
-  { id: "feedback", to: "/feedback", labelKey: "nav_my_feedback" },
-  { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy" },
-  { id: "account", to: "/account", labelKey: "nav_account" },
+  { id: "dashboard", to: "/", labelKey: "nav_portal_overview", group: "patient" },
+  { id: "documents", to: "/documents", labelKey: "nav_my_documents", group: "patient" },
+  { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy", group: "patient" },
+  { id: "account", to: "/account", labelKey: "nav_account", group: "patient" },
+  { id: "appointments", to: "/appointments", labelKey: "nav_my_appointments", group: "medicine" },
+  // Recommendations stand on the overview (owner 2026-11-28); the page stays for the links to it.
+  { id: "recommendations", to: "/recommendations", labelKey: "nav_my_recommendations", group: "medicine", hidden: true },
+  { id: "services", to: "/services", labelKey: "nav_my_services", group: "coordination" },
+  { id: "subscriptions", to: "/subscriptions", labelKey: "nav_my_subscriptions", group: "coordination" },
+  { id: "chat", to: "/chat", labelKey: "nav_chat", group: "coordination" },
+  { id: "notifications", to: "/notifications", labelKey: "nav_my_notifications", group: "coordination" },
+  { id: "feedback", to: "/feedback", labelKey: "nav_my_feedback", group: "coordination" },
+  { id: "invoices", to: "/invoices", labelKey: "nav_my_invoices", group: "finance" },
   { id: "legal", to: "/legal", labelKey: "nav_legal_notice" },
 ] as const;
 
@@ -743,6 +759,7 @@ const PATIENT_LEAD_REQUEST_ITEM: PatientPortalNavItem = {
   id: "lead_request",
   to: "/request",
   labelKey: "nav_my_request",
+  group: "patient",
 };
 
 /**
@@ -764,8 +781,9 @@ export function canAccessPatientPortalRoute(pathname: string): boolean {
 }
 
 export function listPatientPortalNavItems(options: { leadRequests?: boolean } = {}): PatientPortalNavItem[] {
-  if (!options.leadRequests) return [...PATIENT_PORTAL_NAV_ITEMS];
-  const [dashboard, ...rest] = PATIENT_PORTAL_NAV_ITEMS;
+  const items = PATIENT_PORTAL_NAV_ITEMS.filter((item) => !item.hidden);
+  if (!options.leadRequests) return items;
+  const [dashboard, ...rest] = items;
   return [dashboard, PATIENT_LEAD_REQUEST_ITEM, ...rest];
 }
 

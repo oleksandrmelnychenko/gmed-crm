@@ -81,6 +81,9 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
   const actionsInTopbar = hasActions && actionsFitTopbar;
   // A truncated title can still be read in full on hover (QA C-7).
   const titleText = typeof title === "string" || typeof title === "number" ? String(title) : undefined;
+  // The portal shows no page title: the menu names the page (owner 2026-11-28).
+  // The heading stays for screen readers and the browser's outline.
+  const inPageActions = Boolean(actions) && !(portal && topbarTitleShown && topbarSlot && actionsInTopbar);
 
   return (
     <>
@@ -89,13 +92,14 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
           "flex flex-col items-stretch gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between",
           !portal && topbarSlot && (actionsInTopbar || !hasActions) && "lg:hidden",
           !portal && topbarSlot && hasActions && !actionsFitTopbar && "lg:justify-end",
+          portal && !inPageActions && !pageAction && "sr-only",
         )}
       >
         <div className={cn("min-w-0", pageAction && "flex w-full flex-wrap items-center justify-between gap-2", !portal && topbarSlot && "lg:hidden")}>
-          <InPageTitle className="min-w-0 truncate text-lg font-semibold tracking-tight text-foreground" title={titleText}>{title}</InPageTitle>
+          <InPageTitle className={cn("min-w-0 truncate text-lg font-semibold tracking-tight text-foreground", portal && "sr-only")} title={titleText}>{title}</InPageTitle>
           {pageAction}
         </div>
-        {actions && !(portal && topbarTitleShown && topbarSlot && actionsInTopbar) ? (
+        {inPageActions ? (
           <div className="grid w-full grid-cols-2 items-center gap-2 lg:flex lg:w-auto lg:flex-wrap max-lg:[&>*]:min-w-0 max-lg:[&>[data-slot=badge]]:col-span-2 max-lg:[&>[data-slot=badge]]:h-auto max-lg:[&>[data-slot=badge]]:min-h-6 max-lg:[&>[data-slot=badge]]:w-full max-lg:[&>[data-slot=badge]]:whitespace-normal max-lg:[&>button:only-child]:col-span-2 max-lg:[&_:is(button,a)]:min-h-10 max-lg:[&>:is(button,a)]:h-auto max-lg:[&>:is(button,a)]:whitespace-normal max-lg:[&>:is(button,a)]:py-1.5 max-lg:[&>:is(button,a)]:text-center">{actions}</div>
         ) : null}
       </div>

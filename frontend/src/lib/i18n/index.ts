@@ -70,6 +70,10 @@ export interface Translations
   nav_my_privacy: string;
   nav_account: string;
   nav_my_feedback: string;
+  nav_portal_overview: string;
+  nav_portal_group_patient: string;
+  nav_portal_group_coordination: string;
+  nav_portal_group_finance: string;
   nav_feedback: string;
   nav_reports: string;
   nav_learning: string;
