@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { CreditCard, LoaderCircle } from "lucide-react";
+import { CircleCheck, CreditCard, Globe, LoaderCircle, ReceiptText } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { GmedWordmark } from "@/components/gmed-wordmark";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import {
   PAY_TEXT,
@@ -15,6 +16,8 @@ import {
   startPayLinkPayment,
   type PayLinkInfo,
 } from "./pay-link-model";
+
+const GMED_WEBSITE = "https://gmed-health.com";
 
 /** `/pay/:token`: the QR code on an invoice leads here (owner 2026-11-28). */
 export function PayLinkPage() {
@@ -85,13 +88,35 @@ export function PayLinkPage() {
               </div>
             </dl>
           ) : null}
-          {message ? <p role="status" className="text-sm leading-6 text-muted-foreground">{message}</p> : null}
+          {message ? (
+            info?.state === "paid" ? (
+              <p role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
+                {message}
+              </p>
+            ) : (
+              <p role="status" className="text-sm leading-6 text-muted-foreground">{message}</p>
+            )
+          ) : null}
           {problem ? <p role="alert" className="text-sm leading-6 text-destructive">{problem}</p> : null}
           {info?.state === "payable" ? (
             <Button type="button" className="h-10 w-full gap-2 sm:w-auto" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
               {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <CreditCard aria-hidden="true" className="size-4" />}
               {text.pay}
             </Button>
+          ) : null}
+          {info && info.state !== "payable" ? (
+            <div className="flex flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
+              {/* The cabinet's invoices; without a session the login page comes first. */}
+              <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "h-10 gap-2")} data-testid="pay-link-cabinet">
+                <ReceiptText aria-hidden="true" className="size-4" />
+                {text.toCabinet}
+              </a>
+              <a href={GMED_WEBSITE} className={cn(buttonVariants({ variant: "outline" }), "h-10 gap-2")}>
+                <Globe aria-hidden="true" className="size-4" />
+                {text.toWebsite}
+              </a>
+            </div>
           ) : null}
         </div>
       </main>

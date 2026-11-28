@@ -68,6 +68,8 @@ type PayText = {
   notFound: string;
   failed: string;
   processing: string;
+  toCabinet: string;
+  toWebsite: string;
 };
 
 export const PAY_TEXT: Record<PayLang, PayText> = {
@@ -82,6 +84,8 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     notFound: "Dieser Link ist ungültig.",
     failed: "Die Zahlung konnte nicht gestartet werden. Bitte später erneut versuchen.",
     processing: "Ihre Zahlung wird bearbeitet. Bitte laden Sie die Seite in einigen Minuten neu.",
+    toCabinet: "Zum Kundenkonto",
+    toWebsite: "Zur GMED-Website",
   },
   en: {
     title: "Pay your invoice online",
@@ -94,6 +98,8 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     notFound: "This link is not valid.",
     failed: "The payment could not be started. Please try again later.",
     processing: "Your payment is being processed. Please reload this page in a few minutes.",
+    toCabinet: "Go to my account",
+    toWebsite: "GMED website",
   },
   ru: {
     title: "Оплата счёта онлайн",
@@ -106,6 +112,8 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     notFound: "Ссылка недействительна.",
     failed: "Не удалось начать оплату. Повторите попытку позже.",
     processing: "Оплата обрабатывается. Обновите страницу через несколько минут.",
+    toCabinet: "Перейти в кабинет",
+    toWebsite: "На сайт GMED",
   },
   uk: {
     title: "Оплата рахунку онлайн",
@@ -118,6 +126,8 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     notFound: "Посилання недійсне.",
     failed: "Не вдалося почати оплату. Спробуйте пізніше.",
     processing: "Оплата обробляється. Оновіть сторінку за кілька хвилин.",
+    toCabinet: "Перейти в кабінет",
+    toWebsite: "На сайт GMED",
   },
 };
 
