@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { checkLabelledRadio, startClockAt } from "./helpers";
+import { checkLabelledRadio, chooseComboboxOption, startClockAt } from "./helpers";
 import type { LeadRequestRepresentation } from "../../src/pages/patient-lead/lead-request-api";
 
 // Lead cabinet, step 3 "Versicherung & Rechnung" (owner spec 2026-10-11): the
@@ -1393,7 +1393,7 @@ test("staff on a minor's form choose the consent form options for the child and 
     await block.getByRole("checkbox", { name }).check();
   }
   await expect(page.getByTestId("lead-request-consent-form-given")).toHaveCount(0);
-  await page.getByTestId("lead-request-consent-form-record-how").selectOption("phone");
+  await chooseComboboxOption(page, page.getByTestId("lead-request-consent-form-record-how"), "telefonisch");
   await page.getByTestId("lead-request-consent-form-record-save").click();
   await expect(page.getByTestId("lead-request-consent-form-given")).toContainText("Zugestimmt am");
 });

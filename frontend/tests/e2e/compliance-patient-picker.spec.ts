@@ -212,7 +212,7 @@ test("choosing a patient loads it at once; requests and revocations go to that p
   await page.getByRole("button", { name: "Отозвать" }).click();
   const revoke = page.getByTestId("consent-revoke-dialog");
   await expect(revoke.getByTestId("consent-revoke-patient")).toContainText(LABEL_B);
-  await revoke.locator("#consent-revoke-channel").selectOption("email");
+  await chooseComboboxOption(page, revoke.getByRole("combobox", { name: "Как получен отзыв?" }), /^E-?mail$/i);
   await revoke.locator("#consent-revoke-reason").fill("E-Mail vom 12.10.2026, im Postfach abgelegt");
   await revoke.getByRole("button", { name: "Зафиксировать отзыв" }).click();
   await expect.poll(() => mocks.posts.length).toBe(2);

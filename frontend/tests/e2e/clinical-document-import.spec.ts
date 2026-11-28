@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import type { ClinicalDocumentImportDraft } from "../../src/pages/patients/data/clinical-document-import";
-import { pickerSection } from "./helpers";
+import { chooseComboboxOption, pickerSection } from "./helpers";
 
 // Optional local corpus stays outside source control. The default is synthetic.
 const corpus = process.env.PARSER_CORPUS_DIR;
@@ -206,7 +206,7 @@ test("constructor builds typed blocks from selected text and by hand, then order
   const diagnosisForm = dialog.locator('[data-clinical-import-constructor-form="diagnosis"]');
   await diagnosisForm.getByLabel(/^Diagnose \*$/).fill("Prostatakarzinom");
   await diagnosisForm.getByLabel("ICD-10").fill("c61");
-  await diagnosisForm.getByLabel("Sicherheit").selectOption("verdacht");
+  await chooseComboboxOption(page, diagnosisForm.getByRole("combobox", { name: /Sicherheit/ }), "Verdacht");
   await diagnosisForm.getByRole("button", { name: "Zum Entwurf hinzufügen" }).click();
   const cards = dialog.locator("[data-clinical-import-candidate-card]");
   await expect(cards).toHaveCount(3);
@@ -244,8 +244,9 @@ test("constructor builds typed blocks from selected text and by hand, then order
 
   // Record fields of a recognized block are visible and editable in its card.
   const recognized = dialog.locator('[data-clinical-import-candidate-id="dx-1"]');
-  await expect(recognized.getByLabel("Sicherheit")).toHaveValue("bestaetigt");
-  await recognized.getByLabel("Sicherheit").selectOption("verdacht");
+  await expect(recognized.getByRole("combobox", { name: /Sicherheit/ })).toContainText("Gesichert");
+  await chooseComboboxOption(page, recognized.getByRole("combobox", { name: /Sicherheit/ }), "Verdacht");
+  await expect(recognized.getByRole("combobox", { name: /Sicherheit/ })).toContainText("Verdacht");
   await recognized.getByLabel("ICD-10").fill("n40");
 
   // Ordering within the type, then grouping by source page.

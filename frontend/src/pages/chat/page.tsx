@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type SetStateAction } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import {
@@ -1886,7 +1887,7 @@ function useChatPageContent() {
                 {messageTimerSeconds > 0 ? (
                   <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--dot,var(--heading-marker))]" />
                 ) : null}
-                <select
+                <NativeComboboxSelect
                   value={messageTimerSeconds}
                   onChange={(event) => setMessageTimerSeconds(Number(event.target.value))}
                   className="absolute inset-0 cursor-pointer opacity-0"
@@ -1906,7 +1907,7 @@ function useChatPageContent() {
                               : t.chat_message_timer_off}
                     </option>
                   ))}
-                </select>
+                </NativeComboboxSelect>
               </label>
               <textarea
                 ref={composerRef}

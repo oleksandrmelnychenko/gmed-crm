@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 
 import { Badge } from "@/components/ui/badge";
 import { EmailDomainWarning } from "@/components/email-domain-warning";
@@ -399,7 +400,7 @@ export function OrderGroupPanel({
               {tx("Плательщик группы", "Zahler der Gruppe")}
             </p>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
+              <NativeComboboxSelect
                 value={payer.relationId}
                 onChange={(event) => updatePayer({ relationId: event.target.value })}
                 className="h-9 w-full min-w-0 max-w-full truncate rounded-md border border-input bg-background px-2 text-sm"
@@ -413,7 +414,7 @@ export function OrderGroupPanel({
                       : choice.name}
                   </option>
                 ))}
-              </select>
+              </NativeComboboxSelect>
               <Input
                 value={payer.patientPid}
                 onChange={(event) => updatePayer({ patientPid: event.target.value })}
@@ -496,7 +497,7 @@ export function OrderGroupPanel({
                 placeholder={tx("Страна", "Land")}
                 className="h-9"
               />
-              <select
+              <NativeComboboxSelect
                 value={payer.role}
                 onChange={(event) =>
                   updatePayer({ role: event.target.value as OrderPayerForm["role"] })
@@ -514,7 +515,7 @@ export function OrderGroupPanel({
                 <option value="invoice_address">
                   {tx("Адрес для счёта (без принятия расходов)", "Rechnungsanschrift (keine Kostenübernahme)")}
                 </option>
-              </select>
+              </NativeComboboxSelect>
               <Input
                 value={payer.notes}
                 onChange={(event) => updatePayer({ notes: event.target.value })}

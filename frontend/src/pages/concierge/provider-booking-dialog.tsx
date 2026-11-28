@@ -531,11 +531,11 @@ export function ConciergeProviderBookingDialog<TService extends BookableConcierg
                       <Input value={bookingReference} onChange={(event) => setBookingReference(event.target.value)} maxLength={160} />
                     </ConciergeField>
                     <ConciergeField label={labels.channel}>
-                      <select className={selectClass} value={channel} onChange={(event) => setChannel(event.target.value as ConciergePartnerChannel)}>
+                      <NativeComboboxSelect className={selectClass} value={channel} onChange={(event) => setChannel(event.target.value as ConciergePartnerChannel)}>
                         {(["phone", "email", "messaging", "in_person", "other"] as const).map((item) => (
                           <option key={item} value={item}>{labels[item]}</option>
                         ))}
-                      </select>
+                      </NativeComboboxSelect>
                     </ConciergeField>
                     <ConciergeField label={labels.note} className="sm:col-span-2">
                       <textarea

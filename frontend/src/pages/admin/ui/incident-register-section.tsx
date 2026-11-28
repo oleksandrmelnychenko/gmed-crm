@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   ChevronDown,
   ShieldAlert,
@@ -208,7 +209,7 @@ export function IncidentRegisterSection({
           />
         </Field>
         <Field label={l("incidents_field_category")} htmlFor="incident-category">
-          <select
+          <NativeComboboxSelect
             id="incident-category"
             className={selectClass}
             value={form.category}
@@ -219,10 +220,10 @@ export function IncidentRegisterSection({
                 {sentence(l(`incidents_category_${value}`))}
               </option>
             ))}
-          </select>
+          </NativeComboboxSelect>
         </Field>
         <Field label={l("incidents_field_severity")} htmlFor="incident-severity">
-          <select
+          <NativeComboboxSelect
             id="incident-severity"
             className={selectClass}
             value={form.severity}
@@ -233,7 +234,7 @@ export function IncidentRegisterSection({
                 {sentence(l(`incidents_severity_${value}`))}
               </option>
             ))}
-          </select>
+          </NativeComboboxSelect>
         </Field>
         <Field label={l("incidents_field_description")} htmlFor="incident-description" className="md:col-span-2" required>
           <textarea
@@ -323,7 +324,7 @@ export function IncidentRegisterSection({
                     {canManage ? (<>
                     <div className="grid gap-3 md:grid-cols-2">
                       <Field label={l("incidents_field_status")} htmlFor={`incident-status-${incident.id}`}>
-                        <select
+                        <NativeComboboxSelect
                           id={`incident-status-${incident.id}`}
                           className={selectClass}
                           value={decision.status}
@@ -334,10 +335,10 @@ export function IncidentRegisterSection({
                               {sentence(l(`incidents_status_${value}`))}
                             </option>
                           ))}
-                        </select>
+                        </NativeComboboxSelect>
                       </Field>
                       <Field label={l("incidents_field_risk")} htmlFor={`incident-risk-${incident.id}`}>
-                        <select
+                        <NativeComboboxSelect
                           id={`incident-risk-${incident.id}`}
                           className={selectClass}
                           value={decision.risk}
@@ -348,7 +349,7 @@ export function IncidentRegisterSection({
                               {sentence(l(`incidents_risk_${value}`))}
                             </option>
                           ))}
-                        </select>
+                        </NativeComboboxSelect>
                       </Field>
                       <Field label={l("incidents_field_authority_reference")} htmlFor={`incident-ref-${incident.id}`}>
                         <Input

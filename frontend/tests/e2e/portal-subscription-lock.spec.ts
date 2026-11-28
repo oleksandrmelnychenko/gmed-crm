@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseComboboxOption } from "./helpers";
 
 async function setup(page: Page, subscribed = false, guardianOnly = false) {
   const chatReads: string[] = [];
@@ -57,9 +58,9 @@ test("a direct chat URL stays locked, the visits open without a tariff, the subs
   await page.goto("/chat");
   await expect(page.getByTestId("portal-subscription-lock")).toContainText("Нужен тариф заказа");
   expect(chatReads.filter((read) => read.endsWith(":mother"))).toEqual([]);
-  await page.locator("#portal-patient").selectOption("child");
+  await chooseComboboxOption(page, page.getByRole("combobox", { name: "Пациент", exact: true }), /Synthetic Child/);
   await expect(page.getByTestId("portal-subscription-lock")).toHaveCount(0);
-  await page.locator("#portal-patient").selectOption("mother");
+  await chooseComboboxOption(page, page.getByRole("combobox", { name: "Пациент", exact: true }), /Synthetic Mother/);
   await expect(page.getByTestId("portal-subscription-lock")).toContainText("Нужен тариф заказа");
 });
 
@@ -76,6 +77,6 @@ test("a guardian without a selected patient can reach the chooser before any rea
   await page.locator("nav").getByRole("link", { name: "Мои рекомендации", exact: true }).click();
   await expect(page.getByText("Выберите, для кого открыть кабинет.", { exact: true })).toBeVisible();
   expect(ownReads).toEqual([]);
-  await page.locator("#portal-patient").selectOption("child");
+  await chooseComboboxOption(page, page.getByRole("combobox", { name: "Пациент", exact: true }), /Synthetic Child/);
   await expect.poll(() => ownReads.filter((read) => read.startsWith("/me/recommendations"))).toEqual(["/me/recommendations:child"]);
 });

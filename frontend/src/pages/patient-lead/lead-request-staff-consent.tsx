@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 
 import { STAFF_CONSENT_CHANNELS, STAFF_CONSENT_NOTE_MAX, type StaffConsentChannel, type StaffConsentRecord } from "./lead-request-api";
 import { cabinetStaffText } from "./lead-request-staff-mode";
@@ -45,7 +46,7 @@ export function StaffConsentRecordFields({
       ) : null}
       <label className="block space-y-1 text-xs">
         <span className="font-mono font-medium text-foreground/80">{howLabel ?? text.consentHow}</span>
-        <select
+        <NativeComboboxSelect
           className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
           value={how}
           disabled={busy}
@@ -54,7 +55,7 @@ export function StaffConsentRecordFields({
         >
           <option value="">—</option>
           {STAFF_CONSENT_CHANNELS.map((channel) => <option key={channel} value={channel}>{text.channels[channel]}</option>)}
-        </select>
+        </NativeComboboxSelect>
       </label>
       <label className="block space-y-1 text-xs">
         <span className="font-mono font-medium text-foreground/80">{text.consentNote}</span>

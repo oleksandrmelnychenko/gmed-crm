@@ -47,6 +47,7 @@ type ComboboxSelectProps = {
   "aria-label"?: string
   "aria-describedby"?: string
   "aria-invalid"?: boolean | "true" | "false" | "grammar" | "spelling"
+  "data-testid"?: string
   title?: string
   style?: React.CSSProperties
   onBlur?: React.FocusEventHandler<HTMLButtonElement>
@@ -457,7 +458,8 @@ function NativeComboboxSelect({
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   "data-readonly": readOnlyExempt,
-}: NativeComboboxSelectProps) {
+  "data-testid": testId,
+}: NativeComboboxSelectProps & { "data-testid"?: string }) {
   const options = React.useMemo(() => optionsFromChildren(children), [children])
 
   return (
@@ -484,6 +486,7 @@ function NativeComboboxSelect({
       aria-label={ariaLabel}
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
+      data-testid={testId}
       placeholder={options[0]?.label}
       onBlur={(event) => onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>)}
       onFocus={(event) => onFocus?.(event as unknown as React.FocusEvent<HTMLSelectElement>)}

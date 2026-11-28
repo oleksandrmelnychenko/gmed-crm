@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useEffect, useRef, useState } from "react";
 import {
   Cable,
@@ -138,10 +139,10 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
         <summary className="cursor-pointer text-sm font-medium">{t.settings}</summary>
         <form className="mt-3 space-y-3" autoComplete="off" onSubmit={(e) => { e.preventDefault(); e.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]')?.click(); }}>
           <fieldset disabled={keysBlocked} className="grid min-w-0 gap-3 sm:grid-cols-2 disabled:opacity-60">
-            <label className="space-y-1 text-xs">{t.mode}<select className={selectClass} value={credentials.mode} onChange={(e) => { const mode = e.target.value as Credentials["mode"]; setCredentials((c) => ({ ...c, mode, redirect_uri: redirectOptions.includes(c.redirect_uri) ? c.redirect_uri : defaultRedirect(window.location.origin, mode) })); }}><option value="sandbox">Sandbox</option><option value="production">Production</option></select></label>
+            <label className="space-y-1 text-xs">{t.mode}<NativeComboboxSelect className={selectClass} value={credentials.mode} onChange={(e) => { const mode = e.target.value as Credentials["mode"]; setCredentials((c) => ({ ...c, mode, redirect_uri: redirectOptions.includes(c.redirect_uri) ? c.redirect_uri : defaultRedirect(window.location.origin, mode) })); }}><option value="sandbox">Sandbox</option><option value="production">Production</option></NativeComboboxSelect></label>
             <label className="space-y-1 text-xs">{t.id}<Input required autoComplete="off" maxLength={256} value={credentials.client_id} onChange={(e) => setCredentials((c) => ({ ...c, client_id: e.target.value }))} /></label>
             <label className="space-y-1 text-xs">{t.secret}<Input required type="password" autoComplete="new-password" maxLength={256} value={credentials.client_secret} onChange={(e) => setCredentials((c) => ({ ...c, client_secret: e.target.value }))} /></label>
-            <label className="space-y-1 text-xs">{t.redirect}<select required className={selectClass} value={credentials.redirect_uri} onChange={(e) => setCredentials((c) => ({ ...c, redirect_uri: e.target.value }))}>{redirectOptions.map((url) => <option key={url} value={url}>{url}</option>)}</select></label>
+            <label className="space-y-1 text-xs">{t.redirect}<NativeComboboxSelect required className={selectClass} value={credentials.redirect_uri} onChange={(e) => setCredentials((c) => ({ ...c, redirect_uri: e.target.value }))}>{redirectOptions.map((url) => <option key={url} value={url}>{url}</option>)}</NativeComboboxSelect></label>
             <label className="flex items-start gap-2 text-xs sm:col-span-2"><input type="checkbox" className="mt-0.5 accent-primary" checked={credentials.exchange_enabled} onChange={(e) => setCredentials((c) => ({ ...c, exchange_enabled: e.target.checked }))} />{t.exchange}</label>
             <p className="text-xs leading-5 text-muted-foreground sm:col-span-2">{t.keyHint} {t.exchangeHint}</p>
             <DatevActionButton type="submit" size="sm" className="justify-self-start" title={t.save} description={describe("save")} context={<><p>{credentials.mode === "production" ? "Production" : "Sandbox"}</p><p className="break-all">{credentials.redirect_uri}</p></>} contextKey={`${identity}:${credentials.mode}:${credentials.redirect_uri}:${credentials.exchange_enabled}`} disabled={keysBlocked || !credentials.client_id.trim() || !credentials.client_secret.trim()} onConfirm={() => run(async () => {
@@ -160,7 +161,7 @@ export function DatevLiveConnection({ canAdmin = true }: { canAdmin?: boolean } 
     {canStaffPath("/invoices") ? <DatevSetupSection icon={Download} title={t.readTitle}>
       <p className="text-xs leading-5 text-muted-foreground">{t.originals}</p>
       <div className="grid items-end gap-3 sm:grid-cols-3">
-        <label className="space-y-1 text-xs">{t.kind}<select aria-label={t.kind} className={selectClass} disabled={busy} value={kind} onChange={(e) => { setKind(e.target.value as ReadKind); setResult(null); }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="space-y-1 text-xs">{t.kind}<NativeComboboxSelect aria-label={t.kind} className={selectClass} disabled={busy} value={kind} onChange={(e) => { setKind(e.target.value as ReadKind); setResult(null); }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeComboboxSelect></label>
         {kind !== "fiscal-years" ? <label className="space-y-1 text-xs">{t.year}<Input aria-label={t.year} type="date" min="1992-01-01" max="2099-12-31" value={year} disabled={busy} onChange={(e) => { setYear(e.target.value); setResult(null); }} /></label> : <div />}
         <DatevActionButton title={t.read} description={describe("read")} context={<>{context}<p className="mt-2 font-medium">{kinds[kind]}{kind !== "fiscal-years" ? ` · ${year}` : ""}</p></>} contextKey={`${identity}:${kind}:${year}`} disabled={!canRead || (kind !== "fiscal-years" && !fiscalYear(year))} onConfirm={() => run(async (current) => { setResult(null); const value = await readDatev(confirmedTarget(), kind, kind === "fiscal-years" ? undefined : fiscalYear(year)); matchesCompany(value); if (current()) setResult(value); })}>{t.read}</DatevActionButton>
       </div>

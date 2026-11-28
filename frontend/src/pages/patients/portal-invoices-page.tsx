@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalStatCard as StatCard, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
 import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
 import {
@@ -557,7 +558,7 @@ function usePatientInvoicesPageContent() {
           accessory={
             <div className="flex items-center gap-2">
               {accountStatement.available_currencies.length > 1 ? (
-                <select
+                <NativeComboboxSelect
                   aria-label={lang === "de" ? "Währung" : "Валюта"}
                   className={cn(inputClass, "h-8 w-[88px] py-1 text-xs")}
                   value={accountStatement.currency}
@@ -566,7 +567,7 @@ function usePatientInvoicesPageContent() {
                   {accountStatement.available_currencies.map((currency) => (
                     <option key={currency} value={currency}>{currency}</option>
                   ))}
-                </select>
+                </NativeComboboxSelect>
               ) : null}
               <CountBadge>{statementSplit.own.length}</CountBadge>
             </div>

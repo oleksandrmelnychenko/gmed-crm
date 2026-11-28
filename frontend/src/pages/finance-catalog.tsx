@@ -3276,7 +3276,7 @@ function useFinanceCatalogPageContent() {
                         label={t.finance_catalog_package_vat_profile}
                         htmlFor="catalog-price-version-tax-profile"
                       >
-                        <select
+                        <NativeComboboxSelect
                           id="catalog-price-version-tax-profile"
                           value={priceVersionForm.taxProfileId}
                           onChange={(event) =>
@@ -3294,7 +3294,7 @@ function useFinanceCatalogPageContent() {
                               {taxProfileLabel(profile.name, profile.profile_key)} ({String(profile.vat_rate).replace(".", ",")} %)
                             </option>
                           ))}
-                        </select>
+                        </NativeComboboxSelect>
                       </Field>
                     )}
                     <Field label={t.finance_catalog_valid_from} htmlFor="catalog-price-version-from">

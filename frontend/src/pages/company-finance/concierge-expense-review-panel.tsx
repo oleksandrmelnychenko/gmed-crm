@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   useCallback,
   useEffect,
@@ -1075,7 +1076,7 @@ export function ConciergeExpenseReviewPanel({
                                 <span>{text.order}</span>
                                 {!selected.order_id ? <span className="font-normal text-muted-foreground">{text.orderOptional}</span> : null}
                               </span>
-                              <select
+                              <NativeComboboxSelect
                                 className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")}
                                 value={form.orderId}
                                 disabled={Boolean(selected.order_id) || mutationBusy !== null}
@@ -1083,14 +1084,14 @@ export function ConciergeExpenseReviewPanel({
                               >
                                 <option value="">{text.noOrder}</option>
                                 {availableOrders.map((order) => <option key={order.id} value={order.id}>{order.order_number} · {order.currency}</option>)}
-                              </select>
+                              </NativeComboboxSelect>
                               {!selected.order_id && context.mapped_order && form.orderId === context.mapped_order.id ? (
                                 <span className="mt-1 block font-normal text-muted-foreground" data-testid="concierge-expense-proposed-order">{text.proposedOrder}</span>
                               ) : null}
                             </label>
                             <label className="block text-xs font-medium">
                               {text.orderService}
-                              <select
+                              <NativeComboboxSelect
                                 className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")}
                                 value={form.orderLeistungId}
                                 disabled={!form.orderId || Boolean(selected.order_leistung_id) || mutationBusy !== null}
@@ -1098,7 +1099,7 @@ export function ConciergeExpenseReviewPanel({
                               >
                                 <option value="">{text.noOrderService}</option>
                                 {availableOrderServices.map((service) => <option key={service.id} value={service.id}>{service.name}{service.description ? ` · ${service.description}` : ""}</option>)}
-                              </select>
+                              </NativeComboboxSelect>
                             </label>
                             {transitLines.length ? (
                               <div data-testid="concierge-expense-transit-warning">
@@ -1118,19 +1119,19 @@ export function ConciergeExpenseReviewPanel({
                               </label>
                               <label className="block text-xs font-medium">
                                 {text.financialAccount} <span className="text-destructive">*</span>
-                                <select className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.financialAccountId} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, financialAccountId: event.target.value }))}>
+                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.financialAccountId} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, financialAccountId: event.target.value }))}>
                                   <option value="">{text.selectAccount}</option>
                                   {availableAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}
-                                </select>
+                                </NativeComboboxSelect>
                               </label>
                               <label className="block text-xs font-medium">
                                 {text.paymentMethod} <span className="text-destructive">*</span>
-                                <select className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.paymentMethod} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentMethod: event.target.value as ExpensePostForm["paymentMethod"] }))}>
+                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.paymentMethod} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentMethod: event.target.value as ExpensePostForm["paymentMethod"] }))}>
                                   <option value="bank_transfer">{text.bankTransfer}</option>
                                   <option value="cash">{text.cash}</option>
                                   <option value="card">{text.card}</option>
                                   <option value="other">{text.other}</option>
-                                </select>
+                                </NativeComboboxSelect>
                               </label>
                               <label className="block min-w-0 text-xs font-medium">
                                 {text.paymentReference} <span className="text-destructive">*</span>

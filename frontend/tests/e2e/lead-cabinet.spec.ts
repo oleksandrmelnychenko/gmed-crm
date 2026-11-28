@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { E2E_NOW, startClockAt } from "./helpers";
+import { chooseComboboxOption, E2E_NOW, startClockAt } from "./helpers";
 
 // Lead cabinet (owner decision 2026-10-03): a patient login that reaches only
 // requests sees the request page, the account and the legal notice. Mocked
@@ -3252,7 +3252,7 @@ test.describe("the client's form filled in by staff", () => {
     });
     await consent.getByRole("checkbox").click();
     await expect(page.getByTestId("lead-request-inquiry-consent-record-save")).toBeDisabled();
-    await page.getByTestId("lead-request-inquiry-consent-record-how").selectOption("phone");
+    await chooseComboboxOption(page, page.getByTestId("lead-request-inquiry-consent-record-how"), "telefonisch");
     await page.getByTestId("lead-request-inquiry-consent-record-save").click();
     await expect.poll(() => calls.consents).toEqual(["lead_inquiry_processing"]);
     await expect(consent.getByRole("checkbox")).toBeChecked();
@@ -3303,7 +3303,7 @@ test.describe("the client's form filled in by staff", () => {
     await block.getByRole("checkbox", { name: "WhatsApp", exact: true }).check();
     const save = page.getByTestId("lead-request-consent-form-record-save");
     await expect(save).toBeDisabled();
-    await page.getByTestId("lead-request-consent-form-record-how").selectOption("in_person");
+    await chooseComboboxOption(page, page.getByTestId("lead-request-consent-form-record-how"), "persönlich");
     await page.getByTestId("lead-request-consent-form-record-note").fill("Beratung vor Ort");
     expect(bodies).toHaveLength(0);
     await save.click();

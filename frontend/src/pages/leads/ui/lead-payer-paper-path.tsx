@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Check, CircleAlert, ClipboardPen, FileText, LoaderCircle, Upload, Printer } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -400,7 +401,7 @@ export function LeadPayerPaperPath({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="min-w-0 space-y-1.5">
                     <span className={cn(tokens.text.label, "block font-mono")}>{tx("Что загружаете", "Art der Unterlage")}</span>
-                    <select
+                    <NativeComboboxSelect
                       className={selectClass}
                       value={fields.registerExtract ? "register" : "id"}
                       disabled={locked}
@@ -409,7 +410,7 @@ export function LeadPayerPaperPath({
                     >
                       <option value="id">{tx("Документ представителя (контактного лица)", "Ausweis der vertretungsberechtigten Person")}</option>
                       <option value="register">{tx("Выписка из торгового реестра (Handelsregister)", "Handelsregisterauszug")}</option>
-                    </select>
+                    </NativeComboboxSelect>
                   </label>
                   <label className="min-w-0 space-y-1.5">
                     <span className={cn(tokens.text.label, "block font-mono")}>
@@ -430,7 +431,7 @@ export function LeadPayerPaperPath({
               <div className="grid gap-3 sm:grid-cols-2" hidden={Boolean(fields.registerExtract)}>
                 <label className="min-w-0 space-y-1.5">
                   <span className={cn(tokens.text.label, "block font-mono")}>{tx("Вид документа", "Art des Ausweises")}</span>
-                  <select
+                  <NativeComboboxSelect
                     className={selectClass}
                     value={fields.type}
                     disabled={locked}
@@ -441,7 +442,7 @@ export function LeadPayerPaperPath({
                     {PAYER_ID_DOCUMENT_TYPES.map((type) => (
                       <option key={type} value={type}>{payerIdDocumentTypeLabel(type, tx)}</option>
                     ))}
-                  </select>
+                  </NativeComboboxSelect>
                 </label>
                 <label className="min-w-0 space-y-1.5">
                   <span className={cn(tokens.text.label, "block font-mono")}>{tx("Номер", "Nummer")}</span>

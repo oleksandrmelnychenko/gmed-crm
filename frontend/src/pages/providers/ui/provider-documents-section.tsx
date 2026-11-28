@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { ContactRound, NotebookPen, Download, FileText, FileUp, FolderOpen, LoaderCircle, Paperclip, Plus, Search } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -209,10 +210,10 @@ export function ProviderDocumentsSection({
         {canManage ? <Button type="button" size="sm" className="h-8 shrink-0 self-center rounded-lg" onClick={openUpload}><Plus className="size-3.5" />{labels.upload}</Button> : null}
         <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
         <div className="relative min-w-[240px] flex-1"><Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input data-readonly="exempt" className="h-8 bg-field pl-8 text-xs" value={query} placeholder={labels.search} onChange={(event) => setQuery(event.target.value)} /></div>
-        <select className="h-8 w-[220px] shrink-0 rounded-md border border-input bg-field px-3 text-xs" value={patientFilter} onChange={(event) => setPatientFilter(event.target.value)}>
+        <NativeComboboxSelect className="h-8 w-[220px] shrink-0 rounded-md border border-input bg-field px-3 text-xs" value={patientFilter} onChange={(event) => setPatientFilter(event.target.value)}>
           <option value="">{labels.allPatients}</option>
           {patientOptions.map((patient) => <option key={patient.id} value={patient.id}>{patient.name}</option>)}
-        </select>
+        </NativeComboboxSelect>
       </div>
 
       {error && !dialogOpen ? <p className="border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
@@ -255,7 +256,7 @@ export function ProviderDocumentsSection({
               <Field label={labels.titleField} htmlFor="provider-document-title"><Input id="provider-document-title" className={inputClass} value={title} maxLength={255} placeholder={file?.name || ""} onChange={(event) => setTitle(event.target.value)} /></Field>
             </AdminFormSection>
             <AdminFormSection icon={ContactRound} title={labels.linkPatient}>
-              <Field label={labels.patient} htmlFor="provider-document-patient"><select id="provider-document-patient" className={selectClass} value={patientId} required={isMedical} onChange={(event) => setPatientId(event.target.value)}><option value="">{labels.noPatient}</option>{patientOptions.map((patient) => <option key={patient.id} value={patient.id}>{patient.name} · {patient.patientNumber}</option>)}</select></Field>
+              <Field label={labels.patient} htmlFor="provider-document-patient"><NativeComboboxSelect id="provider-document-patient" className={selectClass} value={patientId} required={isMedical} onChange={(event) => setPatientId(event.target.value)}><option value="">{labels.noPatient}</option>{patientOptions.map((patient) => <option key={patient.id} value={patient.id}>{patient.name} · {patient.patientNumber}</option>)}</NativeComboboxSelect></Field>
               <label className="flex items-start gap-2 py-1 text-xs"><input type="checkbox" className={checkboxClass} checked={isMedical} onChange={(event) => setIsMedical(event.target.checked)} /><span className="font-medium">{labels.medicalToggle}</span></label>
             </AdminFormSection>
             <AdminFormSection icon={NotebookPen} title={labels.notes}>

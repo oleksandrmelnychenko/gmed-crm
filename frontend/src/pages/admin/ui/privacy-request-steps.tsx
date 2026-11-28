@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 
 import { Button } from "@/components/ui/button";
 import { formatAppDate } from "@/lib/app-time-zone";
@@ -94,7 +95,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
         </p>
         {!merged.identity_verification && !readOnly ? (
           <div className="flex flex-wrap gap-2">
-            <select
+            <NativeComboboxSelect
               aria-label={t.compliance_steps_identity}
               className={selectClassName}
               value={identityMethod}
@@ -106,7 +107,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
                   {t[`compliance_steps_method_${method}`]}
                 </option>
               ))}
-            </select>
+            </NativeComboboxSelect>
             <Button
               type="button"
               variant="outline"
@@ -159,7 +160,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
         </p>
         {!merged.subject_notification && !readOnly ? (
           <div className="flex flex-wrap gap-2">
-            <select
+            <NativeComboboxSelect
               aria-label={t.compliance_steps_notified}
               className={selectClassName}
               value={notifyChannel}
@@ -171,7 +172,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
                   {t[`compliance_steps_channel_${channel}`]}
                 </option>
               ))}
-            </select>
+            </NativeComboboxSelect>
             <Button
               type="button"
               variant="outline"
@@ -194,7 +195,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
         </p>
         {!merged.recipients_notification && !readOnly ? (
           <div className="flex flex-wrap gap-2">
-            <select
+            <NativeComboboxSelect
               aria-label={t.compliance_steps_recipients}
               className={selectClassName}
               value={recipientsChannel}
@@ -206,7 +207,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
                   {t[`compliance_steps_channel_${channel}`]}
                 </option>
               ))}
-            </select>
+            </NativeComboboxSelect>
             <input
               aria-label={t.compliance_steps_recipients_note}
               placeholder={t.compliance_steps_recipients_note}

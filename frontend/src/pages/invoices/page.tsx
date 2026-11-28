@@ -3083,7 +3083,7 @@ function useStaffInvoicesPageContent() {
                       </span>
                       <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
                       <ToolbarField label={lang === "de" ? "Währung" : "Валюта"}>
-                        <select
+                        <NativeComboboxSelect
                           value={accountingCurrency}
                           onChange={(event) => setAccountingCurrency(event.target.value)}
                           aria-label={lang === "de" ? "Währung" : "Валюта"}
@@ -3092,7 +3092,7 @@ function useStaffInvoicesPageContent() {
                           {[...new Set([accountingCurrency, "EUR", ...(accountingLedger?.available_currencies ?? [])])].sort().map((currency) => (
                             <option key={currency} value={currency}>{currency}</option>
                           ))}
-                        </select>
+                        </NativeComboboxSelect>
                       </ToolbarField>
                       <ToolbarField label={t.dash_this_year}>
                       <Input

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Plus, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ export function ClinicalImportCandidateDetails({
             {spec.label[de ? "de" : "ru"]}
           </span>
           {spec.kind === "select" ? (
-            <select
+            <NativeComboboxSelect
               value={value(spec.key)}
               disabled={disabled}
               className={cn(controlClass, "h-9 disabled:opacity-100")}
@@ -81,7 +82,7 @@ export function ClinicalImportCandidateDetails({
                   {option.label[de ? "de" : "ru"]}
                 </option>
               ))}
-            </select>
+            </NativeComboboxSelect>
           ) : (
             <Input
               type={spec.kind === "date" ? "date" : "text"}
@@ -179,13 +180,13 @@ export function ClinicalImportConstructorForm({
                   onChange={(event) => update(event.target.value)}
                 />
               ) : spec.kind === "select" ? (
-                <select value={value} aria-invalid={invalid} className={cn(controlClass, "h-10")} onChange={(event) => update(event.target.value)}>
+                <NativeComboboxSelect value={value} aria-invalid={invalid} className={cn(controlClass, "h-10")} onChange={(event) => update(event.target.value)}>
                   {spec.options?.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label[de ? "de" : "ru"]}
                     </option>
                   ))}
-                </select>
+                </NativeComboboxSelect>
               ) : (
                 <Input
                   autoFocus={index === 0}

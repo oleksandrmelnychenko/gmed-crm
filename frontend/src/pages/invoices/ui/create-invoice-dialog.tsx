@@ -271,7 +271,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
         </DialogHeader>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted">
-            <div className="grid min-w-0 gap-3 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+            <div className="grid min-w-0 gap-3 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
               <fieldset disabled={formBusy} className="min-w-0 space-y-3">
                 <section className="space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
                 <AdminSectionTitle icon={ReceiptText}>{de ? "Rechnungsdaten" : "Данные счёта"}</AdminSectionTitle>

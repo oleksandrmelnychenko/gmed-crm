@@ -55,6 +55,12 @@ export function formatQuantity(value: number) {
   return value.toLocaleString("de-DE", { maximumFractionDigits: 2 });
 }
 
+/** A proposed quantity for the form: empty for none, not a standing «0» (owner 2026-11-28). */
+function proposedQuantity(value: unknown) {
+  const number = numberOf(value);
+  return number > 0 ? String(number) : "";
+}
+
 /** What the final invoice proposes: every estimate line with its delivered quantity and the services outside it. */
 export function createFinalInvoiceSelection(
   lines: InvoiceLineItem[],
@@ -64,11 +70,11 @@ export function createFinalInvoiceSelection(
     selectedLineIndexes: lines.map((_, index) => index),
     lineQuantities: Object.fromEntries(lines.map((line, index) => [
       String(index),
-      String(numberOf(line.final_quantity ?? line.remaining_quantity ?? line.quantity)),
+      proposedQuantity(line.final_quantity ?? line.remaining_quantity ?? line.quantity),
     ])),
     orderServiceQuantities: Object.fromEntries(extras.map((extra) => [
       extra.order_leistung_id,
-      String(numberOf(extra.quantity)),
+      proposedQuantity(extra.quantity),
     ])),
   };
 }

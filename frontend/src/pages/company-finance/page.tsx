@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   ArrowLeftRight,
   Building2,
@@ -784,17 +785,19 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       sortable: true,
       width: 210,
       render: (row) => (
-        <select
+        // The list is portaled, but React events still bubble to the row: keep row clicks out.
+        <div onClick={(event) => event.stopPropagation()}>
+        <NativeComboboxSelect
           className={cn(shellSelectClassName, "h-8 min-w-44 rounded-md bg-field text-xs")}
           value={row.financial_account_id ?? ""}
           disabled={readOnly || assignmentBusyId === row.id}
           aria-label={text.financialAccount}
-          onClick={(event) => event.stopPropagation()}
           onChange={(event) => void handleAssignMovement(row.id, event.target.value)}
         >
           <option value="" disabled>{text.unassignedAccount}</option>
           {(accounts?.items ?? []).map((account) => <option key={account.id} value={account.id} disabled={!account.is_active}>{account.name}{account.is_active ? "" : ` · ${text.inactive}`}</option>)}
-        </select>
+        </NativeComboboxSelect>
+        </div>
       ),
     },
     // Net and VAT carry the sign of the movement like the gross (E F19:
@@ -846,7 +849,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
           />
         </ToolbarField>
         <ToolbarField label={text.currency} className="w-full sm:w-[96px]">
-          <select
+          <NativeComboboxSelect
             className={cn(shellSelectClassName, "h-8 rounded-md bg-field text-xs")}
             value={filters.currency || currency}
             onChange={(event) => setFilters((current) => ({ ...current, currency: event.target.value }))}
@@ -854,7 +857,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             {(position?.available_currencies.length ? position.available_currencies : [currency]).map(
               (value) => <option key={value} value={value}>{value}</option>,
             )}
-          </select>
+          </NativeComboboxSelect>
         </ToolbarField>
         <ToolbarField label={text.searchLabel} className="col-span-2 w-full sm:col-auto sm:w-[280px]">
           <span className="relative block">
@@ -1099,7 +1102,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
               pagination={{ pageSize: 50, resetKey: filters.movement }}
               toolbarStart={(
                 <ToolbarField label={text.movement} className="w-full shrink-0 sm:w-[180px]">
-                  <select
+                  <NativeComboboxSelect
                     className={cn(shellSelectClassName, "h-8 rounded-md bg-field text-xs")}
                     value={filters.movement}
                     data-readonly="exempt"
@@ -1111,7 +1114,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                     <option value="all">{text.allMovements}</option>
                     <option value="inflow">{text.inflow}</option>
                     <option value="outflow">{text.outflow}</option>
-                  </select>
+                  </NativeComboboxSelect>
                 </ToolbarField>
               )}
             />

@@ -94,6 +94,11 @@ export default defineConfig([
           message:
             'Use AppAdapterDayjs from @/lib/app-date-adapter: the date pickers mark the Berlin date as today.',
         },
+        {
+          selector: "JSXOpeningElement[name.name='select']",
+          message:
+            'No native <select>: use NativeComboboxSelect or SelectField from @/components/ui.',
+        },
       ],
     },
   },

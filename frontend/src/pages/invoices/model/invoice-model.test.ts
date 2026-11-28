@@ -568,7 +568,7 @@ describe("invoice creation selection", () => {
   it("initializes final invoices with the delivered quantities and advances with the quoted scope", () => {
     // Without a proposal from the server the remaining quantity is proposed.
     expect(createInvoiceLineSelection(lines, "final")).toEqual({
-      selectedLineIndexes: [0, 1], lineQuantities: { "0": "1", "1": "0" }, orderServiceQuantities: {},
+      selectedLineIndexes: [0, 1], lineQuantities: { "0": "1", "1": "" }, orderServiceQuantities: {},
     });
     expect(createInvoiceLineSelection([line({ quantity: "3", final_quantity: "5" })], "final").lineQuantities).toEqual({ "0": "5" });
     expect(createInvoiceLineSelection(lines, "advance")).toEqual({

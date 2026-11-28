@@ -709,10 +709,10 @@ export function ConciergeTaskEventDialog({
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
                         {showServiceLink ? (
                           <ConciergeField label={labels.linkedService}>
-                            <select className={selectClass} value={serviceId} onChange={(event) => setServiceId(event.target.value)}>
+                            <NativeComboboxSelect className={selectClass} value={serviceId} onChange={(event) => setServiceId(event.target.value)}>
                               <option value="">{labels.noService}</option>
                               {sortedServices.map((service) => <option key={service.id} value={service.id}>{conciergeServiceDisplayTitle(service, lang)}</option>)}
-                            </select>
+                            </NativeComboboxSelect>
                           </ConciergeField>
                         ) : null}
                         {canAssign ? (
@@ -787,10 +787,10 @@ export function ConciergeTaskEventDialog({
                       <Input className="bg-field" value={location} maxLength={500} placeholder={labels.locationPlaceholder} onChange={(event) => setLocation(event.target.value)} />
                     </ConciergeField>
                     <ConciergeField label={labels.priority}>
-                      <select className={selectClass} value={priority} onChange={(event) => setPriority(event.target.value)}>{(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select>
+                      <NativeComboboxSelect className={selectClass} value={priority} onChange={(event) => setPriority(event.target.value)}>{(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect>
                     </ConciergeField>
                     {item ? (
-                      <ConciergeField label={labels.status}><select className={selectClass} value={status} onChange={(event) => setStatus(event.target.value)}>{editableStatuses.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select></ConciergeField>
+                      <ConciergeField label={labels.status}><NativeComboboxSelect className={selectClass} value={status} onChange={(event) => setStatus(event.target.value)}>{editableStatuses.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></ConciergeField>
                     ) : (
                       <div className="grid content-end gap-1.5 text-xs font-medium text-muted-foreground">{labels.status}<Badge variant="outline" className="h-9 w-full justify-center rounded-md bg-field text-foreground">{labels.open}</Badge></div>
                     )}

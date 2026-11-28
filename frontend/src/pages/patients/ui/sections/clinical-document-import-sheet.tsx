@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
@@ -550,7 +551,7 @@ function MedicationCandidateEditor({
           <span className="text-[10px] font-semibold text-sky-900">
             {tx("Линия медикамента", "Medikationsserie")}{requiresExplicitSeries ? " *" : ""}
           </span>
-          <select
+          <NativeComboboxSelect
             value={seriesSelection}
             disabled={disabled}
             aria-required={requiresExplicitSeries}
@@ -574,7 +575,7 @@ function MedicationCandidateEditor({
             <option value={CREATE_NEW_MEDICATION_SERIES}>
               {tx("Создать новую линию", "Neue Medikationsserie erstellen")}
             </option>
-          </select>
+          </NativeComboboxSelect>
           {ambiguousSeries ? (
             <span className="block text-[11px] text-amber-800">
               {tx(
@@ -625,7 +626,7 @@ function MedicationCandidateEditor({
           <span className="text-[10px] font-semibold text-muted-foreground">
             {tx("Статус", "Status")}
           </span>
-          <select
+          <NativeComboboxSelect
             value={statusNeedsConfirmation ? "" : normalizedValue("status") || "aktiv"}
             disabled={disabled}
             aria-invalid={statusNeedsConfirmation}
@@ -640,7 +641,7 @@ function MedicationCandidateEditor({
             <option value="pausiert">{tx("Приостановлен", "Pausiert")}</option>
             <option value="abgesetzt">{tx("Отменён", "Abgesetzt")}</option>
             <option value="geplant">{tx("Запланирован", "Geplant")}</option>
-          </select>
+          </NativeComboboxSelect>
         </label>
       </div>
       {invalidDateRange ? (
@@ -2237,7 +2238,7 @@ export function ClinicalDocumentImportSheet({
                                       </label>
                                       <label className="space-y-1">
                                         <span className="text-[10px] font-semibold text-muted-foreground">{tx("Статус", "Status")}</span>
-                                        <select
+                                        <NativeComboboxSelect
                                           value={typeof candidate.normalized.abnormal_flag === "string" ? candidate.normalized.abnormal_flag : "unknown"}
                                           disabled={snapshotReadOnly || !candidate.selected}
                                           className="h-10 w-full rounded-md border border-input bg-field px-3 text-sm disabled:text-foreground disabled:opacity-100"
@@ -2251,7 +2252,7 @@ export function ClinicalDocumentImportSheet({
                                           <option value="low">{tx("Ниже", "Niedrig")}</option>
                                           <option value="high">{tx("Выше", "Hoch")}</option>
                                           <option value="abnormal">{tx("Отклонение", "Auffällig")}</option>
-                                        </select>
+                                        </NativeComboboxSelect>
                                       </label>
                                       <label className="space-y-1 sm:col-span-2 xl:col-span-4">
                                         <span className="text-[10px] font-semibold text-muted-foreground">

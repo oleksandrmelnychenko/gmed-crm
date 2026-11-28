@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { setup, confirm, expectedTarget, ownCallback } from "./datev-fixture";
+import { chooseComboboxOption } from "./helpers";
 
 const long = "DATEV · Подключить на длительный срок", force = "DATEV · Отключить без подтверждения";
 const target = { revision: expectedTarget.revision, generation: expectedTarget.generation, mode: "sandbox" };
@@ -49,9 +50,11 @@ test("sign-in is offered only on the site DATEV returns to, and new keys never d
   await expect(panel.getByRole("button", { name: "Подключить через DATEV", exact: true })).toBeDisabled();
   await expect(panel).toContainText("https://console-dev.gmed-health.com/admin/datev");
   await panel.getByText("Ключи приложения", { exact: true }).click();
-  const redirect = panel.locator("select").nth(1);
-  await expect(redirect).toHaveValue("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
-  await panel.locator("select").first().selectOption("production");
-  await expect(redirect).toHaveValue("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
-  await expect(redirect.locator("option")).toHaveText(["https://console-dev.gmed-health.com/api/v1/datev/oauth/callback", "https://console.gmed-health.com/api/v1/datev/oauth/callback"]);
+  const redirect = panel.getByRole("combobox", { name: /^Redirect URL/ });
+  await expect(redirect).toHaveText("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
+  await chooseComboboxOption(page, panel.getByRole("combobox", { name: /^Среда DATEV/ }), "Production");
+  await expect(redirect).toHaveText("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
+  await redirect.click();
+  await expect(page.getByRole("option")).toHaveText(["https://console-dev.gmed-health.com/api/v1/datev/oauth/callback", "https://console.gmed-health.com/api/v1/datev/oauth/callback"]);
+  await page.keyboard.press("Escape");
 });

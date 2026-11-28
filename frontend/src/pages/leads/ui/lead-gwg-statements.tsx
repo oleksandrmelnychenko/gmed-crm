@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -231,7 +232,7 @@ function UploadMoveSelect({ document, slot, tx }: { document: LeadIdentityDocume
   const targets = move.targets.filter((target) => target.value !== slot);
   if (targets.length === 0) return null;
   return (
-    <select
+    <NativeComboboxSelect
       className="h-7 max-w-full rounded-md border border-border bg-card px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
       aria-label={tx("Переместить файл", "Datei verschieben")}
       data-testid={`lead-upload-move-${document.id}`}
@@ -245,7 +246,7 @@ function UploadMoveSelect({ document, slot, tx }: { document: LeadIdentityDocume
       {targets.map((target) => (
         <option key={target.value} value={target.value}>{target.label}</option>
       ))}
-    </select>
+    </NativeComboboxSelect>
   );
 }
 

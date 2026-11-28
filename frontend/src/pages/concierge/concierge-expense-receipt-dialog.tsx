@@ -572,11 +572,11 @@ export function ConciergeExpenseReceiptDialog({
                       </ConciergeField>
                       <ConciergeField label={labels.gross} className="sm:col-span-2"><Input inputMode="decimal" value={amountSource === "gross" ? grossInput : moneyInputText(amountGross)} placeholder="0,00" required onChange={(event) => { setAmountSource("gross"); setGrossInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.paidBy} className="sm:col-span-2">
-                        <select className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePaidBy)}>
+                        <NativeComboboxSelect className={selectClass} value={paidBy} onChange={(event) => setPaidBy(event.target.value as ConciergeExpensePaidBy)}>
                           <option value="patient">{labels.paidPatient}</option>
                           <option value="agency">{labels.paidAgency}</option>
                           <option value="unpaid">{labels.unpaid}</option>
-                        </select>
+                        </NativeComboboxSelect>
                       </ConciergeField>
                       <label className="inline-flex w-fit cursor-pointer items-center gap-2 px-0.5 py-1 text-xs font-medium text-foreground sm:col-span-2">
                         <input type="checkbox" className="size-4 rounded border-input accent-primary" checked={serviceDelivered} onChange={(event) => setServiceDelivered(event.target.checked)} />

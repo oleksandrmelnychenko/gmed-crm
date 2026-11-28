@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { History, Link2, LoaderCircle, RotateCcw } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -236,7 +237,7 @@ export function ExternalInvoiceAllocationSheet({
                     }}
                   >
                     <Field htmlFor="allocation-patient-invoice" label={lang === "de" ? "Patientenrechnung" : "Счёт пациента"}>
-                      <select
+                      <NativeComboboxSelect
                         id="allocation-patient-invoice"
                         className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                         value={patientInvoiceId}
@@ -258,7 +259,7 @@ export function ExternalInvoiceAllocationSheet({
                             {` · ${lang === "de" ? "Kapazität" : "доступно"} ${formatMoneyAmount(candidate.allocatable_capacity, currency)}`}
                           </option>
                         ))}
-                      </select>
+                      </NativeComboboxSelect>
                     </Field>
                     {selectedCandidate ? (
                       <p className="text-xs text-muted-foreground">

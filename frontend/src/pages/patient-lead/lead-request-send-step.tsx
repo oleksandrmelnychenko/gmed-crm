@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -324,7 +325,7 @@ export function SendStep({
           <div className="grid gap-3 sm:grid-cols-2" data-testid="lead-request-submit-record">
             <label className="block space-y-1.5 text-xs">
               <span className="font-mono font-medium text-foreground/80">{cabinetStaffText(lang).sendHint}<RequiredMark /></span>
-              <select
+              <NativeComboboxSelect
                 className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
                 value={sendHow}
                 disabled={busy}
@@ -333,7 +334,7 @@ export function SendStep({
               >
                 <option value="">—</option>
                 {STAFF_CONSENT_CHANNELS.map((channel) => <option key={channel} value={channel}>{cabinetStaffText(lang).channels[channel]}</option>)}
-              </select>
+              </NativeComboboxSelect>
             </label>
             <label className="block space-y-1.5 text-xs">
               <span className="font-mono font-medium text-foreground/80">{cabinetStaffText(lang).consentNote}</span>

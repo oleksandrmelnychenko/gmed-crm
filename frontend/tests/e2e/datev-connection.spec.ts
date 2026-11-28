@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { pickerSection } from "./helpers";
+import { chooseComboboxOption, pickerSection } from "./helpers";
 import { setup, confirm, expectedTarget } from "./datev-fixture";
 import { readFile } from "node:fs/promises";
 
@@ -49,7 +49,7 @@ test("failed reads clear previous results and show access guidance", async ({ pa
 test("German mobile view uses explicit fiscal year and has no overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { panel, calls } = await setup(page, true, "de");
-  await panel.getByLabel("Daten auswählen", { exact: true }).selectOption("sums-and-balances");
+  await chooseComboboxOption(page, panel.getByRole("combobox", { name: "Daten auswählen", exact: true }), "Summen und Salden");
   await expect(panel.getByRole("button", { name: "Aus DATEV abrufen" })).toBeDisabled();
   // The shared MUI picker exposes editable date sections, not a native date input.
   await panel.getByRole("spinbutton", { name: pickerSection.day }).fill("01");

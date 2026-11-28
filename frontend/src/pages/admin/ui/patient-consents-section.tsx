@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { ShieldMinus, FileSignature } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -158,7 +159,7 @@ function ConsentRevokeDialog({
           }}
         >
           <Field label={l("consents_revoke_channel")} htmlFor="consent-revoke-channel" required>
-            <select
+            <NativeComboboxSelect
               id="consent-revoke-channel"
               className={selectClass}
               value={channel}
@@ -171,7 +172,7 @@ function ConsentRevokeDialog({
                   {l(`consents_revoke_channel_${value}`)}
                 </option>
               ))}
-            </select>
+            </NativeComboboxSelect>
           </Field>
           <Field label={l("consents_revoke_reason")} htmlFor="consent-revoke-reason" required>
             <textarea
@@ -290,7 +291,7 @@ export function PatientConsentsSection({
       {canManage ? (
       <div className="grid gap-3 rounded-xl border border-border/70 bg-muted/20 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
         <Field label={l("consents_field_type")} htmlFor="consent-type">
-          <select
+          <NativeComboboxSelect
             id="consent-type"
             className={selectClass}
             value={consentType}
@@ -301,7 +302,7 @@ export function PatientConsentsSection({
                 {typeLabel(value)}
               </option>
             ))}
-          </select>
+          </NativeComboboxSelect>
         </Field>
         <Field label={l("consents_field_note")} htmlFor="consent-note">
           <Input

@@ -352,7 +352,7 @@ test("a final invoice proposes the delivered quantities, services outside the es
   });
   const dialog = await openCreate(page);
   const lines = dialog.getByTestId("final-invoice-line");
-  await expect(lines.nth(0).getByTestId("invoice-line-origin-estimate")).toHaveText("по смете 3");
+  await expect(lines.nth(0).getByTestId("invoice-line-origin-estimate")).toHaveText("по смете 3 ч");
   await expect(lines.nth(0).getByTestId("final-line-comparison")).toContainText("фактически 5");
   await expect(lines.nth(0).getByTestId("final-line-above-estimate")).toHaveText("больше сметы");
   await expect(lines.nth(0).getByTestId("final-line-difference")).toContainText("+2");

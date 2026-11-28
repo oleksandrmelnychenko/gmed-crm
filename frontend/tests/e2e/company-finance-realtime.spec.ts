@@ -1,6 +1,7 @@
 import { expect, test, type Download, type Page, type WebSocketRoute } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { CompanyFinancialAccount, CompanyFinancialPosition, CompanyProviderLiability, CompanyProviderPosition, CompanyProviderPaymentTransaction } from "../../src/pages/company-finance/types";
+import { chooseComboboxOption } from "./helpers";
 
 async function mockFinance(
   page: Page,
@@ -511,14 +512,14 @@ test("a cash box cannot go below zero and a bank overdraft needs a confirmation"
   await page.goto("/company-finance?tab=accounts");
   await page.getByRole("button", { name: "Zwischen Konten umbuchen", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  const source = dialog.getByLabel("Vom Konto");
+  const source = dialog.getByRole("combobox", { name: /Vom Konto/ });
   const amount = dialog.getByLabel("Betrag", { exact: true });
-  await source.selectOption({ label: "Realtime Kasse" });
+  await chooseComboboxOption(page, source, "Realtime Kasse");
   await amount.fill("100");
   await expect(dialog.getByText("Eine Kasse kann nicht ins Minus gehen", { exact: false })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Speichern", exact: true })).toBeDisabled();
 
-  await source.selectOption({ label: "Realtime Bank" });
+  await chooseComboboxOption(page, source, "Realtime Bank");
   await amount.fill("600");
   const save = dialog.getByRole("button", { name: "Umbuchen und ins Minus gehen", exact: true });
   await expect(dialog.getByText("Nach der Umbuchung ist der Kontostand negativ", { exact: false })).toBeVisible();

@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeftRight,
@@ -728,7 +729,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block space-y-1.5 text-sm">
                 <span>{text.sourceAccount}</span>
-                <select
+                <NativeComboboxSelect
                   className={shellSelectClassName}
                   required
                   value={transferForm.sourceAccountId}
@@ -745,7 +746,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
                   }}
                 >
                   {activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-                </select>
+                </NativeComboboxSelect>
                 {transferSource ? (
                   <span className="block text-xs text-muted-foreground">
                     {text.available}: <span className="font-medium tabular-nums text-foreground">{money(transferSource.current_balance)}</span>
@@ -754,9 +755,9 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               </label>
               <label className="block space-y-1.5 text-sm">
                 <span>{text.targetAccount}</span>
-                <select className={shellSelectClassName} required value={transferForm.targetAccountId} onChange={(event) => setTransferForm((current) => ({ ...current, targetAccountId: event.target.value }))}>
+                <NativeComboboxSelect className={shellSelectClassName} required value={transferForm.targetAccountId} onChange={(event) => setTransferForm((current) => ({ ...current, targetAccountId: event.target.value }))}>
                   {activeAccounts.filter((account) => account.id !== transferForm.sourceAccountId).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-                </select>
+                </NativeComboboxSelect>
               </label>
               <label className="block space-y-1.5 text-sm"><span>{text.amount}</span><Input required inputMode="decimal" aria-invalid={transferCashBlocked || undefined} value={transferForm.amount} onChange={(event) => setTransferForm((current) => ({ ...current, amount: event.target.value, confirmNegative: false }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.date}</span><Input required type="date" value={transferForm.effectiveOn} onChange={(event) => setTransferForm((current) => ({ ...current, effectiveOn: event.target.value }))} /></label>
@@ -834,7 +835,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
             {editError ? <ShellBanner tone="error">{editError}</ShellBanner> : null}
             <label className="block space-y-1.5 text-sm"><span>{text.name}</span><Input required maxLength={120} value={editForm.name} onChange={(event) => setEditForm((current) => ({ ...current, name: event.target.value }))} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1.5 text-sm"><span>{text.type}</span><select className={shellSelectClassName} value={editForm.accountType} onChange={(event) => setEditForm((current) => ({ ...current, accountType: event.target.value }))}><option value="bank">{text.bank}</option><option value="cash">{text.cash}</option><option value="card">{text.card}</option><option value="other">{text.other}</option></select></label>
+              <label className="block space-y-1.5 text-sm"><span>{text.type}</span><NativeComboboxSelect className={shellSelectClassName} value={editForm.accountType} onChange={(event) => setEditForm((current) => ({ ...current, accountType: event.target.value }))}><option value="bank">{text.bank}</option><option value="cash">{text.cash}</option><option value="card">{text.card}</option><option value="other">{text.other}</option></NativeComboboxSelect></label>
               <label className="block space-y-1.5 text-sm"><span>{text.iban}</span><Input maxLength={64} value={editForm.iban} onChange={(event) => setEditForm((current) => ({ ...current, iban: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingBalance}</span><Input required inputMode="decimal" value={editForm.openingBalance} onChange={(event) => setEditForm((current) => ({ ...current, openingBalance: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={editForm.openingBalanceOn} onChange={(event) => setEditForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
@@ -861,7 +862,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
             {createError ? <ShellBanner tone="error">{createError}</ShellBanner> : null}
             <label className="block space-y-1.5 text-sm"><span>{text.name}</span><Input required maxLength={120} value={createForm.name} onChange={(event) => setCreateForm((current) => ({ ...current, name: event.target.value }))} /></label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1.5 text-sm"><span>{text.type}</span><select className={shellSelectClassName} value={createForm.accountType} onChange={(event) => setCreateForm((current) => ({ ...current, accountType: event.target.value }))}><option value="bank">{text.bank}</option><option value="cash">{text.cash}</option><option value="card">{text.card}</option><option value="other">{text.other}</option></select></label>
+              <label className="block space-y-1.5 text-sm"><span>{text.type}</span><NativeComboboxSelect className={shellSelectClassName} value={createForm.accountType} onChange={(event) => setCreateForm((current) => ({ ...current, accountType: event.target.value }))}><option value="bank">{text.bank}</option><option value="cash">{text.cash}</option><option value="card">{text.card}</option><option value="other">{text.other}</option></NativeComboboxSelect></label>
               <label className="block space-y-1.5 text-sm"><span>{text.iban}</span><Input maxLength={64} value={createForm.iban} onChange={(event) => setCreateForm((current) => ({ ...current, iban: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingBalance}</span><Input required inputMode="decimal" value={createForm.openingBalance} onChange={(event) => setCreateForm((current) => ({ ...current, openingBalance: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={createForm.openingBalanceOn} onChange={(event) => setCreateForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
@@ -878,7 +879,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
           <form className="space-y-4" onSubmit={handleAdjustment}>
             {adjustError ? <ShellBanner tone="error">{adjustError}</ShellBanner> : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1.5 text-sm"><span>{text.direction}</span><select className={shellSelectClassName} value={adjustForm.direction} onChange={(event) => setAdjustForm((current) => ({ ...current, direction: event.target.value }))}><option value="inflow">{text.inflow}</option><option value="outflow">{text.outflow}</option></select></label>
+              <label className="block space-y-1.5 text-sm"><span>{text.direction}</span><NativeComboboxSelect className={shellSelectClassName} value={adjustForm.direction} onChange={(event) => setAdjustForm((current) => ({ ...current, direction: event.target.value }))}><option value="inflow">{text.inflow}</option><option value="outflow">{text.outflow}</option></NativeComboboxSelect></label>
               <label className="block space-y-1.5 text-sm"><span>{text.amount}</span><Input required inputMode="decimal" aria-invalid={adjustCashBlocked || undefined} value={adjustForm.amount} onChange={(event) => setAdjustForm((current) => ({ ...current, amount: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.date}</span><Input required type="date" value={adjustForm.effectiveOn} onChange={(event) => setAdjustForm((current) => ({ ...current, effectiveOn: event.target.value }))} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.reason}</span><Input required maxLength={500} value={adjustForm.reason} onChange={(event) => setAdjustForm((current) => ({ ...current, reason: event.target.value }))} /></label>

@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { type LucideIcon, HandCoins, Banknote, SquarePen, History, CheckCircle2, LoaderCircle, Undo2 } from "lucide-react";
 
@@ -422,9 +423,9 @@ export function ProviderSettlementDialog({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className={paymentFieldClassName}>
                     <span>{text.account}</span>
-                    <select className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} onChange={(event) => setPaymentForm((current) => ({ ...current, accountId: event.target.value }))}>
+                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} onChange={(event) => setPaymentForm((current) => ({ ...current, accountId: event.target.value }))}>
                       {activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {formatMoney(account.current_balance, account.currency, locale)}</option>)}
-                    </select>
+                    </NativeComboboxSelect>
                   </label>
                   <label className={paymentFieldClassName}>
                     <span>{text.amount}</span>
@@ -443,12 +444,12 @@ export function ProviderSettlementDialog({
                   <label className={paymentFieldClassName}><span>{text.date}</span><GuardedDateInput className={paymentInputClassName} required max={todayIso()} value={paymentForm.paidOn} onRefusedChange={setPaymentDateRefused} onChange={(event) => setPaymentForm((current) => ({ ...current, paidOn: event.target.value }))} /></label>
                   <label className={paymentFieldClassName}>
                     <span>{text.method}</span>
-                    <select className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} value={paymentForm.method} onChange={(event) => setPaymentForm((current) => ({ ...current, method: event.target.value }))}>
+                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} value={paymentForm.method} onChange={(event) => setPaymentForm((current) => ({ ...current, method: event.target.value }))}>
                       <option value="bank_transfer">{text.bankTransfer}</option>
                       <option value="cash">{text.cash}</option>
                       <option value="card">{text.card}</option>
                       <option value="other">{text.other}</option>
-                    </select>
+                    </NativeComboboxSelect>
                   </label>
                 </div>
                 <label className={paymentFieldClassName}><span>{text.reference}</span><Input className={paymentInputClassName} maxLength={200} value={paymentForm.reference} onChange={(event) => setPaymentForm((current) => ({ ...current, reference: event.target.value }))} /></label>

@@ -137,7 +137,7 @@ export function invoiceLineDiscountAmount(quantity: number, unitPrice: unknown, 
   return Number.isFinite(list) && quantity > 0 ? Math.max(0, roundCents(list - net)) : 0;
 }
 
-export const invoiceLineQuantityInputClass = cn(inputClass, "h-8 w-24 text-right tabular-nums");
+export const invoiceLineQuantityInputClass = cn(inputClass, "h-8 w-24 text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none");
 
 /**
  * One row of «Позиции счёта» (owner 2026-11-19): name and pills on the

@@ -213,7 +213,7 @@ test("the group payer form fits a phone screen (QA C3-04)", async ({ page }) => 
   await expect(recipient).toBeVisible();
   const payerBox = page.locator("div").filter({ has: page.getByText("Плательщик группы", { exact: true }) }).last();
   const container = (await payerBox.boundingBox())!;
-  for (const control of await payerBox.locator("select, input:not([type=checkbox])").all()) {
+  for (const control of await payerBox.locator("select, [role=combobox], input:not([type=checkbox])").all()) {
     const box = await control.boundingBox();
     if (!box) continue;
     expect(box.x + box.width).toBeLessThanOrEqual(container.x + container.width + 1);

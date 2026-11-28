@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { pickerSection } from "./helpers";
+import { chooseComboboxOption, pickerSection } from "./helpers";
 import { openWorkCenter } from "./lazy-pages";
 
 const parentId = "10000000-0000-0000-0000-000000000001";
@@ -192,7 +192,7 @@ test("completing a parent in the edit form asks about its open sub-tasks first",
   const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Timeline parent", exact: true }) });
   await card.getByRole("button", { name: "Изменить", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Изменить задачу или событие" });
-  await dialog.getByRole("combobox", { name: "Статус", exact: true }).selectOption("completed");
+  await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Статус", exact: true }), "Выполнено");
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   const choice = page.getByRole("alertdialog");
   await expect(choice).toContainText("Открытые подзадачи");

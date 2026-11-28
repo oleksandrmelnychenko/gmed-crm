@@ -1,4 +1,5 @@
 import { AppearanceProvider } from "@/lib/use-appearance-theme";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
@@ -116,7 +117,7 @@ function AuthenticatedAppShellContent() {
           <label htmlFor="portal-patient" className="text-sm font-medium">
             {lang === "de" ? "Patient / Patientin" : "Пациент"}
           </label>
-          <select
+          <NativeComboboxSelect
             id="portal-patient"
             className="max-w-full rounded-md border bg-background px-3 py-2 text-sm"
             value={patientId ?? ""}
@@ -134,7 +135,7 @@ function AuthenticatedAppShellContent() {
             {patients.map((patient) => (
               <option key={patient.id} value={patient.id}>{patient.name} · {patient.patient_number}</option>
             ))}
-          </select>
+          </NativeComboboxSelect>
         </div>
       )}
       {needsPatient ? (
