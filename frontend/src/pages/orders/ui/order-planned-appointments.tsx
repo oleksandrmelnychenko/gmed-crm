@@ -281,6 +281,10 @@ export function OrderPlannedAppointments({
   const unconfirmed = (appointments ?? []).filter(
     (appointment) => appointment.status === "planned" && !appointment.is_blocked,
   );
+  const plannedVisitIds = useMemo(
+    () => new Set((appointments ?? []).filter((item) => item.status === "planned" && !item.is_blocked).map((item) => item.id)),
+    [appointments],
+  );
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
   const confirmingRef = useRef(false);
@@ -524,6 +528,9 @@ export function OrderPlannedAppointments({
             mode={drafting ? "draft" : "create"}
             preferredSpecialtyCodes={preferredSpecialtyCodes}
             onPendingChange={(count) => setPending({ orderId, count })}
+            plannedVisitIds={planning ? plannedVisitIds : undefined}
+            confirmingVisitIds={confirming}
+            onConfirmVisit={(id) => void confirmVisits([id])}
           />
         ) : null}
         {appointments && !gridShown && groups.length === 0 ? (

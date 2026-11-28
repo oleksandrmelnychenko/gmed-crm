@@ -5,6 +5,8 @@
 //! staff keep for themselves never leaves the server here: CAVE warnings,
 //! notes and red flags of an entry, the course of treatment, risk scores, the
 //! doctor's assessment, sources of an import and who recorded an entry.
+//! The anamnesis, the symptoms and the pain records stay with staff too
+//! (owner 2026-11-28: both blocks left the patient cabinet).
 //! Recommendations have their own release rule (`/me/recommendations`).
 //! `vitals_history` carries the measured values over time for the charts of
 //! the overview.
@@ -146,37 +148,15 @@ async fn get_my_clinical(
         .bind(patient_id)
         .fetch_all(&state.db)
         .await?;
-        let symptoms = sqlx::query_scalar::<_, Value>(
-            "SELECT jsonb_build_object('id', e.id, 'beschreibung', e.beschreibung,
-                 'fachrichtung', e.fachrichtung)
-             FROM symptome e WHERE e.patient_id = $1
-             ORDER BY e.sort_order, e.created_at, e.id",
-        )
-        .bind(patient_id)
-        .fetch_all(&state.db)
-        .await?;
-        let pain = sqlx::query_scalar::<_, Value>(
-            "SELECT jsonb_build_object('id', e.id, 'lokalisierung', e.lokalisierung,
-                 'seit_wann', e.seit_wann, 'qualitaet', e.qualitaet,
-                 'ausstrahlung', e.ausstrahlung, 'auftreten', e.auftreten,
-                 'nrs_aktuell', e.nrs_aktuell)
-             FROM pain_records e WHERE e.patient_id = $1
-             ORDER BY e.sort_order, e.created_at, e.id",
-        )
-        .bind(patient_id)
-        .fetch_all(&state.db)
-        .await?;
         Ok::<_, sqlx::Error>((
             patient.unwrap_or(Value::Null),
             doctors,
             medication_list,
             lab_results,
-            symptoms,
-            pain,
         ))
     }
     .await;
-    let (patient, doctors, medication_list, lab_results, symptoms, pain) = match extras {
+    let (patient, doctors, medication_list, lab_results) = match extras {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my record head");
@@ -194,8 +174,6 @@ async fn get_my_clinical(
             view["doctors"] = json!(doctors);
             view["medication_list"] = json!(medication_list);
             view["lab_results"] = json!(lab_results);
-            view["symptoms"] = json!(symptoms);
-            view["pain"] = json!(pain);
             Json(view).into_response()
         }
         Ok(None) => err(StatusCode::NOT_FOUND, "Linked patient record not found"),
@@ -272,14 +250,6 @@ const EXAMINATION_FIELDS: &[&str] = &[
     "doctor_name",
     "doctor_title",
 ];
-const ANAMNESIS_FIELDS: &[&str] = &[
-    "anamnese_aktuelle",
-    "anamnese_vorgeschichte",
-    "anamnese_vegetative",
-    "anamnese_sozial",
-    "anamnese_familie",
-];
-
 /// Only the named fields of a record; a missing one is `null`.
 fn pick(record: &Value, fields: &[&str]) -> Value {
     let mut out = Map::new();
@@ -330,24 +300,6 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let anamnesis = data
-        .get("narrative")
-        .filter(|narrative| narrative.is_object())
-        .map(|narrative| {
-            let mut out = pick(narrative, ANAMNESIS_FIELDS);
-            let specializations = narrative
-                .get("specializations")
-                .and_then(Value::as_array)
-                .map(|rows| {
-                    rows.iter()
-                        .map(|row| pick(row, &["code", "name_ru", "name_de", "narrative_text"]))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            out["specializations"] = json!(specializations);
-            out
-        })
-        .unwrap_or(Value::Null);
     let vaccination = data
         .get("impfstatus")
         .and_then(|value| value.get("status_text"))
@@ -359,7 +311,6 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
         "medications": pick_list(data, "medications", MEDICATION_FIELDS),
         "procedures": dated_list(data, "procedures", PROCEDURE_FIELDS, today),
         "examinations": dated_list(data, "examinations", EXAMINATION_FIELDS, today),
-        "anamnesis": anamnesis,
         "vaccination": vaccination,
     })
 }
@@ -415,12 +366,13 @@ mod tests {
         assert_eq!(view["medications"][0]["handelsname"], "Ibuprofen");
         assert_eq!(view["procedures"][0]["label"], "Arthroskopie");
         assert_eq!(view["examinations"][0]["result"], "ohne Befund");
-        assert_eq!(view["anamnesis"]["anamnese_aktuelle"], "Schmerzen");
-        assert_eq!(
-            view["anamnesis"]["specializations"][0]["narrative_text"],
-            "seit 2 Jahren"
-        );
         assert_eq!(view["vaccination"], "vollständig");
+        // The anamnesis, the symptoms and the pain stay with staff (owner 2026-11-28).
+        for key in ["anamnesis", "symptoms", "pain"] {
+            assert!(view.get(key).is_none(), "{key} must not reach the patient");
+        }
+        assert!(!view.to_string().contains("seit 2 Jahren"));
+        assert!(!view.to_string().contains("Schmerzen"));
     }
 
     #[test]
@@ -494,7 +446,7 @@ mod tests {
         );
         assert_eq!(view["diagnoses"], json!([]));
         assert_eq!(view["allergies"], json!([]));
-        assert_eq!(view["anamnesis"], Value::Null);
+        assert!(view.get("anamnesis").is_none());
         assert_eq!(view["vaccination"], Value::Null);
     }
 }

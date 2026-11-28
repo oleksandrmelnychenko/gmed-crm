@@ -99,6 +99,12 @@ type OrderVisitPlannerProps = {
   preferredSpecialtyCodes?: readonly string[];
   /** A patient order's visits on the grid not created yet, after every change. */
   onPendingChange?: (count: number) => void;
+  /** The order's visits still «Запланирован»: their card offers the confirmation. */
+  plannedVisitIds?: ReadonlySet<string>;
+  /** Visits being confirmed right now. */
+  confirmingVisitIds?: readonly string[] | null;
+  /** «Подтвердить» on a visit's card: the clinic confirmed the slot. */
+  onConfirmVisit?: (appointmentId: string) => void;
 };
 
 type DragPayload = { kind: "draft"; key: string };
@@ -129,6 +135,9 @@ export function OrderVisitPlanner({
   mode = "create",
   preferredSpecialtyCodes = [],
   onPendingChange,
+  plannedVisitIds,
+  confirmingVisitIds,
+  onConfirmVisit,
 }: OrderVisitPlannerProps) {
   const draftMode = mode === "draft";
   const de = lang === "de";
@@ -838,12 +847,18 @@ export function OrderVisitPlanner({
                   const own = slot.scopes.includes("patient");
                   if (own) {
                     const who = [slot.doctor_name, slot.provider_name].filter(Boolean).join(" · ");
+                    // A visit of this order still «Запланирован»: the clinic's
+                    // confirmation is set on its card (owner 2026-11-28).
+                    const visitId = slot.same_order && slot.id && plannedVisitIds?.has(slot.id) && onConfirmVisit ? slot.id : null;
                     return (
                       <div
                         key={`busy-${index}`}
                         data-testid="order-visit-planner-existing"
                         title={`${tx("Уже записан", "Schon gebucht")}: ${slot.time_start ?? ""}–${slot.time_end ?? ""} ${slot.title ?? ""} ${who}`}
-                        className="pointer-events-none absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 border-l-slate-500 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className={cn(
+                          "pointer-events-none absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+                          visitId ? "border-l-amber-500 pr-6" : "border-l-slate-500",
+                        )}
                         style={{
                           top: topOf(start) + 1,
                           height: ((end - start) / GRID_STEP_MINUTES) * ROW_PX - 2,
@@ -858,6 +873,26 @@ export function OrderVisitPlanner({
                         <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                           {tx("уже записан", "schon gebucht")}
                         </span>
+                        {visitId ? (
+                          <button
+                            type="button"
+                            data-testid="order-visit-planner-confirm"
+                            aria-label={tx("Подтвердить приём", "Termin bestätigen")}
+                            title={tx("Подтвердить приём", "Termin bestätigen")}
+                            disabled={Boolean(confirmingVisitIds)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onConfirmVisit?.(visitId);
+                            }}
+                            className="pointer-events-auto absolute right-0.5 top-0.5 inline-flex size-5 items-center justify-center rounded border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:bg-slate-900 dark:text-emerald-300"
+                          >
+                            {confirmingVisitIds?.includes(visitId) ? (
+                              <LoaderCircle className="size-3 animate-spin" />
+                            ) : (
+                              <Check aria-hidden="true" className="size-3" />
+                            )}
+                          </button>
+                        ) : null}
                       </div>
                     );
                   }
