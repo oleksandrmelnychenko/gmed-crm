@@ -59,7 +59,9 @@ import {
   Send,
   Trash2,
   X,
+  CircleAlert,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { AdminSheetScaffold } from "@/components/admin-page-patterns";
 import {
@@ -4764,9 +4766,10 @@ function useStaffInvoicesPageContent() {
                 />
                 {/* A draft has no reminders: no how-to text (owner rule, QA3). */}
                 {dunningBlockKey && dunningBlockKey !== "invoices_workspace_dunning_not_sent" ? (
-                  <p id="invoice-dunning-block-reason" className="text-sm text-muted-foreground">
+                  <StatusChip id="invoice-dunning-block-reason" role="status" tone="warning" className="w-fit">
+                    <CircleAlert aria-hidden="true" className="size-3.5" />
                     {t[dunningBlockKey]}
-                  </p>
+                  </StatusChip>
                 ) : null}
                 {dunningError && !dunningDialogOpen ? <ShellBanner tone="error">{dunningError}</ShellBanner> : null}
                 {access.canManage && dunningDeadline && !dunningBlockKey ? (
