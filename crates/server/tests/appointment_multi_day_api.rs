@@ -1015,3 +1015,53 @@ async fn the_grid_plans_a_visit_over_midnight_and_keeps_it_as_a_draft() {
     assert_eq!(drafts[0]["time_end"], "10:00");
     assert_eq!(drafts[1]["end_date"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_interpreter_on_the_overnight_visit_is_suggested_as_busy_until_it_ends() {
+    use gmed_server::services::interpreter_suggestions::load_appointment_interpreter_suggestions;
+
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    create_overnight(&fx).await;
+    let busy_for = |start: &'static str, end: &'static str| {
+        let pool = fx.pool.clone();
+        let (patient, provider, doctor, created_by, interpreter) = (
+            fx.other_patient,
+            fx.provider_id,
+            fx.doctor_b,
+            fx.pm_id,
+            fx.interpreter,
+        );
+        async move {
+            let visit: Uuid = sqlx::query_scalar(
+                r#"INSERT INTO appointments (patient_id, provider_id, doctor_id, appointment_type,
+                        title, date, time_start, time_end, status, created_by)
+                   VALUES ($1, $2, $3, 'medical', 'Needs an interpreter', $4, $5::time, $6::time,
+                           'planned', $7)
+                   RETURNING id"#,
+            )
+            .bind(patient)
+            .bind(provider)
+            .bind(doctor)
+            .bind(day(1))
+            .bind(start)
+            .bind(end)
+            .bind(created_by)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            load_appointment_interpreter_suggestions(&pool, visit)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|item| item.interpreter_id == interpreter)
+                .map(|item| item.is_busy)
+        }
+    };
+
+    // At 09:00 of the second day the interpreter is still with the operation.
+    assert_eq!(busy_for("09:00", "09:30").await, Some(true));
+    // From 10:00, when it ends, the interpreter is free.
+    assert_eq!(busy_for("10:00", "10:30").await, Some(false));
+}
