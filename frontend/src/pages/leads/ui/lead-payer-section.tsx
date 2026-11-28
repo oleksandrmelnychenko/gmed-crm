@@ -980,11 +980,6 @@ export function LeadPayerDeclarationSection({
             <span className="inline-flex" data-testid="lead-payer-status-badge" title={statusBadge.hint}>
               <StatusBadge tone={statusBadge.tone}>{statusBadge.label}</StatusBadge>
             </span>
-            {statusBadge.hint ? (
-              <span className="text-xs font-normal normal-case leading-5 text-muted-foreground" data-testid="lead-payer-status-hint">
-                {statusBadge.hint}
-              </span>
-            ) : null}
             {patientMarker && !dirty ? <PatientFieldBadge marker={patientMarker} tx={tx} /> : null}
           </span>
         )}
