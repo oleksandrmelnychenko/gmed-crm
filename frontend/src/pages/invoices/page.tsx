@@ -3875,8 +3875,9 @@ function useStaffInvoicesPageContent() {
                                 payment.is_reversed && "opacity-70",
                               )}
                             >
+                              {/* The details shrink and wrap; the amount and the actions keep the right edge. */}
                               <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="min-w-0">
+                                <div className="min-w-[12rem] flex-1">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-semibold text-foreground">
                                       {isReversal ? text.reversal : text.paymentEntry}
@@ -3931,7 +3932,7 @@ function useStaffInvoicesPageContent() {
                                   {/* Who booked it and, for a payment through the link on the
                                       PDF, that nobody was signed in: chips (owner 2026-11-28). */}
                                   {payment.note === MOLLIE_PAY_LINK_NOTE || payment.created_by_name ? (
-                                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                    <div className="mt-2 flex flex-col items-start gap-1.5">
                                       {payment.note === MOLLIE_PAY_LINK_NOTE ? (
                                         <StatusChip tone="info" data-testid="payment-pay-link-chip">
                                           {lang === "de" ? MOLLIE_PAY_LINK_NOTE : "Онлайн-оплата через Mollie (ссылка на оплату без входа)"}
@@ -3954,7 +3955,7 @@ function useStaffInvoicesPageContent() {
                                     </div>
                                   ) : null}
                                 </div>
-                                <div className="text-right">
+                                <div className="ml-auto shrink-0 text-right">
                                   <div
                                     className={cn(
                                       "font-mono font-semibold tabular-nums",
