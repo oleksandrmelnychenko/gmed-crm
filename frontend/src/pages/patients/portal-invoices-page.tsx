@@ -40,7 +40,7 @@ import {
 } from "@/components/ui-shell";
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { clearApiCache } from "@/lib/api";
-import { PaymentMethodWithMark } from "@/components/mollie-mark";
+import { MollieMark, PaymentMethodWithMark } from "@/components/mollie-mark";
 import { useLang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import {
@@ -486,7 +486,7 @@ function usePatientInvoicesPageContent() {
       <Button
         type="button"
         size="sm"
-        className={cn(compact ? "mt-1.5 h-7 gap-1 rounded-md px-2 text-xs" : tokens.control.primaryButton)}
+        className={cn(compact ? "h-7 gap-1.5 rounded-md px-2 text-xs" : tokens.control.primaryButton)}
         disabled={Boolean(payBusyId)}
         data-testid="portal-invoice-pay-online"
         onClick={(event) => {
@@ -496,6 +496,7 @@ function usePatientInvoicesPageContent() {
       >
         {payBusyId === invoice.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
         {payOnlineLabel}
+        <MollieMark className="h-4 bg-white px-1 text-[10px] text-black dark:bg-black dark:text-white" />
       </Button>
     ) : null;
 
@@ -953,7 +954,13 @@ function usePatientInvoicesPageContent() {
                         {amountsVisible ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency) : t.portal_invoices_hidden}
                         {amountsVisible ? portalInvoiceCreditLine(invoice, lang, formatPortalCurrency) ? <div className="mt-0.5 text-xs font-sans text-muted-foreground">{portalInvoiceCreditLine(invoice, lang, formatPortalCurrency)}</div> : null : null}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums text-foreground">{openAmountText(invoice)}{payOnlineButton(invoice, true)}</td>
+                      <td className="px-4 py-3 text-right">
+                        {/* The amount and, under it, the pay button: side by side they ran into each other. */}
+                        <div className="flex flex-col items-end gap-1.5">
+                          <span className="whitespace-nowrap font-mono font-semibold tabular-nums text-foreground">{openAmountText(invoice)}</span>
+                          {payOnlineButton(invoice, true)}
+                        </div>
+                      </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">{paymentProofText(invoice)}</td>
                     </tr>
                   );
