@@ -78,6 +78,7 @@ export const ru = {
   nav_account: "Аккаунт",
   nav_my_feedback: "Мои отзывы",
   nav_portal_overview: "Обзор",
+  nav_my_medical_record: "Медицинская карта",
   nav_portal_group_patient: "Пациент",
   nav_portal_group_coordination: "Сопровождение",
   nav_portal_group_finance: "Финансы",

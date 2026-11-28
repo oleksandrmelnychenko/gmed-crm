@@ -703,18 +703,21 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
 const PATIENT_PORTAL_NAV_ITEMS: readonly PatientPortalNavItem[] = [
   { id: "dashboard", to: "/", labelKey: "nav_portal_overview", group: "patient" },
   { id: "documents", to: "/documents", labelKey: "nav_my_documents", group: "patient" },
-  { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy", group: "patient" },
+  // Fewer menu entries (owner 2026-11-28): data protection and the legal notice are
+  // reached from the account, subscriptions from the services, notifications from the bell.
+  { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy", group: "patient", hidden: true },
   { id: "account", to: "/account", labelKey: "nav_account", group: "patient" },
+  { id: "medical_record", to: "/medical-record", labelKey: "nav_my_medical_record", group: "medicine" },
   { id: "appointments", to: "/appointments", labelKey: "nav_my_appointments", group: "medicine" },
   // Recommendations stand on the overview (owner 2026-11-28); the page stays for the links to it.
   { id: "recommendations", to: "/recommendations", labelKey: "nav_my_recommendations", group: "medicine", hidden: true },
   { id: "services", to: "/services", labelKey: "nav_my_services", group: "coordination" },
-  { id: "subscriptions", to: "/subscriptions", labelKey: "nav_my_subscriptions", group: "coordination" },
+  { id: "subscriptions", to: "/subscriptions", labelKey: "nav_my_subscriptions", group: "coordination", hidden: true },
   { id: "chat", to: "/chat", labelKey: "nav_chat", group: "coordination" },
-  { id: "notifications", to: "/notifications", labelKey: "nav_my_notifications", group: "coordination" },
+  { id: "notifications", to: "/notifications", labelKey: "nav_my_notifications", group: "coordination", hidden: true },
   { id: "feedback", to: "/feedback", labelKey: "nav_my_feedback", group: "coordination" },
   { id: "invoices", to: "/invoices", labelKey: "nav_my_invoices", group: "finance" },
-  { id: "legal", to: "/legal", labelKey: "nav_legal_notice" },
+  { id: "legal", to: "/legal", labelKey: "nav_legal_notice", hidden: true },
 ] as const;
 
 const STAFF_ROUTE_ROLE_SETS = new Map(

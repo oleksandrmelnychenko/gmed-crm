@@ -571,7 +571,11 @@ export function PatientServicesPage() {
           </Button>
         ) : <Button onClick={() => setRequestOpen(true)}><Plus className="size-4" />{t.services_request_title}</Button>}
         title={t.services_title}
-        actions={
+        actions={<>
+          {/* Subscriptions have no menu entry of their own (owner 2026-11-28). */}
+          <a href="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex h-9 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted">
+            {t.nav_my_subscriptions}
+          </a>
           <Button
             variant="default"
             className={tokens.control.primaryButton}
@@ -580,7 +584,7 @@ export function PatientServicesPage() {
             {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
             {t.common_refresh}
           </Button>
-        }
+        </>}
       />
 
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}

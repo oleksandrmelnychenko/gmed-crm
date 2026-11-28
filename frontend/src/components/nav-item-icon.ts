@@ -70,6 +70,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   specializations: Stethoscope,
   medications: Pill,
   recommendations: ClipboardList,
+  medical_record: Stethoscope,
   services: ConciergeBell,
   after_request: PackageCheck,
   subscriptions: PackageCheck,

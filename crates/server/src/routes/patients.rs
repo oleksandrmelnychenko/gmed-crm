@@ -17750,7 +17750,7 @@ async fn save_patient_impfstatus(
 // Medical summary: a consistent, read-only snapshot of saved clinical records.
 // ---------------------------------------------------------------------------
 
-async fn load_clinical_report_data(
+pub(crate) async fn load_clinical_report_data(
     state: &AppState,
     patient_uuid: Uuid,
     today: &str,

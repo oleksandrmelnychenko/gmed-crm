@@ -95,8 +95,12 @@ export function AccountPage() {
         )}
         {/* Staff reach the legal notice from their account (owner 2026-11-12); the portal and
             the lead cabinet keep their own sidebar link. */}
-        {leadCabinet || user?.role === "patient" ? null : (
-          <p className="px-1 text-xs text-muted-foreground">
+        {leadCabinet ? null : (
+          <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
+            {/* The patient portal has no menu entries for these two (owner 2026-11-28). */}
+            {user?.role === "patient" ? (
+              <a href="/privacy" data-testid="account-privacy-link" className="underline underline-offset-2 hover:text-foreground">{t.nav_my_privacy}</a>
+            ) : null}
             {/* A plain link: /legal is open to everybody and is not a staff route StaffLink knows. */}
             <a href="/legal" className="underline underline-offset-2 hover:text-foreground">{t.nav_legal_notice}</a>
           </p>

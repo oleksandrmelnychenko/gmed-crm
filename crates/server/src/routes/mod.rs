@@ -58,6 +58,7 @@ pub mod lead_source_person;
 pub mod leads;
 pub mod legal;
 pub mod me;
+pub mod me_clinical;
 pub mod medication_evidence_reviews;
 pub mod medication_identity;
 pub mod medication_intelligence;
@@ -151,6 +152,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(patient_financials::router())
         .merge(patient_payer_summary::router())
         .merge(patient_consent_choices::router())
+        .merge(me_clinical::router())
         .merge(patient_recommendations::router())
         .merge(patient_next_actions::router())
         .merge(patient_document_requests::router())
