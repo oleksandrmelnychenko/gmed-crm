@@ -278,6 +278,8 @@ type AppointmentWorkflowTabProps = {
   onRefresh: () => void;
   onError: (message: string) => void;
   onNotice: (message: string) => void;
+  /** The status buttons stand in the page header: the tab does not repeat them. */
+  statusInHeader?: boolean;
 };
 
 type AppointmentWorkflowOverviewSectionProps = {
@@ -331,10 +333,11 @@ function AppointmentWorkflowTab({
   onRefresh,
   onError,
   onNotice,
+  statusInHeader = false,
 }: AppointmentWorkflowTabProps) {
   const { appointmentText, reportApprovalLabel } = useAppointmentLabels();
   const showCompletionSection = permissions.canManageStatus;
-  const showStatusSection = permissions.canManageStatus;
+  const showStatusSection = permissions.canManageStatus && !statusInHeader;
   const showScheduleSection = permissions.canEditSchedule;
   const showInterpreterSection =
     permissions.canAssignInterpreter ||
@@ -422,6 +425,7 @@ function AppointmentWorkflowTab({
                   followUpAssigneeId={followUpAssigneeId}
                   setFollowUpAssigneeId={setFollowUpAssigneeId}
                   showStatusToggle={showStatusSection}
+                  statusInHeader={statusInHeader}
                   onRefresh={onRefresh}
                   onError={onError}
                   onNotice={onNotice}
@@ -1823,6 +1827,8 @@ type AppointmentCompletionSectionProps = {
   followUpAssigneeId: string;
   setFollowUpAssigneeId: (value: string) => void;
   showStatusToggle?: boolean;
+  /** The header's status row already says why completing is closed. */
+  statusInHeader?: boolean;
   onRefresh: () => void;
   onError: (message: string) => void;
   onNotice: (notice: string) => void;
@@ -1844,6 +1850,7 @@ function AppointmentCompletionSectionContent({
   followUpAssigneeId,
   setFollowUpAssigneeId,
   showStatusToggle = false,
+  statusInHeader = false,
   onRefresh,
   onError,
   onNotice,
@@ -1987,7 +1994,7 @@ function AppointmentCompletionSectionContent({
               {t.appointments_complete_and_schedule}
             </Button>
             {/* The embedded status toggle shows the same hint under its buttons. */}
-            {completionTooEarly && !showStatusToggle ? (
+            {completionTooEarly && !showStatusToggle && !statusInHeader ? (
               <span
                 className="min-w-0 truncate text-xs text-muted-foreground"
                 title={completionTooEarlyHint}
@@ -2094,7 +2101,7 @@ function AppointmentCompletionSectionContent({
   );
 }
 
-function AppointmentStatusToggleControl({
+export function AppointmentStatusToggleControl({
   detail,
   openChecklistCount,
   onRefresh,

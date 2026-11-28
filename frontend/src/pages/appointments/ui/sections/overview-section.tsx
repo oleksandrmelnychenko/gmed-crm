@@ -62,6 +62,7 @@ function AppointmentOverviewSection({
   onDelete,
   onCancelled,
   onOpenDetail,
+  statusControl,
 }: {
   detail: AppointmentDetail;
   canEdit?: boolean;
@@ -73,6 +74,12 @@ function AppointmentOverviewSection({
   /** After this appointment was cancelled (it stays, as "cancelled"). */
   onCancelled?: () => void;
   onOpenDetail: (id: string) => void;
+  /**
+   * The status buttons, for who may change the status: they stand in the
+   * header of every tab instead of the read-only status chip (owner
+   * 2026-11-28: under «Рабочий процесс» nobody found where to confirm).
+   */
+  statusControl?: ReactNode;
 }) {
   const {
     appointmentText,
@@ -179,9 +186,11 @@ function AppointmentOverviewSection({
               <h2 className="min-w-0 max-w-full break-words text-lg font-semibold leading-tight tracking-tight text-foreground">
                 {detail.title}
               </h2>
-              <span className={cn(chipClassName, appointmentStatusBadgeClassName(detail.status))}>
-                {statusLabel(detail.status)}
-              </span>
+              {statusControl ? null : (
+                <span className={cn(chipClassName, appointmentStatusBadgeClassName(detail.status))}>
+                  {statusLabel(detail.status)}
+                </span>
+              )}
               <span className={cn(chipClassName, appointmentTypeBadgeClassName(detail.type))}>
                 {appointmentTypeLabel(detail.type, tr)}
               </span>
@@ -252,6 +261,15 @@ function AppointmentOverviewSection({
             </div>
           ) : null}
         </div>
+        {statusControl ? (
+          <div
+            className="flex flex-wrap items-start gap-x-3 gap-y-2 border-t border-border/60 pt-3"
+            data-testid="appointment-header-status"
+          >
+            <span className="pt-1.5 text-xs font-medium text-muted-foreground">{t.users_status}</span>
+            <div className="min-w-0 flex-1">{statusControl}</div>
+          </div>
+        ) : null}
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-6 gap-y-3 border-t border-border/60 pt-3">
           <OverviewFact icon={Clock3} label={t.appointments_date}>
             <span className="block text-[15px] font-semibold leading-snug tabular-nums text-foreground">

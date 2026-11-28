@@ -327,8 +327,10 @@ test.describe("appointments workflow detail", () => {
     await expect(
       readiness.getByRole("button", { name: "Abschließen & planen" }),
     ).toBeDisabled();
+    // The status buttons stand in the header of every tab (owner 2026-11-28).
+    await expect(readiness.getByRole("group", { name: "Status" })).toHaveCount(0);
     await expect(
-      readiness.getByRole("group", { name: "Status" }).getByRole("button", { name: "Bestätigt" }),
+      page.getByTestId("appointment-header-status").getByRole("group", { name: "Status" }).getByRole("button", { name: "Bestätigt" }),
     ).toHaveAttribute("aria-pressed", "true");
 
     await expect(page.getByRole("heading", { name: "Termin", exact: true })).toBeVisible();

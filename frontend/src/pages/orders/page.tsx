@@ -1875,6 +1875,14 @@ function useOrdersPageContent() {
       if (element && element.getClientRects().length > 0) {
         pendingOrderAnchorRef.current = null;
         element.scrollIntoView?.({ behavior: "smooth", block: "start" });
+        // A short glow shows which block the blocker meant.
+        element.animate?.(
+          [
+            { boxShadow: "0 0 0 3px rgb(245 158 11 / 0.85)" },
+            { boxShadow: "0 0 0 3px rgb(245 158 11 / 0)" },
+          ],
+          { duration: 2200, easing: "ease-out" },
+        );
         return;
       }
       frames += 1;
@@ -5862,9 +5870,29 @@ function useOrdersPageContent() {
                           </div>
                           <ul className="mt-2 space-y-1">
                             {orderDetail.planning_preparation.blocking_reasons.map(
-                              (reason) => (
-                                <li key={reason}>• {localizedBlockingReason(reason)}</li>
-                              ),
+                              (reason) => {
+                                // Each blocker leads to the block that resolves it
+                                // (owner 2026-11-28: «важко зрозуміти, що робити»).
+                                const anchor = orderBlockingReasonAnchor(reason);
+                                return (
+                                  <li key={reason}>
+                                    {anchor ? (
+                                      <button
+                                        type="button"
+                                        data-testid="order-planning-blocker"
+                                        className="inline-flex items-start gap-1.5 rounded text-left underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
+                                        onClick={() => scrollToOrderAnchor(anchor)}
+                                      >
+                                        <span aria-hidden="true">•</span>
+                                        <span>{localizedBlockingReason(reason)}</span>
+                                        <span aria-hidden="true" className="font-semibold">↓</span>
+                                      </button>
+                                    ) : (
+                                      <>• {localizedBlockingReason(reason)}</>
+                                    )}
+                                  </li>
+                                );
+                              },
                             )}
                           </ul>
                         </div>

@@ -31,6 +31,7 @@ import { MemoizedAppointmentOverviewSection } from "@/pages/appointments/ui/sect
 import { MemoizedAppointmentSnapshotSection } from "@/pages/appointments/ui/sections/snapshot-section";
 import { MemoizedAppointmentTimelineSection } from "@/pages/appointments/ui/sections/timeline-section";
 import {
+  AppointmentStatusToggleControl,
   MemoizedAppointmentInterpreterSection,
   MemoizedAppointmentWorkflowTab,
 } from "@/pages/appointments/ui/sections/workflow-surfaces";
@@ -317,6 +318,16 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
         onDelete={() => onDeleteAppointment(detail.id)}
         onCancelled={onRefresh}
         onOpenDetail={onOpenDetail}
+        statusControl={
+          permissions.canManageStatus ? (
+            <AppointmentStatusToggleControl
+              detail={detail}
+              openChecklistCount={openChecklistCount}
+              onRefresh={onRefresh}
+              onError={onError}
+            />
+          ) : undefined
+        }
       />
       {permissions.canEditSchedule ? (
         <Suspense fallback={null}>
@@ -474,6 +485,7 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
                 pendingReminderCount={pendingReminderCount}
                 interpreterReportReady={interpreterReportReady}
                 completionWarnings={completionWarnings}
+                statusInHeader
                 checklistItems={detailChecklist}
                 reminders={detailReminders}
                 tasks={detailTasks}

@@ -287,6 +287,10 @@ export function OrderPlannedAppointments({
   );
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
+  // The grid's card has room for a mark only: its click asks before it
+  // confirms (owner 2026-11-28: «этот чекбокс что означает?»).
+  const [confirmOneId, setConfirmOneId] = useState<string | null>(null);
+  const confirmOne = (appointments ?? []).find((item) => item.id === confirmOneId) ?? null;
   const confirmingRef = useRef(false);
   const confirmVisits = async (ids: string[]) => {
     setConfirmAllOpen(false);
@@ -530,7 +534,27 @@ export function OrderPlannedAppointments({
             onPendingChange={(count) => setPending({ orderId, count })}
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
-            onConfirmVisit={(id) => void confirmVisits([id])}
+            onConfirmVisit={setConfirmOneId}
+          />
+        ) : null}
+        {gridShown ? (
+          <DirtyDismissConfirmDialog
+            open={confirmOne !== null}
+            title={tx("Клиника подтвердила приём?", "Hat die Klinik den Termin bestätigt?")}
+            message={
+              confirmOne
+                ? `${[plannedDayLabel(confirmOne.date, lang), plannedTimeLabel(confirmOne), confirmOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Подтверждён».", "Der Termin erhält den Status „Bestätigt“.")}`
+                : ""
+            }
+            cancelLabel={tx("Отмена", "Abbrechen")}
+            confirmLabel={tx("Подтвердить", "Bestätigen")}
+            confirmDisabled={confirming !== null}
+            onCancel={() => setConfirmOneId(null)}
+            onConfirm={() => {
+              const id = confirmOneId;
+              setConfirmOneId(null);
+              if (id) void confirmVisits([id]);
+            }}
           />
         ) : null}
         {appointments && !gridShown && groups.length === 0 ? (
