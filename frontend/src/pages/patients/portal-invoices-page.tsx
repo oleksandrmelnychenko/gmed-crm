@@ -40,6 +40,7 @@ import {
 } from "@/components/ui-shell";
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { clearApiCache } from "@/lib/api";
+import { PaymentMethodWithMark } from "@/components/mollie-mark";
 import { useLang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import {
@@ -103,7 +104,7 @@ function invoiceTypeBadgeTone(invoiceType: string): StatusTone {
 
 function portalPaymentMethodLabel(method: string, lang: string) {
   const labels: Record<string, [string, string]> = {
-    mollie: ["Online (Mollie)", "Онлайн (Mollie)"],
+    mollie: ["Online", "Онлайн"],
     bank_transfer: ["Überweisung", "Банковский перевод"],
     card: ["Karte", "Карта"],
     cash: ["Bar", "Наличные"],
@@ -1236,7 +1237,7 @@ function usePatientInvoicesPageContent() {
                                   ) : null}
                                 </div>
                                 <div className="mt-1 text-xs text-muted-foreground">
-                                  <PortalDateChip timestamp={payment.received_on} /> · {portalPaymentMethodLabel(payment.payment_method, lang)}
+                                  <PortalDateChip timestamp={payment.received_on} /> · <PaymentMethodWithMark method={payment.payment_method} label={portalPaymentMethodLabel(payment.payment_method, lang)} />
                                 </div>
                                 {payment.payment_reference ? (
                                   <div className="mt-1 text-xs text-muted-foreground">

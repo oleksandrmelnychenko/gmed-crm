@@ -95,6 +95,7 @@ import {
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { appDateKey, appDateKeyOf } from "@/lib/app-time-zone";
 import { clearApiCache } from "@/lib/api";
+import { PaymentMethodWithMark } from "@/components/mollie-mark";
 import { isValidEmailAddress } from "@/lib/contact-validation";
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
@@ -861,7 +862,7 @@ function useStaffInvoicesPageContent() {
       other: lang === "de" ? "Sonstige" : "Другое",
       legacy_import: lang === "de" ? "Übernommener Bestand" : "Перенесённый остаток",
       credit_transfer: t.finance_payment_method_credit_transfer,
-      mollie: lang === "de" ? "Online (Mollie)" : "Онлайн (Mollie)",
+      mollie: lang === "de" ? "Online" : "Онлайн",
     } as Record<string, string>,
     sendDunning: (level: string) => t.invoices_workspace_send_dunning.replace("{level}", level),
   };
@@ -3891,7 +3892,7 @@ function useStaffInvoicesPageContent() {
                                   </div>
                                   {/* Long references and payer names break inside the sheet (QA C-8). */}
                                   <div className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                                    {formatDate(payment.received_on, locale, t.common_not_set)} · {text.paymentMethods[payment.payment_method] ?? payment.payment_method}
+                                    {formatDate(payment.received_on, locale, t.common_not_set)} · <PaymentMethodWithMark method={payment.payment_method} label={(text.paymentMethods[payment.payment_method] ?? payment.payment_method)} />
                                     {payment.payment_reference
                                       ? ` · ${payment.payment_reference}`
                                       : ""}
