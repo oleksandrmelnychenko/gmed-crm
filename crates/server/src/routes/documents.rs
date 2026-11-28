@@ -405,6 +405,9 @@ struct GeneratedTreatmentPlanContext {
     /// The patient's own language when it differs from the document's: the
     /// day headings name the weekday in both («Mo./Пн., 20.04.2026»).
     weekday_second_language: Option<String>,
+    /// Staff-written titles and notes were put into the patient's language
+    /// by the offline translation: the document says so.
+    machine_translated: bool,
     appointments: Vec<GeneratedAppointmentLine>,
     text_blocks: Vec<String>,
     agency: AgencyContractSettings,
@@ -8156,6 +8159,16 @@ fn treatment_plan_line_language(context: &GeneratedTreatmentPlanContext) -> &str
         .unwrap_or(&context.language)
 }
 
+/// The line that says part of the programme was translated by machine.
+fn treatment_plan_machine_translation_note(second_language: Option<&str>) -> &'static str {
+    match second_language {
+        Some("ru") => "Часть текста переведена автоматически.",
+        Some("uk") => "Частину тексту перекладено автоматично.",
+        Some("en") => "Part of the text was translated automatically.",
+        _ => "Ein Teil des Textes wurde maschinell übersetzt.",
+    }
+}
+
 /// «Untersuchungsplan / Программа медицинских обследований»: the German
 /// title, then the patient's language.
 fn treatment_plan_title(second_language: Option<&str>) -> &'static str {
@@ -10231,7 +10244,7 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
         {intro_section}
         {schedule_markup}
         {note_items}
-        <div class=\"footer\">{generated_footer}: {generated_at}</div>
+        <div class=\"footer\">{machine_note}{generated_footer}: {generated_at}</div>
         </div></main></body></html>",
         lang = escape_html(&context.language),
         title = escape_html(&title),
@@ -10249,6 +10262,14 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
         intro_section = intro_section,
         schedule_markup = schedule_markup,
         note_items = note_items,
+        machine_note = if context.machine_translated {
+            format!(
+                "{} · ",
+                escape_html(treatment_plan_machine_translation_note(second_language))
+            )
+        } else {
+            String::new()
+        },
         generated_footer = escape_html(translated_label(&context.language, "generated_footer")),
         generated_at = escape_html(&context.generated_at.to_rfc3339()),
     )
@@ -10510,6 +10531,18 @@ fn build_treatment_plan_pdf(
                 1.0,
             );
         }
+    }
+
+    if context.machine_translated {
+        layout.text_block(
+            treatment_plan_machine_translation_note(second_language),
+            9.0,
+            false,
+            0.0,
+            TreatmentPlanPdfColor::Muted,
+            4.0,
+            1.0,
+        );
     }
 
     let pages = layout.finish();
@@ -19804,6 +19837,45 @@ async fn generate_document(
             // a line without a time ends its day.
             appointments
                 .sort_by_key(|item| (item.date, item.time_start.is_none(), item.time_start));
+            // Staff write the visit's title, the patient's line and the
+            // preparation note in German: the offline translation puts them
+            // into the patient's language (owner 2026-11-28). A text it
+            // cannot translate stays as written.
+            let mut machine_translated = false;
+            if let Some(target) = weekday_second_language.as_deref() {
+                for item in &mut appointments {
+                    if treatment_plan_title_is_printable(&item.title, &item.private_names)
+                        && let Some(text) = crate::routes::text_translations::translate_short_text(
+                            &state,
+                            &item.title,
+                            target,
+                        )
+                        .await
+                    {
+                        item.title = text;
+                        machine_translated = true;
+                    }
+                    if let Some(original) = item.patient_plan_text.clone()
+                        && let Some(text) = crate::routes::text_translations::translate_short_text(
+                            &state, &original, target,
+                        )
+                        .await
+                    {
+                        item.patient_plan_text = Some(text);
+                        machine_translated = true;
+                    }
+                    if let Some(original) = item.patient_preparation_note.clone()
+                        && let Some(text) = crate::routes::text_translations::translate_short_text(
+                            &state, &original, target,
+                        )
+                        .await
+                    {
+                        item.patient_preparation_note = Some(text);
+                        machine_translated = true;
+                    }
+                }
+            }
+
             // The planning note is the staff's agreement note (QA 2026-11-02);
             // the plan the patient receives never prints it.
             let treatment_plan_note: Option<String> = None;
@@ -19826,6 +19898,7 @@ async fn generate_document(
                 closing_note,
                 treatment_plan_note,
                 weekday_second_language,
+                machine_translated,
                 appointments,
                 text_blocks,
                 agency,
