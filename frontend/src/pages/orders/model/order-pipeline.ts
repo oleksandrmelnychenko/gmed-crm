@@ -72,6 +72,8 @@ export type OrderPipelineAppointment = {
   interpreter_id?: string | null;
   interpreter_name: string | null;
   interpreter_response: string | null;
+  /** The interpreter's question or reason for declining; older servers leave it out. */
+  interpreter_response_comment?: string | null;
   /** Null while the plan is not shown to the patient yet; absent from older servers. */
   portal_released_at?: string | null;
   /** Medical visit whose doctor/provider has no line in the order's accepted quote. */

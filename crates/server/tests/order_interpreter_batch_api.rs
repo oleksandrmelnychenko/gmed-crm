@@ -439,6 +439,52 @@ async fn batch_takes_the_interpreter_off_with_one_notice() {
 }
 
 #[tokio::test]
+async fn the_pipeline_carries_the_interpreters_question() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let interpreter = seed_user(&fx.pool, &fx.tag, "interpreter").await;
+    let asked = seed_visit(&fx, fx.order_id, "medical", day(15), "09:00", "10:00").await;
+    let quiet = seed_visit(&fx, fx.order_id, "medical", day(16), "09:00", "10:00").await;
+    let (status, body) = assign_batch(&fx, &fx.pm, Some(interpreter), &[asked, quiet]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{asked}/interpreter-response"),
+        &bearer(interpreter, "interpreter"),
+        Some(json!({ "response": "discussion_requested", "comment": "Where do we meet?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, pipeline) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/orders/{}/pipeline", fx.order_id),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pipeline}");
+    let row = |id: Uuid| {
+        pipeline["appointments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .unwrap_or_else(|| panic!("appointment missing: {pipeline}"))
+            .clone()
+    };
+    assert_eq!(row(asked)["interpreter_response"], "discussion_requested");
+    assert_eq!(
+        row(asked)["interpreter_response_comment"],
+        "Where do we meet?"
+    );
+    assert!(row(quiet)["interpreter_response_comment"].is_null());
+}
+
+#[tokio::test]
 async fn readiness_needs_an_interpreter_on_every_open_medical_appointment() {
     let Some(fx) = fixture().await else {
         return;

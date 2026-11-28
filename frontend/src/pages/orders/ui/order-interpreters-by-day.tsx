@@ -560,6 +560,15 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay }: Interp
                         {de ? response.de : response.ru}
                       </StatusBadge>
                     ) : null}
+                    {/* The interpreter's question or reason, in full (owner 2026-11-28). */}
+                    {appointment.interpreter_name && appointment.interpreter_response_comment ? (
+                      <p
+                        data-testid="order-interpreter-comment"
+                        className="basis-full whitespace-pre-wrap break-words rounded-md border-l-2 border-amber-400 bg-amber-50 px-2 py-1 text-xs leading-snug text-foreground dark:bg-amber-950/30"
+                      >
+                        {appointment.interpreter_response_comment}
+                      </p>
+                    ) : null}
                   </div>
                 </li>
               );

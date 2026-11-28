@@ -305,6 +305,7 @@ async fn get_order_pipeline(
         r#"SELECT appointment.id, appointment.title, appointment.appointment_type,
                   appointment.date, appointment.time_start, appointment.time_end,
                   appointment.status, appointment.location, appointment.interpreter_response,
+                  appointment.interpreter_response_comment,
                   appointment.provider_id, appointment.doctor_id,
                   appointment.portal_released_at,
                   -- Owner decision 2026-11-02 (question 5): a doctor outside
@@ -559,6 +560,9 @@ async fn get_order_pipeline(
             "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or(None),
             "interpreter_name": row.try_get::<Option<String>, _>("interpreter_name").unwrap_or(None),
             "interpreter_response": row.try_get::<Option<String>, _>("interpreter_response").unwrap_or(None),
+            // What the interpreter asked or why they declined: «Переводчики
+            // по дням» shows it beside the answer (owner 2026-11-28).
+            "interpreter_response_comment": row.try_get::<Option<String>, _>("interpreter_response_comment").unwrap_or(None),
             // The visit's own mark; null leaves it to the order's planning.
             "interpreter_needed": row.try_get::<Option<bool>, _>("interpreter_needed").unwrap_or(None),
             "report_hours": row.try_get::<Option<f64>, _>("report_hours").unwrap_or(None),
