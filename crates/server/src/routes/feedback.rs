@@ -1004,7 +1004,7 @@ async fn resolve_feedback_context(
     if let Some(value) = appointment_id {
         let row = sqlx::query(
             r#"SELECT patient_id, provider_id, doctor_id, interpreter_id,
-                      status, date, time_start, time_end
+                      status, COALESCE(end_date, date) AS date, time_start, time_end
                FROM appointments
                WHERE id = $1"#,
         )

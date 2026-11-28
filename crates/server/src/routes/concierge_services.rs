@@ -6647,7 +6647,7 @@ async fn load_non_medical_appointment_context(
                   END AS starts_at,
                   CASE
                       WHEN time_end IS NULL THEN NULL
-                      ELSE (date::timestamp + time_end) AT TIME ZONE 'Europe/Berlin'
+                      ELSE (COALESCE(end_date, date)::timestamp + time_end) AT TIME ZONE 'Europe/Berlin'
                   END AS ends_at
            FROM appointments
            WHERE id = $1"#,

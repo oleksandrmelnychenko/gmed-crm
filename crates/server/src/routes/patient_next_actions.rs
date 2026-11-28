@@ -121,7 +121,7 @@ async fn load_appointment_actions(
     patient_id: Uuid,
 ) -> Result<Vec<Value>, axum::response::Response> {
     let rows = sqlx::query(
-        r#"SELECT id, title, date, time_start, time_end, status, location, category
+        r#"SELECT id, title, date, end_date, time_start, time_end, status, location, category
            FROM appointments
            WHERE patient_id = $1
              AND appointment_type <> 'internal'
@@ -131,10 +131,11 @@ async fn load_appointment_actions(
              -- A visit of today is ahead until its end (else its start) has
              -- passed; a running one and one without a time stay for the day
              -- (global QA 2026-11-10; sessions run in German time).
+             -- A visit over several days counts by its last day.
              AND (
-                 date > current_date
+                 COALESCE(end_date, date) > current_date
                  OR (
-                     date = current_date
+                     COALESCE(end_date, date) = current_date
                      AND (
                          status = 'in_progress'
                          OR COALESCE(time_end, time_start) IS NULL
@@ -180,6 +181,7 @@ async fn load_appointment_actions(
                     "date": date.map(|value| value.to_string()).unwrap_or_default(),
                     "time_start": time_start.map(|value| value.format("%H:%M").to_string()),
                     "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
+                    "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
                     "category": row.try_get::<Option<String>, _>("category").unwrap_or_default(),
                 },
             })

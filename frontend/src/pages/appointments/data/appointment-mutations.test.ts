@@ -43,6 +43,36 @@ describe("updateAppointmentSchedule", () => {
     );
   });
 
+  it("sends the end date a drag or resize knows, and leaves it out otherwise", async () => {
+    const base = {
+      appointmentId: "appointment-1",
+      appointmentType: "non_medical" as const,
+      providerId: null,
+      doctorId: null,
+      ownerUserId: "owner-1",
+      interpreterId: null,
+      title: "OP",
+      date: "2026-12-03",
+      timeStart: "20:00",
+      timeEnd: "10:00",
+      location: null,
+      skipMedicalProviderBinding: false,
+    };
+    const sentBody = (call: number) =>
+      JSON.parse(String((apiFetchMock.mock.calls[call] as [string, RequestInit])[1].body));
+
+    await updateAppointmentSchedule({ ...base, endDate: "2026-12-04" });
+    expect(sentBody(0)).toMatchObject({ date: "2026-12-03", end_date: "2026-12-04" });
+
+    // A visit resized back into its first day ends there: explicit null.
+    await updateAppointmentSchedule({ ...base, timeEnd: "23:00", endDate: null });
+    expect(sentBody(1)).toHaveProperty("end_date", null);
+
+    // Without a value the key is left out and the server keeps the length.
+    await updateAppointmentSchedule(base);
+    expect(sentBody(2)).not.toHaveProperty("end_date");
+  });
+
   it("deletes the selected appointment through the appointment endpoint", async () => {
     await deleteAppointment("appointment-1");
 

@@ -1194,8 +1194,10 @@ async fn load_interpreter_operations_payload(
                     CASE
                         WHEN a.time_start IS NOT NULL
                          AND a.time_end IS NOT NULL
-                         AND a.time_end > a.time_start
-                        THEN EXTRACT(EPOCH FROM (a.time_end - a.time_start)) / 3600.0
+                        THEN EXTRACT(EPOCH FROM (
+                            (COALESCE(a.end_date, a.date)::timestamp + a.time_end)
+                            - (a.date::timestamp + a.time_start)
+                        )) / 3600.0
                         ELSE 0
                     END
                 ), 0)::numeric, 2)
@@ -1306,7 +1308,7 @@ async fn load_interpreter_operations_payload(
     .await?;
 
     let upcoming_rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end,
                   a.status, a.interpreter_response, a.location,
                   p.id AS patient_id, p.patient_id AS patient_code,
                   p.first_name, p.last_name,
@@ -1315,7 +1317,8 @@ async fn load_interpreter_operations_payload(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN orders o ON o.id = a.order_id
            WHERE a.interpreter_id = $1
-             AND a.date >= CURRENT_DATE
+             -- A visit over several days is ahead until its last day.
+             AND COALESCE(a.end_date, a.date) >= CURRENT_DATE
              AND a.status <> 'cancelled'
              AND a.interpreter_response IS DISTINCT FROM 'declined'
              AND ($2::uuid IS NULL OR EXISTS (
@@ -1447,6 +1450,7 @@ async fn load_interpreter_operations_payload(
             "date": row_date_string(&row, "date"),
             "time_start": row_time_string(&row, "time_start"),
             "time_end": row_time_string(&row, "time_end"),
+            "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
             "status": row.try_get::<String, _>("status").unwrap_or_default(),
             "interpreter_response": row.try_get::<Option<String>, _>("interpreter_response").unwrap_or_default(),
             "location": row.try_get::<Option<String>, _>("location").unwrap_or_default(),

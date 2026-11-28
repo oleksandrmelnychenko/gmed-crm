@@ -303,7 +303,7 @@ async fn get_order_pipeline(
 
     let appointments = match sqlx::query(
         r#"SELECT appointment.id, appointment.title, appointment.appointment_type,
-                  appointment.date, appointment.time_start, appointment.time_end,
+                  appointment.date, appointment.end_date, appointment.time_start, appointment.time_end,
                   appointment.status, appointment.location, appointment.interpreter_response,
                   appointment.interpreter_response_comment,
                   appointment.provider_id, appointment.doctor_id,
@@ -529,6 +529,7 @@ async fn get_order_pipeline(
                     "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
                     "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or(None).map(|value| value.format("%H:%M").to_string()),
                     "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or(None).map(|value| value.format("%H:%M").to_string()),
+                    "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or(None).map(|value| value.to_string()),
                     "status": appointment_status(row),
                     "location": None::<String>,
                     "provider_name": None::<String>,
@@ -550,6 +551,7 @@ async fn get_order_pipeline(
             "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
             "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or(None).map(|value| value.format("%H:%M").to_string()),
             "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or(None).map(|value| value.format("%H:%M").to_string()),
+            "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or(None).map(|value| value.to_string()),
             "status": appointment_status(row),
             "location": row.try_get::<Option<String>, _>("location").unwrap_or(None),
             "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or(None),

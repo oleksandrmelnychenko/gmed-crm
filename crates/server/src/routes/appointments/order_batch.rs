@@ -27,13 +27,13 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    BookingNoticeTarget, InterpreterBookingNotice, acquire_appointment_schedule_locks,
-    appointment_write_error_response, ensure_appointment_order_link_allowed,
-    ensure_no_overlapping_appointments_in_tx, ensure_patient_access, ensure_patient_change_access,
-    ensure_provider_accepts_new_work, err, err_with_details,
-    insert_interpreter_booking_notifications, load_active_interpreter_role, overlaps,
-    parse_optional_time, publish_appointment_notifications, validate_appointment_time_range,
-    validate_provider_doctor_context,
+    AppointmentSpan, BookingNoticeTarget, InterpreterBookingNotice,
+    acquire_appointment_schedule_locks, appointment_write_error_response,
+    ensure_appointment_order_link_allowed, ensure_no_overlapping_appointments_in_tx,
+    ensure_patient_access, ensure_patient_change_access, ensure_provider_accepts_new_work, err,
+    err_with_details, insert_interpreter_booking_notifications, load_active_interpreter_role,
+    parse_optional_end_date, parse_optional_time, publish_appointment_notifications,
+    validate_appointment_time_range, validate_provider_doctor_context,
 };
 use crate::audit;
 use crate::auth::middleware::AuthUser;
@@ -55,6 +55,8 @@ pub(super) struct BatchVisit {
     doctor_id: Option<Uuid>,
     title: String,
     date: String,
+    /// The day the visit ends when that is later than `date`.
+    end_date: Option<String>,
     time_start: String,
     time_end: String,
     /// The visit's own mark; a chosen interpreter implies it.
@@ -79,10 +81,23 @@ pub(super) struct CreateOrderAppointments {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PlannedSlot {
     pub(super) date: chrono::NaiveDate,
+    /// `None` for a visit that ends on its first day.
+    pub(super) end_date: Option<chrono::NaiveDate>,
     pub(super) time_start: chrono::NaiveTime,
     pub(super) time_end: chrono::NaiveTime,
     pub(super) doctor_id: Option<Uuid>,
     pub(super) interpreter_id: Option<Uuid>,
+}
+
+impl PlannedSlot {
+    fn span(&self) -> AppointmentSpan {
+        AppointmentSpan::new(
+            self.date,
+            self.end_date,
+            Some(self.time_start),
+            Some(self.time_end),
+        )
+    }
 }
 
 /// Two visits of the batch that overlap, and who would be in two places:
@@ -99,14 +114,7 @@ pub(super) fn batch_overlaps(slots: &[PlannedSlot]) -> Vec<BatchOverlap> {
     let mut found = Vec::new();
     for (first, a) in slots.iter().enumerate() {
         for (offset, b) in slots[first + 1..].iter().enumerate() {
-            if a.date != b.date
-                || !overlaps(
-                    Some(a.time_start),
-                    Some(a.time_end),
-                    Some(b.time_start),
-                    Some(b.time_end),
-                )
-            {
+            if !a.span().overlaps(&b.span()) {
                 continue;
             }
             let mut scopes = vec!["patient"];
@@ -302,7 +310,16 @@ pub(super) async fn create_order_appointments(
                 continue;
             }
         };
-        if let Err(message) = validate_appointment_time_range(Some(time_start), Some(time_end)) {
+        let end_date = match parse_optional_end_date(item.end_date.as_deref(), date) {
+            Ok(value) => value,
+            Err(message) => {
+                failures.push(failure(index, "invalid", message));
+                continue;
+            }
+        };
+        if let Err(message) =
+            validate_appointment_time_range(Some(time_start), Some(time_end), end_date)
+        {
             failures.push(failure(index, "invalid", message));
             continue;
         }
@@ -350,6 +367,7 @@ pub(super) async fn create_order_appointments(
             index,
             PlannedSlot {
                 date,
+                end_date,
                 time_start,
                 time_end,
                 doctor_id: item.doctor_id,
@@ -416,6 +434,7 @@ pub(super) async fn create_order_appointments(
             slot.interpreter_id,
             slot.doctor_id,
             slot.date,
+            slot.end_date,
         )
         .await
         {
@@ -432,6 +451,7 @@ pub(super) async fn create_order_appointments(
             slot.interpreter_id,
             slot.doctor_id,
             slot.date,
+            slot.end_date,
             Some(slot.time_start),
             Some(slot.time_end),
             &[],
@@ -468,8 +488,8 @@ pub(super) async fn create_order_appointments(
         // A visit of an order waits for the plan's release to the portal
         // (owner decision 2026-11-02), as in `POST /appointments`.
         let inserted = sqlx::query(
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18)",
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19)",
         )
         .bind(appointment_id)
         .bind(patient_id)
@@ -490,6 +510,7 @@ pub(super) async fn create_order_appointments(
         .bind(interpreter_needed)
         .bind(trimmed(item.patient_plan_text.as_deref()))
         .bind(trimmed(item.patient_preparation_note.as_deref()))
+        .bind(slot.end_date)
         .execute(&mut *tx)
         .await;
         if let Err(e) = inserted {
@@ -516,6 +537,7 @@ pub(super) async fn create_order_appointments(
                     "doctor_id": item.doctor_id,
                     "interpreter_id": slot.interpreter_id,
                     "interpreter_needed": interpreter_needed,
+                    "end_date": slot.end_date,
                     "batch": true,
                     "batch_size": batch_size,
                 }),
@@ -663,13 +685,15 @@ pub(super) async fn list_order_busy_time(
     }
 
     let rows = match sqlx::query(
-        r#"SELECT a.id, a.date, a.time_start, a.time_end, a.patient_id, a.doctor_id,
+        r#"SELECT a.id, a.date, a.end_date, a.time_start, a.time_end, a.patient_id, a.doctor_id,
                   a.interpreter_id, a.interpreter_response, a.title, a.order_id,
                   doctor.name AS doctor_name, provider.name AS provider_name
            FROM appointments a
            LEFT JOIN provider_doctors doctor ON doctor.id = a.doctor_id
            LEFT JOIN providers provider ON provider.id = a.provider_id
-           WHERE a.date BETWEEN $1 AND $2
+           -- A visit over several days is taken time on each of its days.
+           WHERE a.date <= $2
+             AND COALESCE(a.end_date, a.date) >= $1
              AND a.status <> 'cancelled'
              AND (
                  a.patient_id = $3
@@ -726,6 +750,7 @@ pub(super) async fn list_order_busy_time(
                 "date": row.try_get::<chrono::NaiveDate, _>("date").ok(),
                 "time_start": time("time_start"),
                 "time_end": time("time_end"),
+                "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default(),
                 "scopes": scopes,
                 "doctor_id": if scopes.contains(&"doctor") { doctor_id } else { None },
                 "interpreter_id": if scopes.contains(&"interpreter") { interpreter_id } else { None },
@@ -756,11 +781,28 @@ mod tests {
     ) -> PlannedSlot {
         PlannedSlot {
             date: chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap(),
+            end_date: None,
             time_start: chrono::NaiveTime::parse_from_str(start, "%H:%M").unwrap(),
             time_end: chrono::NaiveTime::parse_from_str(end, "%H:%M").unwrap(),
             doctor_id: doctor,
             interpreter_id: interpreter,
         }
+    }
+
+    #[test]
+    fn a_visit_over_midnight_overlaps_the_next_morning() {
+        let doctor = Some(Uuid::new_v4());
+        let mut overnight = slot(16, "20:00", "10:00", doctor, None);
+        overnight.end_date = chrono::NaiveDate::from_ymd_opt(2026, 11, 17);
+        let found = batch_overlaps(&[
+            overnight.clone(),
+            slot(17, "08:00", "09:00", doctor, None),
+            slot(17, "10:00", "11:00", doctor, None),
+            slot(16, "18:00", "20:00", doctor, None),
+        ]);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].first, found[0].second), (0, 1));
+        assert_eq!(found[0].scopes, vec!["patient", "doctor"]);
     }
 
     #[test]

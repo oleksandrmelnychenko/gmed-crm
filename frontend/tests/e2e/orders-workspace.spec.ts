@@ -500,7 +500,7 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
     await weberRow.getByRole("group", {name: label}).getByRole("spinbutton").first().click();
     await page.keyboard.type(digits, {delay: 120});
   };
-  await expect(pickerValue(/^Дата/)).toHaveValue("16.11.2026");
+  await expect(pickerValue(/^Дата$/)).toHaveValue("16.11.2026");
   await weberRow.getByRole("button", {name: "Добавить"}).click();
   await expect(weberRow.getByRole("alert")).toContainText("Название");
   expect(created).toHaveLength(0);
@@ -520,7 +520,7 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
     location: "Klinik Nord",
   });
   await expect(weberRow.getByRole("textbox", {name: "Название"})).toHaveValue("");
-  await expect(pickerValue(/^Дата/)).toHaveValue("16.11.2026");
+  await expect(pickerValue(/^Дата$/)).toHaveValue("16.11.2026");
   await expect.poll(() => pipelineLoads).toBeGreaterThan(loadsBefore);
 
   // A doctor outside the order joins the plan with a row of his own.

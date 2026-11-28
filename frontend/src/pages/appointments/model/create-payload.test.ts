@@ -14,6 +14,9 @@ const messages = {
   medicalProviderRequired: "Medical appointments require a provider",
   timePairError: "Provide both times or neither",
   timeRangeError: "End must be after start",
+  endDateBeforeStartError: "End date before the date",
+  endDateTooFarError: "End date too far",
+  multiDayRepeatError: "A visit over several days cannot repeat",
   repeatIntervalError: "Repeat interval is invalid",
   repeatRequireEndError: "Repeat needs count or end",
 } satisfies CreateAppointmentValidationMessages;
@@ -238,5 +241,83 @@ describe("buildCreateAppointmentPayload order link", () => {
     const form = { ...blankAppointmentForm(), patientId: "p1", title: "Visit", date: "2026-10-02" };
     expect(buildCreateAppointmentPayload(form).order_id).toBeNull();
     expect(buildCreateAppointmentPayload({ ...form, orderId: "o1" }).order_id).toBe("o1");
+  });
+});
+
+describe("a visit that ends on a later day", () => {
+  const overnight = {
+    ...blankAppointmentForm(),
+    patientId: "patient-1",
+    title: "OP",
+    appointmentType: "non_medical",
+    date: "2026-12-01",
+    endDate: "2026-12-02",
+    timeStart: "20:00",
+    timeEnd: "10:00",
+  } as const;
+
+  it("accepts an end time before the start when the end date is later", () => {
+    expect(validateCreateAppointmentForm(overnight, messages).error).toBe("");
+    expect(
+      validateCreateAppointmentForm({ ...overnight, endDate: "" }, messages).error,
+    ).toBe("End must be after start");
+    // Without times the visit takes all its days.
+    expect(
+      validateCreateAppointmentForm(
+        { ...overnight, endDate: "2026-12-03", timeStart: "", timeEnd: "" },
+        messages,
+      ).error,
+    ).toBe("");
+  });
+
+  it("rejects an end date before the date and a span of more than 60 days", () => {
+    expect(
+      validateCreateAppointmentForm({ ...overnight, endDate: "2026-11-30" }, messages).error,
+    ).toBe("End date before the date");
+    expect(
+      validateCreateAppointmentForm({ ...overnight, endDate: "2027-01-30" }, messages).error,
+    ).toBe("");
+    expect(
+      validateCreateAppointmentForm({ ...overnight, endDate: "2027-01-31" }, messages).error,
+    ).toBe("End date too far");
+  });
+
+  it("does not let a visit with an end date repeat", () => {
+    expect(
+      validateCreateAppointmentForm({ ...overnight, repeatEnabled: true }, messages).error,
+    ).toBe("A visit over several days cannot repeat");
+    // An end date on the visit's own day is no end date.
+    expect(
+      validateCreateAppointmentForm(
+        { ...overnight, endDate: "2026-12-01", timeStart: "09:00", timeEnd: "10:00", repeatEnabled: true },
+        messages,
+      ).error,
+    ).toBe("");
+  });
+
+  it("falls back to the time range text for callers without the new messages", () => {
+    const legacy: CreateAppointmentValidationMessages = {
+      ...messages,
+      endDateBeforeStartError: undefined,
+      endDateTooFarError: undefined,
+      multiDayRepeatError: undefined,
+    };
+    expect(
+      validateCreateAppointmentForm({ ...overnight, endDate: "2026-11-30" }, legacy).error,
+    ).toBe("End must be after start");
+  });
+
+  it("sends the end date, and null for a visit of one day", () => {
+    expect(buildCreateAppointmentPayload(overnight)).toMatchObject({
+      date: "2026-12-01",
+      end_date: "2026-12-02",
+      time_start: "20:00",
+      time_end: "10:00",
+    });
+    expect(buildCreateAppointmentPayload({ ...overnight, endDate: "" }).end_date).toBeNull();
+    expect(
+      buildCreateAppointmentPayload({ ...overnight, endDate: "2026-12-01" }).end_date,
+    ).toBeNull();
+    expect(buildCreateAppointmentPayload(blankAppointmentForm())).toHaveProperty("end_date", null);
   });
 });

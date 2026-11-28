@@ -2,6 +2,12 @@ import { appDateTimeFormat, dateOrInstant, formatAppDate, formatAppDateTime } fr
 import { getLang, t as translateCatalog, useLanguageBound } from "@/lib/i18n";
 import { formatMoneyAmount, formatMoneyLabel } from "@/lib/money";
 
+import {
+  appointmentContinuationLabel,
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "./appointment-span";
+
 function appointmentRuntimeTranslations() {
   return translateCatalog(getLang());
 }
@@ -30,12 +36,41 @@ export function formatAppointmentDateTimeLabel(
 
 export function formatAppointmentSlotLabel(item: {
   date: string;
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
 }) {
+  // A visit over several days: «Di., 01.12.2026 · 20:00 – Mi., 02.12.2026 10:00».
+  if (isMultiDayAppointment(item)) {
+    return multiDayAppointmentLabel(item, formatAppointmentDateLabel);
+  }
   return item.time_start
     ? `${formatAppointmentDateLabel(item.date)} · ${item.time_start}${item.time_end ? ` - ${item.time_end}` : ""}`
     : formatAppointmentDateLabel(item.date);
+}
+
+/**
+ * The slot of a visit as shown under one day of a day-by-day list: the whole
+ * slot on its first day, on a later day of a visit over several days only
+ * its end («до Mi., 02.12.2026 10:00»).
+ */
+export function formatAppointmentDaySlotLabel(
+  item: {
+    date: string;
+    end_date?: string | null;
+    time_start: string | null;
+    time_end: string | null;
+  },
+  day: string,
+) {
+  if (!isMultiDayAppointment(item) || day <= item.date) {
+    return formatAppointmentSlotLabel(item);
+  }
+  return appointmentContinuationLabel(
+    item,
+    formatAppointmentDateLabel,
+    appointmentRuntimeTranslations().appointments_until,
+  );
 }
 
 /** Interpreter hours with a decimal comma ("1,5 ч"), like the order lines. */
@@ -72,6 +107,7 @@ export const APPOINTMENT_FORMATTER_LANGUAGE_HELPERS = {
   appointmentRuntimeLocale,
   formatAppointmentDateLabel,
   formatAppointmentDateTimeLabel,
+  formatAppointmentDaySlotLabel,
   formatAppointmentMoneyLabel,
   formatAppointmentSlotLabel,
 };

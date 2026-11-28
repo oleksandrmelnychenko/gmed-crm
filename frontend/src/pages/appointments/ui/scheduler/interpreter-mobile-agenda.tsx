@@ -158,13 +158,16 @@ function QuickScopeButton({
 
 function MobileAgendaCard({
   item,
+  day,
   onOpen,
 }: {
   item: AppointmentListItem;
+  /** The day the card stands under: a later day of a longer visit shows its end. */
+  day: string;
   onOpen: () => void;
 }) {
   const { appointmentText, responseLabel, statusLabel } = useAppointmentLabels();
-  const { formatAppointmentSlotLabel: slotLabel } = useAppointmentFormatters();
+  const { formatAppointmentDaySlotLabel: daySlotLabel } = useAppointmentFormatters();
   const { recurrenceCadenceLabel } = useRecurrenceLabels();
   const summary =
     item.doctor_name ||
@@ -205,7 +208,7 @@ function MobileAgendaCard({
       <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <Clock3 className="size-3.5" />
-          {slotLabel(item)}
+          {daySlotLabel(item, day)}
         </span>
         {item.location ? (
           <span className="inline-flex items-center gap-1">
@@ -406,6 +409,7 @@ export function InterpreterMobileAgenda({
                 <MobileAgendaCard
                   key={item.id}
                   item={item}
+                  day={section.date}
                   onOpen={() => onOpenDetail(item.id)}
                 />
               ))}

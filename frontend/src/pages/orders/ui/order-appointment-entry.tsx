@@ -10,6 +10,12 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { appointmentSelectControlClassName } from "@/pages/appointments/appearance/surface-appearance";
 import { getProviderDoctors } from "@/pages/appointments/data/provider-doctors";
+import {
+  appointmentEndDateBounds,
+  appointmentEndDateProblem,
+  hasValidAppointmentSpanTimes,
+  normalizeAppointmentEndDate,
+} from "@/pages/appointments/model/appointment-span";
 import { fetchSpecializations } from "@/pages/providers/data/provider-api";
 import type { SpecializationItem } from "@/pages/providers/model/types";
 import { fetchProvidersBySpecializations } from "@/pages/specializations/data/specialization-work-types-api";
@@ -28,6 +34,7 @@ import type {
 } from "@/pages/appointments/model/types";
 
 import type { PlanningDoctor } from "../model/order-planned-appointments";
+import { useEndDateRefusal } from "./end-date-refusal";
 
 const PROVIDERS_CACHE_TTL_MS = 120_000;
 
@@ -65,9 +72,12 @@ export function AppointmentEntryRow({
     [user?.id, user?.role],
   );
   const [date, setDate] = useState(defaultDate ?? blank.date);
+  // The day the visit ends when it is a later one; empty = it ends on its day.
+  const [endDate, setEndDate] = useState("");
   const [timeStart, setTimeStart] = useState("");
   const [timeEnd, setTimeEnd] = useState("");
   const endAutofill = useAppointmentEndAutofill();
+  const endDateRefusal = useEndDateRefusal(lang);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -86,11 +96,35 @@ export function AppointmentEntryRow({
       appointmentType: "medical" as const,
       title,
       date,
+      endDate,
       timeStart,
       timeEnd,
       // The appointment form fills the place from the provider the same way.
       location: doctor.providerName,
     };
+    // The end date field shows a day it did not take (before the start, too
+    // far away): saving now would book the visit without it.
+    if (endDateRefusal.refused) {
+      setError(endDateRefusal.text ?? "");
+      return;
+    }
+    // The end day is checked here as well, so the row refuses a wrong one
+    // whatever the shared form check covers.
+    const endDateProblem = appointmentEndDateProblem(date, endDate);
+    if (endDateProblem) {
+      setError(
+        appointmentText(
+          endDateProblem === "span_too_long"
+            ? "appointments_end_date_too_far_error"
+            : "appointments_end_date_before_start_error",
+        ),
+      );
+      return;
+    }
+    if (timeStart && timeEnd && !hasValidAppointmentSpanTimes(date, endDate, timeStart, timeEnd)) {
+      setError(t.appointments_time_range_error);
+      return;
+    }
     const validation = validateCreateAppointmentForm(form, {
       patientRequired: `${t.orders_patient}: ${t.cf_required}`,
       titleRequired: `${t.appointments_title_col}: ${t.cf_required}`,
@@ -113,12 +147,15 @@ export function AppointmentEntryRow({
         "/appointments",
         {
           method: "POST",
-          body: JSON.stringify(
-            buildCreateAppointmentPayload(form, validation.repeatInterval, validation.repeatCount),
-          ),
+          body: JSON.stringify({
+            ...buildCreateAppointmentPayload(form, validation.repeatInterval, validation.repeatCount),
+            // Sent explicitly: null for a visit that ends on its day.
+            end_date: normalizeAppointmentEndDate(date, endDate),
+          }),
         },
       );
       setTitle("");
+      setEndDate("");
       setTimeStart("");
       setTimeEnd("");
       onCreated(buildScheduleNotice(result.conflicts, []));
@@ -140,14 +177,21 @@ export function AppointmentEntryRow({
     <form
       onSubmit={handleSubmit}
       data-testid="order-appointment-entry"
-      className="bg-orange-50/50 px-3 py-2 dark:bg-orange-950/20"
+      className="@container bg-orange-50/50 px-3 py-2 dark:bg-orange-950/20"
     >
-      <div className="grid gap-2 sm:grid-cols-[9.5rem_6rem_6rem_minmax(0,1fr)_auto]">
+      {/* By the row's own width: one line when it fits, else the days and
+          times above the title, stacked on a phone. */}
+      <div className="grid gap-2 @min-[34rem]:grid-cols-[9.5rem_6rem_6rem_minmax(9.5rem,1fr)] @min-[56rem]:grid-cols-[9.5rem_6rem_6rem_9.5rem_minmax(0,1fr)_auto]">
         <Input
           type="date"
           aria-label={t.appointments_date}
           value={date}
-          onChange={(event) => setDate(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setDate(next);
+            // An end day the visit's day reached or passed is dropped.
+            if (next && endDate && endDate <= next) setEndDate("");
+          }}
           className="h-8 text-[13px]"
         />
         <Input
@@ -155,7 +199,7 @@ export function AppointmentEntryRow({
           aria-label={appointmentText("appointments_start")}
           value={timeStart}
           onChange={(event) => {
-            const next = endAutofill.changeStart({ timeStart, timeEnd }, event.target.value);
+            const next = endAutofill.changeStart({ timeStart, timeEnd, date, endDate }, event.target.value);
             setTimeStart(next.timeStart);
             setTimeEnd(next.timeEnd);
           }}
@@ -166,24 +210,39 @@ export function AppointmentEntryRow({
           aria-label={appointmentText("appointments_end")}
           value={timeEnd}
           onChange={(event) => {
-            setTimeEnd(endAutofill.changeEnd({ timeStart, timeEnd }, event.target.value).timeEnd);
+            setTimeEnd(
+              endAutofill.changeEnd({ timeStart, timeEnd, date, endDate }, event.target.value).timeEnd,
+            );
           }}
           className="h-8 text-[13px]"
         />
+        {endDateRefusal.wrap(
+          <Input
+            type="date"
+            data-testid="order-appointment-entry-end-date"
+            aria-label={appointmentText("appointments_end_date")}
+            value={endDate}
+            {...appointmentEndDateBounds(date)}
+            aria-invalid={endDateRefusal.message || appointmentEndDateProblem(date, endDate) ? true : undefined}
+            onPickerValidation={endDateRefusal.onPickerValidation}
+            onChange={(event) => setEndDate(event.target.value)}
+            className="h-8 text-[13px]"
+          />,
+        )}
         <Input
           ref={titleRef}
           aria-label={t.appointments_title_col}
           placeholder={tx("Название приёма", "Bezeichnung des Termins")}
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          className="h-8 text-[13px]"
+          className="h-8 text-[13px] @min-[34rem]:col-span-3 @min-[56rem]:col-span-1"
         />
         <Button type="submit" size="sm" className="h-8 gap-1.5 rounded-lg" disabled={busy}>
           {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
           {tx("Добавить", "Hinzufügen")}
         </Button>
       </div>
-      {endAutofill.isEndCapped(timeEnd) ? (
+      {endAutofill.isEndCapped(timeEnd, { date, endDate }) ? (
         <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
           {t.appointments_time_end_capped}
         </p>

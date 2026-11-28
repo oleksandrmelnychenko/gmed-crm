@@ -109,3 +109,48 @@ describe("portal visit list order (QA 2026-11-12 S3-16)", () => {
     expect(orderPortalVisits([visit("tomorrow", "2026-11-13", null)], now).firstPastIndex).toBe(-1);
   });
 });
+
+describe("a portal visit that ends on a later day", () => {
+  // 17.07 20:00 → 18.07 10:00.
+  const overnight = {
+    ...appointment,
+    end_date: "2026-07-18",
+    time_start: "20:00",
+    time_end: "10:00",
+  };
+  // 17.07 → 19.07 without times.
+  const stay = { ...appointment, end_date: "2026-07-19", time_start: null, time_end: null };
+
+  it("stays ahead until its end on the last day has passed", () => {
+    expect(isUpcomingPortalAppointment(overnight, "2026-07-17T23:30:00")).toBe(true);
+    expect(isUpcomingPortalAppointment(overnight, "2026-07-18T09:59:00")).toBe(true);
+    expect(isUpcomingPortalAppointment(overnight, "2026-07-18T10:00:00")).toBe(false);
+    expect(isPastPortalVisit(overnight, "2026-07-18T00:30:00")).toBe(false);
+    expect(isPastPortalVisit(overnight, "2026-07-18T09:59:00")).toBe(false);
+    expect(isPastPortalVisit(overnight, "2026-07-18T10:00:00")).toBe(true);
+    expect(isPastPortalVisit(overnight, "2026-07-19T08:00:00")).toBe(true);
+  });
+
+  it("counts a visit without times until the end of its last day", () => {
+    expect(isPastPortalVisit(stay, "2026-07-18T12:00:00")).toBe(false);
+    expect(isPastPortalVisit(stay, "2026-07-19T23:00:00")).toBe(false);
+    expect(isPastPortalVisit(stay, "2026-07-20T00:01:00")).toBe(true);
+    expect(isUpcomingPortalAppointment(stay, "2026-07-19T23:00:00")).toBe(true);
+    expect(isUpcomingPortalAppointment(stay, "2026-07-20T00:01:00")).toBe(false);
+  });
+
+  it("puts a visit that began yesterday above the past line while it runs", () => {
+    const visits = [
+      { ...appointment, id: "morning", date: "2026-07-18", time_start: "08:00", time_end: "08:30" },
+      { ...overnight, id: "overnight" },
+    ];
+    expect(orderPortalVisits(visits, "2026-07-18T09:00:00")).toMatchObject({
+      firstPastIndex: 1,
+      items: [{ id: "overnight" }, { id: "morning" }],
+    });
+    // Over at 10:00 of its last day: today's finished visits, newest first.
+    const later = orderPortalVisits(visits, "2026-07-18T11:00:00");
+    expect(later.firstPastIndex).toBe(0);
+    expect(later.items.map((item) => item.id)).toEqual(["overnight", "morning"]);
+  });
+});

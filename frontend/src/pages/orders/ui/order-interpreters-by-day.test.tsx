@@ -76,6 +76,21 @@ describe("interpreter days model", () => {
     expect(days[2].missingCount).toBe(1);
   });
 
+  it("lists a visit that ends on a later day under each of its days", () => {
+    const days = interpreterDays([
+      appointment("op", { date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" }),
+      appointment("check", { date: "2026-12-02", time_start: "12:00", time_end: "13:00" }),
+    ]);
+    expect(days.map((day) => [day.date, day.appointments.map((item) => item.id)])).toEqual([
+      ["2026-12-01", ["op"]],
+      ["2026-12-02", ["op", "check"]],
+    ]);
+    // Each of its days still needs the interpreter and can take one.
+    expect(days.map((day) => day.missingCount)).toEqual([1, 2]);
+    expect(days.map((day) => day.assignableIds)).toEqual([["op"], ["op", "check"]]);
+    expect(defaultDaySelection(days[1])).toEqual(["op", "check"]);
+  });
+
   it("preselects the uncovered visits, or the whole day when every one is covered", () => {
     const [first, , third] = interpreterDays(plan);
     expect(defaultDaySelection(first)).toEqual(["a", "c"]);
@@ -141,6 +156,26 @@ describe("InterpreterDaysTable", () => {
     // The answer badge may wrap on a phone instead of leaving the card.
     expect(html).toContain("whitespace-normal");
     expect(html).toContain("flex-wrap items-center gap-x-2");
+  });
+
+  it("shows a visit over two days under both, its hours with both days", () => {
+    const html = renderToStaticMarkup(
+      <InterpreterDaysTable
+        days={interpreterDays([
+          appointment("op", { date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" }),
+          appointment("check", { date: "2026-12-02", time_start: "12:00", time_end: "13:00" }),
+        ])}
+        lang="ru"
+        locked={false}
+        onAssignDay={() => {}}
+      />,
+    );
+    expect(html.match(/data-testid="order-interpreter-day"/g)).toHaveLength(2);
+    expect(html).toContain('data-date="2026-12-01"');
+    expect(html).toContain('data-date="2026-12-02"');
+    expect(html.match(/01\.12 20:00 – 02\.12 10:00/g)).toHaveLength(2);
+    // A visit of one day reads as before.
+    expect(html).toContain("12:00–13:00");
   });
 
   it("offers no action on a locked order", () => {

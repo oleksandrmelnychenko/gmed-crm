@@ -14,7 +14,7 @@ import { statusActionKey } from "@/pages/appointments/model/form-factories";
 import {
   useScheduleWarnings,
 } from "@/pages/appointments/model/schedule-warnings";
-import { toDateInput, toTimeInput } from "@/pages/appointments/model/date-time";
+import { rescheduledAppointmentSlot } from "@/pages/appointments/model/date-time";
 import { canRescheduleAppointmentItem } from "@/pages/appointments/model/selectors";
 import type {
   AppointmentListItem,
@@ -78,15 +78,18 @@ export function useAppointmentSchedulerActions({
       const startDate = info.event.start;
 
       try {
-        const nextDate = toDateInput(startDate);
-        const nextTimeStart = info.event.allDay
-          ? ""
-          : toTimeInput(startDate);
-        const nextTimeEnd = info.event.allDay
-          ? ""
-          : info.event.end
-            ? toTimeInput(info.event.end)
-            : source.time_end || "";
+        // The dropped or resized event as a slot: a visit dragged as a whole
+        // keeps its length in days, one resized over midnight gets its end
+        // date, and the end date is always sent.
+        const slot = rescheduledAppointmentSlot(source, {
+          start: startDate,
+          end: info.event.end,
+          allDay: info.event.allDay,
+        });
+        const nextDate = slot.date;
+        const nextTimeStart = slot.timeStart;
+        const nextTimeEnd = slot.timeEnd;
+        const nextEndDate = slot.endDate || null;
         const localWarnings = buildLocalScheduleWarnings(
           appointments,
           {
@@ -94,6 +97,7 @@ export function useAppointmentSchedulerActions({
             date: nextDate,
             timeStart: nextTimeStart,
             timeEnd: nextTimeEnd,
+            endDate: nextEndDate,
             ownerUserId: source.owner_user_id,
             providerId: source.provider_id,
             doctorId: source.doctor_id,
@@ -109,6 +113,7 @@ export function useAppointmentSchedulerActions({
           interpreterId: source.interpreter_id,
           title: source.title,
           date: nextDate,
+          endDate: nextEndDate,
           timeStart: nextTimeStart || null,
           timeEnd: nextTimeEnd || null,
           location: source.location,

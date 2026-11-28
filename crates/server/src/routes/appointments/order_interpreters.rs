@@ -49,6 +49,7 @@ struct BatchAppointment {
     doctor_id: Option<Uuid>,
     owner_user_id: Option<Uuid>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     interpreter_id: Option<Uuid>,
@@ -64,6 +65,7 @@ fn decode_batch_appointment(row: &sqlx::postgres::PgRow) -> Result<BatchAppointm
         doctor_id: row.try_get("doctor_id")?,
         owner_user_id: row.try_get("owner_user_id")?,
         date: row.try_get("date")?,
+        end_date: row.try_get("end_date")?,
         time_start: row.try_get("time_start")?,
         time_end: row.try_get("time_end")?,
         interpreter_id: row.try_get("interpreter_id")?,
@@ -219,7 +221,7 @@ pub(super) async fn assign_order_interpreter(
         }
     };
     let rows = match sqlx::query(
-        r#"SELECT id, order_id, patient_id, doctor_id, owner_user_id, date, time_start,
+        r#"SELECT id, order_id, patient_id, doctor_id, owner_user_id, date, end_date, time_start,
                   time_end, interpreter_id, interpreter_response, status
            FROM appointments
            WHERE id = ANY($1)
@@ -359,6 +361,7 @@ async fn book_interpreter_in_tx(
             Some(interpreter_id),
             appointment.doctor_id,
             appointment.date,
+            appointment.end_date,
         )
         .await?;
     }
@@ -380,6 +383,7 @@ async fn book_interpreter_in_tx(
             Some(interpreter_id),
             appointment.doctor_id,
             appointment.date,
+            appointment.end_date,
             appointment.time_start,
             appointment.time_end,
             &[appointment.id],

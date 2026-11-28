@@ -627,7 +627,7 @@ export const de = {
   appointments_time_pair_error:
     "Start- und Endzeit müssen gemeinsam angegeben oder beide leer gelassen werden.",
   appointments_time_end_capped:
-    "Ende auf 23:59 begrenzt: Ein Termin kann nicht in den nächsten Tag reichen.",
+    "Ende auf 23:59 dieses Tages begrenzt.",
   appointments_time_range_error:
     "Die Endzeit muss nach der Startzeit liegen.",
   appointments_repeat_interval_error:

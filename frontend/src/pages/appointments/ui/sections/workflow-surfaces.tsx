@@ -72,6 +72,7 @@ import {
   appointmentSlateInputClassName,
   appointmentTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import {
   futureCompletionTargets,
   isAppointmentCompletionTooEarly,
@@ -1967,7 +1968,7 @@ function AppointmentCompletionSectionContent({
 
   const canCompleteAppointment =
     detail.status !== "completed" && detail.status !== "cancelled";
-  const completionTooEarly = isAppointmentCompletionTooEarly(detail.date);
+  const completionTooEarly = isAppointmentCompletionTooEarly(appointmentLastDay(detail));
   const completionBlocked = openChecklistCount > 0 || completionTooEarly;
   const completionTooEarlyHint = appointmentText(
     "appointments_status_completion_not_before_date",

@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { normalizeAppointmentEndDate } from "@/pages/appointments/model/appointment-span";
 import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
 import type {
   AppointmentKind,
@@ -18,6 +19,11 @@ type UpdateAppointmentScheduleInput = {
   interpreterId: string | null;
   title: string;
   date: string;
+  /**
+   * The visit's last day: a later day, or null for a visit that ends on its
+   * first day. Left out, the server keeps the visit's length in days.
+   */
+  endDate?: string | null;
   timeStart: string | null;
   timeEnd: string | null;
   location: string | null;
@@ -64,6 +70,7 @@ export function updateAppointmentSchedule({
   interpreterId,
   title,
   date,
+  endDate,
   timeStart,
   timeEnd,
   location,
@@ -81,6 +88,8 @@ export function updateAppointmentSchedule({
         interpreter_id: interpreterId,
         title,
         date,
+        // `undefined` drops the key: the server keeps the length then.
+        end_date: endDate === undefined ? undefined : normalizeAppointmentEndDate(date, endDate),
         time_start: times.timeStart,
         time_end: times.timeEnd,
         location,

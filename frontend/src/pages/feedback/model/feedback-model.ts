@@ -1,6 +1,7 @@
 import type { Lang } from "@/lib/i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
+import { appointmentEndPoint } from "@/pages/appointments/model/appointment-span";
 
 import type { FeedbackFormState, PatientOption } from "./types";
 
@@ -124,6 +125,7 @@ export function portalSurveyAsksInterpreter(visit: { has_interpreter?: boolean }
 type RateableVisit = {
   status: string;
   date: string;
+  end_date?: string | null;
   time_start?: string | null;
   time_end?: string | null;
 };
@@ -131,16 +133,17 @@ type RateableVisit = {
 /**
  * Whether a visit can be rated: it was not cancelled and it is over. A visit
  * the team marked completed took place; otherwise its end (else its start,
- * else its day) lies behind `now` ("YYYY-MM-DDTHH:mm", Berlin wall clock).
+ * else its day) lies behind `now` ("YYYY-MM-DDTHH:mm", Berlin wall clock);
+ * a visit over several days counts by its last day.
  * Mirrors `appointment_took_place` of the server.
  */
 export function isRateableVisit(visit: RateableVisit, now: string): boolean {
   if (visit.status === "cancelled") return false;
   if (visit.status === "completed") return true;
   if (!visit.date) return false;
-  const time = visit.time_end || visit.time_start;
-  if (time) return `${visit.date}T${time.slice(0, 5)}` <= now.slice(0, 16);
-  return visit.date < now.slice(0, 10);
+  const { day, time } = appointmentEndPoint(visit);
+  if (time) return `${day}T${time}` <= now.slice(0, 16);
+  return day < now.slice(0, 10);
 }
 
 export function roleCanCaptureFeedback(actor?: Actor) {

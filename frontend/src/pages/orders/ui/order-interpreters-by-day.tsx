@@ -35,6 +35,7 @@ import {
 } from "../model/order-interpreters-by-day";
 import { localizePipelineAppointments, type OrderPipeline, type OrderPipelineAppointment } from "../model/order-pipeline";
 import { plannedDayLabel, plannedTimeLabel } from "../model/order-planned-appointments";
+import { multiDaySpanLabel } from "../model/visit-span-label";
 
 const INTERPRETER_META_TTL_MS = 60_000;
 
@@ -220,6 +221,9 @@ export function OrderInterpretersByDay({
             appointment.time_start ?? "",
             appointment.time_end ?? "",
             interpreterId,
+            "",
+            // A visit that ends on a later day is checked over all its days.
+            appointment.end_date ?? "",
           ),
         )
           .then((summary) => [appointment.id, conflictHint(summary, conflictItemTitle)] as const)
@@ -492,7 +496,9 @@ function conflictHint(
 ): string {
   const first = summary.interpreter_conflicts?.[0];
   if (!first) return "";
-  const time = [first.time_start?.slice(0, 5), first.time_end?.slice(0, 5)].filter(Boolean).join("–");
+  const time =
+    multiDaySpanLabel(first) ??
+    [first.time_start?.slice(0, 5), first.time_end?.slice(0, 5)].filter(Boolean).join("–");
   return [titleOf(first), time].filter(Boolean).join(" ");
 }
 

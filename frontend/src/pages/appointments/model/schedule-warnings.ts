@@ -14,6 +14,8 @@ type ScheduleWarningPayload = {
   date: string;
   timeStart: string;
   timeEnd: string;
+  /** The visit's last day when it ends on a later day than `date`. */
+  endDate?: string | null;
   ownerUserId?: string | null;
   providerId?: string | null;
   doctorId?: string | null;
@@ -23,13 +25,17 @@ function slotWindow(
   date: string,
   timeStart: string | null,
   timeEnd: string | null,
+  endDate?: string | null,
 ) {
   if (!date) return null;
   if (Boolean(timeStart) !== Boolean(timeEnd)) return null;
   // Naive Berlin wall times compared with each other: read them on a UTC
   // time line so the browser zone and its DST changes play no part.
   const start = new Date(`${date}T${timeStart || "00:00"}:00Z`);
-  const end = new Date(`${date}T${timeEnd || "00:00"}:00Z`);
+  // A visit over several days ends on its last day; without times it takes
+  // every one of its days in full.
+  const lastDay = endDate && endDate > date ? endDate : date;
+  const end = new Date(`${lastDay}T${timeEnd || "00:00"}:00Z`);
   if (!timeEnd) {
     end.setUTCDate(end.getUTCDate() + 1);
   }
@@ -59,6 +65,7 @@ export function buildLocalScheduleWarnings(
     payload.date,
     payload.timeStart || null,
     payload.timeEnd || null,
+    payload.endDate,
   );
 
   const scopes: Array<{
@@ -95,7 +102,7 @@ export function buildLocalScheduleWarnings(
         }
         if (!scope.match(item)) return false;
         return overlaps(
-          slotWindow(item.date, item.time_start, item.time_end),
+          slotWindow(item.date, item.time_start, item.time_end, item.end_date),
           targetWindow,
         );
       });

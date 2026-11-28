@@ -58,6 +58,7 @@ export function OwnInterpreterReportsList({
               <p className="text-sm font-semibold text-foreground">
                 {formatAppointmentSlotLabel({
                   date: report.appointment_date,
+                  end_date: report.appointment_end_date,
                   time_start: report.appointment_time_start,
                   time_end: report.appointment_time_end,
                 })}

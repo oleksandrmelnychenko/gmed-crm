@@ -83,3 +83,42 @@ describe("renderStaticCalendarEventContent", () => {
     expect(week.html).toContain('<div class="fc-apt-event-row-secondary">10:00 - QA Patient</div>');
   });
 });
+
+describe("the time line of a visit over several days", () => {
+  function overnightArg(isStart: boolean, viewType = "timeGridWeek"): EventDisplayInfo {
+    return {
+      timeText: isStart ? "20:00" : "00:00",
+      isStart,
+      view: { type: viewType },
+      event: {
+        title: "P-17 · OP",
+        allDay: false,
+        start: new Date("2026-12-01T20:00:00"),
+        end: new Date("2026-12-02T10:00:00"),
+        extendedProps: {},
+      },
+    } as unknown as EventDisplayInfo;
+  }
+
+  it("names the end day on the first day's tile", () => {
+    const { html } = renderStaticCalendarEventContent(overnightArg(true), {});
+    expect(html).toContain("20:00 – 02.12.2026 10:00");
+  });
+
+  it("shows the end instead of 00:00 on a later day's tile", () => {
+    const { html } = renderStaticCalendarEventContent(overnightArg(false), {});
+    expect(html).toMatch(/(до|bis) 02\.12\.2026 10:00/);
+    expect(html).not.toContain("00:00");
+  });
+
+  it("puts the same text into the time column of the list view", () => {
+    const { html } = renderStaticCalendarEventContent(overnightArg(false, "listWeek"), {});
+    expect(html).toMatch(/fc-apt-event-list-time">(до|bis) 02\.12\.2026 10:00</);
+  });
+
+  it("leaves the calendar's own time for a visit of one day", () => {
+    const { html } = renderStaticCalendarEventContent(eventContentArg({ title: "P-17 · EKG" }), {});
+    expect(html).toContain("10:00");
+    expect(html).not.toContain("05.06.2026");
+  });
+});

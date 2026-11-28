@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveFollowUpDefaultAssignee } from "./form-factories";
 import type { AppointmentDetail, PatientAssignment } from "./types";
-import { buildHandoffStakeholders } from "./workflow-helpers";
+import { appointmentAnchorDateTime, buildHandoffStakeholders } from "./workflow-helpers";
 
 function assignment(user_id: string, user_role: string): PatientAssignment {
   return {
@@ -64,5 +64,31 @@ describe("reminder recipients among the appointment's people", () => {
     expect(
       resolveFollowUpDefaultAssignee(detail, [assignment("interpreter-linked", "interpreter")]),
     ).toBe("");
+  });
+});
+
+describe("the moment follow-up deadlines count from", () => {
+  const visit = (patch: Partial<AppointmentDetail>) =>
+    ({ date: "2026-12-01", time_start: "09:00", time_end: "10:00", ...patch }) as AppointmentDetail;
+
+  it("is the end of a visit of one day", () => {
+    expect(appointmentAnchorDateTime(visit({}))).toBe("2026-12-01T10:00");
+    expect(appointmentAnchorDateTime(visit({ time_end: null }))).toBe("2026-12-01T09:00");
+    expect(appointmentAnchorDateTime(visit({ time_start: null, time_end: null }))).toBe(
+      "2026-12-01T09:00",
+    );
+  });
+
+  it("lies on the last day of a visit that ends later", () => {
+    expect(
+      appointmentAnchorDateTime(
+        visit({ end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" }),
+      ),
+    ).toBe("2026-12-02T10:00");
+    expect(
+      appointmentAnchorDateTime(
+        visit({ end_date: "2026-12-03", time_start: null, time_end: null }),
+      ),
+    ).toBe("2026-12-03T09:00");
   });
 });

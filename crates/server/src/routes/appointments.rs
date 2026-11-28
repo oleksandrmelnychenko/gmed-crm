@@ -202,6 +202,8 @@ struct CreateAppointment {
     care_path_kind: Option<String>,
     title: String,
     date: String,
+    /// The day the visit ends when that is later than `date`.
+    end_date: Option<String>,
     time_start: Option<String>,
     time_end: Option<String>,
     location: Option<String>,
@@ -234,6 +236,11 @@ struct UpdateAppointment {
     checklist_phase: Option<String>,
     title: String,
     date: String,
+    /// The day the visit ends when that is later than `date`. Absent keeps
+    /// the visit's length in days (a move in the calendar); an explicit null
+    /// or the visit's own day makes it a same-day visit.
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    end_date: Option<Option<String>>,
     time_start: Option<String>,
     time_end: Option<String>,
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
@@ -328,6 +335,7 @@ struct AppointmentUpdateTarget {
     interpreter_id: Option<Uuid>,
     interpreter_response: Option<String>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     location: Option<String>,
@@ -470,6 +478,8 @@ struct ConvertAppointmentRequest {
     skip_medical_provider_binding: Option<bool>,
     title: String,
     date: String,
+    /// The day the visit ends when that is later than `date`.
+    end_date: Option<String>,
     time_start: Option<String>,
     time_end: Option<String>,
     location: Option<String>,
@@ -484,6 +494,8 @@ struct AppointmentConflictsQuery {
     doctor_id: Option<Uuid>,
     appointment_id: Option<Uuid>,
     date: String,
+    /// The day the visit ends when that is later than `date`.
+    end_date: Option<String>,
     time_start: Option<String>,
     time_end: Option<String>,
 }
@@ -547,7 +559,16 @@ fn patient_visit_took_place(
 fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     let took_place = patient_visit_took_place(
         &row.try_get::<String, _>("status").unwrap_or_default(),
-        row.try_get::<chrono::NaiveDate, _>("date").ok(),
+        // A visit over several days took place once its last day is over.
+        row.try_get::<chrono::NaiveDate, _>("date")
+            .ok()
+            .map(|date| {
+                appointment_last_day(
+                    date,
+                    row.try_get::<Option<chrono::NaiveDate>, _>("end_date")
+                        .unwrap_or_default(),
+                )
+            }),
         crate::app_time::today(),
     );
     serde_json::json!({
@@ -556,6 +577,7 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
+        "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
         "appointment_type": row.try_get::<String, _>("appointment_type").unwrap_or_default(),
         "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
         "followup_milestone": row.try_get::<Option<String>, _>("followup_milestone").unwrap_or_default(),
@@ -678,7 +700,7 @@ async fn list_my_appointments(
     };
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type,
                   a.care_path_kind, a.followup_milestone,
                   a.status, a.location, a.category, a.created_at,
                   (a.interpreter_id IS NOT NULL) AS has_interpreter,
@@ -691,9 +713,9 @@ async fn list_my_appointments(
              AND a.appointment_type <> 'internal'
              -- Only the plan released to the patient (owner decision 2026-11-02).
              AND a.portal_released_at IS NOT NULL
-           ORDER BY CASE WHEN a.date >= current_date THEN 0 ELSE 1 END,
-                    CASE WHEN a.date >= current_date THEN a.date END ASC,
-                    CASE WHEN a.date < current_date THEN a.date END DESC,
+           ORDER BY CASE WHEN COALESCE(a.end_date, a.date) >= current_date THEN 0 ELSE 1 END,
+                    CASE WHEN COALESCE(a.end_date, a.date) >= current_date THEN a.date END ASC,
+                    CASE WHEN COALESCE(a.end_date, a.date) < current_date THEN a.date END DESC,
                     a.time_start"#,
     )
     .bind(patient_id)
@@ -1682,7 +1704,11 @@ async fn convert_appointment_request(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    if let Err(message) = validate_appointment_time_range(time_start, time_end) {
+    let end_date = match parse_optional_end_date(body.end_date.as_deref(), date) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, message);
     }
 
@@ -1760,6 +1786,7 @@ async fn convert_appointment_request(
         body.interpreter_id,
         body.doctor_id,
         date,
+        end_date,
     )
     .await
     {
@@ -1772,6 +1799,7 @@ async fn convert_appointment_request(
         body.interpreter_id,
         body.doctor_id,
         date,
+        end_date,
         time_start,
         time_end,
         &[],
@@ -1782,8 +1810,8 @@ async fn convert_appointment_request(
     }
 
     let inserted = match sqlx::query(
-        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response, end_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
          RETURNING id, created_at",
     )
     .bind(patient_id)
@@ -1803,6 +1831,7 @@ async fn convert_appointment_request(
     .bind(notes.clone())
     .bind(auth.user_id)
     .bind(body.interpreter_id.map(|_| "pending"))
+    .bind(end_date)
     .fetch_one(&mut *tx)
     .await
     {
@@ -1908,6 +1937,7 @@ async fn convert_appointment_request(
             body.provider_id,
             &title,
             date,
+            end_date,
             time_start,
             time_end,
             false,
@@ -2042,7 +2072,7 @@ async fn list_appointments(
     let scope = access::AppointmentScope::for_role(auth.role);
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -2103,7 +2133,7 @@ async fn list_appointments(
              AND ($7::uuid IS NULL OR a.doctor_id = $7)
              AND ($8::uuid IS NULL OR a.owner_user_id = $8)
              AND ($9::uuid IS NULL OR a.interpreter_id = $9)
-             AND ($10::date IS NULL OR a.date >= $10)
+             AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
              AND ($11::date IS NULL OR a.date <= $11)
              AND (
                 $12::uuid IS NULL
@@ -2254,7 +2284,7 @@ async fn list_attention_items(
     let scope = access::AppointmentScope::for_role(auth.role);
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -2343,7 +2373,7 @@ async fn list_attention_items(
            ) concierge_decisions ON true
            WHERE (
                     (
-                        a.date < $17
+                        COALESCE(a.end_date, a.date) < $17
                         AND a.status NOT IN ('completed', 'cancelled')
                     )
                  OR (
@@ -2362,17 +2392,17 @@ async fn list_attention_items(
                         AND COALESCE(reminders.overdue_count, 0) > 0
                     )
                  OR (
-                        a.date < $17
+                        COALESCE(a.end_date, a.date) < $17
                         AND a.status NOT IN ('completed', 'cancelled')
                         AND COALESCE(tasks.open_count, 0) > 0
                     )
                  OR (
-                        a.date < $17
+                        COALESCE(a.end_date, a.date) < $17
                         AND a.status NOT IN ('completed', 'cancelled')
                         AND COALESCE(checklists.open_count, 0) > 0
                     )
                  OR (
-                        a.date < $17
+                        COALESCE(a.end_date, a.date) < $17
                         AND a.status <> 'cancelled'
                         AND COALESCE(comms.open_count, 0) > 0
                     )
@@ -2380,8 +2410,8 @@ async fn list_attention_items(
                         a.interpreter_id IS NOT NULL
                         AND a.status <> 'cancelled'
                         AND (
-                               (a.date < $17 AND latest_report.approval_status IS DISTINCT FROM 'approved')
-                            OR (a.date <= $17 AND latest_report.approval_status = 'pending')
+                               (COALESCE(a.end_date, a.date) < $17 AND latest_report.approval_status IS DISTINCT FROM 'approved')
+                            OR (COALESCE(a.end_date, a.date) <= $17 AND latest_report.approval_status = 'pending')
                             OR (a.status = 'completed' AND latest_report.approval_status IS DISTINCT FROM 'approved')
                         )
                     )
@@ -2409,7 +2439,7 @@ async fn list_attention_items(
              AND ($7::uuid IS NULL OR a.doctor_id = $7)
              AND ($8::uuid IS NULL OR a.owner_user_id = $8)
              AND ($9::uuid IS NULL OR a.interpreter_id = $9)
-             AND ($10::date IS NULL OR a.date >= $10)
+             AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
              AND ($11::date IS NULL OR a.date <= $11)
              AND (
                 $12::uuid IS NULL
@@ -2511,6 +2541,12 @@ async fn list_attention_items(
                     Ok(value) => value,
                     Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
                 };
+                // A visit over several days is past once its last day is.
+                let appointment_last_date = appointment_last_day(
+                    appointment_date,
+                    row.try_get::<Option<chrono::NaiveDate>, _>("end_date")
+                        .unwrap_or_default(),
+                );
                 let status: String = row.try_get("status").unwrap_or_default();
                 let terminal = matches!(status.as_str(), "completed" | "cancelled");
                 let interpreter_response: Option<String> =
@@ -2543,7 +2579,7 @@ async fn list_attention_items(
                         "values": values,
                     }));
                 };
-                if appointment_date < today && !matches!(status.as_str(), "completed" | "cancelled")
+                if appointment_last_date < today && !matches!(status.as_str(), "completed" | "cancelled")
                 {
                     push_reason(
                         "appointments_attention_reason_past_visit_still_not_closed",
@@ -2592,21 +2628,21 @@ async fn list_attention_items(
                         serde_json::json!({ "count": overdue_reminder_count }),
                     );
                 }
-                if appointment_date < today && !terminal && open_task_count > 0 {
+                if appointment_last_date < today && !terminal && open_task_count > 0 {
                     push_reason(
                         "appointments_attention_reason_open_tasks_count",
                         format!("{open_task_count} operational task(s) remain open"),
                         serde_json::json!({ "count": open_task_count }),
                     );
                 }
-                if appointment_date < today && !terminal && open_checklist_count > 0 {
+                if appointment_last_date < today && !terminal && open_checklist_count > 0 {
                     push_reason(
                         "appointments_attention_reason_visit_processing_checklist_open_count",
                         format!("{open_checklist_count} visit-processing checklist item(s) remain open"),
                         serde_json::json!({ "count": open_checklist_count }),
                     );
                 }
-                if appointment_date < today
+                if appointment_last_date < today
                     && status != "cancelled"
                     && open_communication_count > 0
                 {
@@ -2620,9 +2656,9 @@ async fn list_attention_items(
                 if interpreter_id.is_some()
                     && interpreter_response.as_deref() != Some("declined")
                     && status != "cancelled"
-                    && ((appointment_date < today
+                    && ((appointment_last_date < today
                         && latest_report_status.as_deref() != Some("approved"))
-                        || (appointment_date <= today
+                        || (appointment_last_date <= today
                             && latest_report_status.as_deref() == Some("pending"))
                         || (status == "completed"
                             && latest_report_status.as_deref() != Some("approved")))
@@ -2826,7 +2862,11 @@ async fn get_conflicts(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    if let Err(message) = validate_appointment_time_range(time_start, time_end) {
+    let end_date = match parse_optional_end_date(query.end_date.as_deref(), date) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, message);
     }
 
@@ -2837,6 +2877,7 @@ async fn get_conflicts(
         query.interpreter_id,
         query.doctor_id,
         date,
+        end_date,
         time_start,
         time_end,
         query.appointment_id,
@@ -3183,7 +3224,11 @@ async fn create_appointment(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    if let Err(message) = validate_appointment_time_range(time_start, time_end) {
+    let end_date = match parse_optional_end_date(body.end_date.as_deref(), date) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, message);
     }
 
@@ -3191,6 +3236,9 @@ async fn create_appointment(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if end_date.is_some() && recurrence.is_some() {
+        return multi_day_recurrence_refused();
+    }
     let appointment_dates = match build_recurrence_dates(date, recurrence.as_ref()) {
         Ok(value) => value,
         Err(resp) => return resp,
@@ -3210,6 +3258,7 @@ async fn create_appointment(
         care_path_kind: _,
         title: _,
         date: _,
+        end_date: _,
         time_start: _,
         time_end: _,
         location,
@@ -3252,6 +3301,7 @@ async fn create_appointment(
             interpreter_id,
             doctor_id,
             occurrence_date,
+            end_date,
         )
         .await
         {
@@ -3264,6 +3314,7 @@ async fn create_appointment(
             interpreter_id,
             doctor_id,
             occurrence_date,
+            end_date,
             time_start,
             time_end,
             &[],
@@ -3283,9 +3334,9 @@ async fn create_appointment(
             // An appointment of an order is part of the plan the patient sees
             // only once it is released (owner decision 2026-11-02); one
             // without an order, or an internal one, is released at once.
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at)
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at, end_date)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
-                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END)
+                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END, $26)
              RETURNING created_at",
         )
         .bind(appointment_id)
@@ -3313,6 +3364,8 @@ async fn create_appointment(
         .bind(index as i32)
         .bind(auth.user_id)
         .bind(interpreter_id.map(|_| "pending"))
+        // A visit over several days never recurs, so there is one row.
+        .bind(end_date)
         .fetch_one(&mut *tx)
         .await;
 
@@ -3451,6 +3504,7 @@ async fn create_appointment(
                 provider_id,
                 &title,
                 *occurrence_date,
+                end_date,
                 time_start,
                 time_end,
                 false,
@@ -3474,6 +3528,7 @@ async fn create_appointment(
             interpreter_id,
             doctor_id,
             *occurrence_date,
+            end_date,
             time_start,
             time_end,
             Some(*appointment_id),
@@ -3514,6 +3569,7 @@ async fn create_appointment(
             "interpreter_id": interpreter_id,
             "interpreter_needed": interpreter_needed,
             "care_path_kind": care_path_kind,
+            "end_date": end_date,
             "series_created_count": created_appointments.len(),
             "recurrence_frequency": recurrence.as_ref().map(|value| value.frequency.as_str()),
             "recurrence_interval": recurrence.as_ref().map(|value| value.interval),
@@ -4261,7 +4317,7 @@ pub(crate) async fn cancel_upcoming_order_appointments_in_tx(
            FROM appointments a
            WHERE a.order_id = $1
              AND a.status IN ('planned', 'confirmed')
-             AND a.date >= $2
+             AND COALESCE(a.end_date, a.date) >= $2
              AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL}
            ORDER BY a.date, a.id
            FOR UPDATE OF a"#
@@ -4290,7 +4346,7 @@ pub(crate) async fn upcoming_order_appointments_preview(
            FROM appointments a
            WHERE a.order_id = $1
              AND a.status IN ('planned', 'confirmed')
-             AND a.date >= $2
+             AND COALESCE(a.end_date, a.date) >= $2
              AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL}
            ORDER BY a.date, a.time_start NULLS LAST, a.id"#
         ),
@@ -5316,7 +5372,7 @@ async fn get_appointment(
     match sqlx::query(
         r#"SELECT a.id, a.patient_id, a.provider_id, a.doctor_id, a.order_id, o.order_number, a.interpreter_id,
                   a.owner_user_id,
-                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.time_start, a.time_end, a.location,
+                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.end_date, a.time_start, a.time_end, a.location,
                   a.category, a.status, a.interpreter_response, a.interpreter_response_comment,
                   a.checklist_phase,
                   a.preparation_notes, a.followup_notes, a.notes, a.patient_plan_text, a.patient_preparation_note, a.created_at,
@@ -5933,7 +5989,7 @@ async fn update_appointment(
 
     let current = match sqlx::query(
         r#"SELECT patient_id, appointment_type, care_path_kind, status, checklist_phase, provider_id, doctor_id, owner_user_id,
-                  interpreter_id, interpreter_needed, interpreter_response, title, date, time_start, time_end,
+                  interpreter_id, interpreter_needed, interpreter_response, title, date, end_date, time_start, time_end,
                   location, order_id, followup_milestone, category, notes, recurrence_series_id, recurrence_index,
                   recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until,
                   recurrence_end_mode, updated_at
@@ -5982,6 +6038,8 @@ async fn update_appointment(
         Ok(value) => value,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
     };
+    let current_end_date: Option<chrono::NaiveDate> =
+        current.try_get("end_date").unwrap_or_default();
     let current_time_start: Option<chrono::NaiveTime> =
         current.try_get("time_start").unwrap_or_default();
     let current_time_end: Option<chrono::NaiveTime> =
@@ -6223,8 +6281,25 @@ async fn update_appointment(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    if let Err(message) = validate_appointment_time_range(time_start, time_end) {
+    let end_date = match body.end_date.as_ref() {
+        Some(value) => match parse_optional_end_date(value.as_deref(), date) {
+            Ok(value) => value,
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        },
+        // A move that does not name the end (a drag in the calendar) keeps
+        // the visit's length in days.
+        None => current_end_date.and_then(|current_end| {
+            date.checked_add_signed(current_end.signed_duration_since(current_date))
+        }),
+    };
+    if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, message);
+    }
+    if end_date.is_some()
+        && (current_recurrence_series_id.is_some()
+            || recurrence_scope != AppointmentRecurrenceScope::Single)
+    {
+        return multi_day_recurrence_refused();
     }
 
     let mut tx = match state.db.begin().await {
@@ -6336,7 +6411,7 @@ async fn update_appointment(
         };
         let rows = match sqlx::query(
             r#"SELECT id, patient_id, recurrence_index, provider_id, doctor_id,
-                      interpreter_id, interpreter_response, title, date, time_start, time_end,
+                      interpreter_id, interpreter_response, title, date, end_date, time_start, time_end,
                       location
                FROM appointments
                WHERE recurrence_series_id = $1
@@ -6381,6 +6456,7 @@ async fn update_appointment(
                 interpreter_id: row.try_get("interpreter_id").unwrap_or_default(),
                 interpreter_response: row.try_get("interpreter_response").unwrap_or_default(),
                 date: row_date,
+                end_date: row.try_get("end_date").unwrap_or_default(),
                 time_start: row.try_get("time_start").unwrap_or_default(),
                 time_end: row.try_get("time_end").unwrap_or_default(),
                 location: row.try_get("location").unwrap_or_default(),
@@ -6396,6 +6472,7 @@ async fn update_appointment(
             interpreter_id: current_interpreter_id,
             interpreter_response: current_interpreter_response.clone(),
             date: current_date,
+            end_date: current_end_date,
             time_start: current_time_start,
             time_end: current_time_end,
             location: current_location.clone(),
@@ -6619,9 +6696,13 @@ async fn update_appointment(
         } else {
             date
         };
-        if target_date != target.date
+        // The report rule counts from the visit's last day.
+        if (target_date != target.date || end_date != target.end_date)
             && reported_target_ids.contains(&target.id)
-            && completion_precedes_appointment_date(target_date, today)
+            && completion_precedes_appointment_date(
+                appointment_last_day(target_date, end_date),
+                today,
+            )
         {
             return err_with_details(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -6629,7 +6710,7 @@ async fn update_appointment(
                 serde_json::json!({
                     "code": APPOINTMENT_REPORTED_FUTURE_DATE_CODE,
                     "appointment_id": target.id,
-                    "appointment_date": target_date,
+                    "appointment_date": appointment_last_day(target_date, end_date),
                     "today": today,
                 }),
             );
@@ -6637,6 +6718,7 @@ async fn update_appointment(
         let schedule_changed = target.provider_id != body.provider_id
             || target.doctor_id != body.doctor_id
             || target.date != target_date
+            || target.end_date != end_date
             || target.time_start != time_start
             || target.time_end != time_end
             || target.location != location
@@ -6664,6 +6746,7 @@ async fn update_appointment(
             body.interpreter_id,
             body.doctor_id,
             target_date,
+            end_date,
         )
         .await
         {
@@ -6676,6 +6759,7 @@ async fn update_appointment(
             overlap_interpreter_id,
             body.doctor_id,
             target_date,
+            end_date,
             time_start,
             time_end,
             &target_ids,
@@ -6713,6 +6797,7 @@ async fn update_appointment(
                    notes = $21,
                    order_id = $22,
                    followup_milestone = $23,
+                   end_date = $24,
                    -- Out of an order (or internal) there is no plan to
                    -- release: an unreleased visit becomes visible as any other.
                    portal_released_at = CASE
@@ -6746,6 +6831,7 @@ async fn update_appointment(
         .bind(&notes)
         .bind(order_id)
         .bind(&followup_milestone)
+        .bind(end_date)
         .execute(&mut *tx)
         .await
         {
@@ -6792,6 +6878,7 @@ async fn update_appointment(
                 booked_notices.push(BookingNoticeTarget::new(target.id, interpreter_id));
             } else if interpreter_response != Some("declined")
                 && (target.date != target_date
+                    || target.end_date != end_date
                     || target.time_start != time_start
                     || target.time_end != time_end
                     || target.location != location
@@ -6803,6 +6890,7 @@ async fn update_appointment(
                     interpreter_id,
                     extra: serde_json::json!({
                         "previous_date": target.date,
+                        "previous_end_date": target.end_date,
                         "previous_time_start": target.time_start.map(|value| value.format("%H:%M").to_string()),
                         "previous_time_end": target.time_end.map(|value| value.format("%H:%M").to_string()),
                         "previous_location": target.location,
@@ -6845,6 +6933,7 @@ async fn update_appointment(
                 body.interpreter_id,
                 body.doctor_id,
                 target_date,
+                None,
             )
             .await
             {
@@ -6857,6 +6946,7 @@ async fn update_appointment(
                 body.interpreter_id,
                 body.doctor_id,
                 target_date,
+                None,
                 time_start,
                 time_end,
                 &[],
@@ -7015,6 +7105,7 @@ async fn update_appointment(
                 body.provider_id,
                 &title,
                 *target_date,
+                end_date,
                 time_start,
                 time_end,
                 reactivate_service,
@@ -7195,6 +7286,7 @@ async fn update_appointment(
                 body.provider_id,
                 &title,
                 *target_date,
+                end_date,
                 time_start,
                 time_end,
                 current_type != "non_medical",
@@ -7218,6 +7310,7 @@ async fn update_appointment(
             body.interpreter_id,
             body.doctor_id,
             *target_date,
+            end_date,
             time_start,
             time_end,
             Some(*target_id),
@@ -7271,6 +7364,7 @@ async fn update_appointment(
             "previous_interpreter_id": current_interpreter_id,
             "previous_interpreter_needed": current_interpreter_needed,
             "previous_date": current_date,
+            "previous_end_date": current_end_date,
             "previous_time_start": current_time_start,
             "previous_time_end": current_time_end,
             "previous_location": current_location,
@@ -7286,6 +7380,7 @@ async fn update_appointment(
             "interpreter_id": body.interpreter_id,
             "interpreter_needed": body.interpreter_needed.or(current_interpreter_needed),
             "date": date,
+            "end_date": end_date,
             "time_start": time_start,
             "time_end": time_end,
             "location": location,
@@ -7407,7 +7502,8 @@ async fn update_status(
         None
     };
     let appointment_ctx = match sqlx::query(
-        r#"SELECT recurrence_series_id, recurrence_index, status, date
+        r#"SELECT recurrence_series_id, recurrence_index, status,
+                  COALESCE(end_date, date) AS date
            FROM appointments
            WHERE id = $1
            FOR UPDATE"#,
@@ -7482,11 +7578,11 @@ async fn update_status(
             }
         };
         let rows = match sqlx::query(
-            r#"SELECT id, status, date
+            r#"SELECT id, status, COALESCE(end_date, date) AS date
                FROM appointments
                WHERE recurrence_series_id = $1
                  AND status NOT IN ('completed', 'cancelled')
-               ORDER BY date, recurrence_index, created_at
+               ORDER BY appointments.date, recurrence_index, created_at
                FOR UPDATE"#,
         )
         .bind(series_id)
@@ -7933,7 +8029,7 @@ async fn assign_interpreter(
         }
     };
     let appointment_ctx = match sqlx::query(
-        r#"SELECT patient_id, doctor_id, date, time_start, time_end,
+        r#"SELECT patient_id, doctor_id, date, end_date, time_start, time_end,
                   interpreter_id, interpreter_response, status
            FROM appointments
            WHERE id = $1
@@ -7970,6 +8066,8 @@ async fn assign_interpreter(
         appointment_ctx.try_get("time_start").unwrap_or_default();
     let time_end: Option<chrono::NaiveTime> =
         appointment_ctx.try_get("time_end").unwrap_or_default();
+    let end_date: Option<chrono::NaiveDate> =
+        appointment_ctx.try_get("end_date").unwrap_or_default();
     let previous_interpreter_id: Option<Uuid> = appointment_ctx
         .try_get("interpreter_id")
         .unwrap_or_default();
@@ -7983,6 +8081,7 @@ async fn assign_interpreter(
         Some(body.interpreter_id),
         doctor_id,
         date,
+        end_date,
     )
     .await
     {
@@ -7995,6 +8094,7 @@ async fn assign_interpreter(
         Some(body.interpreter_id),
         doctor_id,
         date,
+        end_date,
         time_start,
         time_end,
         &[apt_id],
@@ -9287,7 +9387,7 @@ async fn submit_report(
         }
     };
     let appointment = match sqlx::query(
-        "SELECT patient_id, interpreter_id, status, date FROM appointments WHERE id = $1 FOR UPDATE",
+        "SELECT patient_id, interpreter_id, status, COALESCE(end_date, date) AS date FROM appointments WHERE id = $1 FOR UPDATE",
     )
     .bind(apt_id)
     .fetch_optional(&mut *tx)
@@ -9707,6 +9807,7 @@ async fn insert_interpreter_booking_notifications(
                        'appointment_date', a.date,
                        'time_start', left(a.time_start::text, 5),
                        'time_end', left(a.time_end::text, 5),
+                       'end_date', a.end_date,
                        'location', a.location
                    ) || facts.extra)::text,
                   CASE WHEN a.interpreter_id = interpreter.id AND NOT (facts.extra ? 'deleted')
@@ -9980,7 +10081,7 @@ async fn insert_patient_appointment_notifications(
            WHERE a.id = ANY($1)
              AND a.appointment_type <> 'internal'
              AND a.portal_released_at IS NOT NULL
-             AND ($2::date IS NULL OR a.date >= $2::date)
+             AND ($2::date IS NULL OR COALESCE(a.end_date, a.date) >= $2::date)
            ORDER BY a.date, a.time_start NULLS FIRST, a.id"#,
     )
     .bind(&appointment_ids)
@@ -11161,6 +11262,7 @@ async fn deliver_appointment_reminder(
                          'appointment_date', a.date,
                          'time_start', left(a.time_start::text, 5),
                          'time_end', left(a.time_end::text, 5),
+                         'end_date', a.end_date,
                          'location', a.location
                      )::text AS body"#,
     )
@@ -11245,6 +11347,7 @@ fn own_interpreter_report_json(
         "appointment_date": row.try_get::<chrono::NaiveDate, _>("appointment_date").map(|value| value.to_string()).unwrap_or_default(),
         "appointment_time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "appointment_time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
+        "appointment_end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
         // Whether the author can still open the appointment (and change the
         // report there); without it the report is read-only.
         "appointment_access": appointment_access,
@@ -11268,7 +11371,7 @@ async fn list_my_reports(
     let rows = match sqlx::query(
         r#"SELECT ir.id, ir.appointment_id, ir.interpreter_id, ir.hours, ir.report_text,
                   ir.approval_status, ir.notes, ir.approved_at, ir.created_at,
-                  a.date AS appointment_date, a.time_start, a.time_end,
+                  a.date AS appointment_date, a.end_date, a.time_start, a.time_end,
                   a.interpreter_id AS appointment_interpreter_id, a.owner_user_id
            FROM interpreter_reports ir
            JOIN appointments a ON a.id = ir.appointment_id
@@ -11319,7 +11422,7 @@ async fn own_report_without_appointment_access(
     match sqlx::query(
         r#"SELECT ir.id, ir.appointment_id, ir.interpreter_id, ir.hours, ir.report_text,
                   ir.approval_status, ir.notes, ir.approved_at, ir.created_at,
-                  a.date AS appointment_date, a.time_start, a.time_end
+                  a.date AS appointment_date, a.end_date, a.time_start, a.time_end
            FROM interpreter_reports ir
            JOIN appointments a ON a.id = ir.appointment_id
            WHERE ir.appointment_id = $1
@@ -11479,7 +11582,7 @@ async fn approve_report(
         _,
         (String, chrono::NaiveDate),
     >(
-        "SELECT status, date FROM appointments WHERE id = $1 FOR UPDATE",
+        "SELECT status, COALESCE(end_date, date) FROM appointments WHERE id = $1 FOR UPDATE",
     )
     .bind(apt_id)
     .fetch_optional(&mut *tx)
@@ -12204,6 +12307,7 @@ async fn bootstrap_concierge_workflow(
     patient_id: Uuid,
     title: &str,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
 ) -> Result<(), axum::response::Response> {
@@ -12219,7 +12323,7 @@ async fn bootstrap_concierge_workflow(
     let leads = load_concierge_lead_times(&state.db).await;
     let (reminder_at, prep_due) =
         concierge_preparation_due(date, time_start, leads, chrono::Utc::now());
-    let followup_due = concierge_receipts_due_at(date, time_end);
+    let followup_due = concierge_receipts_due_at(appointment_last_day(date, end_date), time_end);
 
     for concierge_id in concierges {
         create_reminder_record(
@@ -12355,6 +12459,7 @@ async fn reconcile_auto_concierge_schedule_in_tx(
     provider_id: Option<Uuid>,
     title: &str,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     reactivate_service: bool,
@@ -12363,9 +12468,10 @@ async fn reconcile_auto_concierge_schedule_in_tx(
     let leads = load_concierge_lead_times(&mut **tx).await;
     let (reminder_at, prep_due) =
         concierge_preparation_due(date, time_start, leads, chrono::Utc::now());
-    let followup_due = concierge_receipts_due_at(date, time_end);
+    let followup_due = concierge_receipts_due_at(appointment_last_day(date, end_date), time_end);
     let starts_at = time_start.map(|value| appointment_due_at(date, Some(value), 9));
-    let ends_at = time_end.map(|value| appointment_due_at(date, Some(value), 18));
+    let ends_at = time_end
+        .map(|value| appointment_due_at(appointment_last_day(date, end_date), Some(value), 18));
 
     sqlx::query(
         r#"UPDATE tasks
@@ -12471,6 +12577,7 @@ async fn bootstrap_non_medical_artifacts(
     provider_id: Option<Uuid>,
     title: &str,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     reactivate_service: bool,
@@ -12495,6 +12602,7 @@ async fn bootstrap_non_medical_artifacts(
         patient_id,
         title,
         date,
+        end_date,
         time_start,
         time_end,
     )
@@ -12516,6 +12624,7 @@ async fn bootstrap_non_medical_artifacts(
         provider_id,
         title,
         date,
+        end_date,
         time_start,
         time_end,
         reactivate_service,
@@ -12698,6 +12807,10 @@ fn build_conflict_item_json(
             .try_get::<Option<chrono::NaiveTime>, _>("time_end")
             .unwrap_or_default()
             .map(|value| value.format("%H:%M").to_string()),
+        "end_date": row
+            .try_get::<Option<chrono::NaiveDate>, _>("end_date")
+            .unwrap_or_default()
+            .map(|value| value.to_string()),
         "type": null,
         "care_path_kind": null,
         "status": null,
@@ -12802,6 +12915,7 @@ fn build_appointment_list_json(
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|v| v.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
+        "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -12864,6 +12978,7 @@ fn build_appointment_detail_json(
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|v| v.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
+        "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -13109,14 +13224,73 @@ fn parse_optional_time(value: Option<&str>) -> Result<Option<chrono::NaiveTime>,
     }
 }
 
-fn validate_appointment_time_range(
+/// The longest a visit may run past its first day (a hospital stay).
+pub(crate) const APPOINTMENT_MAX_EXTRA_DAYS: i64 = 60;
+const APPOINTMENT_MULTI_DAY_RECURRENCE_CODE: &str = "appointment_multi_day_recurrence";
+
+/// The day a visit ends, when that is a later day than the one it starts on
+/// (owner 2026-11-28: an operation with an overnight stay, a hospital stay).
+/// A blank value or the visit's own first day is `None`: a same-day visit has
+/// one stored form only.
+pub(crate) fn parse_optional_end_date(
+    value: Option<&str>,
+    date: chrono::NaiveDate,
+) -> Result<Option<chrono::NaiveDate>, &'static str> {
+    let Some(raw) = value.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    let end_date = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map_err(|_| "Invalid end_date (YYYY-MM-DD)")?;
+    normalize_end_date(date, Some(end_date))
+}
+
+/// `end_date` as it is stored: `None` on the visit's first day, refused
+/// before it and more than [`APPOINTMENT_MAX_EXTRA_DAYS`] after it.
+pub(crate) fn normalize_end_date(
+    date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
+) -> Result<Option<chrono::NaiveDate>, &'static str> {
+    match end_date {
+        None => Ok(None),
+        Some(end_date) if end_date == date => Ok(None),
+        Some(end_date) if end_date < date => Err("end_date must not be before date"),
+        Some(end_date) if (end_date - date).num_days() > APPOINTMENT_MAX_EXTRA_DAYS => {
+            Err("end_date must be within 60 days of date")
+        }
+        Some(end_date) => Ok(Some(end_date)),
+    }
+}
+
+/// The last day of a visit: its end date, else the day it starts.
+pub(crate) fn appointment_last_day(
+    date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
+) -> chrono::NaiveDate {
+    end_date.filter(|value| *value > date).unwrap_or(date)
+}
+
+/// Every day a visit touches, first to last.
+fn appointment_span_days(
+    date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
+) -> impl Iterator<Item = chrono::NaiveDate> {
+    let last = appointment_last_day(date, end_date);
+    date.iter_days().take_while(move |day| *day <= last)
+}
+
+/// `end_date` is `None` for a visit that ends on its first day; then the end
+/// comes after the start. A visit that ends on a later day may end at any
+/// time of that day.
+pub(crate) fn validate_appointment_time_range(
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
+    end_date: Option<chrono::NaiveDate>,
 ) -> Result<(), &'static str> {
     if time_start.is_some() != time_end.is_some() {
         return Err("time_start and time_end must be provided together");
     }
     if let (Some(time_start), Some(time_end)) = (time_start, time_end)
+        && end_date.is_none()
         && time_end <= time_start
     {
         return Err("time_end must be later than time_start");
@@ -13124,23 +13298,96 @@ fn validate_appointment_time_range(
     Ok(())
 }
 
-fn overlaps(
-    target_start: Option<chrono::NaiveTime>,
-    target_end: Option<chrono::NaiveTime>,
-    other_start: Option<chrono::NaiveTime>,
-    other_end: Option<chrono::NaiveTime>,
-) -> bool {
-    let target_all_day = target_start.is_none() && target_end.is_none();
-    let other_all_day = other_start.is_none() && other_end.is_none();
-    if target_all_day || other_all_day {
-        return true;
+/// The time a visit takes, as the schedule constraints of the database see
+/// it: from its start on the first day to its end on the last one; a visit
+/// without times takes its days in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AppointmentSpan {
+    pub(crate) date: chrono::NaiveDate,
+    pub(crate) end_date: Option<chrono::NaiveDate>,
+    pub(crate) time_start: Option<chrono::NaiveTime>,
+    pub(crate) time_end: Option<chrono::NaiveTime>,
+}
+
+impl AppointmentSpan {
+    pub(crate) fn new(
+        date: chrono::NaiveDate,
+        end_date: Option<chrono::NaiveDate>,
+        time_start: Option<chrono::NaiveTime>,
+        time_end: Option<chrono::NaiveTime>,
+    ) -> Self {
+        Self {
+            date,
+            end_date,
+            time_start,
+            time_end,
+        }
     }
 
-    match (target_start, target_end, other_start, other_end) {
-        (Some(target_start), Some(target_end), Some(other_start), Some(other_end)) => {
-            target_start < other_end && other_start < target_end
+    pub(crate) fn last_day(&self) -> chrono::NaiveDate {
+        appointment_last_day(self.date, self.end_date)
+    }
+
+    /// `[start, end)` in clinic wall-clock time.
+    pub(crate) fn bounds(&self) -> (chrono::NaiveDateTime, chrono::NaiveDateTime) {
+        let last = self.last_day();
+        match (self.time_start, self.time_end) {
+            (Some(time_start), Some(time_end)) => {
+                (self.date.and_time(time_start), last.and_time(time_end))
+            }
+            _ => (
+                self.date.and_time(chrono::NaiveTime::MIN),
+                last.succ_opt()
+                    .unwrap_or(last)
+                    .and_time(chrono::NaiveTime::MIN),
+            ),
         }
-        _ => false,
+    }
+
+    pub(crate) fn overlaps(&self, other: &AppointmentSpan) -> bool {
+        let (start, end) = self.bounds();
+        let (other_start, other_end) = other.bounds();
+        start < other_end && other_start < end
+    }
+}
+
+fn appointment_span_from_row(row: &sqlx::postgres::PgRow) -> Option<AppointmentSpan> {
+    Some(AppointmentSpan::new(
+        row.try_get::<chrono::NaiveDate, _>("date").ok()?,
+        row.try_get::<Option<chrono::NaiveDate>, _>("end_date")
+            .unwrap_or_default(),
+        row.try_get::<Option<chrono::NaiveTime>, _>("time_start")
+            .unwrap_or_default(),
+        row.try_get::<Option<chrono::NaiveTime>, _>("time_end")
+            .unwrap_or_default(),
+    ))
+}
+
+fn multi_day_recurrence_refused() -> axum::response::Response {
+    err_with_details(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "A visit that ends on a later day cannot be part of a recurring series",
+        serde_json::json!({ "code": APPOINTMENT_MULTI_DAY_RECURRENCE_CODE }),
+    )
+}
+
+/// "2026-12-01 20:00 – 2026-12-02 10:00" for a conflict message; a same-day
+/// slot reads as before ("2026-12-01 20:00-21:00").
+fn conflict_slot_label(item: &serde_json::Value) -> String {
+    let date = item["date"].as_str().unwrap_or_default();
+    let end_date = item["end_date"].as_str().unwrap_or_default();
+    let start = item["time_start"].as_str().unwrap_or_default();
+    let end = item["time_end"].as_str().unwrap_or_default();
+    if !end_date.is_empty() {
+        return match (start.is_empty(), end.is_empty()) {
+            (false, false) => format!("{date} {start} – {end_date} {end}"),
+            _ => format!("{date} – {end_date}"),
+        };
+    }
+    match (start.is_empty(), end.is_empty()) {
+        (false, false) => format!("{date} {start}-{end}"),
+        (false, true) => format!("{date} {start}"),
+        _ => date.to_string(),
     }
 }
 
@@ -13209,13 +13456,19 @@ async fn acquire_appointment_schedule_locks(
     interpreter_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
 ) -> Result<(), axum::response::Response> {
-    let mut keys = vec![appointment_lock_key(1, patient_id, date)];
-    if let Some(interpreter_id) = interpreter_id {
-        keys.push(appointment_lock_key(2, interpreter_id, date));
-    }
-    if let Some(doctor_id) = doctor_id {
-        keys.push(appointment_lock_key(3, doctor_id, date));
+    // One lock per day the visit touches: another booking takes the lock of
+    // its own days, so a visit over several days meets it on the shared one.
+    let mut keys = Vec::new();
+    for day in appointment_span_days(date, end_date) {
+        keys.push(appointment_lock_key(1, patient_id, day));
+        if let Some(interpreter_id) = interpreter_id {
+            keys.push(appointment_lock_key(2, interpreter_id, day));
+        }
+        if let Some(doctor_id) = doctor_id {
+            keys.push(appointment_lock_key(3, doctor_id, day));
+        }
     }
     keys.sort_unstable();
     keys.dedup();
@@ -13252,12 +13505,14 @@ async fn ensure_no_overlapping_appointments_in_tx(
     interpreter_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     exclude_appointment_ids: &[Uuid],
 ) -> Result<(), axum::response::Response> {
+    let span = AppointmentSpan::new(date, end_date, time_start, time_end);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type,
                   a.care_path_kind, a.followup_milestone, a.status, a.location, a.interpreter_response,
                   a.checklist_phase, a.patient_id, a.interpreter_id, a.provider_id,
                   a.doctor_id, a.owner_user_id, a.recurrence_series_id,
@@ -13282,7 +13537,8 @@ async fn ensure_no_overlapping_appointments_in_tx(
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
-           WHERE a.date = $1
+           WHERE a.date <= $7
+             AND COALESCE(a.end_date, a.date) >= $1
              AND a.status <> 'cancelled'
              AND (
                  a.patient_id = $2
@@ -13301,6 +13557,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
     .bind(doctor_id)
     .bind(exclude_appointment_ids)
     .bind(auth.user_id)
+    .bind(span.last_day())
     .fetch_all(&mut **tx)
     .await
     .map_err(|e| {
@@ -13319,13 +13576,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
     })?;
 
     for row in rows {
-        let other_start = row
-            .try_get::<Option<chrono::NaiveTime>, _>("time_start")
-            .unwrap_or_default();
-        let other_end = row
-            .try_get::<Option<chrono::NaiveTime>, _>("time_end")
-            .unwrap_or_default();
-        if !overlaps(time_start, time_end, other_start, other_end) {
+        if !appointment_span_from_row(&row).is_some_and(|other| span.overlaps(&other)) {
             continue;
         }
 
@@ -13368,14 +13619,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
             .as_str()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or("existing booking");
-        let conflict_date = conflict_item["date"].as_str().unwrap_or_default();
-        let conflict_start = conflict_item["time_start"].as_str().unwrap_or_default();
-        let conflict_end = conflict_item["time_end"].as_str().unwrap_or_default();
-        let conflict_slot = match (conflict_start.is_empty(), conflict_end.is_empty()) {
-            (false, false) => format!("{conflict_date} {conflict_start}-{conflict_end}"),
-            (false, true) => format!("{conflict_date} {conflict_start}"),
-            _ => conflict_date.to_string(),
-        };
+        let conflict_slot = conflict_slot_label(&conflict_item);
 
         let mut patient_conflicts = Vec::new();
         let mut interpreter_conflicts = Vec::new();
@@ -13429,6 +13673,7 @@ async fn load_conflicts_for_scope(
     interpreter_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     exclude_appointment_id: Option<Uuid>,
@@ -13437,8 +13682,9 @@ async fn load_conflicts_for_scope(
         return Ok(Vec::new());
     }
 
+    let span = AppointmentSpan::new(date, end_date, time_start, time_end);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
@@ -13460,7 +13706,8 @@ async fn load_conflicts_for_scope(
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
-           WHERE a.date = $1
+           WHERE a.date <= $7
+             AND COALESCE(a.end_date, a.date) >= $1
              AND a.status <> 'cancelled'
              AND ($2::uuid IS NULL OR a.patient_id = $2)
              AND ($3::uuid IS NULL
@@ -13476,6 +13723,7 @@ async fn load_conflicts_for_scope(
     .bind(doctor_id)
     .bind(exclude_appointment_id)
     .bind(auth.user_id)
+    .bind(span.last_day())
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -13495,13 +13743,7 @@ async fn load_conflicts_for_scope(
 
     let mut conflicts = Vec::with_capacity(rows.len());
     for row in rows {
-        let other_start = row
-            .try_get::<Option<chrono::NaiveTime>, _>("time_start")
-            .unwrap_or_default();
-        let other_end = row
-            .try_get::<Option<chrono::NaiveTime>, _>("time_end")
-            .unwrap_or_default();
-        if !overlaps(time_start, time_end, other_start, other_end) {
+        if !appointment_span_from_row(&row).is_some_and(|other| span.overlaps(&other)) {
             continue;
         }
 
@@ -13537,6 +13779,7 @@ async fn build_conflicts_payload(
     interpreter_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     date: chrono::NaiveDate,
+    end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     exclude_appointment_id: Option<Uuid>,
@@ -13548,6 +13791,7 @@ async fn build_conflicts_payload(
         None,
         None,
         date,
+        end_date,
         time_start,
         time_end,
         exclude_appointment_id,
@@ -13563,6 +13807,7 @@ async fn build_conflicts_payload(
                 Some(interpreter_id),
                 None,
                 date,
+                end_date,
                 time_start,
                 time_end,
                 exclude_appointment_id,
@@ -13581,6 +13826,7 @@ async fn build_conflicts_payload(
                 None,
                 Some(doctor_id),
                 date,
+                end_date,
                 time_start,
                 time_end,
                 exclude_appointment_id,
@@ -14382,11 +14628,79 @@ mod tests {
 
     #[test]
     fn appointment_times_must_be_paired_and_increasing() {
-        assert!(validate_appointment_time_range(None, None).is_ok());
-        assert!(validate_appointment_time_range(Some(time(9, 0)), Some(time(10, 0))).is_ok());
-        assert!(validate_appointment_time_range(Some(time(9, 0)), None).is_err());
-        assert!(validate_appointment_time_range(Some(time(10, 0)), Some(time(10, 0))).is_err());
-        assert!(validate_appointment_time_range(Some(time(11, 0)), Some(time(10, 0))).is_err());
+        assert!(validate_appointment_time_range(None, None, None).is_ok());
+        assert!(validate_appointment_time_range(Some(time(9, 0)), Some(time(10, 0)), None).is_ok());
+        assert!(validate_appointment_time_range(Some(time(9, 0)), None, None).is_err());
+        assert!(
+            validate_appointment_time_range(Some(time(10, 0)), Some(time(10, 0)), None).is_err()
+        );
+        assert!(
+            validate_appointment_time_range(Some(time(11, 0)), Some(time(10, 0)), None).is_err()
+        );
+    }
+
+    #[test]
+    fn a_visit_that_ends_on_a_later_day_may_end_at_any_time() {
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).expect("valid date");
+        // 01.12 20:00 -> 02.12 10:00: the end is earlier on the clock.
+        assert!(
+            validate_appointment_time_range(Some(time(20, 0)), Some(time(10, 0)), Some(day(2)))
+                .is_ok()
+        );
+        assert!(validate_appointment_time_range(None, None, Some(day(3))).is_ok());
+        assert!(validate_appointment_time_range(Some(time(20, 0)), None, Some(day(2))).is_err());
+
+        // The visit's own day is the same-day visit; an earlier day and a
+        // span past the limit are refused.
+        assert_eq!(
+            parse_optional_end_date(Some("2026-12-01"), day(1)),
+            Ok(None)
+        );
+        assert_eq!(parse_optional_end_date(Some(" "), day(1)), Ok(None));
+        assert_eq!(parse_optional_end_date(None, day(1)), Ok(None));
+        assert_eq!(
+            parse_optional_end_date(Some("2026-12-02"), day(1)),
+            Ok(Some(day(2)))
+        );
+        assert!(parse_optional_end_date(Some("2026-11-30"), day(1)).is_err());
+        assert!(parse_optional_end_date(Some("02.12.2026"), day(1)).is_err());
+        assert!(parse_optional_end_date(Some("2027-02-01"), day(1)).is_err());
+        assert_eq!(
+            appointment_span_days(day(1), Some(day(3))).collect::<Vec<_>>(),
+            vec![day(1), day(2), day(3)]
+        );
+        assert_eq!(
+            appointment_span_days(day(1), None).collect::<Vec<_>>(),
+            vec![day(1)]
+        );
+    }
+
+    #[test]
+    fn spans_overlap_across_midnight() {
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).expect("valid date");
+        let overnight =
+            AppointmentSpan::new(day(1), Some(day(2)), Some(time(20, 0)), Some(time(10, 0)));
+        let timed = |d, from: (u32, u32), to: (u32, u32)| {
+            AppointmentSpan::new(
+                day(d),
+                None,
+                Some(time(from.0, from.1)),
+                Some(time(to.0, to.1)),
+            )
+        };
+        // Inside the span on either day.
+        assert!(overnight.overlaps(&timed(1, (21, 0), (22, 0))));
+        assert!(overnight.overlaps(&timed(2, (8, 0), (9, 0))));
+        assert!(timed(2, (9, 30), (11, 0)).overlaps(&overnight));
+        // Before it starts and from the minute it ends.
+        assert!(!overnight.overlaps(&timed(1, (18, 0), (20, 0))));
+        assert!(!overnight.overlaps(&timed(2, (10, 0), (11, 0))));
+        assert!(!overnight.overlaps(&timed(3, (8, 0), (9, 0))));
+        // A visit without times takes its days in full.
+        assert!(overnight.overlaps(&AppointmentSpan::new(day(2), None, None, None)));
+        let stay = AppointmentSpan::new(day(1), Some(day(3)), None, None);
+        assert!(stay.overlaps(&timed(3, (23, 0), (23, 30))));
+        assert!(!stay.overlaps(&timed(4, (0, 0), (1, 0))));
     }
 
     #[test]
@@ -14403,14 +14717,13 @@ mod tests {
 
     #[test]
     fn all_day_appointments_overlap_every_timed_slot_on_the_same_date() {
-        assert!(overlaps(None, None, Some(time(9, 0)), Some(time(10, 0))));
-        assert!(overlaps(Some(time(9, 0)), Some(time(10, 0)), None, None));
-        assert!(!overlaps(
-            Some(time(9, 0)),
-            Some(time(10, 0)),
-            Some(time(10, 0)),
-            Some(time(11, 0)),
-        ));
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 17).expect("valid date");
+        let all_day = AppointmentSpan::new(date, None, None, None);
+        let morning = AppointmentSpan::new(date, None, Some(time(9, 0)), Some(time(10, 0)));
+        let next = AppointmentSpan::new(date, None, Some(time(10, 0)), Some(time(11, 0)));
+        assert!(all_day.overlaps(&morning));
+        assert!(morning.overlaps(&all_day));
+        assert!(!morning.overlaps(&next));
     }
 
     #[test]

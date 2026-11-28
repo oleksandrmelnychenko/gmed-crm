@@ -40,7 +40,11 @@ import {
   reconcileCreateOrderId,
   usePatientOrderOptionsState,
 } from "@/pages/appointments/data/use-patient-order-options";
-import { hasValidAppointmentTimeRange } from "@/pages/appointments/model/date-time";
+import {
+  appointmentEndDateProblem,
+  hasValidAppointmentSpanTimes,
+  moveAppointmentFormDate,
+} from "@/pages/appointments/model/appointment-span";
 import { useAppointmentEndAutofill } from "@/pages/appointments/model/time-autofill";
 import {
   doctorLabel,
@@ -340,6 +344,7 @@ function useCreateAppointmentSheetContent({
           date: form.date,
           timeStart: form.timeStart,
           timeEnd: form.timeEnd,
+          endDate: form.endDate,
           ownerUserId: form.ownerUserId || userId || null,
           providerId: form.providerId || null,
           doctorId: form.doctorId || null,
@@ -349,6 +354,7 @@ function useCreateAppointmentSheetContent({
     [
       appointments,
       form.date,
+      form.endDate,
       form.timeStart,
       form.timeEnd,
       form.ownerUserId,
@@ -430,11 +436,13 @@ function useCreateAppointmentSheetContent({
       form.timeEnd,
       form.interpreterId,
       form.doctorId,
+      form.endDate,
     );
   }, [
     open,
     form.patientId,
     form.date,
+    form.endDate,
     form.timeStart,
     form.timeEnd,
     form.interpreterId,
@@ -499,6 +507,9 @@ function useCreateAppointmentSheetContent({
         medicalProviderRequired: appointmentText("appointments_medical_provider_required"),
         timePairError: t.appointments_time_pair_error,
         timeRangeError: t.appointments_time_range_error,
+        endDateBeforeStartError: appointmentText("appointments_end_date_before_start_error"),
+        endDateTooFarError: appointmentText("appointments_end_date_too_far_error"),
+        multiDayRepeatError: appointmentText("appointments_multi_day_recurrence_error"),
         repeatIntervalError: t.appointments_repeat_interval_error,
         repeatRequireEndError: t.appointments_repeat_require_end_error,
       });
@@ -721,16 +732,15 @@ function useCreateAppointmentSheetContent({
                     className={createSheetInputClassName}
                   />
                 </Field>
-                <div className="grid gap-4 @lg:grid-cols-3">
+                <div className="grid gap-4 @lg:grid-cols-2 @2xl:grid-cols-4">
                   <Field compact required label={t.appointments_date}>
                     <Input
                       type="date"
                       value={form.date}
                       onChange={(event) =>
-                        setForm((current) => ({
-                          ...current,
-                          date: event.target.value,
-                        }))
+                        setForm((current) =>
+                          moveAppointmentFormDate(current, event.target.value),
+                        )
                       }
                       className={createSheetInputClassName}
                     />
@@ -740,7 +750,9 @@ function useCreateAppointmentSheetContent({
                       type="time"
                       value={form.timeStart}
                       aria-invalid={
-                        !hasValidAppointmentTimeRange(
+                        !hasValidAppointmentSpanTimes(
+                          form.date,
+                          form.endDate,
                           form.timeStart,
                           form.timeEnd,
                         )
@@ -757,7 +769,9 @@ function useCreateAppointmentSheetContent({
                       type="time"
                       value={form.timeEnd}
                       aria-invalid={
-                        !hasValidAppointmentTimeRange(
+                        !hasValidAppointmentSpanTimes(
+                          form.date,
+                          form.endDate,
                           form.timeStart,
                           form.timeEnd,
                         )
@@ -769,8 +783,24 @@ function useCreateAppointmentSheetContent({
                       className={createSheetInputClassName}
                     />
                   </Field>
+                  <Field compact label={appointmentText("appointments_end_date")}>
+                    <Input
+                      type="date"
+                      value={form.endDate}
+                      aria-invalid={Boolean(
+                        appointmentEndDateProblem(form.date, form.endDate),
+                      )}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          endDate: event.target.value,
+                        }))
+                      }
+                      className={createSheetInputClassName}
+                    />
+                  </Field>
                 </div>
-                {endAutofill.isEndCapped(form.timeEnd) ? (
+                {endAutofill.isEndCapped(form.timeEnd, form) ? (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     {t.appointments_time_end_capped}
                   </p>

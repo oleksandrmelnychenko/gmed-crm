@@ -59,6 +59,12 @@ export type OrderPipelineAppointment = {
   title: string;
   appointment_type: string;
   date: string;
+  /**
+   * The day the visit ends when that is later than `date` (an overnight
+   * operation, a hospital stay); null or absent for a visit of one day. The
+   * end time may then lie before the start time.
+   */
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   status: string;

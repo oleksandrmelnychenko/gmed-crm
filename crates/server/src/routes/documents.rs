@@ -348,6 +348,11 @@ struct TextBlockDefinition {
 struct GeneratedAppointmentLine {
     date: NaiveDate,
     time_start: Option<NaiveTime>,
+    /// The day the visit ends when that is later than `date` (an operation
+    /// with an overnight stay); the line stays under its first day and says
+    /// until when it lasts.
+    end_date: Option<NaiveDate>,
+    time_end: Option<NaiveTime>,
     kind: TreatmentPlanLineKind,
     title: String,
     /// The raw appointment category (`consultation`, `imaging`, …).
@@ -8132,6 +8137,39 @@ fn treatment_plan_time(item: &GeneratedAppointmentLine) -> String {
         .unwrap_or_default()
 }
 
+/// «bis/до 02.12.2026 10:00»: until when a visit lasts that ends on a later
+/// day than it starts, in German and in the patient's language. None for a
+/// visit that ends on its own day.
+fn treatment_plan_until(
+    item: &GeneratedAppointmentLine,
+    second_language: Option<&str>,
+) -> Option<String> {
+    let end_date = item.end_date.filter(|end| *end > item.date)?;
+    let word = match second_language {
+        Some("ru" | "uk") => "bis/до",
+        Some("en") => "bis/until",
+        _ => "bis",
+    };
+    let day = end_date.format("%d.%m.%Y");
+    Some(match item.time_end {
+        Some(time) => format!("{word} {day} {}", time.format("%H:%M")),
+        None => format!("{word} {day}"),
+    })
+}
+
+/// The line as the programme prints it: its description and, for a visit
+/// over several days, until when it lasts.
+fn treatment_plan_printed_line(
+    item: &GeneratedAppointmentLine,
+    context: &GeneratedTreatmentPlanContext,
+) -> String {
+    let line = treatment_plan_line_text(item, treatment_plan_line_language(context));
+    match treatment_plan_until(item, context.weekday_second_language.as_deref()) {
+        Some(until) => format!("{line} ({until})"),
+        None => line,
+    }
+}
+
 /// The patient's language for the second weekday of the day headings; none
 /// when the patient reads the document's language.
 fn treatment_plan_second_language(
@@ -8210,7 +8248,7 @@ mod treatment_plan_line_tests {
     use super::{
         GeneratedAppointmentLine, TreatmentPlanLineKind, treatment_plan_day_heading,
         treatment_plan_day_notes, treatment_plan_line_text, treatment_plan_second_language,
-        treatment_plan_title_is_printable,
+        treatment_plan_title_is_printable, treatment_plan_until,
     };
     use chrono::{NaiveDate, NaiveTime};
 
@@ -8218,6 +8256,8 @@ mod treatment_plan_line_tests {
         GeneratedAppointmentLine {
             date: NaiveDate::from_ymd_opt(2026, 4, 20).unwrap(),
             time_start: NaiveTime::from_hms_opt(10, 0, 0),
+            end_date: None,
+            time_end: None,
             kind: TreatmentPlanLineKind::MedicalVisit,
             title: title.to_string(),
             category: None,
@@ -8230,6 +8270,42 @@ mod treatment_plan_line_tests {
                 "Klinik am See".to_string(),
             ],
         }
+    }
+
+    #[test]
+    fn a_visit_over_several_days_says_until_when_it_lasts() {
+        let mut item = visit("Operation");
+        assert_eq!(treatment_plan_until(&item, Some("ru")), None);
+        // The visit's own day is no later day.
+        item.end_date = Some(item.date);
+        assert_eq!(treatment_plan_until(&item, Some("ru")), None);
+
+        item.time_start = NaiveTime::from_hms_opt(20, 0, 0);
+        item.end_date = NaiveDate::from_ymd_opt(2026, 4, 21);
+        item.time_end = NaiveTime::from_hms_opt(10, 0, 0);
+        assert_eq!(
+            treatment_plan_until(&item, Some("ru")).as_deref(),
+            Some("bis/до 21.04.2026 10:00")
+        );
+        assert_eq!(
+            treatment_plan_until(&item, Some("uk")).as_deref(),
+            Some("bis/до 21.04.2026 10:00")
+        );
+        assert_eq!(
+            treatment_plan_until(&item, Some("en")).as_deref(),
+            Some("bis/until 21.04.2026 10:00")
+        );
+        assert_eq!(
+            treatment_plan_until(&item, None).as_deref(),
+            Some("bis 21.04.2026 10:00")
+        );
+        // A stay without times ends with its last day.
+        item.time_start = None;
+        item.time_end = None;
+        assert_eq!(
+            treatment_plan_until(&item, None).as_deref(),
+            Some("bis 21.04.2026")
+        );
     }
 
     #[test]
@@ -10131,10 +10207,7 @@ fn build_treatment_plan_html(context: &GeneratedTreatmentPlanContext) -> String 
                 schedule_markup.push_str(&format!(
                     "<article class=\"entry\"><div class=\"time\">{}</div><div class=\"content\"><div class=\"headline\">{}</div></div></article>",
                     escape_html(&treatment_plan_time(item)),
-                    escape_html(&treatment_plan_line_text(
-                        item,
-                        treatment_plan_line_language(context)
-                    )),
+                    escape_html(&treatment_plan_printed_line(item, context)),
                 ));
             }
             schedule_markup.push_str("</div></section>");
@@ -10442,7 +10515,7 @@ fn build_treatment_plan_pdf(
         // the doctor, the clinic or the place (owner 2026-11-14).
         for item in items {
             let time = treatment_plan_time(item);
-            let line = treatment_plan_line_text(item, treatment_plan_line_language(context));
+            let line = treatment_plan_printed_line(item, context);
             layout.text_block(
                 &if time.is_empty() {
                     line
@@ -19644,7 +19717,8 @@ async fn generate_document(
             // and the institution's names are loaded only so that a title
             // repeating them is never printed (owner 2026-11-14).
             let appointment_rows = match sqlx::query(
-                r#"SELECT a.id, a.date, a.time_start, a.title, a.category, a.appointment_type,
+                r#"SELECT a.id, a.date, a.time_start, a.end_date, a.time_end,
+                          a.title, a.category, a.appointment_type,
                           a.patient_plan_text, a.patient_preparation_note,
                           provider.name AS provider_name,
                           doctor.name AS doctor_name,
@@ -19756,6 +19830,12 @@ async fn generate_document(
                         time_start: row
                             .try_get::<Option<NaiveTime>, _>("time_start")
                             .unwrap_or_default(),
+                        end_date: row
+                            .try_get::<Option<NaiveDate>, _>("end_date")
+                            .unwrap_or_default(),
+                        time_end: row
+                            .try_get::<Option<NaiveTime>, _>("time_end")
+                            .unwrap_or_default(),
                         kind,
                         title: row.try_get::<String, _>("title").unwrap_or_default(),
                         category: optional_text("category"),
@@ -19824,6 +19904,8 @@ async fn generate_document(
                 appointments.push(GeneratedAppointmentLine {
                     date: local.date(),
                     time_start: Some(local.time()),
+                    end_date: None,
+                    time_end: None,
                     kind: TreatmentPlanLineKind::ConciergeService(service_kind),
                     title: String::new(),
                     category: None,

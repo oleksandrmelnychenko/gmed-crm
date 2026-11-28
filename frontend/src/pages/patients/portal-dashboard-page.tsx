@@ -51,6 +51,10 @@ import {
   recommendationStatusTone,
   usePortalLabels,
 } from "@/pages/patients/model/portal-shared";
+import {
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 import { isUpcomingPortalAppointment } from "@/pages/appointments/model/portal-appointment-visibility";
 import {
   formatNextActionKind,
@@ -367,6 +371,15 @@ function usePatientDashboardPageContent() {
       key: `visit-${item.id}`,
       date: item.date.slice(0, 10),
       time: item.time_start ?? null,
+      // A visit over several days (it may have begun before today) names both days.
+      span: isMultiDayAppointment(item)
+        ? {
+            date: item.date,
+            end_date: item.end_date,
+            time_start: item.time_start,
+            time_end: item.time_end,
+          }
+        : null,
       title: item.title,
       detail: portalAppointmentPlaceLabel(item),
       kindLabel: lang === "de" ? "Termin" : "Визит",
@@ -377,6 +390,7 @@ function usePatientDashboardPageContent() {
       key: `recommendation-${item.recommendation_id || item.id}`,
       date: (item.due_at ?? "").slice(0, 10),
       time: null,
+      span: null,
       title: item.title,
       detail: item.source_doctor_name ?? "",
       kindLabel: lang === "de" ? "Ärztliche Empfehlung" : "Назначение врача",
@@ -528,7 +542,11 @@ function usePatientDashboardPageContent() {
                     <StatusChip>{item.kindLabel}</StatusChip>
                   </a>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <PortalDateChip>{formatPortalDate(item.date)}{item.time ? ` · ${item.time.slice(0, 5)}` : ""}</PortalDateChip>
+                    <PortalDateChip>
+                      {item.span
+                        ? multiDayAppointmentLabel(item.span, formatPortalDate)
+                        : `${formatPortalDate(item.date)}${item.time ? ` · ${item.time.slice(0, 5)}` : ""}`}
+                    </PortalDateChip>
                     {item.overdue ? (
                       <StatusChip tone="warning">
                         <CircleAlert aria-hidden="true" className="size-3.5" />

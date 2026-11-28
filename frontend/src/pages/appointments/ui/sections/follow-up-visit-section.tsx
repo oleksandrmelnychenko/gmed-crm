@@ -43,6 +43,7 @@ import { buildConflictQuery } from "@/pages/appointments/model/query-builders";
 import {
   buildFollowUpVisitForm,
   defaultAppointmentOwnerUserId,
+  followUpSourceSlot,
 } from "@/pages/appointments/model/form-factories";
 import {
   providerSelectionFitsAppointmentScope,
@@ -390,7 +391,7 @@ function useAppointmentFollowUpVisitSectionContent({
 
   function applyPreset(preset: (typeof FOLLOW_UP_PRESETS)[number]) {
     const slot = shiftAppointmentSlot(
-      { date: detail.date, timeStart: detail.time_start, timeEnd: detail.time_end },
+      followUpSourceSlot(detail),
       {
         days: "offsetDays" in preset ? preset.offsetDays : undefined,
         months: "offsetMonths" in preset ? preset.offsetMonths : undefined,

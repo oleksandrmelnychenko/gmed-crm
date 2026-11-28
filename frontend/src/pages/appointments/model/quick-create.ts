@@ -1,3 +1,6 @@
+import { formatAppDate } from "@/lib/app-time-zone";
+
+import { isMultiDayAppointment, multiDayAppointmentLabel } from "./appointment-span";
 import type { ConflictSummary } from "./types";
 
 /**
@@ -9,7 +12,12 @@ export function namedConflictLines(conflicts: ConflictSummary | null | undefined
   const de = lang === "de";
   type Item = ConflictSummary["patient_conflicts"][number];
   const describe = (item: Item) => {
-    const time = item.time_start ? `${item.time_start.slice(0, 5)}${item.time_end ? `–${item.time_end.slice(0, 5)}` : ""}` : "";
+    // A clash with a visit over several days names its days.
+    const time = isMultiDayAppointment(item)
+      ? multiDayAppointmentLabel(item, (day) => formatAppDate(day) || day)
+      : item.time_start
+        ? `${item.time_start.slice(0, 5)}${item.time_end ? `–${item.time_end.slice(0, 5)}` : ""}`
+        : "";
     const who = item.doctor_name || item.provider_name;
     return [time, item.is_blocked ? "" : item.title, who ? `(${who})` : ""].filter(Boolean).join(" ");
   };

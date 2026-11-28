@@ -47,6 +47,8 @@ export type AppointmentWorkflowSummary = {
 export type InterpreterMobileAgendaItem = {
   id: string;
   date: string;
+  /** The visit's last day when it ends on a later day than `date`. */
+  end_date?: string | null;
   time_start: string | null;
   time_end?: string | null;
   status: string;
@@ -97,6 +99,11 @@ export type AppointmentListItem = {
   id: string;
   title: string;
   date: string;
+  /**
+   * The visit's last day ("YYYY-MM-DD") when it ends on a later day than
+   * `date`; null or absent for a visit that ends on its first day.
+   */
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   type: AppointmentKind;
@@ -258,6 +265,7 @@ type ConflictItem = {
   id: string;
   title: string;
   date: string;
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   type: AppointmentKind;
@@ -415,6 +423,7 @@ export type OwnInterpreterReport = {
   approved_at: string | null;
   created_at: string;
   appointment_date: string;
+  appointment_end_date?: string | null;
   appointment_time_start: string | null;
   appointment_time_end: string | null;
   appointment_access: boolean;
@@ -657,6 +666,11 @@ export type AppointmentFormState = {
   checklistPhase: string;
   title: string;
   date: string;
+  /**
+   * The day the visit ends when that is a later day than `date`; empty for a
+   * visit that ends on its first day.
+   */
+  endDate: string;
   timeStart: string;
   timeEnd: string;
   location: string;

@@ -74,6 +74,24 @@ describe("satisfaction survey (global QA 2026-11-10)", () => {
     expect(isRateableVisit({ ...visit, status: "completed", time_start: null, time_end: null }, now)).toBe(true);
     expect(isRateableVisit({ status: "planned", date: "2026-11-10", time_start: "15:30" }, now)).toBe(true);
   });
+
+  it("rates a visit over several days only after its last day's end", () => {
+    // 09.11 20:00 → 10.11 17:00, and now it is 10.11 16:15.
+    const overnight = {
+      status: "confirmed",
+      date: "2026-11-09",
+      end_date: "2026-11-10",
+      time_start: "20:00",
+      time_end: "17:00",
+    };
+    const now = "2026-11-10T16:15:00";
+    expect(isRateableVisit(overnight, now)).toBe(false);
+    expect(isRateableVisit({ ...overnight, time_end: "16:00" }, now)).toBe(true);
+    // Without times the last day has to be over.
+    const stay = { ...overnight, time_start: null, time_end: null };
+    expect(isRateableVisit(stay, now)).toBe(false);
+    expect(isRateableVisit(stay, "2026-11-11T08:00:00")).toBe(true);
+  });
 });
 
 describe("feedback figures (QA E3-07)", () => {

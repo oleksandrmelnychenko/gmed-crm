@@ -1749,7 +1749,7 @@ async fn load_interpreter_team_kpis(state: &AppState) -> Result<Value, sqlx::Err
                  FROM interpreter_reports
                  WHERE approval_status = 'pending') AS pending_reports,
                 (SELECT COALESCE(SUM(
-                    EXTRACT(EPOCH FROM (time_end - time_start)) / 3600.0
+                    EXTRACT(EPOCH FROM ((COALESCE(end_date, date)::timestamp + time_end) - (date::timestamp + time_start))) / 3600.0
                  )::numeric, 0)
                  FROM appointments
                  WHERE interpreter_id IS NOT NULL
@@ -1759,7 +1759,7 @@ async fn load_interpreter_team_kpis(state: &AppState) -> Result<Value, sqlx::Err
                    AND time_start IS NOT NULL
                    AND time_end IS NOT NULL) AS booked_hours_30d,
                 (SELECT COALESCE(SUM(
-                    EXTRACT(EPOCH FROM (time_end - time_start)) / 3600.0
+                    EXTRACT(EPOCH FROM ((COALESCE(end_date, date)::timestamp + time_end) - (date::timestamp + time_start))) / 3600.0
                  )::numeric, 0)
                  FROM appointments
                  WHERE interpreter_id IS NOT NULL
@@ -1847,7 +1847,7 @@ async fn load_interpreter_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Err
                 ) AS pending_reports,
                 (
                     SELECT COALESCE((
-                        SUM(EXTRACT(EPOCH FROM (a.time_end - a.time_start)) / 3600.0)
+                        SUM(EXTRACT(EPOCH FROM ((COALESCE(a.end_date, a.date)::timestamp + a.time_end) - (a.date::timestamp + a.time_start))) / 3600.0)
                     )::numeric, 0)
                     FROM appointments a
                     WHERE a.interpreter_id = u.id
@@ -1859,7 +1859,7 @@ async fn load_interpreter_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Err
                 ) AS booked_hours_30d,
                 (
                     SELECT COALESCE((
-                        SUM(EXTRACT(EPOCH FROM (a.time_end - a.time_start)) / 3600.0)
+                        SUM(EXTRACT(EPOCH FROM ((COALESCE(a.end_date, a.date)::timestamp + a.time_end) - (a.date::timestamp + a.time_start))) / 3600.0)
                     )::numeric, 0)
                     FROM appointments a
                     WHERE a.interpreter_id = u.id
@@ -2792,7 +2792,7 @@ async fn load_report_clinics(
                         SELECT EXTRACT(
                                    EPOCH FROM (
                                        MIN(d.created_at) - (
-                                           (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                           (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                            AT TIME ZONE 'Europe/Berlin'
                                        )
                                    )
@@ -2803,10 +2803,10 @@ async fn load_report_clinics(
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
-                                (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                 AT TIME ZONE 'Europe/Berlin'
                           )
-                        GROUP BY a.id, a.date, a.time_start, a.time_end
+                        GROUP BY a.id, a.date, a.end_date, a.time_start, a.time_end
                     ) item
                 ) AS avg_findings_turnaround_hours,
                 (
@@ -2819,7 +2819,7 @@ async fn load_report_clinics(
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
-                                (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                 AT TIME ZONE 'Europe/Berlin'
                           )
                         GROUP BY a.id
@@ -3220,7 +3220,7 @@ async fn load_report_medical_providers(
                           AND ol.status IN ('delivered', 'approved', 'invoiced')
                         UNION ALL
                         SELECT
-                            (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                            (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                 AT TIME ZONE 'Europe/Berlin' AS activity_at
                         FROM appointments a
                         WHERE a.provider_id = p.id
@@ -3746,7 +3746,7 @@ async fn load_report_doctors(
                         SELECT EXTRACT(
                                    EPOCH FROM (
                                        MIN(d.created_at) - (
-                                           (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                           (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                            AT TIME ZONE 'Europe/Berlin'
                                        )
                                    )
@@ -3757,10 +3757,10 @@ async fn load_report_doctors(
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
-                                (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                 AT TIME ZONE 'Europe/Berlin'
                           )
-                        GROUP BY a.id, a.date, a.time_start, a.time_end
+                        GROUP BY a.id, a.date, a.end_date, a.time_start, a.time_end
                     ) item
                 ) AS avg_findings_turnaround_hours,
                 (
@@ -3773,7 +3773,7 @@ async fn load_report_doctors(
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
-                                (a.date::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
+                                (COALESCE(a.end_date, a.date)::timestamp + COALESCE(a.time_end, a.time_start, TIME '00:00'))
                                 AT TIME ZONE 'Europe/Berlin'
                           )
                         GROUP BY a.id

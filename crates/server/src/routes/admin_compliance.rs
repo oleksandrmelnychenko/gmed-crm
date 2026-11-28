@@ -678,6 +678,7 @@ const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
             "date",
             "time_start",
             "time_end",
+            "end_date",
             "type",
             "status",
             "location",
@@ -1012,7 +1013,7 @@ pub(crate) async fn build_patient_export_payload(
     let portal = portal_login.is_some();
 
     let appointments = require_patient_export_section(sqlx::query!(
-        "SELECT id, title, date, time_start, time_end, appointment_type, status, location, notes FROM appointments WHERE patient_id = $1 ORDER BY date DESC",
+        "SELECT id, title, date, time_start, time_end, appointment_type, status, location, notes, end_date FROM appointments WHERE patient_id = $1 ORDER BY date DESC",
         patient_id
     ).fetch_all(&state.db).await, "appointments")?;
     // The portal's own download lists the appointments the portal shows: a
@@ -1455,6 +1456,7 @@ pub(crate) async fn build_patient_export_payload(
         "appointments": appointments.into_iter().filter(|a| !portal || (a.appointment_type != "internal" && !unreleased_appointment_ids.contains(&a.id))).map(|a| serde_json::json!({
             "id": a.id, "title": a.title, "date": a.date,
             "time_start": a.time_start, "time_end": a.time_end,
+            "end_date": a.end_date,
             "type": a.appointment_type, "status": a.status,
             "location": a.location, "notes": a.notes,
         })).collect::<Vec<_>>(),

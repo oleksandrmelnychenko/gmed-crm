@@ -130,3 +130,75 @@ describe("buildLocalScheduleWarnings", () => {
     expect(warnings[0].items.map((item) => item.id)).toEqual(["all-day"]);
   });
 });
+
+describe("buildLocalScheduleWarnings across days", () => {
+  const overnight = [
+    {
+      id: "overnight",
+      date: "2026-12-01",
+      end_date: "2026-12-02",
+      time_start: "20:00",
+      time_end: "10:00",
+      status: "planned",
+      owner_user_id: "owner-1",
+    },
+  ] as AppointmentListItem[];
+  const warned = (payload: Parameters<typeof buildLocalScheduleWarnings>[1]) =>
+    buildLocalScheduleWarnings(overnight, { ownerUserId: "owner-1", ...payload }).flatMap(
+      (warning) => warning.items.map((item) => item.id),
+    );
+
+  it("warns about a slot in the morning after an overnight visit began", () => {
+    expect(warned({ date: "2026-12-02", timeStart: "09:00", timeEnd: "09:30" })).toEqual([
+      "overnight",
+    ]);
+    expect(warned({ date: "2026-12-01", timeStart: "22:00", timeEnd: "23:00" })).toEqual([
+      "overnight",
+    ]);
+  });
+
+  it("does not warn once the overnight visit is over, or before it starts", () => {
+    expect(warned({ date: "2026-12-02", timeStart: "10:00", timeEnd: "11:00" })).toEqual([]);
+    expect(warned({ date: "2026-12-01", timeStart: "19:00", timeEnd: "20:00" })).toEqual([]);
+  });
+
+  it("checks a new visit with an end date over all its days", () => {
+    const morning = [
+      {
+        id: "morning",
+        date: "2026-12-02",
+        time_start: "08:00",
+        time_end: "09:00",
+        status: "planned",
+        owner_user_id: "owner-1",
+      },
+    ] as AppointmentListItem[];
+    const payload = {
+      date: "2026-12-01",
+      timeStart: "20:00",
+      timeEnd: "10:00",
+      ownerUserId: "owner-1",
+    };
+    expect(
+      buildLocalScheduleWarnings(morning, { ...payload, endDate: "2026-12-02" }),
+    ).toHaveLength(1);
+    // A visit without times and with an end date takes each day in full.
+    expect(
+      buildLocalScheduleWarnings(morning, {
+        date: "2026-12-01",
+        timeStart: "",
+        timeEnd: "",
+        endDate: "2026-12-03",
+        ownerUserId: "owner-1",
+      }),
+    ).toHaveLength(1);
+    expect(
+      buildLocalScheduleWarnings(morning, {
+        date: "2026-12-01",
+        timeStart: "",
+        timeEnd: "",
+        ownerUserId: "owner-1",
+      }),
+    ).toEqual([]);
+  });
+});

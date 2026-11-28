@@ -12,6 +12,10 @@ import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useTaskRealtimeRefresh } from "@/pages/concierge/use-task-realtime";
 import { appointmentSectionCardClassName } from "@/pages/appointments/appearance/surface-appearance";
+import {
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   ownBookingLabel,
@@ -124,7 +128,17 @@ export function OwnInterpreterBookingsPanel({
         {error ? <Banner tone="error">{error}</Banner> : null}
         <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
           {bookings.map((booking) => {
-            const time = [booking.timeStart, booking.timeEnd].filter(Boolean).join("–");
+            // A visit over several days names both days in one chip.
+            const span = {
+              date: booking.date,
+              end_date: booking.endDate,
+              time_start: booking.timeStart,
+              time_end: booking.timeEnd,
+            };
+            const multiDay = isMultiDayAppointment(span);
+            const time = multiDay
+              ? ""
+              : [booking.timeStart, booking.timeEnd].filter(Boolean).join("–");
             const open = booking.response === "pending" || booking.response === "discussion_requested";
             return (
               <li
@@ -134,7 +148,11 @@ export function OwnInterpreterBookingsPanel({
                 className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-sm"
               >
                 <div className="flex min-w-[12rem] flex-1 flex-wrap items-center gap-x-2 gap-y-1 break-words">
-                  <PortalDateChip>{formatAppDate(booking.date) || booking.date}</PortalDateChip>
+                  <PortalDateChip>
+                    {multiDay
+                      ? multiDayAppointmentLabel(span, (day) => formatAppDate(day) || day)
+                      : formatAppDate(booking.date) || booking.date}
+                  </PortalDateChip>
                   {time ? <PortalDateChip icon={Clock3}>{time}</PortalDateChip> : null}
                   <span className="font-medium text-foreground">{booking.title}</span>
                   {booking.patientName ? (
