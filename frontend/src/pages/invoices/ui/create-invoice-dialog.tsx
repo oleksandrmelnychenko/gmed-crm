@@ -30,6 +30,8 @@ import {
   interimLimitBesideOpenAdvance,
   isOverageOnlyInvoice,
   isClosingFinalPossible,
+  isQuoteLineInDraft,
+  quoteHeldByDraft,
   quoteUnavailableReason,
   isQuoteAvailableForInvoice,
   prepaymentExceedsUnbilledQuote,
@@ -76,9 +78,11 @@ type Props = {
   onFormChange: (value: SetStateAction<CreateForm>) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onRetry: () => void;
+  /** Opens an invoice instead of the dialog: the draft that reserves a quote. */
+  onOpenInvoice?: (invoiceId: string) => void;
 };
 
-export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, optionsError, form, quotes, selectedQuote, onOpenChange, onFormChange, onSubmit, onRetry }: Props) {
+export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, optionsError, form, quotes, selectedQuote, onOpenChange, onFormChange, onSubmit, onRetry, onOpenInvoice }: Props) {
   const { t, lang } = useLang();
   const { user } = useAuth();
   const de = lang === "de";
@@ -93,10 +97,20 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     return () => window.removeEventListener("focus", refresh);
   }, [open, onRetry]);
 
+  // The quote the type just dropped because an unreleased draft reserves its
+  // positions: said in the footer with the way to that draft, instead of an
+  // empty field without a reason (owner 2026-11-28).
+  const [heldQuote, setHeldQuote] = useState<{ quoteNumber: string; draftId: string; invoiceType: InvoiceType } | null>(null);
   useEffect(() => {
     if (!open || optionsBusy || optionsError || !selectedQuote || isQuoteAvailableForInvoice(selectedQuote, form.invoiceType)) return;
+    const draft = quoteHeldByDraft(selectedQuote, form.invoiceType);
+    setHeldQuote(draft ? { quoteNumber: selectedQuote.quote_number, draftId: draft.id, invoiceType: form.invoiceType } : null);
     onFormChange((current) => ({ ...current, quoteId: "", selectedLineIndexes: [], lineQuantities: {}, lineComments: {} }));
   }, [open, optionsBusy, optionsError, selectedQuote, form.invoiceType, onFormChange]);
+  useEffect(() => {
+    if (!open) setHeldQuote(null);
+  }, [open]);
+  const heldNotice = open && !selectedQuote && heldQuote?.invoiceType === form.invoiceType ? heldQuote : null;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -220,6 +234,10 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
           ? `Die offene Vorauszahlungsrechnung fordert bereits ${money(interimLimit.openAdvance)} für dieses Angebot. Diese Zwischenrechnung darf höchstens ${money(interimLimit.maxGross)} betragen.`
           : `Неоплаченный счёт на предоплату уже требует ${money(interimLimit.openAdvance)} по этому предложению. Этот промежуточный счёт — не больше ${money(interimLimit.maxGross)}.`)
       : (de ? "Prüfen Sie die ausgewählten Positionen und Mengen." : "Проверьте выбранные позиции и количество.")
+    : null) || (heldNotice
+    ? (de
+        ? `${heldNotice.quoteNumber}: Die Positionen sind in einem Rechnungsentwurf. Entwurf ausstellen oder löschen.`
+        : `${heldNotice.quoteNumber}: позиции в черновике счёта. Выставьте или удалите черновик.`)
     : null);
   const footerError = Boolean(error || optionsError || previewError);
   // Transit lines billed while receipts of the order are already re-billed:
@@ -282,6 +300,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                     value={form.quoteId || "__empty__"}
                     onChange={(event) => {
                       const quote = selectableQuotes.find((item) => item.id === event.target.value);
+                      setHeldQuote(null);
                       onFormChange((current) => ({
                         ...current, quoteId: quote?.id ?? "",
                         ...createInvoiceLineSelection(quote?.line_items ?? [], current.invoiceType, quote?.delivered_services_outside_quote),
@@ -569,7 +588,9 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                               busy,
                               onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [String(index)]: value } })),
                             } : null}>
-                            {available <= 0 ? <p className="text-xs text-muted-foreground">{lineBlockedText(line, form.invoiceType, de) ?? (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью")}</p> : null}
+                            {available <= 0 ? <p className="text-xs text-muted-foreground">{lineBlockedText(line, form.invoiceType, de) ?? (isQuoteLineInDraft(selectedQuote, index)
+                              ? (de ? "Im Rechnungsentwurf" : "В черновике счёта")
+                              : (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью"))}</p> : null}
                             {invalid ? <p role="alert" className="text-xs text-destructive">{de ? `Menge muss größer als 0 und höchstens ${availableText} sein.` : `Количество должно быть больше 0 и не больше ${availableText}.`}</p> : null}
                           </InvoiceLineRow>
                         );
@@ -652,7 +673,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
               <div className="min-w-0 flex-1 break-words">{footerMessage}
               </div>
-              <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" disabled={formBusy || optionsBusy} onClick={onRetry}>{de ? "Prüfen" : "Проверить"}</Button>
+              {heldNotice && footerMessage && !footerError && onOpenInvoice ? (
+                <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" data-testid="invoice-create-open-draft" disabled={formBusy} onClick={() => onOpenInvoice(heldNotice.draftId)}>{de ? "Entwurf öffnen" : "Открыть черновик"}</Button>
+              ) : (
+                <Button type="button" size="sm" variant="outline" className="h-7 shrink-0" disabled={formBusy || optionsBusy} onClick={onRetry}>{de ? "Prüfen" : "Проверить"}</Button>
+              )}
             </div> : <div aria-hidden="true" data-testid="invoice-create-footer-reserve" className="hidden min-h-11 border-b border-transparent sm:block" />}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
             <p className="text-sm tabular-nums"><span className="text-muted-foreground">{t.invoices_total}: </span><strong>{money(totals.gross)}</strong></p>

@@ -4632,6 +4632,27 @@ async fn load_quote_detail(
                         WHERE invoice.quote_id = q.id AND invoice.status <> 'cancelled'
                           AND (invoice.invoice_type <> 'final' OR invoice.total_gross <= 0
                                OR invoice.credited_amount < invoice.total_gross)) AS active_invoice_types,
+                  -- Unreleased drafts that reserve quantities of this quote: the
+                  -- billing dialogs name them instead of dropping the quote
+                  -- without a word (owner 2026-11-28).
+                  COALESCE((
+                      SELECT jsonb_agg(
+                                 jsonb_build_object('id', draft.id,
+                                                    'invoice_type', draft.invoice_type,
+                                                    'line_indexes', held.line_indexes)
+                                 ORDER BY draft.created_at, draft.id)
+                      FROM invoices draft
+                      CROSS JOIN LATERAL (
+                          SELECT jsonb_agg(DISTINCT allocation.quote_line_index) AS line_indexes
+                          FROM invoice_order_line_allocations allocation
+                          WHERE allocation.invoice_id = draft.id
+                            AND allocation.quote_id = q.id
+                            AND allocation.quote_line_index IS NOT NULL
+                      ) held
+                      WHERE draft.quote_id = q.id
+                        AND draft.status = 'draft'
+                        AND held.line_indexes IS NOT NULL
+                  ), '[]'::jsonb) AS draft_invoices,
                   -- An active final invoice with a credit note: why the quote
                   -- is gone from the /invoices dialog (QA 2026-11-01, X3 NEW-3).
                   EXISTS(SELECT 1 FROM invoices invoice
@@ -4760,6 +4781,7 @@ async fn load_quote_detail(
         "paid_at": row.try_get::<Option<DateTime<Utc>>, _>("paid_at").unwrap_or_default().map(|v| v.to_rfc3339()),
         "active_invoice_types": row.try_get::<Vec<String>, _>("active_invoice_types").unwrap_or_default(),
         "final_invoice_credited": row.try_get::<bool, _>("final_invoice_credited").unwrap_or(false),
+        "draft_invoices": row.try_get::<Value, _>("draft_invoices").unwrap_or_else(|_| json!([])),
         "services_outside_quote": row.try_get::<Value, _>("services_outside_quote").unwrap_or_else(|_| serde_json::json!([])),
         "open_package_overage_net": decimal_to_string(row.try_get::<Decimal, _>("open_package_overage_net").unwrap_or(Decimal::ZERO)),
         "open_package_overage_gross": decimal_to_string(row.try_get::<Decimal, _>("open_package_overage_gross").unwrap_or(Decimal::ZERO)),
@@ -4831,6 +4853,27 @@ async fn list_quotes(
                         WHERE invoice.quote_id = q.id AND invoice.status <> 'cancelled'
                           AND (invoice.invoice_type <> 'final' OR invoice.total_gross <= 0
                                OR invoice.credited_amount < invoice.total_gross)) AS active_invoice_types,
+                  -- Unreleased drafts that reserve quantities of this quote: the
+                  -- billing dialogs name them instead of dropping the quote
+                  -- without a word (owner 2026-11-28).
+                  COALESCE((
+                      SELECT jsonb_agg(
+                                 jsonb_build_object('id', draft.id,
+                                                    'invoice_type', draft.invoice_type,
+                                                    'line_indexes', held.line_indexes)
+                                 ORDER BY draft.created_at, draft.id)
+                      FROM invoices draft
+                      CROSS JOIN LATERAL (
+                          SELECT jsonb_agg(DISTINCT allocation.quote_line_index) AS line_indexes
+                          FROM invoice_order_line_allocations allocation
+                          WHERE allocation.invoice_id = draft.id
+                            AND allocation.quote_id = q.id
+                            AND allocation.quote_line_index IS NOT NULL
+                      ) held
+                      WHERE draft.quote_id = q.id
+                        AND draft.status = 'draft'
+                        AND held.line_indexes IS NOT NULL
+                  ), '[]'::jsonb) AS draft_invoices,
                   -- An active final invoice with a credit note: why the quote
                   -- is gone from the /invoices dialog (QA 2026-11-01, X3 NEW-3).
                   EXISTS(SELECT 1 FROM invoices invoice
@@ -5037,6 +5080,7 @@ async fn list_quotes(
                     "paid_at": row.try_get::<Option<DateTime<Utc>>, _>("paid_at").unwrap_or_default().map(|v| v.to_rfc3339()),
                     "active_invoice_types": row.try_get::<Vec<String>, _>("active_invoice_types").unwrap_or_default(),
                     "final_invoice_credited": row.try_get::<bool, _>("final_invoice_credited").unwrap_or(false),
+                    "draft_invoices": row.try_get::<Value, _>("draft_invoices").unwrap_or_else(|_| json!([])),
                     "services_outside_quote": row.try_get::<Value, _>("services_outside_quote").unwrap_or_else(|_| serde_json::json!([])),
                     "open_package_overage_net": decimal_to_string(row.try_get::<Decimal, _>("open_package_overage_net").unwrap_or(Decimal::ZERO)),
                     "open_package_overage_gross": decimal_to_string(row.try_get::<Decimal, _>("open_package_overage_gross").unwrap_or(Decimal::ZERO)),

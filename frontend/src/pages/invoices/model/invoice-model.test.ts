@@ -11,6 +11,8 @@ import {
   isOverageOnlyInvoice,
   isQuoteAvailableForInvoice,
   isClosingFinalPossible,
+  isQuoteLineInDraft,
+  quoteHeldByDraft,
   quoteUnavailableReason,
   isQuoteClosedForInvoicing,
   isCoveredByPrepaymentOnly,
@@ -421,6 +423,32 @@ describe("quotes available for invoicing", () => {
     expect(isClosingFinalPossible({ ...billed, active_invoice_types: [] }, { invoiceType: "final" })).toBe(false);
     expect(isClosingFinalPossible({ ...billed, active_invoice_types: ["interim", "final"] }, { invoiceType: "final" })).toBe(false);
     expect(isClosingFinalPossible({ ...billed, delivered_services_outside_quote: [{ order_leistung_id: "s" } as never] }, { invoiceType: "final" })).toBe(false);
+  });
+
+  it("names the unreleased draft that reserves the positions (owner 2026-11-28)", () => {
+    const draft = { id: "draft-1", invoice_type: "interim", line_indexes: [0] };
+    // DEV A-20261124-0008: the only line waits in an interim draft.
+    const held = { ...quote, active_invoice_types: ["interim"], draft_invoices: [draft], line_items: [line({ remaining_quantity: "0", invoiced_quantity: "2", final_quantity: "0" })] };
+    for (const type of ["advance", "interim", "final"] as const) {
+      expect(isQuoteAvailableForInvoice(held, type)).toBe(false);
+      expect(quoteHeldByDraft(held, type)).toEqual(draft);
+      expect(quoteUnavailableReason(held, type, "ru")).toBe("черновик счёта не выставлен");
+    }
+    expect(quoteUnavailableReason(held, "interim", "de")).toContain("Rechnungsentwurf");
+    // A draft interim is no ground for a closing final at 0,00 €.
+    expect(isClosingFinalPossible(held, { invoiceType: "final" })).toBe(false);
+    expect(isQuoteLineInDraft(held, 0)).toBe(true);
+    expect(isQuoteLineInDraft(held, 1)).toBe(false);
+    // The lines an interim never bills do not hide the draft as the reason.
+    const withOutlays = { ...held, line_items: [...held.line_items, line({ remaining_quantity: "1", interim_blocked: "estimated_outlays" })] };
+    expect(quoteHeldByDraft(withOutlays, "interim")).toEqual(draft);
+    expect(isQuoteAvailableForInvoice(withOutlays, "final")).toBe(true);
+    expect(quoteHeldByDraft(withOutlays, "final")).toBeNull();
+    // An open line keeps the quote billable; fully issued quotes have no draft to name.
+    const partly = { ...held, line_items: [...held.line_items, line({ remaining_quantity: "1" })] };
+    expect(quoteHeldByDraft(partly, "interim")).toBeNull();
+    expect(quoteUnavailableReason({ ...held, draft_invoices: [] }, "interim", "ru")).toBeNull();
+    expect(quoteHeldByDraft({ ...held, status: "superseded" }, "interim")).toBeNull();
   });
 
   it("names why a second positions advance is not offered (QA2 D S2-4)", () => {

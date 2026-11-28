@@ -29,6 +29,7 @@ import type {
   PayerForm,
   PayerRelationOption,
   PayerRole,
+  QuoteDraftInvoice,
   QuoteOption,
   StatusForm,
   VisibilityForm,
@@ -506,6 +507,9 @@ export function isClosingFinalPossible(
     && !isQuoteClosedForInvoicing(quote?.status)
     && !quote?.active_invoice_types?.includes("final")
     && Boolean(quote?.active_invoice_types?.includes("interim"))
+    // A draft interim bills nothing yet: the server closes the order only
+    // after released interim invoices (`closing_final::closing_interims`).
+    && !quote?.draft_invoices?.length
     && Boolean(quote?.line_items.length)
     && Boolean(quote?.line_items.every((line) => invoiceLineQuantityAvailable(line, "final") === 0))
     && !quote?.delivered_services_outside_quote?.length;
@@ -529,7 +533,37 @@ export function quoteUnavailableReason(
       ? "Abschlag bereits gestellt – Rest per Zwischen- oder Schlussrechnung"
       : "аванс уже выставлен – остаток промежуточным или финальным счётом";
   }
+  if (quoteHeldByDraft(quote, invoiceType)) {
+    return lang === "de"
+      ? "Rechnungsentwurf nicht ausgestellt"
+      : "черновик счёта не выставлен";
+  }
   return null;
+}
+
+/**
+ * The unreleased draft that keeps `invoiceType` from billing this open
+ * quote: it reserves the quantities until it is released or deleted (owner
+ * 2026-11-28: under «Промежуточный» the quote vanished without a reason,
+ * although its interim invoice only waited in a draft). Null when the type
+ * can bill the quote, or something else than a draft stands in the way.
+ */
+export function quoteHeldByDraft(
+  quote: QuoteOption | null | undefined,
+  invoiceType: InvoiceType,
+): QuoteDraftInvoice | null {
+  const draft = quote?.draft_invoices?.[0];
+  if (!quote || !draft || !quote.patient_id || isQuoteClosedForInvoicing(quote.status)) return null;
+  if (invoiceType === "final") return isQuoteAvailableForInvoice(quote, invoiceType) ? null : draft;
+  // An interim still bills approved overage or delivered services outside the estimate.
+  if (isOverageOnlyInvoice(quote, { invoiceType })) return null;
+  if (invoiceType === "interim" && quote.delivered_services_outside_quote?.length) return null;
+  return quote.line_items.some((line) => invoiceLineQuantityAvailable(line, invoiceType) > 0) ? null : draft;
+}
+
+/** Whether an unreleased draft of the quote bills this line. */
+export function isQuoteLineInDraft(quote: QuoteOption | null | undefined, lineIndex: number) {
+  return Boolean(quote?.draft_invoices?.some((draft) => draft.line_indexes?.includes(lineIndex)));
 }
 
 export function isQuoteAvailableForInvoice(quote: QuoteOption, invoiceType: InvoiceType) {

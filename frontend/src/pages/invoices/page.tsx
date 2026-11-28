@@ -1253,6 +1253,19 @@ function useStaffInvoicesPageContent() {
     filters.status !== "" ||
     filters.invoiceType !== "";
   const invoiceParam = searchParams.get("invoice") ?? "";
+  // An invoice opened from code is in the state before it is in the URL.
+  // Until the URL moves, it must not clear that invoice again: after a
+  // `?create=1…` link («Промежуточный счёт» of a patient) the new draft never
+  // opened, so nobody released it and it kept the positions reserved (owner
+  // 2026-11-28).
+  const invoiceParamRef = useRef(invoiceParam);
+  invoiceParamRef.current = invoiceParam;
+  const pendingInvoiceRef = useRef<{ id: string; from: string } | null>(null);
+  function showInvoice(invoiceId: string, patch: Record<string, string | null> = {}) {
+    pendingInvoiceRef.current = { id: invoiceId, from: invoiceParamRef.current };
+    setSelectedInvoiceId(invoiceId);
+    syncQuery({ ...patch, invoice: invoiceId }, { replace: false });
+  }
 
   useEffect(() => {
     if (!createOpen || !selectedCreateQuote?.line_items.length) return;
@@ -1386,7 +1399,13 @@ function useStaffInvoicesPageContent() {
   }
 
   useEffect(() => {
-    if (selectedInvoiceId === invoiceParam) return;
+    const pending = pendingInvoiceRef.current;
+    if (selectedInvoiceId === invoiceParam) {
+      pendingInvoiceRef.current = null;
+      return;
+    }
+    if (pending && pending.id === selectedInvoiceId && pending.from === invoiceParam) return;
+    pendingInvoiceRef.current = null;
     setSelectedInvoiceId(invoiceParam);
   }, [invoiceParam, selectedInvoiceId]);
 
@@ -2180,9 +2199,8 @@ function useStaffInvoicesPageContent() {
       setCreateForm(blankCreateForm(filters.quoteId));
       setCreateError(null);
       setReloadToken((current) => current + 1);
-      setSelectedInvoiceId(created.id);
       // Drop the create flag so a remount never reopens the dialog over the new invoice.
-      syncQuery({ invoice: created.id, create: null }, { replace: false });
+      showInvoice(created.id, { create: null });
     } catch (error) {
       setCreateError(invoiceCreationErrorMessage(error, lang, t.common_error));
     } finally {
@@ -2648,8 +2666,7 @@ function useStaffInvoicesPageContent() {
   }
 
   function openInvoice(invoiceId: string) {
-    setSelectedInvoiceId(invoiceId);
-    syncQuery({ invoice: invoiceId }, { replace: false });
+    showInvoice(invoiceId);
   }
 
   function openAccountingEntry(entry: AccountingEntry) {
@@ -3230,6 +3247,12 @@ function useStaffInvoicesPageContent() {
         onFormChange={(value) => { setCreateForm(value); setCreateError(null); }}
         onSubmit={handleCreateInvoice}
         onRetry={() => { setCreateError(null); clearApiCache(); setReloadToken((current) => current + 1); }}
+        onOpenInvoice={(invoiceId) => {
+          // The sheet of the draft replaces the dialog (see the effect above).
+          setCreateForm(blankCreateForm(filters.quoteId));
+          setCreateError(null);
+          showInvoice(invoiceId, { create: null });
+        }}
       />
 
       <Sheet dirty={detailHasUnsavedInput} open={Boolean(selectedInvoiceId)} onOpenChange={(open) => {

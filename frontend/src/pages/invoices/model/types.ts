@@ -628,6 +628,17 @@ export type OrderOption = {
   prepayment_due_at?: string | null;
 };
 
+/**
+ * A draft invoice that is not released yet: the quote lines it bills stay
+ * reserved until it is released or deleted.
+ */
+export type QuoteDraftInvoice = {
+  id: string;
+  invoice_type: string;
+  /** Indexes of the quote lines the draft bills. */
+  line_indexes?: number[];
+};
+
 export type QuoteOption = {
   currency?: string;
   id: string;
@@ -639,6 +650,8 @@ export type QuoteOption = {
   quote_number: string;
   status?: string;
   active_invoice_types?: string[];
+  /** Unreleased drafts that reserve quantities of this quote's lines. */
+  draft_invoices?: QuoteDraftInvoice[];
   /** An active final invoice of the quote carries a credit note. */
   final_invoice_credited?: boolean;
   /** Delivered services of the order no line of this quote bills. */

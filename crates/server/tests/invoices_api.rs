@@ -2677,6 +2677,92 @@ async fn second_active_non_advance_invoice_for_same_quote_is_rejected() {
     assert!(body["draft_invoice_id"].is_string(), "{body}");
 }
 
+/// An unreleased interim draft reserves the quote lines. The quote names the
+/// draft (id, type, the lines it bills) so the billing dialogs can say why
+/// nothing is left to bill and lead to it; after the release the quote names
+/// no draft (owner 2026-11-28: the order vanished from «Промежуточный»).
+#[tokio::test]
+async fn quote_names_the_unreleased_draft_that_reserves_its_lines() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("invoice-draft-hold");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+
+    let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    seed_order_leistung(&pool, order_id, "Planned service", 800.0, "planned").await;
+
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let billing_bearer = auth_header_for(billing_id, "billing");
+    let quote = create_quote(&app, &pm_bearer, order_id).await;
+    let quote_id = quote["id"].as_str().unwrap();
+    let listed_quote = || async {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/quotes?invoiceable=true&order_id={order_id}"),
+            &billing_bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == quote_id)
+            .cloned()
+            .unwrap_or_else(|| panic!("quote missing from the invoiceable list: {body}"))
+    };
+
+    assert_eq!(listed_quote().await["draft_invoices"], json!([]));
+
+    let (status, draft) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{quote_id}/invoices"),
+        &billing_bearer,
+        Some(json!({ "invoice_type": "interim" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().unwrap();
+
+    let held = listed_quote().await;
+    assert_eq!(
+        held["draft_invoices"],
+        json!([{ "id": draft_id, "invoice_type": "interim", "line_indexes": [0] }]),
+        "{held}"
+    );
+    assert_eq!(held["line_items"][0]["remaining_quantity"], "0", "{held}");
+
+    let (status, single) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/quotes/{quote_id}"),
+        &billing_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{single}");
+    assert_eq!(single["draft_invoices"][0]["id"], draft_id, "{single}");
+
+    identify_invoice_payer(&pool, draft_id).await;
+    let released = release_invoice(&app, &billing_bearer, draft_id).await;
+    assert_ne!(released["status"], "draft", "{released}");
+
+    let issued = listed_quote().await;
+    assert_eq!(issued["draft_invoices"], json!([]), "{issued}");
+    assert_eq!(
+        issued["active_invoice_types"],
+        json!(["interim"]),
+        "{issued}"
+    );
+}
+
 /// Cancelling an invoice returns each billed service to the stage it had
 /// really reached: a service billed ahead of delivery is planned again and is
 /// not counted as owed work.

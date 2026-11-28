@@ -472,6 +472,54 @@ test("a double click on create leaves no dialog behind the invoice's sheet", asy
   expect(fixture.writes).toHaveLength(1);
 });
 
+// Owner 2026-11-28: after a `?create=1…` link («Промежуточный счёт» of a
+// patient) the dialog closed on the list and the new draft never opened, so
+// it was not released and kept the positions of the order reserved.
+test("a draft created from a create link opens with its release button", async ({ page }) => {
+  const fixture = await prepare(page);
+  await page.goto(`/invoices?create=1&patient=${patientId}&invoice_type=interim`);
+  const dialog = page.getByRole("dialog", { name: "Новый счёт", exact: true });
+  await expect(dialog.getByRole("combobox", { name: "Тип счёта", exact: true })).toContainText("Промежуточный");
+  await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Предложение", exact: true }), /KV-TEST-1/);
+  await dialog.getByRole("button", { name: "Создать счёт", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`invoice=${invoiceId}`));
+  await expect(page).not.toHaveURL(/create=1/);
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Выставить", exact: true })).toBeVisible();
+  expect(fixture.writes).toHaveLength(1);
+  expect(fixture.writes[0]).toMatchObject({ invoice_type: "interim" });
+});
+
+// Owner 2026-11-28: an unreleased draft reserves the positions; the quote is
+// listed with the reason instead of vanishing from «Промежуточный».
+test("a quote whose positions wait in a draft is listed with the reason", async ({ page }) => {
+  const fixture = await prepare(page);
+  fixture.quotes.push({
+    ...fixture.quote, id: "held", quote_number: "KV-HELD", active_invoice_types: ["interim"],
+    draft_invoices: [{ id: invoiceId, invoice_type: "interim", line_indexes: fixture.quote.line_items.map((_, index) => index) }],
+    line_items: fixture.quote.line_items.map(line => ({ ...line, invoiced_quantity: "1", remaining_quantity: "0", final_quantity: "0" })),
+  } as never);
+  await page.goto("/invoices?create=1&invoice_type=interim&quote=held");
+  const dialog = page.getByRole("dialog", { name: "Новый счёт", exact: true });
+  // The link named the held quote: the footer says why it is not selected and leads to the draft.
+  await expect(dialog.getByTestId("invoice-create-footer")).toContainText("KV-HELD: позиции в черновике счёта. Выставьте или удалите черновик.");
+  await dialog.getByRole("combobox", { name: "Предложение", exact: true }).click();
+  const held = page.getByRole("option").filter({ hasText: "KV-HELD" });
+  await expect(held).toContainText("черновик счёта не выставлен");
+  await expect(held).toBeDisabled();
+  await page.keyboard.press("Escape");
+  // No closing final at 0,00 € beside a draft interim.
+  await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Тип счёта", exact: true }), "Финальный");
+  await dialog.getByRole("combobox", { name: "Предложение", exact: true }).click();
+  await expect(page.getByRole("option").filter({ hasText: "KV-HELD" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Тип счёта", exact: true }), "Промежуточный");
+  await page.goto("/invoices?create=1&invoice_type=interim&quote=held");
+  await page.getByRole("dialog", { name: "Новый счёт", exact: true }).getByTestId("invoice-create-open-draft").click();
+  await expect(page).toHaveURL(new RegExp(`invoice=${invoiceId}`));
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Выставить", exact: true })).toBeVisible();
+});
+
 // Owner 2026-11-17: money that arrived before the invoice is noted in the
 // create dialog; the due date stays empty (release date + term).
 test("a payment received before the invoice is sent with the new invoice", async ({ page }) => {

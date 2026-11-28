@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import {
   invoiceCreationErrorMessage,
 } from "@/pages/invoices/model/billing-release";
-import { INVOICE_LINE_COMMENT_MAX_LENGTH, isOverageOnlyInvoice, isQuoteClosedForInvoicing } from "@/pages/invoices/model/invoice-model";
+import { INVOICE_LINE_COMMENT_MAX_LENGTH, invoiceLineQuantityAvailable, isOverageOnlyInvoice, isQuoteClosedForInvoicing, quoteHeldByDraft } from "@/pages/invoices/model/invoice-model";
 import type { InvoiceLineItem, InvoiceType, QuoteOption } from "@/pages/invoices/model/types";
 import { finalLineAmounts, finalServiceAmounts } from "@/pages/invoices/model/final-invoice";
 import { PatientTerminationSettlements } from "@/pages/invoices/termination-settlement/ui";
@@ -123,13 +123,16 @@ type BillingWorkspace = {
   concierge_vat_rate?: string | null;
 };
 
-type CreatedInvoice = { id: string; invoice_number: string };
+type CreatedInvoice = { id: string; invoice_number: string | null };
 
 const checkboxClass = "size-4 rounded border-border accent-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function availableQuantity(line: InvoiceLineItem, invoiceType: InvoiceType = "interim") {
+  // An interim never offers what the server refuses on it: the estimated
+  // outlays, a pass-through cost not incurred yet, a line with outdated terms.
+  if (invoiceType !== "final") return invoiceLineQuantityAvailable(line, invoiceType);
   // A final invoice bills the delivered quantity, above or below the quote (owner 2026-11-17).
-  const value = Number(invoiceType === "final" ? line.final_quantity ?? line.remaining_quantity ?? line.quantity : line.remaining_quantity ?? line.quantity);
+  const value = Number(line.final_quantity ?? line.remaining_quantity ?? line.quantity);
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
@@ -182,7 +185,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     order: "Bezugsauftrag (optional)", noOrder: "Ohne Auftrag", currency: "Währung", quote: "Angebot für Leistungen", noQuote: "Nur Fremdkosten – ohne Angebot", type: "Rechnungsart",
     interim: "Zwischenrechnung", final: "Schlussrechnung", due: "Zahlbar bis", services: "Leistungen", expenses: "Weiterberechenbare Kosten",
     waiting: "Weitere Kosten", amount: "Betrag", source: "Ursprung", payment: "Zahlung", patientInvoice: "Patientenrechnung",
-    noServices: "Für diesen Auftrag gibt es keine offenen Angebotspositionen.", selectQuote: "Kein Angebot gewählt: Wählen Sie oben ein Angebot, um seine Positionen abzurechnen.", noOrderQuotes: "Für diesen Auftrag gibt es kein offenes Angebot.", noOrderForQuote: "Angebotspositionen gibt es nur mit einem Bezugsauftrag.", noExpenses: "Keine von GMED bezahlten, noch nicht berechneten Kosten.",
+    noServices: "Für diesen Auftrag gibt es keine offenen Angebotspositionen.", heldByDraft: "Die Positionen sind in einem Rechnungsentwurf. Entwurf ausstellen oder löschen.", selectQuote: "Kein Angebot gewählt: Wählen Sie oben ein Angebot, um seine Positionen abzurechnen.", noOrderQuotes: "Für diesen Auftrag gibt es kein offenes Angebot.", noOrderForQuote: "Angebotspositionen gibt es nur mit einem Bezugsauftrag.", noExpenses: "Keine von GMED bezahlten, noch nicht berechneten Kosten.",
     create: "Rechnungsentwurf erstellen", creating: "Entwurf wird erstellt…", retry: "Aktualisieren", failed: "Die Abrechnungsdaten konnten nicht geladen werden.",
     saveFailed: "Der Rechnungsentwurf konnte nicht erstellt werden. Prüfen Sie die ausgewählten Positionen.",
     success: "Der Rechnungsentwurf wurde erstellt und die gewählten Kosten wurden reserviert.", open: "Entwurf öffnen",
@@ -225,7 +228,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     order: "Заказ (необязательно)", noOrder: "Без заказа", currency: "Валюта", quote: "Предложение с услугами", noQuote: "Только расходы — без предложения", type: "Тип счёта",
     interim: "Промежуточный", final: "Финальный", due: "Оплатить до", services: "Услуги", expenses: "Расходы для перевыставления",
     waiting: "Остальные расходы", amount: "Сумма", source: "Источник", payment: "Оплата", patientInvoice: "Счёт пациенту",
-    noServices: "По этому заказу нет доступных позиций предложения.", selectQuote: "Предложение не выбрано: выберите предложение выше, чтобы выставить его позиции.", noOrderQuotes: "По этому заказу нет открытого предложения.", noOrderForQuote: "Позиции предложения доступны только при выбранном заказе.", noExpenses: "Нет оплаченных GMED расходов, которые ещё не выставлены пациенту.",
+    noServices: "По этому заказу нет доступных позиций предложения.", heldByDraft: "Позиции в черновике счёта. Выставьте или удалите черновик.", selectQuote: "Предложение не выбрано: выберите предложение выше, чтобы выставить его позиции.", noOrderQuotes: "По этому заказу нет открытого предложения.", noOrderForQuote: "Позиции предложения доступны только при выбранном заказе.", noExpenses: "Нет оплаченных GMED расходов, которые ещё не выставлены пациенту.",
     create: "Создать черновик счёта", creating: "Создаём черновик…", retry: "Обновить", failed: "Не удалось загрузить данные для выставления.",
     saveFailed: "Не удалось создать черновик. Проверьте выбранные позиции.",
     success: "Черновик создан, выбранные расходы зарезервированы за ним.", open: "Открыть черновик",
@@ -294,6 +297,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const orderQuotes = quotes.filter(quote => quote.order_id === orderId && !isQuoteClosedForInvoicing(quote.status));
   const quote = orderQuotes.find(item => item.id === quoteId) ?? null;
   const serviceLines = quote?.line_items ?? [];
+  // An unreleased draft reserves the positions this type would bill (owner 2026-11-28).
+  const heldDraft = quoteHeldByDraft(quote, invoiceType);
   const currencyOptions = Array.from(new Set(
     [...(workspace?.orders ?? []), ...(workspace?.expenses ?? []), ...(workspace?.concierge_services ?? [])]
       .map(item => item.currency?.trim().toUpperCase())
@@ -399,7 +404,9 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         }),
       });
       setCreated(invoice);
-      toast.success(de ? `Rechnungsentwurf ${invoice.invoice_number} erstellt` : `Черновик счёта ${invoice.invoice_number} создан`, 6000);
+      // A draft has no number yet (the toast read «Черновик счёта null создан»).
+      const number = invoice.invoice_number ? ` ${invoice.invoice_number}` : "";
+      toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       setRequestId(crypto.randomUUID());
       setSelectedExpenses([]);
       setSelectedConcierge([]);
@@ -597,7 +604,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
           <Field label={copy.order}><NativeComboboxSelect value={orderId || "__none__"} disabled={busy || saving} onChange={event => { const nextOrderId = event.target.value === "__none__" ? "" : event.target.value; const nextOrder = workspace?.orders.find(item => item.id === nextOrderId); setOrderId(nextOrderId); setProposedOrderId(null); if (nextOrder) setBillingCurrency(nextOrder.currency); setQuoteId(""); setSelectedLines([]); setLineComments({}); setSelectedExpenses([]); setSelectedConcierge([]); setCreated(null); }}><option value="__none__">{copy.noOrder}</option>{workspace?.orders.map(item => <option key={item.id} value={item.id}>{item.order_number} · {item.cancellation_reason === "contract_terminated" ? (de ? "gekündigt" : "расторгнут") : copy.orderStatus[item.status] ?? item.status} · {item.currency}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.currency}><NativeComboboxSelect value={activeCurrency} disabled={Boolean(order) || busy || saving} onChange={event => { setBillingCurrency(event.target.value); setSelectedExpenses([]); setCreated(null); }}>{currencyOptions.map(currency => <option key={currency} value={currency}>{currency}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.quote}><NativeComboboxSelect value={quoteId || "__empty__"} disabled={!order || busy || saving} onChange={event => selectQuote(event.target.value === "__empty__" ? "" : event.target.value)}><option value="__empty__">{copy.noQuote}</option>{orderQuotes.map(item => <option key={item.id} value={item.id}>{item.quote_number}</option>)}</NativeComboboxSelect></Field>
-          <Field label={copy.type}><NativeComboboxSelect value={invoiceType} disabled={saving} onChange={event => { const value = event.target.value as InvoiceType; setInvoiceType(value); if (value === "final") setSelectedLines(serviceLines.map((line, index) => availableQuantity(line, value) > 0 ? index : -1).filter(index => index >= 0)); }}><option value="interim">{copy.interim}</option><option value="final">{copy.final}</option></NativeComboboxSelect></Field>
+          <Field label={copy.type}><NativeComboboxSelect value={invoiceType} disabled={saving} onChange={event => { const value = event.target.value as InvoiceType; setInvoiceType(value); setSelectedLines(serviceLines.map((line, index) => availableQuantity(line, value) > 0 ? index : -1).filter(index => index >= 0)); }}><option value="interim">{copy.interim}</option><option value="final">{copy.final}</option></NativeComboboxSelect></Field>
           <Field label={copy.due}><ReleaseDueDateField ariaLabel={copy.due} disabled={saving} value={dueDate} onChange={setDueDate} /></Field>
         </div>
         {error ? <Banner tone="error">{error}</Banner> : null}
@@ -608,7 +615,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
         <section className="overflow-hidden rounded-xl border border-border/70">
           <div className="border-b border-border/60 px-4 py-3"><AdminSectionTitle icon={BriefcaseMedical}>{copy.services}</AdminSectionTitle></div>
-          {!quote || (!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length) ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : <>{!order ? copy.noOrderForQuote : !quote ? (orderQuotes.length > 0 ? copy.selectQuote : copy.noOrderQuotes) : copy.noServices}</>}</p> : <div className="divide-y divide-border/60">
+          {!quote || (!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length) ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : <>{!order ? copy.noOrderForQuote : !quote ? (orderQuotes.length > 0 ? copy.selectQuote : copy.noOrderQuotes) : heldDraft ? <span data-testid="patient-billing-held-by-draft" className="flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-300"><span>{copy.heldByDraft}</span><StaffLink className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted" to={`/invoices?invoice=${heldDraft.id}`}>{copy.open}</StaffLink></span> : copy.noServices}</>}</p> : <div className="divide-y divide-border/60">
             {serviceLines.map((line, index) => {
               const available = availableQuantity(line, invoiceType);
               if (available <= 0) return null;
