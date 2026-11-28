@@ -116,6 +116,19 @@ pub async fn is_enabled_on(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::
     .unwrap_or(false))
 }
 
+/// The production console: a Mollie test key is refused there and a test
+/// payment never becomes a receipt (review 2026-11-28).
+pub const PRODUCTION_CONSOLE_URL: &str = "https://console.gmed-health.com";
+
+pub fn is_production(state: &AppState) -> bool {
+    state
+        .mail_config
+        .console_url
+        .as_deref()
+        .map(|url| url.trim_end_matches('/'))
+        == Some(PRODUCTION_CONSOLE_URL)
+}
+
 fn require_admin(auth: &AuthUser) -> Result<(), Response> {
     // The same roles as the API connections page (CEO, IT admin).
     auth.require_capability(Capability::AdminSignatures)
@@ -198,6 +211,13 @@ async fn save(
             "A Mollie API key starts with test_ or live_",
         ));
     };
+    if mode == "test" && is_production(&state) {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "mollie_test_key_on_production",
+            "The production system takes a live_ key only",
+        ));
+    }
     let client = MollieClient::new(&state.mollie_api_url, SecretString::from(key.clone()))
         .map_err(key_error)?;
     client.list_methods().await.map_err(key_error)?;

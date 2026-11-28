@@ -29,7 +29,7 @@ export function PayLinkPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPayLink(token)
+    void fetchPayLink(token, returned)
       .then((value) => {
         if (!cancelled) setInfo(value);
       })
@@ -39,7 +39,7 @@ export function PayLinkPage() {
     return () => {
       cancelled = true;
     };
-  }, [token, text.notFound, text.failed]);
+  }, [token, returned, text.notFound, text.failed]);
 
   async function pay() {
     if (busy) return;
@@ -54,7 +54,7 @@ export function PayLinkPage() {
     }
   }
 
-  const message = info ? payLinkMessage(info, returned, lang) : null;
+  const message = info ? payLinkMessage(info, lang) : null;
   return (
     <div lang={lang} className="flex min-h-dvh flex-col bg-background text-foreground" data-testid="pay-link-page">
       <header className="border-b border-border bg-card">

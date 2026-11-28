@@ -446,10 +446,6 @@ function usePatientInvoicesPageContent() {
     const invoiceId = params.get("invoice");
     if (!paymentId || !invoiceId) return;
     let cancelled = false;
-    params.delete("mollie");
-    params.delete("invoice");
-    const rest = params.toString();
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
     dispatchInvoicesState({ selectedInvoiceId: invoiceId });
     void (async () => {
       let status = "unknown";
@@ -463,7 +459,13 @@ function usePatientInvoicesPageContent() {
         if (!["open", "pending", "authorized", "unknown"].includes(status)) break;
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
       }
+      // A cancelled run (React re-running the effect) leaves the
+      // parameters for the next one.
       if (cancelled) return;
+      params.delete("mollie");
+      params.delete("invoice");
+      const rest = params.toString();
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
       const message = portalMollieReturnNotice(status, lang);
       clearApiCache("/me/invoices");
       dispatchInvoicesState((current) => ({

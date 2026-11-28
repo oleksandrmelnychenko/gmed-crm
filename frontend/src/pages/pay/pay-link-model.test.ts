@@ -18,15 +18,15 @@ describe("pay link page model", () => {
   });
 
   it("shows the pay button only while the invoice is payable", () => {
-    expect(payLinkMessage(info("payable"), false, "de")).toBeNull();
-    expect(payLinkMessage(info("paid"), false, "de")).toContain("bezahlt");
-    expect(payLinkMessage(info("closed"), false, "ru")).toContain("нечего");
-    expect(payLinkMessage(info("unavailable"), false, "en")).toContain("not available");
+    expect(payLinkMessage(info("payable"), "de")).toBeNull();
+    expect(payLinkMessage(info("paid"), "de")).toContain("bezahlt");
+    expect(payLinkMessage(info("closed"), "ru")).toContain("нечего");
+    expect(payLinkMessage(info("unavailable"), "en")).toContain("not available");
   });
 
-  it("says the payment is processing after the return while it is still open", () => {
-    expect(payLinkMessage(info("payable"), true, "uk")).toContain("обробляється");
-    expect(payLinkMessage(info("paid"), true, "uk")).toContain("оплачено");
+  it("says the payment is processing while Mollie confirms it", () => {
+    expect(payLinkMessage(info("processing"), "uk")).toContain("обробляється");
+    expect(payLinkMessage(info("paid"), "uk")).toContain("оплачено");
   });
 
   it("formats the amount in the page language", () => {

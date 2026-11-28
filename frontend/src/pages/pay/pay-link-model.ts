@@ -6,7 +6,8 @@ import { buildApiUrl } from "@/lib/api";
  * the amount to pay, and leaves for Mollie's checkout. Plain `fetch`:
  * `apiFetch` would add a staff token and send a 401 to the login page.
  */
-export type PayLinkState = "payable" | "paid" | "closed" | "unavailable";
+/** `processing`: back from Mollie, the payment is still being confirmed. */
+export type PayLinkState = "payable" | "processing" | "paid" | "closed" | "unavailable";
 
 export type PayLinkInfo = {
   invoice_number: string | null;
@@ -33,8 +34,8 @@ export class PayLinkError extends Error {
   }
 }
 
-async function call<T>(token: string, method: "GET" | "POST"): Promise<T> {
-  const response = await fetch(buildApiUrl(`/public/pay/${encodeURIComponent(token)}`), {
+async function call<T>(token: string, method: "GET" | "POST", query = ""): Promise<T> {
+  const response = await fetch(buildApiUrl(`/public/pay/${encodeURIComponent(token)}${query}`), {
     method,
     credentials: "omit",
     cache: "no-store",
@@ -46,7 +47,8 @@ async function call<T>(token: string, method: "GET" | "POST"): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const fetchPayLink = (token: string) => call<PayLinkInfo>(token, "GET");
+export const fetchPayLink = (token: string, returned = false) =>
+  call<PayLinkInfo>(token, "GET", returned ? "?done=1" : "");
 export const startPayLinkPayment = (token: string) => call<{ checkout_url: string }>(token, "POST");
 
 export function formatPayAmount(amount: string | null, currency: string, lang: PayLang): string {
@@ -120,12 +122,11 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
 };
 
 /** The message under the amount, or `null` when the pay button shows. */
-export function payLinkMessage(info: PayLinkInfo, returned: boolean, lang: PayLang): string | null {
+export function payLinkMessage(info: PayLinkInfo, lang: PayLang): string | null {
   const text = PAY_TEXT[lang];
   if (info.state === "paid") return text.paid;
   if (info.state === "closed") return text.closed;
   if (info.state === "unavailable") return text.unavailable;
-  // Back from Mollie while the payment is still being confirmed.
-  if (returned) return text.processing;
+  if (info.state === "processing") return text.processing;
   return null;
 }

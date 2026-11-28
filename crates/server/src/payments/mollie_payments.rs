@@ -246,6 +246,41 @@ pub enum SyncOutcome {
     Status(String),
 }
 
+/// Notes why a payment is not on its invoice, auditing each new reason once
+/// (`mollie_payment_not_booked`, for billing). Best effort.
+pub async fn mark_booking_problem(
+    state: &AppState,
+    row_id: Uuid,
+    invoice_id: Uuid,
+    mollie_id: &str,
+    problem: &'static str,
+) {
+    let changed = sqlx::query_scalar::<_, Uuid>(
+        r#"UPDATE mollie_payments SET booking_problem = $2, updated_at = now()
+           WHERE id = $1 AND payment_transaction_id IS NULL
+             AND booking_problem IS DISTINCT FROM $2
+           RETURNING id"#,
+    )
+    .bind(row_id)
+    .bind(problem)
+    .fetch_optional(&state.db)
+    .await;
+    match changed {
+        Ok(Some(_)) => {
+            tracing::error!(%invoice_id, mollie_id, problem, "mollie payment not booked");
+            state.audit_sender.try_send(crate::audit::domain_event(
+                "mollie_payment_not_booked",
+                None,
+                "invoice",
+                Some(invoice_id),
+                json!({ "mollie_id": mollie_id, "problem": problem }),
+            ));
+        }
+        Ok(None) => {}
+        Err(error) => tracing::error!(%error, %invoice_id, "mark mollie booking problem"),
+    }
+}
+
 /// Reads the payment back from Mollie, stores its status and books it when
 /// paid.
 pub async fn sync_mollie_payment(
@@ -256,7 +291,8 @@ pub async fn sync_mollie_payment(
         return Ok(SyncOutcome::Unknown);
     }
     let Some(row) = sqlx::query(
-        "SELECT id, status, payment_transaction_id FROM mollie_payments WHERE mollie_id = $1",
+        r#"SELECT id, invoice_id, status, mode, currency, payment_transaction_id, booking_problem
+           FROM mollie_payments WHERE mollie_id = $1"#,
     )
     .bind(mollie_id)
     .fetch_optional(&state.db)
@@ -266,21 +302,39 @@ pub async fn sync_mollie_payment(
         return Ok(SyncOutcome::Unknown);
     };
     let row_id: Uuid = row.get("id");
+    let invoice_id: Uuid = row.get("invoice_id");
     if row
         .get::<Option<Uuid>, _>("payment_transaction_id")
         .is_some()
     {
         return Ok(SyncOutcome::Status("paid".to_string()));
     }
-    let connected = mollie_connection::current(state)
-        .await
-        .map_err(|_| not_connected())?
-        .ok_or_else(not_connected)?;
-    let payment = connected
-        .client
-        .get_payment(mollie_id)
-        .await
-        .map_err(mollie_error)?;
+    // Decided before: billing has it in the audit; asking Mollie again
+    // changes nothing.
+    if row
+        .get::<Option<String>, _>("booking_problem")
+        .is_some_and(|problem| problem != "unverified")
+    {
+        return Ok(SyncOutcome::Status(row.get("status")));
+    }
+    let row_mode: String = row.get("mode");
+    // Only the key the payment was made with can read it.
+    let connected = match mollie_connection::current(state).await {
+        Ok(Some(connected)) if connected.mode == row_mode => connected,
+        _ => {
+            mark_booking_problem(state, row_id, invoice_id, mollie_id, "unverified").await;
+            return Err(not_connected());
+        }
+    };
+    let payment = match connected.client.get_payment(mollie_id).await {
+        Ok(payment) => payment,
+        Err(MollieError::Rejected { status: 404, .. }) => {
+            // Another Mollie profile's key: this one does not know the payment.
+            mark_booking_problem(state, row_id, invoice_id, mollie_id, "unverified").await;
+            return Err(not_connected());
+        }
+        Err(error) => return Err(mollie_error(error)),
+    };
     sqlx::query("UPDATE mollie_payments SET status = $2, updated_at = now() WHERE id = $1")
         .bind(row_id)
         .bind(&payment.status)
@@ -288,6 +342,15 @@ pub async fn sync_mollie_payment(
         .await
         .map_err(|e| failed(e, "store status"))?;
     if payment.status == "paid" {
+        if payment.currency != row.get::<String, _>("currency") {
+            mark_booking_problem(state, row_id, invoice_id, mollie_id, "currency_mismatch").await;
+            return Ok(SyncOutcome::Status(payment.status));
+        }
+        // A test checkout moves no money: never a receipt on PROD.
+        if payment.mode != "live" && mollie_connection::is_production(state) {
+            mark_booking_problem(state, row_id, invoice_id, mollie_id, "test_on_production").await;
+            return Ok(SyncOutcome::Status(payment.status));
+        }
         book_mollie_payment(
             state,
             &OnlineReceipt {

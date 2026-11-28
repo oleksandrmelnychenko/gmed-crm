@@ -78,6 +78,7 @@ async fn webhook(app: &Router, id: &str) -> StatusCode {
 struct FakeMollie {
     payments: Arc<Mutex<HashMap<String, Value>>>,
     created: Arc<Mutex<Vec<Value>>>,
+    reads: Arc<Mutex<usize>>,
 }
 
 impl FakeMollie {
@@ -144,6 +145,7 @@ async fn fake_get(
     State(fake): State<FakeMollie>,
     Path(id): Path<String>,
 ) -> axum::response::Response {
+    *fake.reads.lock().unwrap() += 1;
     match fake.payments.lock().unwrap().get(&id) {
         Some(payment) => axum::Json(payment.clone()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -800,4 +802,172 @@ async fn releasing_an_invoice_with_mollie_connected_stores_its_pay_link() {
     let (status, body) = release(with).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(links(with).await, 1);
+}
+
+#[tokio::test]
+async fn the_production_console_takes_no_test_key() {
+    let Some(ctx) = context("https://console.gmed-health.com").await else {
+        return;
+    };
+    let (status, body) = call(
+        &ctx.app,
+        "POST",
+        "/api/v1/payments/mollie/connection",
+        Some(&ctx.ceo),
+        Some(json!({ "api_key": TEST_KEY })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "mollie_test_key_on_production");
+}
+
+async fn booking_problem(pool: &PgPool, mollie_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT booking_problem FROM mollie_payments WHERE mollie_id = $1")
+        .bind(mollie_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn money_paid_on_a_cancelled_invoice_is_noted_once_for_billing() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-closed")).await;
+    let patient = bearer(seeded.patient_user, "patient");
+    let (status, started) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id),
+        Some(&patient),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (status, body) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{}/status", seeded.invoice_id),
+        Some(&ctx.ceo),
+        Some(json!({ "status": "cancelled", "reason": "Falsch ausgestellt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    ctx.fake.set_status("tr_fake1", "paid");
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    assert_eq!(
+        booking_problem(&ctx.pool, "tr_fake1").await.as_deref(),
+        Some("invoice_closed")
+    );
+    assert!(
+        mollie_payments_of(&ctx.pool, seeded.invoice_id)
+            .await
+            .is_empty()
+    );
+    // Decided: a retry asks Mollie nothing more.
+    let reads = *ctx.fake.reads.lock().unwrap();
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    assert_eq!(*ctx.fake.reads.lock().unwrap(), reads);
+}
+
+#[tokio::test]
+async fn a_payment_the_key_cannot_read_is_noted_and_booked_once_it_can() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-unverified")).await;
+    let patient = bearer(seeded.patient_user, "patient");
+    call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id),
+        Some(&patient),
+        None,
+    )
+    .await;
+    ctx.fake.set_status("tr_fake1", "paid");
+    call(
+        &ctx.app,
+        "POST",
+        "/api/v1/payments/mollie/connection/disconnect",
+        Some(&ctx.ceo),
+        None,
+    )
+    .await;
+    // Mollie retries on the error.
+    assert_eq!(
+        webhook(&ctx.app, "tr_fake1").await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        booking_problem(&ctx.pool, "tr_fake1").await.as_deref(),
+        Some("unverified")
+    );
+
+    connect(&ctx).await;
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    assert_eq!(booking_problem(&ctx.pool, "tr_fake1").await, None);
+    assert_eq!(
+        mollie_payments_of(&ctx.pool, seeded.invoice_id).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_the_button() {
+    // A .test console gets no webhook: only the page books the payment.
+    let Some(ctx) = context("https://console.gmed-health.test").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-return")).await;
+    let token = "12".repeat(32);
+    sqlx::query(
+        "INSERT INTO invoice_pay_links (invoice_id, token_hash) VALUES ($1, sha256($2::bytea))",
+    )
+    .bind(seeded.invoice_id)
+    .bind(token.as_bytes())
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/public/pay/{token}");
+    let (status, _) = call(&ctx.app, "POST", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // An abandoned checkout keeps the button; right after the return it waits.
+    let (_, page) = call(&ctx.app, "GET", &path, None, None).await;
+    assert_eq!(page["state"], "payable");
+    let (_, page) = call(&ctx.app, "GET", &format!("{path}?done=1"), None, None).await;
+    assert_eq!(page["state"], "processing");
+    let (status, _) = call(&ctx.app, "POST", &path, None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an open checkout is reopened, not paid twice"
+    );
+    assert_eq!(ctx.fake.created_count(), 1);
+
+    ctx.fake.set_status("tr_fake1", "pending");
+    let (_, page) = call(&ctx.app, "GET", &path, None, None).await;
+    assert_eq!(page["state"], "processing");
+
+    ctx.fake.set_status("tr_fake1", "paid");
+    let (_, page) = call(&ctx.app, "GET", &format!("{path}?done=1"), None, None).await;
+    assert_eq!(page["state"], "paid");
+    let booked = mollie_payments_of(&ctx.pool, seeded.invoice_id).await;
+    assert_eq!(booked.len(), 1);
+    let note: Option<String> =
+        sqlx::query_scalar("SELECT note FROM invoice_payment_transactions WHERE invoice_id = $1")
+            .bind(seeded.invoice_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        note.as_deref(),
+        Some("Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)")
+    );
 }

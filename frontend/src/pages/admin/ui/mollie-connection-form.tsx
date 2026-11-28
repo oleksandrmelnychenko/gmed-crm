@@ -25,6 +25,10 @@ const ERRORS: Record<string, [ru: string, de: string]> = {
     "Ein Mollie-Schlüssel beginnt mit test_ oder live_.",
   ],
   mollie_key_invalid: ["Mollie не принял этот ключ.", "Mollie hat diesen Schlüssel nicht angenommen."],
+  mollie_test_key_on_production: [
+    "На рабочей системе нужен боевой ключ live_.",
+    "Im Produktivsystem ist nur ein live_-Schlüssel zulässig.",
+  ],
   mollie_unreachable: ["Mollie временно недоступен. Повторите попытку.", "Mollie ist vorübergehend nicht erreichbar. Bitte erneut versuchen."],
   mollie_not_connected: ["Mollie не подключён.", "Mollie ist nicht verbunden."],
 };

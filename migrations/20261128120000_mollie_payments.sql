@@ -56,7 +56,13 @@ CREATE TABLE mollie_payments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     paid_at TIMESTAMPTZ,
     payment_transaction_id UUID UNIQUE
-        REFERENCES invoice_payment_transactions(id) ON DELETE RESTRICT
+        REFERENCES invoice_payment_transactions(id) ON DELETE RESTRICT,
+    -- Why a payment Mollie reports is not (yet) on the invoice, for billing:
+    -- invoice_closed (cancelled meanwhile), currency_mismatch,
+    -- test_on_production (a test payment never books on PROD), unverified
+    -- (the saved key cannot read it any more; Mollie keeps retrying).
+    booking_problem TEXT CHECK (booking_problem IS NULL OR booking_problem IN (
+        'invoice_closed', 'currency_mismatch', 'test_on_production', 'unverified'))
 );
 
 CREATE INDEX idx_mollie_payments_invoice ON mollie_payments(invoice_id, created_at DESC);

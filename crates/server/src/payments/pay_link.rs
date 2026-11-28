@@ -20,7 +20,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::mollie_connection;
-use super::mollie_payments::{ReturnTo, start_invoice_payment};
+use super::mollie_payments::{ReturnTo, SyncOutcome, start_invoice_payment, sync_mollie_payment};
 use crate::mail::coded;
 use crate::routes::invoices::advance_application::invoice_amount_to_pay;
 use crate::state::AppState;
@@ -87,7 +87,8 @@ fn not_found() -> Response {
 }
 
 /// What the page may show of the invoice behind `token`.
-async fn load(state: &AppState, token: &str) -> Result<(Uuid, Value), Response> {
+/// `returned`: the payer is back from Mollie (`?done=1`).
+async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Value), Response> {
     if !is_token(token) {
         return Err(not_found());
     }
@@ -108,6 +109,30 @@ async fn load(state: &AppState, token: &str) -> Result<(Uuid, Value), Response> 
     .map_err(failed)?
     .ok_or_else(not_found)?;
     let invoice_id: Uuid = row.get("id");
+    // The latest checkout of this link still in the works: read it back from
+    // Mollie first (books it when paid; the webhook may be late or, on a local
+    // stack, never come).
+    let pending = sqlx::query_scalar::<_, String>(
+        r#"SELECT mollie_id FROM mollie_payments
+           WHERE invoice_id = $1 AND source = 'pay_link' AND payment_transaction_id IS NULL
+             AND booking_problem IS NULL
+             AND status IN ('open', 'pending', 'authorized')
+             AND created_at > now() - interval '1 day'
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(failed)?;
+    let mut in_progress = false;
+    if let Some(mollie_id) = pending
+        && let Ok(SyncOutcome::Status(status)) = sync_mollie_payment(state, &mollie_id).await
+    {
+        // A started but unpaid checkout keeps the button (it reopens the
+        // same checkout) unless the payer just came back from it.
+        in_progress =
+            matches!(status.as_str(), "pending" | "authorized") || (returned && status == "open");
+    }
     let to_pay = invoice_amount_to_pay(&state.db, invoice_id)
         .await
         .map_err(failed)?
@@ -123,6 +148,7 @@ async fn load(state: &AppState, token: &str) -> Result<(Uuid, Value), Response> 
         _ if closed => "closed",
         None => "closed",
         Some(amount) if amount.is_zero() => "paid",
+        Some(_) if in_progress => "processing",
         Some(_) if !connected => "unavailable",
         Some(_) => "payable",
     };
@@ -138,11 +164,19 @@ async fn load(state: &AppState, token: &str) -> Result<(Uuid, Value), Response> 
 }
 
 /// `GET /public/pay/{token}`: number, amount to pay, currency, state.
+#[derive(serde::Deserialize)]
+struct OpenQuery {
+    #[serde(default)]
+    done: Option<String>,
+}
+
 async fn open(
     State(state): State<AppState>,
     Path(token): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<OpenQuery>,
 ) -> Result<Json<Value>, Response> {
-    Ok(Json(load(&state, &token).await?.1))
+    let returned = query.done.as_deref() == Some("1");
+    Ok(Json(load(&state, &token, returned).await?.1))
 }
 
 /// `POST /public/pay/{token}`: a Mollie checkout for the amount to pay now.
@@ -150,7 +184,7 @@ async fn pay(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Json<Value>, Response> {
-    let (invoice_id, info) = load(&state, &token).await?;
+    let (invoice_id, info) = load(&state, &token, false).await?;
     if info.get("state").and_then(Value::as_str) != Some("payable") {
         return Err(coded(
             StatusCode::CONFLICT,

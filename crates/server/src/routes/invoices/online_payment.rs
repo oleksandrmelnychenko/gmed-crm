@@ -216,7 +216,12 @@ pub(crate) async fn book_mollie_payment(
             payment_method: "mollie",
             payment_reference: Some(receipt.reference.to_string()),
             received_on,
-            note: None,
+            // Paid through the link on the PDF, without a sign-in: the
+            // journal's user is the invoice's author, so say who paid.
+            note: online
+                .get::<Option<Uuid>, _>("created_by")
+                .is_none()
+                .then(|| "Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)".to_string()),
             // The money is in; more than the open amount is an overpayment
             // billing settles as any other.
             accept_overpayment: true,
@@ -235,22 +240,24 @@ pub(crate) async fn book_mollie_payment(
         Err(response) if response.status() == StatusCode::CONFLICT => {
             // A cancelled invoice takes no payment: the money waits for
             // billing (refund or another invoice).
+            // Noted once on the row, so later syncs stop here.
             drop(transaction);
-            tracing::error!(%invoice_id, reference = receipt.reference, "mollie payment on an invoice that takes no payment");
-            state.audit_sender.try_send(crate::audit::domain_event(
-                "mollie_payment_not_booked",
-                None,
-                "invoice",
-                Some(invoice_id),
-                json!({ "reference": receipt.reference, "amount_gross": decimal_to_string(receipt.amount_gross) }),
-            ));
+            crate::payments::mollie_payments::mark_booking_problem(
+                state,
+                receipt.mollie_payment_row_id,
+                invoice_id,
+                receipt.reference,
+                "invoice_closed",
+            )
+            .await;
             return Ok(None);
         }
         Err(response) => return Err(response),
     };
     sqlx::query(
         r#"UPDATE mollie_payments
-           SET payment_transaction_id = $2, paid_at = $3, updated_at = now()
+           SET payment_transaction_id = $2, paid_at = $3, booking_problem = NULL,
+               updated_at = now()
            WHERE id = $1"#,
     )
     .bind(receipt.mollie_payment_row_id)
