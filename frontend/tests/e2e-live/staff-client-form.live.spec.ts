@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { chooseComboboxOption } from "./support/live-helpers";
 import { STATE_FILE, type ProcessState } from "./support/process-state";
 
 // Staff fill in the client's own form (owner 2026-10-29): every request reaches
@@ -114,7 +115,7 @@ test("an old Threema tick is not shown; staff record the options and send the re
   const email = block.locator('[data-consent-option="channel_email"]');
   await expect(email).toBeChecked();
   await email.uncheck();
-  await page.getByTestId("lead-request-consent-form-record-how").selectOption("phone");
+  await chooseComboboxOption(page, page.getByTestId("lead-request-consent-form-record-how"), /^по телефону$/);
   const saved = page.waitForResponse((response) =>
     response.url().endsWith(`/me/lead-requests/${lead.id}/consent-choices`) && response.request().method() === "POST");
   await page.getByTestId("lead-request-consent-form-record-save").click();
@@ -129,7 +130,7 @@ test("an old Threema tick is not shown; staff record the options and send the re
   await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
   const send = page.getByTestId("lead-request-submit-record-save");
   await expect(send).toBeDisabled();
-  await page.getByTestId("lead-request-submit-record-how").selectOption("in_person");
+  await chooseComboboxOption(page, page.getByTestId("lead-request-submit-record-how"), /^лично$/);
   await page.getByTestId("lead-request-submit-record-note").fill("Beratung vor Ort");
   await send.click();
   await expect(page.getByTestId("lead-request-sent")).toBeVisible();

@@ -188,8 +188,9 @@ test("staff read the lead's GwG statements beside the identification sheet", asy
   await expect(block.getByTestId("lead-gwg-answer-high_risk_country")).toHaveCount(0);
   await expect(block.getByTestId("lead-gwg-declared-correct")).toHaveText("Подтвердил правильность: 05.10.2026 11:30");
 
+  // (The styled combobox of «Переместить файл» keeps an aria-hidden input for its value.)
   // Read-only beneath the sheet actions; the redundant explanatory label was removed; «Изменить» opens the client's form (2026-10-29).
-  await expect(block.getByTestId("lead-gwg-statements-content").locator("input, textarea, select:not([data-testid^='lead-upload-move-']), button:not([data-testid^='lead-client-form-edit-'])")).toHaveCount(0);
+  await expect(block.getByTestId("lead-gwg-statements-content").locator(":is(input, textarea, select, button):not([data-testid^='lead-upload-move-']):not([data-testid^='lead-client-form-edit-']):not([aria-hidden='true'])")).toHaveCount(0);
   await expect(wizard.getByText(/^Заполняется из заявки:/)).toHaveCount(0);
   const actions = wizard.getByTestId("gwg-identification-actions");
   await expect(actions).toBeVisible();
