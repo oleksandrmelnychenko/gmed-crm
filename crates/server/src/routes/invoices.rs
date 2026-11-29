@@ -1120,6 +1120,30 @@ pub(crate) fn invoice_line_profile_conflict(
     })
 }
 
+/// Error code of an invoice whose positions add up to less than nothing: the
+/// credit for what an earlier invoice billed and the order never delivered
+/// is larger than what the invoice bills.
+const INVOICE_TOTAL_NEGATIVE: &str = "invoice_total_negative";
+
+/// An invoice never has a negative amount: money billed too much on an
+/// earlier invoice is given back with a credit note on that invoice. Checked
+/// once the services outside the estimate have joined the positions — they
+/// may outweigh the credit (hours paid ahead and fewer worked, owner
+/// 2026-11-29).
+fn ensure_invoice_total_not_negative(
+    snapshot: &InvoiceCreationSnapshot,
+) -> Result<(), axum::response::Response> {
+    if snapshot.total_gross >= Decimal::ZERO {
+        return Ok(());
+    }
+    Err(coded_err(
+        StatusCode::CONFLICT,
+        INVOICE_TOTAL_NEGATIVE,
+        "The positions add up to a negative amount: more was billed before than was delivered. Credit the difference with a credit note on the earlier invoice",
+        json!({ "credit_gross": money::money_string(-snapshot.total_gross) }),
+    ))
+}
+
 fn estimate_terms_outdated(line_index: usize) -> axum::response::Response {
     coded_err(
         StatusCode::CONFLICT,
@@ -4818,7 +4842,17 @@ async fn build_selected_invoice_snapshot(
                         gross: billed.gross,
                     },
                 );
-                if let Some((line, amounts)) = credit {
+                if let Some((mut line, amounts)) = credit {
+                    // Hours paid ahead, fewer worked: the credit names the
+                    // days and hours that were worked.
+                    if let Some(remark) = delivery
+                        .lines
+                        .get(line_index)
+                        .and_then(|line| final_delivery::reported_days_remark(&line.reported_days))
+                        && let Some(map) = line.as_object_mut()
+                    {
+                        map.insert("comment".to_string(), json!(remark));
+                    }
                     total_net = (total_net + amounts.net).round_cents();
                     total_vat = (total_vat + amounts.vat).round_cents();
                     total_gross = (total_gross + amounts.gross).round_cents();
@@ -9639,6 +9673,9 @@ async fn create_patient_billing_invoice(
             Ok(ids) => extra_service_ids = ids,
             Err(response) => return response,
         }
+        if let Err(response) = ensure_invoice_total_not_negative(&value) {
+            return response;
+        }
         if let Err(response) =
             validate_invoice_creation_for_quote(&state, context, &invoice_type, false).await
         {
@@ -10395,6 +10432,9 @@ async fn create_invoice_from_quote(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_invoice_total_not_negative(&invoice_snapshot) {
+        return resp;
+    }
     if let Err(resp) =
         validate_invoice_creation_for_quote(&state, &ctx, &invoice_type, prepayment_basis).await
     {

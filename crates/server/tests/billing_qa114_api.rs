@@ -1589,3 +1589,129 @@ async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
         ]
     );
 }
+
+/// Owner decision 2026-11-29 («Так, за фактом»): interpreter hours paid ahead
+/// are settled by the hours worked. Eight hours on an interim, reports of two
+/// and three hours: the final credits the three hours not worked and names
+/// the days that were. Before, a service invoiced ahead counted as delivered
+/// in full and the eight hours stood.
+#[tokio::test]
+async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+
+    // Nothing reported yet: nothing of the eight hours is delivered.
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert_eq!(
+        money(&quote["line_items"][0]["not_delivered_credit_quantity"]),
+        Decimal::from(8),
+        "{quote:?}"
+    );
+
+    report_hours(&ctx, &ceo, &case, 2.0, 2).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 1).await;
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert_eq!(
+        money(&quote["line_items"][0]["not_delivered_credit_quantity"]),
+        Decimal::from(3),
+        "{quote:?}"
+    );
+
+    // Nothing else to bill: the credit alone is no invoice. The difference
+    // goes back with a credit note on the interim.
+    let credit_gross = gross_of(Decimal::from(3), case.unit_price);
+    let (status, refused) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "final" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "invoice_total_negative", "{refused:?}");
+    assert_eq!(money(&refused["credit_gross"]), credit_gross, "{refused:?}");
+
+    // With other work to bill the final carries the credit as a position.
+    let extra_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+               status, delivered_at, approved_at
+           ) VALUES ($1, $2, 'Zusatzbegleitung', 5, 80, 'EUR', 19, 'approved', now(), now())
+           RETURNING id"#,
+    )
+    .bind(case.order_id)
+    .bind(case.patient_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, final_invoice) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({
+            "invoice_type": "final",
+            "line_items": [],
+            "order_services": [{ "order_leistung_id": extra_id, "quantity": 5 }],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{final_invoice:?}");
+    let credit = final_invoice["line_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["source"] == "final_not_delivered_credit")
+        .unwrap_or_else(|| panic!("no credit line: {final_invoice:?}"));
+    assert_eq!(money(&credit["quantity"]), Decimal::from(-3), "{credit:?}");
+    assert_eq!(money(&credit["line_gross"]), -credit_gross, "{credit:?}");
+    assert_eq!(
+        money(&final_invoice["total_gross"]),
+        gross_of(Decimal::from(5), Decimal::from(80)) - credit_gross
+    );
+    let day = |days_ago: i64| {
+        (gmed_server::app_time::today() - chrono::Duration::days(days_ago))
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    assert_eq!(
+        credit["comment"],
+        format!("Erbracht: 2 Std. am {}, 3 Std. am {}", day(2), day(1)),
+        "{credit:?}"
+    );
+
+    // All eight worked: nothing to credit, nothing more to bill.
+    let full = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &full.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+    report_hours(&ctx, &ceo, &full, 8.0, 1).await;
+    let quote = get_quote(&ctx, &ceo, &full.quote_id).await;
+    assert!(
+        quote["line_items"][0]
+            .get("not_delivered_credit_quantity")
+            .is_none(),
+        "{quote:?}"
+    );
+    assert_eq!(
+        money(&quote["line_items"][0]["final_quantity"]),
+        Decimal::ZERO
+    );
+}

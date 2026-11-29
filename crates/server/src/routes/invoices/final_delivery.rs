@@ -43,6 +43,12 @@ pub(crate) struct OrderServiceFact {
     /// service billed ahead of delivery has none (QA3 C S1-1).
     pub delivery_recorded: bool,
     pub quantity: Decimal,
+    /// Interpreter hours invoiced ahead of their delivery: the hours the
+    /// order's approved reports carry (owner 2026-11-29, «за фактом»).
+    /// `None` for every other service.
+    pub reported_quantity: Option<Decimal>,
+    /// The days and hours of those reports, oldest first.
+    pub reported_days: Vec<(chrono::NaiveDate, Decimal)>,
     pub agency_service_id: Option<Uuid>,
     pub description: String,
     pub name: String,
@@ -153,6 +159,23 @@ pub(crate) fn parse_facts(value: &Value) -> Vec<OrderServiceFact> {
                     .and_then(Value::as_bool)
                     .unwrap_or(true),
                 quantity: json_decimal(item.get("quantity")).unwrap_or(Decimal::ZERO),
+                reported_quantity: json_decimal(item.get("reported_quantity")),
+                reported_days: item
+                    .get("reported_days")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|day| {
+                        Some((
+                            chrono::NaiveDate::parse_from_str(
+                                day.get("date")?.as_str()?,
+                                "%Y-%m-%d",
+                            )
+                            .ok()?,
+                            json_decimal(day.get("hours"))?,
+                        ))
+                    })
+                    .collect(),
                 agency_service_id: json_uuid(item.get("agency_service_id")),
                 description: text("description"),
                 name: text("name"),
@@ -221,6 +244,9 @@ pub(crate) struct LineDelivery {
     /// tax profile the estimate states (QA3 D S2-2): what is billed is the
     /// signed estimate, so a new estimate version comes first.
     pub terms_changed: bool,
+    /// Days and hours of the interpreter reports that are the delivery of
+    /// hours invoiced ahead (`OrderServiceFact::reported_days`).
+    pub reported_days: Vec<(chrono::NaiveDate, Decimal)>,
 }
 
 impl LineDelivery {
@@ -317,12 +343,17 @@ pub(crate) fn delivery_plan(
         .map(|(linked, quote_line)| {
             let linked = *linked;
             LineDelivery {
+                // Hours invoiced ahead are delivered as far as the approved
+                // reports say, not in full (owner 2026-11-29).
                 linked_actual: linked
                     .filter(|fact| fact.delivered())
-                    .map(|fact| fact.quantity),
+                    .map(|fact| fact.reported_quantity.unwrap_or(fact.quantity)),
                 linked_quantity: linked.map(|fact| fact.quantity),
                 tracked_by_siblings: false,
                 terms_changed: linked.is_some_and(|fact| quote_line_terms_differ(quote_line, fact)),
+                reported_days: linked
+                    .map(|fact| fact.reported_days.clone())
+                    .unwrap_or_default(),
             }
         })
         .collect::<Vec<_>>();
@@ -490,6 +521,37 @@ pub(crate) fn not_delivered_credit_line(
         }
     }
     Some((line, amounts))
+}
+
+/// The remark of a credit for hours paid ahead and not worked: the days and
+/// hours that were worked, so the position shows what the credit is measured
+/// against («Erbracht: 2 Std. am 27.11.2026, 3 Std. am 28.11.2026»). `None`
+/// without reported days. Cut to the length of a line remark.
+pub(crate) fn reported_days_remark(days: &[(chrono::NaiveDate, Decimal)]) -> Option<String> {
+    if days.is_empty() {
+        return None;
+    }
+    let parts = days
+        .iter()
+        .map(|(day, hours)| {
+            format!(
+                "{} Std. am {}",
+                crate::order_document_texts::format_quantity_de(*hours),
+                day.format("%d.%m.%Y")
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut remark = "Erbracht: ".to_string();
+    for (index, part) in parts.iter().enumerate() {
+        let separator = if index == 0 { "" } else { ", " };
+        if remark.chars().count() + separator.len() + part.chars().count() > 290 {
+            remark.push_str(" …");
+            break;
+        }
+        remark.push_str(separator);
+        remark.push_str(part);
+    }
+    Some(remark)
 }
 
 /// The estimated outlays placeholder of an estimate («Voraussichtliche
@@ -881,6 +943,8 @@ mod tests {
             status: status.to_string(),
             delivery_recorded: true,
             quantity: Decimal::from_str(quantity).unwrap(),
+            reported_quantity: None,
+            reported_days: Vec::new(),
             agency_service_id: catalog.map(Uuid::from_u128),
             description: format!("Service {id}"),
             name: format!("Service {id}"),
