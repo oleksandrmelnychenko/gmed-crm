@@ -99,6 +99,7 @@ pub async fn search_drug_products(
            LEFT JOIN drug_substances s ON s.id = ps.substance_id
            WHERE p.is_active = true
              AND ($2::text IS NULL OR p.country_code = $2)
+             AND p.verification_status <> 'rejected'
              AND ($3::bool = true OR p.verification_status IN ('curated', 'verified'))
              AND (
                     p.normalized_brand_name LIKE $1
@@ -148,28 +149,31 @@ pub async fn load_german_equivalents(
                        0 AS rank
                 FROM drug_equivalents e
                 WHERE e.source_product_id = $1
+                  AND e.verification_status <> 'rejected'
                   AND ($2::bool = true OR e.verification_status = 'verified')
            ),
            substance_equivalents AS (
                 SELECT p.id AS product_id,
                        NULL::uuid AS relationship_id,
                        0.70::numeric AS confidence,
-                       CASE
-                            WHEN p.verification_status = 'verified' THEN 'verified'
-                            ELSE 'candidate'
-                       END AS verification_status,
+                       'candidate'::text AS verification_status,
                        'Matched by active substance. Staff information only; not a prescription.'::text AS note,
                        1 AS rank
                 FROM drug_products p
                 JOIN drug_product_substances ps ON ps.product_id = p.id
                 WHERE p.country_code = 'DE'
                   AND p.is_active = true
+                  AND p.verification_status <> 'rejected'
                   AND ps.substance_id IN (SELECT substance_id FROM source_substances)
                   AND p.id <> $1
-                  AND (
-                        $2::bool = true
-                        OR p.verification_status = 'verified'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM drug_equivalents rejected
+                      WHERE rejected.source_product_id = $1
+                        AND rejected.equivalent_product_id = p.id
+                        AND rejected.verification_status = 'rejected'
                   )
+                  AND $2::bool = true
            ),
            candidates AS (
                 SELECT * FROM explicit_equivalents
@@ -196,6 +200,8 @@ pub async fn load_german_equivalents(
            LEFT JOIN drug_substances s ON s.id = ps.substance_id
            WHERE p.country_code = 'DE'
              AND p.is_active = true
+             AND p.verification_status <> 'rejected'
+             AND candidates.verification_status <> 'rejected'
              AND ($2::bool = true OR candidates.verification_status = 'verified')
            GROUP BY p.id, candidates.confidence, candidates.verification_status, candidates.note, candidates.rank
                   , candidates.relationship_id
@@ -245,6 +251,7 @@ pub async fn load_medication_german_equivalents(
         r#"SELECT drug_product_id
            FROM medication_drug_matches
            WHERE patient_medication_id = $1
+             AND verification_status <> 'rejected'
              AND ($2::bool = true OR verification_status = 'verified')
            ORDER BY CASE verification_status WHEN 'verified' THEN 0 ELSE 1 END,
                     confidence DESC"#,
@@ -397,7 +404,8 @@ fn normalize_search_term(value: &str) -> String {
 
 #[cfg(test)]
 fn drug_record_visible(verification_status: &str, include_candidates: bool) -> bool {
-    include_candidates || matches!(verification_status, "curated" | "verified")
+    verification_status != "rejected"
+        && (include_candidates || matches!(verification_status, "curated" | "verified"))
 }
 
 #[cfg(test)]
@@ -416,5 +424,6 @@ mod tests {
         assert!(!drug_record_visible("candidate", false));
         assert!(!drug_record_visible("rejected", false));
         assert!(drug_record_visible("candidate", true));
+        assert!(!drug_record_visible("rejected", true));
     }
 }

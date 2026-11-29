@@ -1082,7 +1082,7 @@ export function notificationHrefForRole(item: Notification, role: string) {
     if (role === "ceo" || role === "billing") {
       return `/company-finance?tab=concierge-expenses&expense=${item.entity_id}`;
     }
-    return role === "concierge" ? "/concierge" : null;
+    return role === "concierge" ? "/task-manager" : null;
   }
   if (item.entity_type === "document") return `/documents?document=${item.entity_id}`;
   // A translation the patient asked for in the portal: the translation queue.
@@ -1097,6 +1097,9 @@ export function notificationHrefForRole(item: Notification, role: string) {
   // open that SOP in the library (QA 2026-11-12 B-04).
   if (item.entity_type === "sop") return `/sops?sop=${item.entity_id}`;
   if (item.entity_type === "case") return "/patients";
+  if (item.entity_type === "user") {
+    return role === "ceo" || role === "it_admin" ? "/admin/users" : null;
+  }
   return null;
 }
 

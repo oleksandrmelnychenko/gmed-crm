@@ -333,12 +333,12 @@ async fn update_rooms(
             SELECT cs.id, CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END AS patient_id
             FROM concierge_services cs
             LEFT JOIN LATERAL (
-                SELECT task.* FROM tasks task WHERE task.concierge_service_id = cs.id
-                ORDER BY (task.service_kind IS NOT NULL) DESC, (task.deleted_at IS NULL) DESC,
+                SELECT task.* FROM tasks task
+                WHERE task.concierge_service_id = cs.id AND task.deleted_at IS NULL
+                ORDER BY (task.service_kind IS NOT NULL) DESC,
                          (task.task_scope = 'concierge_operational') DESC, task.created_at, task.id LIMIT 1
             ) linked ON true
             WHERE $1 = 'service' AND cs.id = $2 AND COALESCE(linked.service_kind, cs.service_kind) = 'hotel'
-              AND linked.deleted_at IS NULL
               AND (CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END) IS NOT NULL
               AND (linked.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tasks task WHERE task.concierge_service_id = cs.id))
             UNION ALL

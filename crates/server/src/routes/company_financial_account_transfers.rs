@@ -342,6 +342,29 @@ async fn create_company_financial_account_transfer(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.transfer.create".to_string(),
+            Some(auth.user_id),
+            "company_financial_account_transfer",
+            Some(transfer_id),
+            json!({
+                "source_account_id": body.source_account_id,
+                "target_account_id": body.target_account_id,
+                "amount": amount.to_string(),
+                "currency": source_currency,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, transfer_id = %transfer_id, "audit company account transfer");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to record internal transfer",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         if let Some(response) = cash_account_insufficient_balance_response(&error) {
             return response;
@@ -352,18 +375,6 @@ async fn create_company_financial_account_transfer(
             "Failed to record internal transfer",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.transfer.create".to_string(),
-        Some(auth.user_id),
-        "company_financial_account_transfer",
-        Some(transfer_id),
-        json!({
-            "source_account_id": body.source_account_id,
-            "target_account_id": body.target_account_id,
-            "amount": amount.to_string(),
-            "currency": source_currency,
-        }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -608,6 +619,24 @@ async fn reverse_company_financial_account_transfer(
             return err(StatusCode::CONFLICT, "Internal transfer cannot be reversed");
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.transfer.reverse".to_string(),
+            Some(auth.user_id),
+            "company_financial_account_transfer",
+            Some(reversal_id),
+            json!({ "reverses_transfer_id": transfer_id }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, reversal_id = %reversal_id, "audit company account transfer reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse internal transfer",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         if let Some(response) = cash_account_insufficient_balance_response(&error) {
             return response;
@@ -618,13 +647,6 @@ async fn reverse_company_financial_account_transfer(
             "Failed to reverse internal transfer",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.transfer.reverse".to_string(),
-        Some(auth.user_id),
-        "company_financial_account_transfer",
-        Some(reversal_id),
-        json!({ "reverses_transfer_id": transfer_id }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),

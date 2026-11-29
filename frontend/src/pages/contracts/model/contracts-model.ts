@@ -118,6 +118,9 @@ export function selectableQuoteStatuses(
   validUntil: string | null | undefined,
   todayKey: string,
 ): QuoteStatus[] {
+  if (current === "accepted") {
+    return ["accepted"];
+  }
   const byHand = QUOTE_STATUSES.filter((status) => status !== "accepted" || status === current);
   if (current === "expired" || quoteValidityPassed(validUntil, todayKey)) {
     return byHand.filter(

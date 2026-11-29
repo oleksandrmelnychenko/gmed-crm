@@ -99,7 +99,7 @@ pub(crate) struct MedicationView {
     #[serde(skip)]
     normalized_substance: Option<String>,
     #[serde(skip)]
-    is_active: bool,
+    pub(crate) is_active: bool,
 }
 
 #[derive(Debug, Serialize)]

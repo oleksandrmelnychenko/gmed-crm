@@ -3,6 +3,7 @@
 //! index, a SHA-256 manifest, a verification report and the daily anchors
 //! with their RFC 3161 time stamps.
 
+use std::collections::HashMap;
 use std::io::{Cursor, Write};
 
 use axum::{
@@ -18,7 +19,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::documents::read_verified;
-use super::integrity::{load_chain_rows, verify_links};
+use super::integrity::{load_chain_rows, verify_anchors, verify_links};
 use super::{err, format_month, internal, load_employees, parse_month, record_event_logged};
 use crate::{auth::middleware::AuthUser, state::AppState};
 use gmed_domain::access::capabilities::Capability;
@@ -239,7 +240,36 @@ pub(crate) async fn export_archive(
         Ok(value) => value,
         Err(error) => return internal(error, "load chains for export"),
     };
-    let chain_failures = verify_links(&chain_rows);
+    let mut chain_failures = verify_links(&chain_rows);
+
+    // Precompute collision-free folder names so two employees with the same
+    // name and no personnel number never collide in the ZIP or Manifest.sha256.
+    let mut base_folder_counts: HashMap<String, usize> = HashMap::new();
+    for employee in &employees {
+        let base = folder_name(
+            &employee.last_name,
+            &employee.first_name,
+            employee.personnel_number.as_deref(),
+        );
+        *base_folder_counts.entry(base).or_insert(0) += 1;
+    }
+    let employee_folders: HashMap<Uuid, String> = employees
+        .iter()
+        .map(|employee| {
+            let base = folder_name(
+                &employee.last_name,
+                &employee.first_name,
+                employee.personnel_number.as_deref(),
+            );
+            let unique = if base_folder_counts.get(&base).copied().unwrap_or(0) > 1 {
+                let short_id = employee.id.simple().to_string();
+                format!("{base}_{}", &short_id[..8])
+            } else {
+                base
+            };
+            (employee.id, unique)
+        })
+        .collect();
 
     let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(documents.len() + 8);
     let mut index = String::from(
@@ -255,11 +285,16 @@ pub(crate) async fn export_archive(
         else {
             continue;
         };
-        let folder = folder_name(
-            &employee.last_name,
-            &employee.first_name,
-            employee.personnel_number.as_deref(),
-        );
+        let folder = employee_folders
+            .get(&employee.id)
+            .cloned()
+            .unwrap_or_else(|| {
+                folder_name(
+                    &employee.last_name,
+                    &employee.first_name,
+                    employee.personnel_number.as_deref(),
+                )
+            });
         let path = format!("{folder}/{}", document.archive_file_name);
         match read_verified(
             document.id,
@@ -318,7 +353,7 @@ pub(crate) async fn export_archive(
 
     // Anchors and their time stamps.
     let anchors = match sqlx::query(
-        r#"SELECT anchor_date, anchor_hash, heads, tsa_status, tsa_gen_time, tsa_url, tsa_token
+        r#"SELECT id, anchor_date, anchor_hash, heads, tsa_status, tsa_gen_time, tsa_url, tsa_token
            FROM personnel_chain_anchors ORDER BY anchor_date"#,
     )
     .fetch_all(&state.db)
@@ -327,8 +362,11 @@ pub(crate) async fn export_archive(
         Ok(rows) => rows,
         Err(error) => return internal(error, "load anchors for export"),
     };
+    let mut anchor_heads: Vec<(Uuid, NaiveDate, String, Vec<String>)> =
+        Vec::with_capacity(anchors.len());
     let mut stamped = 0usize;
     for anchor in &anchors {
+        let anchor_id: Uuid = anchor.try_get("id").unwrap_or_default();
         let date: NaiveDate = anchor.try_get("anchor_date").unwrap_or_default();
         let hash: String = anchor.try_get("anchor_hash").unwrap_or_default();
         let heads: serde_json::Value = anchor.try_get("heads").unwrap_or_default();
@@ -343,6 +381,7 @@ pub(crate) async fn export_archive(
                     .collect()
             })
             .unwrap_or_default();
+        anchor_heads.push((anchor_id, date, hash.clone(), lines.clone()));
         let stamp = date.format("%Y%m%d");
         let text = format!(
             "Anker vom {}\nAnkerhash (SHA-256 ueber die Zeilen unten, getrennt durch \\n): {hash}\nZeitstempel: {status}{}\n\nKettenkoepfe (Mitarbeiter:Position:Hash):\n{}\n",
@@ -362,6 +401,16 @@ pub(crate) async fn export_archive(
             stamped += 1;
         }
     }
+    // Verify anchor hashes and confirm that every anchored head of the exported
+    // employees still matches the current hash chain (detects chain truncation).
+    let anchor_failures = verify_anchors(&chain_rows, &anchor_heads)
+        .into_iter()
+        .filter(|failure| {
+            failure
+                .employee_id
+                .is_none_or(|emp_id| employee_ids.contains(&emp_id))
+        });
+    chain_failures.extend(anchor_failures);
 
     let now = Utc::now();
     let actor_name = sqlx::query_scalar::<_, String>("SELECT name FROM users WHERE id = $1")

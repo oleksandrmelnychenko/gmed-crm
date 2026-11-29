@@ -926,7 +926,9 @@ fn inherit_unspecified_medication_fields(
     inherit_text!(hold_until);
     inherit_text!(hold_note);
     inherit_text!(sonstige_vermerke);
-    if !medication.supplied_fields.contains("status") {
+    if !medication.supplied_fields.contains("status")
+        && !medication.supplied_fields.contains("on_hold")
+    {
         medication.status = snapshot_text(snapshot, "status").unwrap_or_else(|| "aktiv".into());
     }
     if !medication.supplied_fields.contains("on_hold")
@@ -2418,7 +2420,16 @@ async fn retry_import(
         r#"UPDATE clinical_document_imports
            SET status = 'queued', error_message = NULL, worker_id = NULL,
                locked_at = NULL, completed_at = NULL, attempts = 0, updated_at = now()
-           WHERE id = $1 AND patient_id = $2 AND status = 'failed' AND deleted_at IS NULL
+           WHERE id = $1
+             AND patient_id = $2
+             AND status = 'failed'
+             AND deleted_at IS NULL
+             AND EXISTS (
+                 SELECT 1 FROM documents d
+                 WHERE d.id = clinical_document_imports.document_id
+                   AND d.file_deleted_at IS NULL
+                   AND d.storage_key IS NOT NULL
+             )
            RETURNING id, patient_id, document_id, status, document_type, source_language,
                      parser_version, draft, reviewed_draft, applied_counts, error_message, worker_id,
                      requested_by, reviewed_by, applied_by, locked_at, completed_at,
@@ -2431,7 +2442,21 @@ async fn retry_import(
     .await
     {
         Ok(Some(row)) => row,
-        Ok(None) => return err(StatusCode::CONFLICT, "Only failed imports can be retried"),
+        Ok(None) => {
+            return err(
+                StatusCode::CONFLICT,
+                "Only failed imports whose source document file is still stored can be retried",
+            );
+        }
+        Err(sqlx::Error::Database(db_error))
+            if db_error.code().as_deref() == Some("23505")
+                && db_error.constraint() == Some("uq_clinical_document_imports_document_open") =>
+        {
+            return err(
+                StatusCode::CONFLICT,
+                "An open clinical import already exists for this document",
+            );
+        }
         Err(error) => {
             tracing::error!(error = %error, import_id = %import_id, "retry clinical document import");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");

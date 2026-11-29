@@ -281,7 +281,9 @@ impl OrderSettlement {
     }
 
     fn is_balanced(&self) -> bool {
-        is_zero_money(self.balance_gross()) && is_zero_money(self.uninvoiced_gross())
+        is_zero_money(self.balance_gross())
+            && is_zero_money(self.uninvoiced_gross())
+            && is_zero_money(self.to_credit_gross())
     }
 
     fn lines_json(&self) -> Value {

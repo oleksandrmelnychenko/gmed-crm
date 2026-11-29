@@ -1023,6 +1023,29 @@ async fn delete_company_financial_account(
             );
         }
     };
+    let is_default = match sqlx::query_scalar::<_, bool>(
+        "SELECT is_default FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(account_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Financial account not found"),
+        Err(error) => {
+            tracing::error!(error = %error, account_id = %account_id, "lock company financial account before delete");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete financial account",
+            );
+        }
+    };
+    if is_default {
+        return err(
+            StatusCode::CONFLICT,
+            "The default financial account for a currency cannot be deleted; assign another default first",
+        );
+    }
     let deleted = sqlx::query_scalar::<_, Uuid>(
         "DELETE FROM company_financial_accounts WHERE id = $1 RETURNING id",
     )
@@ -1557,7 +1580,7 @@ async fn assign_accounting_entry_financial_account(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to assign financial account");
     }
     let entry = match sqlx::query(
-        r#"SELECT currency, financial_account_id,
+        r#"SELECT currency, entry_date, financial_account_id,
                   source_invoice_payment_transaction_id,
                   source_invoice_refund_transaction_id,
                   source_external_provider_payment_transaction_id,
@@ -1593,6 +1616,16 @@ async fn assign_accounting_entry_financial_account(
         .try_get::<String, _>("currency")
         .unwrap_or_default()
         .to_uppercase();
+    let entry_date = match entry.try_get::<NaiveDate, _>("entry_date") {
+        Ok(date) => date,
+        Err(error) => {
+            tracing::error!(error = %error, entry_id = %entry_id, "decode accounting entry date");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to assign financial account",
+            );
+        }
+    };
     let current_account_id = entry
         .try_get::<Option<Uuid>, _>("financial_account_id")
         .unwrap_or_default();
@@ -1605,7 +1638,7 @@ async fn assign_accounting_entry_financial_account(
     lock_account_ids.sort();
     lock_account_ids.dedup();
     let locked_accounts = match sqlx::query(
-        r#"SELECT id, currency, is_active, account_type
+        r#"SELECT id, currency, is_active, account_type, opening_balance_on
            FROM company_financial_accounts
            WHERE id = ANY($1)
            ORDER BY id
@@ -1636,6 +1669,14 @@ async fn assign_accounting_entry_financial_account(
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Financial account must be active and use the movement currency",
+        );
+    }
+    if let Ok(opening_on) = target.try_get::<NaiveDate, _>("opening_balance_on")
+        && entry_date < opening_on
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Accounting entry date precedes the target financial account's opening balance date",
         );
     }
     if current_account_id == Some(body.financial_account_id) {

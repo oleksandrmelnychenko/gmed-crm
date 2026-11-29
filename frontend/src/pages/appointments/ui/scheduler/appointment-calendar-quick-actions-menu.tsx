@@ -106,7 +106,7 @@ export function AppointmentCalendarQuickActionsMenu({
         >
           <span>{dictionary.appointments_open_detail}</span>
         </button>
-        {!closed && item.status !== "confirmed" ? (
+        {item.status === "planned" ? (
           <button
             type="button"
             role="menuitem"
@@ -138,9 +138,8 @@ export function AppointmentCalendarQuickActionsMenu({
           ) : null}
         </button>}
         {/* A single appointment can be cancelled too (it stays, as
-            "cancelled"); the page asks before it does. */}
-        {item.recurrence_frequency ||
-        (item.status !== "completed" && item.status !== "cancelled") ? (
+            "cancelled"); closed occurrences only offer following/series cancel. */}
+        {!closed || (Boolean(item.recurrence_frequency) && activeScope !== "single") ? (
           <button
             type="button"
             role="menuitem"

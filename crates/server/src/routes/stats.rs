@@ -1433,7 +1433,9 @@ async fn load_ceo_summary(state: &AppState) -> Result<Value, sqlx::Error> {
     let retention = sqlx::query(
         r#"WITH per_patient AS (
                 SELECT patient_id, COUNT(*)::bigint AS order_count
-                FROM orders WHERE intake_state <> 'draft'
+                FROM orders
+                WHERE intake_state <> 'draft'
+                  AND status <> 'cancelled'
                 GROUP BY patient_id
             )
             SELECT
@@ -1549,8 +1551,12 @@ async fn load_ceo_service_mix(state: &AppState) -> Result<Vec<Value>, sqlx::Erro
                     0
                 ) AS gross_total
            FROM order_leistungen ol
+           JOIN orders o ON o.id = ol.order_id
            LEFT JOIN providers p ON p.id = ol.provider_id
            WHERE ol.status IN ('delivered', 'approved', 'invoiced')
+             AND o.status <> 'cancelled'
+             AND o.intake_state <> 'draft'
+             AND UPPER(COALESCE(o.currency, 'EUR')) = 'EUR'
            GROUP BY 1
            ORDER BY 2 DESC, 1"#,
     )
@@ -1688,6 +1694,7 @@ async fn load_patient_manager_kpis(state: &AppState) -> Result<Vec<Value>, sqlx:
                     WHERE pa.user_id = u.id
                       AND pa.revoked_at IS NULL
                       AND o.status = 'active'
+                      AND o.intake_state <> 'draft'
                 ) AS active_orders,
                 (
                     SELECT COUNT(*)::bigint
@@ -3649,6 +3656,7 @@ async fn load_report_doctors(
                     SELECT COUNT(DISTINCT a.patient_id)::bigint
                     FROM appointments a
                     WHERE a.doctor_id = pd.id
+                      AND a.provider_id = l.provider_id
                       AND a.status <> 'cancelled'
                       AND a.date >= CURRENT_DATE - 90
                 ) AS active_patients_90d,
@@ -3656,6 +3664,7 @@ async fn load_report_doctors(
                     SELECT COUNT(*)::bigint
                     FROM appointments a
                     WHERE a.doctor_id = pd.id
+                      AND a.provider_id = l.provider_id
                       AND a.status <> 'cancelled'
                       AND a.date >= CURRENT_DATE - 90
                 ) AS appointments_90d,
@@ -3663,18 +3672,21 @@ async fn load_report_doctors(
                     SELECT COUNT(*)::bigint
                     FROM order_leistungen ol
                     WHERE ol.doctor_id = pd.id
+                      AND ol.provider_id = l.provider_id
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                 ) AS delivered_items,
                 (
                     SELECT COUNT(DISTINCT ol.order_id)::bigint
                     FROM order_leistungen ol
                     WHERE ol.doctor_id = pd.id
+                      AND ol.provider_id = l.provider_id
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                 ) AS active_orders,
                 (
                     SELECT COUNT(*)::bigint
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS feedback_count,
                 (
                     SELECT ROUND(
@@ -3683,6 +3695,7 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_treatment_score,
                 (
                     SELECT ROUND(
@@ -3691,12 +3704,14 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_doctor_score,
                 (
                     SELECT COUNT(DISTINCT ol.order_id)::bigint
                     FROM order_leistungen ol
                     JOIN order_followup_flows off ON off.order_id = ol.order_id
                     WHERE ol.doctor_id = pd.id
+                      AND ol.provider_id = l.provider_id
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                 ) AS followup_orders_total,
                 (
@@ -3704,6 +3719,7 @@ async fn load_report_doctors(
                     FROM order_leistungen ol
                     JOIN order_followup_flows off ON off.order_id = ol.order_id
                     WHERE ol.doctor_id = pd.id
+                      AND ol.provider_id = l.provider_id
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                       AND off.doctor_followup_status IN ('completed', 'not_required')
                       AND off.followup_1w_status IN ('completed', 'not_required')
@@ -3723,6 +3739,7 @@ async fn load_report_doctors(
                     )
                     FROM appointment_communications ac
                     WHERE ac.doctor_id = pd.id
+                      AND COALESCE(ac.provider_id, pd.provider_id) = l.provider_id
                       AND ac.target_type = 'doctor'
                       AND ac.direction = 'outbound'
                       AND ac.status IN ('answered', 'closed')
@@ -3732,6 +3749,7 @@ async fn load_report_doctors(
                     SELECT COUNT(*)::bigint
                     FROM appointment_communications ac
                     WHERE ac.doctor_id = pd.id
+                      AND COALESCE(ac.provider_id, pd.provider_id) = l.provider_id
                       AND ac.target_type = 'doctor'
                       AND ac.direction = 'outbound'
                       AND ac.status IN ('answered', 'closed')
@@ -3741,6 +3759,7 @@ async fn load_report_doctors(
                     SELECT COUNT(*)::bigint
                     FROM appointment_communications ac
                     WHERE ac.doctor_id = pd.id
+                      AND COALESCE(ac.provider_id, pd.provider_id) = l.provider_id
                       AND ac.target_type = 'doctor'
                       AND ac.direction = 'outbound'
                       AND ac.status IN ('planned', 'sent')
@@ -3752,6 +3771,7 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_organization_score,
                 (
                     SELECT ROUND(
@@ -3760,6 +3780,7 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_service_score,
                 (
                     SELECT ROUND(
@@ -3768,6 +3789,7 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_infrastructure_score,
                 (
                     SELECT ROUND(
@@ -3776,29 +3798,34 @@ async fn load_report_doctors(
                     )
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                 ) AS avg_price_value_score,
                 (
                     SELECT COUNT(*)::bigint
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                       AND f.treatment_success = 'yes'
                 ) AS treatment_success_yes_count,
                 (
                     SELECT COUNT(*)::bigint
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                       AND f.treatment_success = 'partial'
                 ) AS treatment_success_partial_count,
                 (
                     SELECT COUNT(*)::bigint
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                       AND f.treatment_success IS NOT NULL
                 ) AS treatment_success_sample_count,
                 (
                     SELECT COUNT(*)::bigint
                     FROM patient_feedback_forms f
                     WHERE f.doctor_id = pd.id
+                      AND COALESCE(f.provider_id, pd.provider_id) = l.provider_id
                       AND f.complication_reported = true
                 ) AS complication_count,
                 (
@@ -3815,6 +3842,7 @@ async fn load_report_doctors(
                         FROM documents d
                         JOIN appointments a ON a.id = d.appointment_id
                         WHERE a.doctor_id = pd.id
+                          AND a.provider_id = l.provider_id
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
@@ -3831,6 +3859,7 @@ async fn load_report_doctors(
                         FROM documents d
                         JOIN appointments a ON a.id = d.appointment_id
                         WHERE a.doctor_id = pd.id
+                          AND a.provider_id = l.provider_id
                           AND d.art = 'arztbrief'
                           AND d.status IN ('active', 'archived')
                           AND d.created_at >= (
@@ -3849,6 +3878,7 @@ async fn load_report_doctors(
                     )
                     FROM order_leistungen ol
                     WHERE ol.doctor_id = pd.id
+                      AND ol.provider_id = l.provider_id
                       AND ol.status IN ('delivered', 'approved', 'invoiced')
                 ) AS gross_service_volume
            FROM provider_doctor_links l
@@ -4584,15 +4614,15 @@ async fn load_forecast_clinic_capacity(state: &AppState) -> Result<Value, sqlx::
                       AND a.status IN ('planned', 'confirmed', 'in_progress')
                       AND a.date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
                 )
-           ORDER BY appointments_next_30d DESC, patients_next_30d DESC, p.name
-           LIMIT 15"#,
+           ORDER BY appointments_next_30d DESC, patients_next_30d DESC, p.name"#,
     )
     .fetch_all(&state.db)
     .await?;
 
     let mut appointments_next_30d_total = 0;
     let mut followup_appointments_next_30d_total = 0;
-    let mut clinics = Vec::with_capacity(rows.len());
+    let active_clinics = rows.len();
+    let mut clinics = Vec::with_capacity(rows.len().min(15));
 
     for row in rows {
         let appointments_next_30d = row.try_get::<i64, _>("appointments_next_30d").unwrap_or(0);
@@ -4602,22 +4632,24 @@ async fn load_forecast_clinic_capacity(state: &AppState) -> Result<Value, sqlx::
         appointments_next_30d_total += appointments_next_30d;
         followup_appointments_next_30d_total += followup_appointments_next_30d;
 
-        clinics.push(json!({
-            "provider_id": row.try_get::<uuid::Uuid, _>("id").unwrap_or_else(|_| uuid::Uuid::nil()),
-            "name": row.try_get::<String, _>("name").unwrap_or_default(),
-            "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
-            "doctor_count": row.try_get::<i64, _>("doctor_count").unwrap_or(0),
-            "appointments_next_30d": appointments_next_30d,
-            "followup_appointments_next_30d": followup_appointments_next_30d,
-            "patients_next_30d": row.try_get::<i64, _>("patients_next_30d").unwrap_or(0),
-            "active_orders_next_30d": row.try_get::<i64, _>("active_orders_next_30d").unwrap_or(0),
-        }));
+        if clinics.len() < 15 {
+            clinics.push(json!({
+                "provider_id": row.try_get::<uuid::Uuid, _>("id").unwrap_or_else(|_| uuid::Uuid::nil()),
+                "name": row.try_get::<String, _>("name").unwrap_or_default(),
+                "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
+                "doctor_count": row.try_get::<i64, _>("doctor_count").unwrap_or(0),
+                "appointments_next_30d": appointments_next_30d,
+                "followup_appointments_next_30d": followup_appointments_next_30d,
+                "patients_next_30d": row.try_get::<i64, _>("patients_next_30d").unwrap_or(0),
+                "active_orders_next_30d": row.try_get::<i64, _>("active_orders_next_30d").unwrap_or(0),
+            }));
+        }
     }
 
     Ok(json!({
         "appointments_next_30d_total": appointments_next_30d_total,
         "followup_appointments_next_30d_total": followup_appointments_next_30d_total,
-        "active_clinics": clinics.len(),
+        "active_clinics": active_clinics,
         "clinics": clinics,
     }))
 }
@@ -5369,7 +5401,7 @@ async fn load_patient_manager_risks(
                     p.last_name,
                     p.functional_labels
                 FROM patients p
-                JOIN patient_assignments pa
+                LEFT JOIN patient_assignments pa
                   ON pa.patient_id = p.id
                  AND pa.revoked_at IS NULL
                 WHERE p.is_active = true
@@ -6290,7 +6322,7 @@ async fn load_appointments_heatmap(
                 COALESCE(EXTRACT(HOUR FROM time_start)::int, 9) AS hour,
                 COUNT(*)::bigint AS c
            FROM appointments
-           WHERE 1=1 {clause}
+           WHERE status <> 'cancelled' {clause}
            GROUP BY 1, 2
            ORDER BY 1, 2"#
     );
@@ -6317,7 +6349,16 @@ async fn load_orders_by_phase_valued(
         r#"SELECT
                 phase,
                 COUNT(*)::bigint AS c,
-                COALESCE(SUM(COALESCE(total_actual, total_estimated, 0)), 0) AS value_sum
+                COALESCE(
+                    SUM(
+                        CASE
+                            WHEN UPPER(COALESCE(currency, 'EUR')) = 'EUR'
+                                THEN COALESCE(total_actual, total_estimated, 0)
+                            ELSE 0
+                        END
+                    ),
+                    0
+                ) AS value_sum
            FROM orders
            WHERE status <> 'cancelled' AND intake_state <> 'draft' {clause}
            GROUP BY 1
@@ -6376,7 +6417,7 @@ async fn load_top_providers(state: &AppState, clause: &str) -> Result<Vec<Value>
                 LIMIT 1
            ) primary_taxonomy ON TRUE
            JOIN appointments a ON a.provider_id = p.id
-           WHERE 1=1 {clause}
+           WHERE a.status <> 'cancelled' {clause}
            GROUP BY
                 p.id,
                 p.name,

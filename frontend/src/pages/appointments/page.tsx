@@ -239,6 +239,7 @@ const APPOINTMENT_REALTIME_EVENTS = [
   "concierge_service.cancelled",
   "concierge_service.billing_ready",
   "reminder.created",
+  "reminder.sent",
   "reminder.completed",
   "task.created",
   "task.status_changed",
@@ -1076,6 +1077,7 @@ function useStaffAppointmentsPageContent() {
     permissions,
     currentUserId: user?.id,
     interpreterId: detail?.interpreter_id,
+    interpreterResponse: detail?.interpreter_response,
     report: detailReport,
   });
   const reportReviewMeta = !detailReport

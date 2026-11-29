@@ -8,7 +8,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -63,12 +63,12 @@ async fn events_ws(
         )
             .into_response();
     }
-    let last_seq = query.last_seq.unwrap_or_default().max(0);
+    let requested_last_seq = query.last_seq.filter(|seq| *seq > 0);
 
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
         .on_upgrade(move |socket| {
-            handle_events_ws(socket, state, last_seq, client_ip, client_ip_str)
+            handle_events_ws(socket, state, requested_last_seq, client_ip, client_ip_str)
         })
         .into_response()
 }
@@ -76,7 +76,7 @@ async fn events_ws(
 async fn handle_events_ws(
     mut socket: WebSocket,
     state: AppState,
-    last_seq: i64,
+    requested_last_seq: Option<i64>,
     client_ip: Option<std::net::IpAddr>,
     client_ip_str: Option<String>,
 ) {
@@ -110,12 +110,22 @@ async fn handle_events_ws(
     let expiry_check = tokio::time::sleep(expires_in);
     tokio::pin!(expiry_check);
     let mut last_pong = tokio::time::Instant::now();
-    let mut cursor_seq = last_seq;
+    // Fresh connections without a prior cursor start at the live head so they
+    // never trigger a 48h historical replay storm; broadcast subscription above
+    // ensures zero gap between reading the head and streaming new events.
+    let should_replay = requested_last_seq.is_some();
+    let mut cursor_seq = match requested_last_seq {
+        Some(seq) => seq,
+        None => crate::realtime::latest_realtime_event_seq(&state)
+            .await
+            .unwrap_or(0),
+    };
 
     let connected = serde_json::json!({
         "type": "realtime.connected",
         "entity_type": "realtime",
         "entity_id": auth.user_id,
+        "seq": (cursor_seq > 0).then_some(cursor_seq),
         "payload": {
             "replay_after_seq": cursor_seq,
         },
@@ -131,14 +141,15 @@ async fn handle_events_ws(
         return;
     }
 
-    if !replay_events_after(
-        &mut socket,
-        &state,
-        &mut auth,
-        &mut cursor_seq,
-        client_ip_str.as_deref(),
-    )
-    .await
+    if should_replay
+        && !replay_events_after(
+            &mut socket,
+            &state,
+            &mut auth,
+            &mut cursor_seq,
+            client_ip_str.as_deref(),
+        )
+        .await
     {
         return;
     }
@@ -224,7 +235,8 @@ async fn handle_events_ws(
         if !release_workspace_allows_realtime_event(auth.role, &event.event_type) {
             continue;
         }
-        if matches!(event.entity_type.as_str(), "notification" | "message_peer")
+        if (matches!(event.entity_type.as_str(), "notification" | "message_peer")
+            || event.event_type == "announcement.dismissed")
             && !event.target_user_ids.contains(&auth.user_id)
         {
             continue;
@@ -248,7 +260,7 @@ async fn handle_events_ws(
 
         match can_receive_event(&state, &auth, &event).await {
             Ok(true) => {
-                if !send_event(&mut socket, auth.role, &event, auth.access_token_expires_at).await {
+                if !send_event(&mut socket, &auth, &event).await {
                     break;
                 }
             }
@@ -289,6 +301,10 @@ async fn replay_events_after(
             }
         };
         if scanned >= REPLAY_TOTAL_LIMIT {
+            *cursor_seq = crate::realtime::latest_realtime_event_seq(state)
+                .await
+                .unwrap_or(*cursor_seq)
+                .max(*cursor_seq);
             record_replay_events(scanned);
             return send_resync_required(socket, auth, Some(*cursor_seq)).await;
         }
@@ -305,6 +321,10 @@ async fn replay_events_after(
                         cursor_seq = *cursor_seq,
                         "failed to replay realtime events"
                     );
+                    *cursor_seq = crate::realtime::latest_realtime_event_seq(state)
+                        .await
+                        .unwrap_or(*cursor_seq)
+                        .max(*cursor_seq);
                     record_replay_events(scanned);
                     return send_resync_required(socket, auth, Some(*cursor_seq)).await;
                 }
@@ -325,7 +345,7 @@ async fn replay_events_after(
 
             match can_receive_event(state, auth, &event).await {
                 Ok(true) => {
-                    if !send_event(socket, auth.role, &event, auth.access_token_expires_at).await {
+                    if !send_event(socket, auth, &event).await {
                         record_replay_events(scanned);
                         return false;
                     }
@@ -373,17 +393,50 @@ fn project_event_for_role(
     std::borrow::Cow::Borrowed(event)
 }
 
-async fn send_event(
-    socket: &mut WebSocket,
-    role: Role,
-    event: &RealtimeEvent,
-    expires_at: chrono::DateTime<chrono::Utc>,
-) -> bool {
-    let projected = project_event_for_role(event, role);
-    let Ok(payload) = serde_json::to_string(projected.as_ref()) else {
+#[derive(Serialize)]
+struct WireRealtimeEvent<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seq: Option<i64>,
+    id: Uuid,
+    #[serde(rename = "type")]
+    event_type: &'a str,
+    entity_type: &'a str,
+    entity_id: Uuid,
+    patient_id: Option<Uuid>,
+    actor_user_id: Option<Uuid>,
+    payload: &'a serde_json::Value,
+    occurred_at: &'a str,
+}
+
+fn build_wire_event<'a>(event: &'a RealtimeEvent, auth: &AuthUser) -> WireRealtimeEvent<'a> {
+    // Strip internal routing metadata (`target_user_ids`, `role_names`) from
+    // every WebSocket frame. For portal logins, also redact staff actor UUIDs
+    // while keeping self-actor so multi-tab own-edit suppression still works.
+    let actor_user_id = if auth.role == Role::Patient {
+        event.actor_user_id.filter(|actor| *actor == auth.user_id)
+    } else {
+        event.actor_user_id
+    };
+    WireRealtimeEvent {
+        seq: event.seq,
+        id: event.id,
+        event_type: &event.event_type,
+        entity_type: &event.entity_type,
+        entity_id: event.entity_id,
+        patient_id: event.patient_id,
+        actor_user_id,
+        payload: &event.payload,
+        occurred_at: &event.occurred_at,
+    }
+}
+
+async fn send_event(socket: &mut WebSocket, auth: &AuthUser, event: &RealtimeEvent) -> bool {
+    let projected = project_event_for_role(event, auth.role);
+    let wire = build_wire_event(projected.as_ref(), auth);
+    let Ok(payload) = serde_json::to_string(&wire) else {
         return true;
     };
-    send_text_before_expiry(socket, payload, expires_at).await
+    send_text_before_expiry(socket, payload, auth.access_token_expires_at).await
 }
 
 async fn send_text_before_expiry(
@@ -515,7 +568,7 @@ async fn can_receive_event(
             let patient_id = event.patient_id.unwrap_or(event.entity_id);
             can_receive_patient_event(state, auth, patient_id).await
         }
-        "appointment" => can_receive_appointment_event(state, auth, event.entity_id).await,
+        "appointment" => can_receive_appointment_event(state, auth, event).await,
         "appointment_request" => {
             if let Some(patient_id) = event.patient_id {
                 can_receive_patient_event(state, auth, patient_id).await
@@ -535,7 +588,7 @@ async fn can_receive_event(
         // the appointment row scope, not the patient scope.
         "appointment_checklist" | "reminder" if payload_appointment_id(event).is_some() => {
             let appointment_id = payload_appointment_id(event).unwrap_or_default();
-            can_receive_appointment_event(state, auth, appointment_id).await
+            can_receive_appointment_row_event(state, auth, appointment_id).await
         }
         // An order checklist item is part of the order pipeline: closed to
         // the concierge's and the team lead's order projection and to roles
@@ -588,7 +641,7 @@ async fn can_receive_event(
         | "notification_channel"
         | "session"
         | "pending_login" => Ok(matches!(auth.role, Role::Ceo | Role::ItAdmin)),
-        "announcement" => Ok(true),
+        "announcement" => Ok(false),
         "message_peer" => Ok(false),
         "notification" => Ok(false),
         _ => Ok(false),
@@ -685,6 +738,7 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
                 "concierge_service.created"
                     | "concierge_service.updated"
                     | "concierge_service.cancelled"
+                    | "concierge_service.deleted"
                     | "concierge_service.billing_ready"
             ) =>
         {
@@ -733,9 +787,9 @@ async fn can_receive_portal_event(
     };
     match portal_event_rule(event) {
         PortalEventRule::Never => Ok(false),
-        PortalEventRule::Addressed => Ok(addressed
-            || event.role_names.iter().any(|role| role == "patient")
-            || event.entity_type == "announcement"),
+        PortalEventRule::Addressed => {
+            Ok(addressed || event.role_names.iter().any(|role| role == "patient"))
+        }
         PortalEventRule::OwnPatient => own_patient.await,
         PortalEventRule::AddressedOwnPatient => {
             if !addressed {
@@ -743,9 +797,7 @@ async fn can_receive_portal_event(
             }
             own_patient.await
         }
-        PortalEventRule::Appointment => {
-            can_receive_appointment_event(state, auth, event.entity_id).await
-        }
+        PortalEventRule::Appointment => can_receive_appointment_event(state, auth, event).await,
         PortalEventRule::Recommendation => {
             let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
                 return Ok(false);
@@ -755,6 +807,13 @@ async fn can_receive_portal_event(
                 .or_else(|| (event.entity_type == "patient").then_some(event.entity_id));
             if event_patient_id != Some(patient_id) {
                 return Ok(false);
+            }
+            if event.event_type == "recommendation.deleted" {
+                return Ok(event
+                    .payload
+                    .get("portal_visible")
+                    .and_then(|value| value.as_bool())
+                    == Some(true));
             }
             let Some(recommendation_id) = payload_uuid(event, "recommendation_id") else {
                 return Ok(false);
@@ -1095,6 +1154,53 @@ fn appointment_event_role_decision(role: Role) -> Option<bool> {
 }
 
 async fn can_receive_appointment_event(
+    state: &AppState,
+    auth: &AuthUser,
+    event: &RealtimeEvent,
+) -> Result<bool, axum::response::Response> {
+    if event.event_type == "appointment.deleted" {
+        return can_receive_deleted_appointment_event(state, auth, event).await;
+    }
+    can_receive_appointment_row_event(state, auth, event.entity_id).await
+}
+
+async fn can_receive_deleted_appointment_event(
+    state: &AppState,
+    auth: &AuthUser,
+    event: &RealtimeEvent,
+) -> Result<bool, axum::response::Response> {
+    if let Some(decision) = appointment_event_role_decision(auth.role) {
+        return Ok(decision);
+    }
+    let Some(patient_id) = event.patient_id else {
+        return Ok(false);
+    };
+    if auth.role == Role::Patient {
+        let portal_released = event
+            .payload
+            .get("portal_released")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        if !portal_released {
+            return Ok(false);
+        }
+        return can_receive_patient_event(state, auth, patient_id).await;
+    }
+    if crate::routes::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, false)
+        .await?
+    {
+        return Ok(false);
+    }
+    let scope = access::AppointmentScope::for_role(auth.role);
+    let interpreter_id = payload_uuid(event, "interpreter_id");
+    let owner_user_id = payload_uuid(event, "owner_user_id");
+    match scope.admits_directly(auth.user_id, interpreter_id, owner_user_id) {
+        Some(allowed) => Ok(allowed),
+        None => can_receive_patient_event(state, auth, patient_id).await,
+    }
+}
+
+async fn can_receive_appointment_row_event(
     state: &AppState,
     auth: &AuthUser,
     appointment_id: Uuid,

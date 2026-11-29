@@ -530,6 +530,7 @@ export function deletePatientNarrative(patientId: string, narrativeId: string) {
 export function savePatientVerlauf(patientId: string, items: ClinicalVerlaufEntry[]) {
   return postJson(`/patients/${patientId}/verlauf`, {
     items: items.map((item) => ({
+      id: item.id ?? null,
       case_id: item.case_id ?? null,
       provider_id: item.provider_id,
       doctor_id: item.doctor_id,

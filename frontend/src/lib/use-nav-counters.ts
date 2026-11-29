@@ -16,7 +16,9 @@ const LEAD_EVENTS = [
 const CHAT_NOTIFICATION_EVENTS = [
   "notification.created",
   "notification.read",
+  "notification.deleted",
   "notifications.read_all",
+  "realtime.resync_required",
 ] as const;
 
 const REFRESH_INTERVAL_MS = 60_000;

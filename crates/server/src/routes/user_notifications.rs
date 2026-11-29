@@ -108,12 +108,22 @@ async fn list_notifications(
            LEFT JOIN direct_messages dm ON dm.id = n.source_message_id
            WHERE n.user_id = $1
              -- Portal patient isolation: selected child or active non-expired children.
+             -- Patient-scoped entity types whose underlying row was deleted and
+             -- carry no stamped patient_id fail closed instead of leaking across children.
              AND (NOT $2::bool
-                  OR COALESCE(
-                      n.patient_id,
-                      dm.patient_id,
-                      user_notification_patient(n.entity_type, n.entity_id)
-                  ) IS NULL
+                  OR (
+                      COALESCE(
+                          n.patient_id,
+                          dm.patient_id,
+                          user_notification_patient(n.entity_type, n.entity_id)
+                      ) IS NULL
+                      AND COALESCE(n.entity_type, '') NOT IN (
+                          'patient', 'recommendation', 'appointment', 'appointment_request',
+                          'document', 'invoice', 'order', 'case', 'concierge_service',
+                          'privacy_request', 'feedback', 'translation_request',
+                          'patient_service_package', 'service_package'
+                      )
+                  )
                   OR COALESCE(
                       n.patient_id,
                       dm.patient_id,
@@ -175,11 +185,19 @@ async fn unread_count(
            LEFT JOIN direct_messages dm ON dm.id = n.source_message_id
            WHERE n.user_id = $1 AND NOT n.is_read
              AND (NOT $2::bool
-                  OR COALESCE(
-                      n.patient_id,
-                      dm.patient_id,
-                      user_notification_patient(n.entity_type, n.entity_id)
-                  ) IS NULL
+                  OR (
+                      COALESCE(
+                          n.patient_id,
+                          dm.patient_id,
+                          user_notification_patient(n.entity_type, n.entity_id)
+                      ) IS NULL
+                      AND COALESCE(n.entity_type, '') NOT IN (
+                          'patient', 'recommendation', 'appointment', 'appointment_request',
+                          'document', 'invoice', 'order', 'case', 'concierge_service',
+                          'privacy_request', 'feedback', 'translation_request',
+                          'patient_service_package', 'service_package'
+                      )
+                  )
                   OR COALESCE(
                       n.patient_id,
                       dm.patient_id,
@@ -221,11 +239,19 @@ async fn mark_read(
            WHERE n.id = $1
              AND n.user_id = $2
              AND (NOT $3::bool
-                  OR COALESCE(
-                      n.patient_id,
-                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
-                      user_notification_patient(n.entity_type, n.entity_id)
-                  ) IS NULL
+                  OR (
+                      COALESCE(
+                          n.patient_id,
+                          (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                          user_notification_patient(n.entity_type, n.entity_id)
+                      ) IS NULL
+                      AND COALESCE(n.entity_type, '') NOT IN (
+                          'patient', 'recommendation', 'appointment', 'appointment_request',
+                          'document', 'invoice', 'order', 'case', 'concierge_service',
+                          'privacy_request', 'feedback', 'translation_request',
+                          'patient_service_package', 'service_package'
+                      )
+                  )
                   OR COALESCE(
                       n.patient_id,
                       (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
@@ -278,11 +304,19 @@ async fn mark_all_read(
            SET is_read = true
            WHERE n.user_id = $1 AND NOT n.is_read
              AND (NOT $2::bool
-                  OR COALESCE(
-                      n.patient_id,
-                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
-                      user_notification_patient(n.entity_type, n.entity_id)
-                  ) IS NULL
+                  OR (
+                      COALESCE(
+                          n.patient_id,
+                          (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                          user_notification_patient(n.entity_type, n.entity_id)
+                      ) IS NULL
+                      AND COALESCE(n.entity_type, '') NOT IN (
+                          'patient', 'recommendation', 'appointment', 'appointment_request',
+                          'document', 'invoice', 'order', 'case', 'concierge_service',
+                          'privacy_request', 'feedback', 'translation_request',
+                          'patient_service_package', 'service_package'
+                      )
+                  )
                   OR COALESCE(
                       n.patient_id,
                       (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),

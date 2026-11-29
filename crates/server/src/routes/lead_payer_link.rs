@@ -3806,6 +3806,24 @@ async fn send_code(State(state): State<AppState>, headers: HeaderMap, body: Byte
         Ok(link) => link,
         Err(refusal) => return refusal.into_response(),
     };
+    let already_submitted: bool = match sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM lead_payer_statements WHERE lead_id = $1 AND submitted_at IS NOT NULL)",
+    )
+    .bind(link.lead_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return intake::internal(error, "check submitted payer statement"),
+    };
+    if already_submitted {
+        return coded(
+            StatusCode::CONFLICT,
+            "statement_already_submitted",
+            "The payer statement has already been submitted",
+            json!({}),
+        );
+    }
     let now = Utc::now().trunc_subsecs(6);
     let rate_limited = |wait: i64| {
         coded(
@@ -3823,7 +3841,7 @@ async fn send_code(State(state): State<AppState>, headers: HeaderMap, body: Byte
     }
     let recent: Vec<DateTime<Utc>> = match sqlx::query_scalar(
         r#"SELECT created_at FROM lead_payer_link_emails
-           WHERE link_id = $1 AND kind = 'code' AND created_at > $2
+           WHERE link_id = $1 AND kind = 'code' AND status = 'sent' AND created_at > $2
            ORDER BY created_at"#,
     )
     .bind(link.id)
@@ -4021,6 +4039,24 @@ async fn verify_code(State(state): State<AppState>, headers: HeaderMap, body: By
         Ok(link) => link,
         Err(refusal) => return refusal.into_response(),
     };
+    let already_submitted: bool = match sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM lead_payer_statements WHERE lead_id = $1 AND submitted_at IS NOT NULL)",
+    )
+    .bind(link.lead_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return intake::internal(error, "check submitted payer statement"),
+    };
+    if already_submitted {
+        return coded(
+            StatusCode::CONFLICT,
+            "statement_already_submitted",
+            "The payer statement has already been submitted",
+            json!({}),
+        );
+    }
     let now = Utc::now();
     let Some(expected) = link
         .code_hash
@@ -7212,6 +7248,16 @@ pub(crate) async fn revoke_for_conversion(
     actor: Uuid,
 ) -> Result<(), sqlx::Error> {
     revoke_active(conn, lead_id, "lead_converted", Some(actor))
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn revoke_for_archive(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    actor: Uuid,
+) -> Result<(), sqlx::Error> {
+    revoke_active(conn, lead_id, "staff_revoked", Some(actor))
         .await
         .map(|_| ())
 }

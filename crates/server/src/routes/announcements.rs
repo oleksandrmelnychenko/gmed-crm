@@ -372,6 +372,7 @@ async fn create_announcement(
                 Some(auth.user_id),
                 "announcement.created",
                 id,
+                &input.audience,
                 serde_json::json!({
                     "is_active": input.is_active,
                 }),
@@ -402,6 +403,14 @@ async fn update_announcement(
     let ends: Option<chrono::DateTime<chrono::Utc>> =
         body.ends_at.as_deref().and_then(parse_admin_datetime);
 
+    let previous_audience =
+        sqlx::query_scalar::<_, String>("SELECT audience FROM announcements WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+
     match sqlx::query(
         r#"UPDATE announcements
            SET title = $2, message = $3, variant = $4, audience = $5, is_active = $6, ends_at = $7
@@ -431,11 +440,16 @@ async fn update_announcement(
                     "ends_at": ends,
                 }),
             ));
+            let publish_audience = match previous_audience.as_deref() {
+                Some(prev) if prev != input.audience => "all",
+                _ => input.audience.as_str(),
+            };
             crate::realtime::publish_announcement_event(
                 &state,
                 Some(auth.user_id),
                 "announcement.updated",
                 id,
+                publish_audience,
                 serde_json::json!({
                     "is_active": input.is_active,
                 }),
@@ -460,11 +474,14 @@ async fn delete_announcement(
         return e;
     }
 
-    let deleted = sqlx::query!("DELETE FROM announcements WHERE id = $1", id)
-        .execute(&state.db)
-        .await;
-    match deleted {
-        Ok(result) if result.rows_affected() > 0 => {
+    let deleted = sqlx::query_scalar::<_, String>(
+        "DELETE FROM announcements WHERE id = $1 RETURNING audience",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await;
+    let deleted_audience = match deleted {
+        Ok(Some(audience)) => {
             state.audit_sender.try_send(audit::domain_event(
                 "delete_announcement",
                 Some(auth.user_id),
@@ -472,21 +489,25 @@ async fn delete_announcement(
                 Some(id),
                 serde_json::json!({}),
             ));
+            Some(audience)
         }
-        Ok(_) => {}
+        Ok(None) => None,
         Err(e) => {
             tracing::error!(error = %e, "delete announcement");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
+    };
+    if let Some(audience) = deleted_audience {
+        crate::realtime::publish_announcement_event(
+            &state,
+            Some(auth.user_id),
+            "announcement.deleted",
+            id,
+            &audience,
+            serde_json::json!({}),
+        )
+        .await;
     }
-    crate::realtime::publish_announcement_event(
-        &state,
-        Some(auth.user_id),
-        "announcement.deleted",
-        id,
-        serde_json::json!({}),
-    )
-    .await;
     Json(serde_json::json!({"ok": true})).into_response()
 }
 

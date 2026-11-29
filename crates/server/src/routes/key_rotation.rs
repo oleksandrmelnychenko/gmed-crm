@@ -769,112 +769,138 @@ async fn rewrap_double_encrypted_attachments(
     aad_prefix: &'static str,
     extra_filter: &'static str,
 ) -> Result<u64, RewrapError> {
-    let select_ids_sql = format!(
-        "SELECT id FROM {table} WHERE encryption_key_id <> $1 {extra_filter} ORDER BY created_at LIMIT $2"
-    );
-    let candidate_ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(select_ids_sql))
-        .bind(active)
-        .bind(batch_size)
-        .fetch_all(pool)
-        .await?;
-
     let doc_dir = Path::new(DOCUMENTS_UPLOAD_DIR);
     let mut rotated = 0u64;
+    let max_scanned = (batch_size.max(1) as u64).saturating_mul(10);
+    let mut scanned = 0u64;
+    let mut cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = None;
 
-    for id in candidate_ids {
-        let mut tx = pool.begin().await?;
-        let lock_sql = format!(
-            "SELECT {parent_col} AS parent_id, storage_key, file_nonce, encryption_key_id \
-             FROM {table} WHERE id = $1 AND encryption_key_id <> $2 {extra_filter} FOR UPDATE SKIP LOCKED"
+    while (rotated as i64) < batch_size && scanned < max_scanned {
+        let select_ids_sql = format!(
+            "SELECT id, created_at FROM {table} \
+             WHERE encryption_key_id <> $1 {extra_filter} \
+               AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
+             ORDER BY created_at, id LIMIT $2"
         );
-        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(lock_sql))
-            .bind(id)
+        let candidates = sqlx::query(sqlx::AssertSqlSafe(select_ids_sql))
             .bind(active)
-            .fetch_optional(&mut *tx)
-            .await?
-        else {
-            tx.commit().await?;
-            continue;
-        };
-
-        let parent_id: Uuid = row.try_get("parent_id")?;
-        let old_storage_key: String = row.try_get("storage_key")?;
-        let old_nonce: Vec<u8> = row.try_get("file_nonce")?;
-        let old_key_id: String = row.try_get("encryption_key_id")?;
-
-        if !is_safe_relative_storage_key(&old_storage_key) {
-            tracing::warn!(table, attachment_id = %id, "rewrap: unsafe storage_key, skipping");
-            tx.commit().await?;
-            continue;
+            .bind(batch_size)
+            .bind(cursor.map(|(ts, _)| ts))
+            .bind(cursor.map(|(_, id)| id))
+            .fetch_all(pool)
+            .await?;
+        if candidates.is_empty() {
+            break;
         }
-        let old_path = doc_dir.join(&old_storage_key);
-        let raw_on_disk = match tokio::fs::read(&old_path).await {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                tracing::warn!(error = %e, table, attachment_id = %id, "rewrap: attachment file missing, skipping");
+        let fetched_len = candidates.len();
+
+        for candidate in candidates {
+            let id: Uuid = candidate.try_get("id")?;
+            let created_at: chrono::DateTime<chrono::Utc> = candidate.try_get("created_at")?;
+            cursor = Some((created_at, id));
+            scanned += 1;
+            if (rotated as i64) >= batch_size || scanned > max_scanned {
+                break;
+            }
+
+            let mut tx = pool.begin().await?;
+            let lock_sql = format!(
+                "SELECT {parent_col} AS parent_id, storage_key, file_nonce, encryption_key_id \
+                 FROM {table} WHERE id = $1 AND encryption_key_id <> $2 {extra_filter} FOR UPDATE SKIP LOCKED"
+            );
+            let Some(row) = sqlx::query(sqlx::AssertSqlSafe(lock_sql))
+                .bind(id)
+                .bind(active)
+                .fetch_optional(&mut *tx)
+                .await?
+            else {
+                tx.commit().await?;
+                continue;
+            };
+
+            let parent_id: Uuid = row.try_get("parent_id")?;
+            let old_storage_key: String = row.try_get("storage_key")?;
+            let old_nonce: Vec<u8> = row.try_get("file_nonce")?;
+            let old_key_id: String = row.try_get("encryption_key_id")?;
+
+            if !is_safe_relative_storage_key(&old_storage_key) {
+                tracing::warn!(table, attachment_id = %id, "rewrap: unsafe storage_key, skipping");
                 tx.commit().await?;
                 continue;
             }
-        };
+            let old_path = doc_dir.join(&old_storage_key);
+            let raw_on_disk = match tokio::fs::read(&old_path).await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::warn!(error = %e, table, attachment_id = %id, "rewrap: attachment file missing, skipping");
+                    tx.commit().await?;
+                    continue;
+                }
+            };
 
-        // Unwrap outer document blob envelope, then inner DB-keyed layer.
-        let inner_ct = registry
-            .open_blob(&raw_on_disk)
-            .map_err(|_| RewrapError::Decrypt(id))?;
-        let aad = format!("{aad_prefix}:{parent_id}:{id}");
-        let plaintext = registry
-            .decrypt_aad(&old_key_id, domain, aad.as_bytes(), &inner_ct, &old_nonce)
-            .map_err(|_| RewrapError::Decrypt(id))?;
+            // Unwrap outer document blob envelope, then inner DB-keyed layer.
+            let inner_ct = registry
+                .open_blob(&raw_on_disk)
+                .map_err(|_| RewrapError::Decrypt(id))?;
+            let aad = format!("{aad_prefix}:{parent_id}:{id}");
+            let plaintext = registry
+                .decrypt_aad(&old_key_id, domain, aad.as_bytes(), &inner_ct, &old_nonce)
+                .map_err(|_| RewrapError::Decrypt(id))?;
 
-        let (new_inner_ct, new_nonce, _) = registry
-            .encrypt_aad(domain, aad.as_bytes(), &plaintext)
-            .map_err(|_| RewrapError::Encrypt)?;
-        let new_outer_blob = registry
-            .seal_blob(&new_inner_ct)
-            .map_err(|_| RewrapError::Encrypt)?;
+            let (new_inner_ct, new_nonce, _) = registry
+                .encrypt_aad(domain, aad.as_bytes(), &plaintext)
+                .map_err(|_| RewrapError::Encrypt)?;
+            let new_outer_blob = registry
+                .seal_blob(&new_inner_ct)
+                .map_err(|_| RewrapError::Encrypt)?;
 
-        let new_storage_key = new_rotated_storage_key(&old_storage_key);
-        let new_path = doc_dir.join(&new_storage_key);
-        if let Some(parent_dir) = new_path.parent()
-            && let Err(e) = tokio::fs::create_dir_all(parent_dir).await
-        {
-            return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
-                "create dir failed during rewrap: {e}"
-            ))));
+            let new_storage_key = new_rotated_storage_key(&old_storage_key);
+            let new_path = doc_dir.join(&new_storage_key);
+            if let Some(parent_dir) = new_path.parent()
+                && let Err(e) = tokio::fs::create_dir_all(parent_dir).await
+            {
+                return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
+                    "create dir failed during rewrap: {e}"
+                ))));
+            }
+            if let Err(e) = write_new_private_file(&new_path, &new_outer_blob).await {
+                let _ = tokio::fs::remove_file(&new_path).await;
+                return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
+                    "fs write failed during rewrap: {e}"
+                ))));
+            }
+
+            let update_sql = format!(
+                "UPDATE {table} SET storage_key = $1, file_nonce = $2, encryption_key_id = $3 WHERE id = $4"
+            );
+            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(update_sql))
+                .bind(&new_storage_key)
+                .bind(&new_nonce)
+                .bind(active)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+            {
+                let _ = tokio::fs::remove_file(&new_path).await;
+                return Err(RewrapError::Sql(e));
+            }
+
+            if let Err(e) = tx.commit().await {
+                let _ = tokio::fs::remove_file(&new_path).await;
+                return Err(RewrapError::Sql(e));
+            }
+
+            if let Err(e) = tokio::fs::remove_file(&old_path).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(error = %e, table, attachment_id = %id, "rewrap: failed to remove old attachment file");
+            }
+            rotated += 1;
         }
-        if let Err(e) = write_new_private_file(&new_path, &new_outer_blob).await {
-            let _ = tokio::fs::remove_file(&new_path).await;
-            return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
-                "fs write failed during rewrap: {e}"
-            ))));
-        }
 
-        let update_sql = format!(
-            "UPDATE {table} SET storage_key = $1, file_nonce = $2, encryption_key_id = $3 WHERE id = $4"
-        );
-        if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(update_sql))
-            .bind(&new_storage_key)
-            .bind(&new_nonce)
-            .bind(active)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-        {
-            let _ = tokio::fs::remove_file(&new_path).await;
-            return Err(RewrapError::Sql(e));
+        if fetched_len < batch_size as usize {
+            break;
         }
-
-        if let Err(e) = tx.commit().await {
-            let _ = tokio::fs::remove_file(&new_path).await;
-            return Err(RewrapError::Sql(e));
-        }
-
-        if let Err(e) = tokio::fs::remove_file(&old_path).await
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(error = %e, table, attachment_id = %id, "rewrap: failed to remove old attachment file");
-        }
-        rotated += 1;
     }
 
     Ok(rotated)
@@ -893,197 +919,223 @@ pub async fn rewrap_messages(
 ) -> Result<RewrapReport, RewrapError> {
     let active = registry.active_id().to_string();
 
-    // Candidate IDs for direct_messages: non-active key rows + legacy plaintext message rows.
-    let candidate_ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT id
-           FROM direct_messages
-           WHERE redacted_at IS NULL
-             AND (
-                 (encryption_key_id IS NOT NULL
-                  AND encryption_key_id <> $1
-                  AND (message_ciphertext IS NOT NULL OR attachment_nonce IS NOT NULL))
-                 OR (message IS NOT NULL AND message_ciphertext IS NULL AND e2e_ciphertext IS NULL)
-             )
-           ORDER BY created_at
-           LIMIT $2"#,
-    )
-    .bind(&active)
-    .bind(batch_size)
-    .fetch_all(pool)
-    .await?;
-
     let mut messages_rewrapped: u64 = 0;
     let mut attachments_rewrapped: u64 = 0;
     let chat_dir = Path::new(super::messages::CHAT_UPLOAD_DIR);
+    let max_scanned = (batch_size.max(1) as u64).saturating_mul(10);
+    let mut scanned = 0u64;
+    let mut cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = None;
 
-    for id in candidate_ids {
-        let mut tx = pool.begin().await?;
-        let Some(row) = sqlx::query(
-            r#"SELECT id, from_user, to_user, message,
-                      message_ciphertext, message_nonce,
-                      attachment_key, attachment_nonce, encryption_key_id
+    while (messages_rewrapped as i64) < batch_size && scanned < max_scanned {
+        // Candidate IDs for direct_messages: non-active key rows + legacy plaintext message rows.
+        let candidates = sqlx::query(
+            r#"SELECT id, created_at
                FROM direct_messages
-               WHERE id = $1
-                 AND redacted_at IS NULL
+               WHERE redacted_at IS NULL
+                 AND deleted_at IS NULL
                  AND (
                      (encryption_key_id IS NOT NULL
-                      AND encryption_key_id <> $2
+                      AND encryption_key_id <> $1
                       AND (message_ciphertext IS NOT NULL OR attachment_nonce IS NOT NULL))
                      OR (message IS NOT NULL AND message_ciphertext IS NULL AND e2e_ciphertext IS NULL)
                  )
-               FOR UPDATE SKIP LOCKED"#,
+                 AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4))
+               ORDER BY created_at, id
+               LIMIT $2"#,
         )
-        .bind(id)
         .bind(&active)
-        .fetch_optional(&mut *tx)
-        .await?
-        else {
-            tx.commit().await?;
-            continue;
-        };
+        .bind(batch_size)
+        .bind(cursor.map(|(ts, _)| ts))
+        .bind(cursor.map(|(_, id)| id))
+        .fetch_all(pool)
+        .await?;
+        if candidates.is_empty() {
+            break;
+        }
+        let fetched_len = candidates.len();
 
-        let from_user: Uuid = row.try_get("from_user").unwrap_or_else(|_| Uuid::nil());
-        let to_user: Uuid = row.try_get("to_user").unwrap_or_else(|_| Uuid::nil());
-        let old_key_id: String = row
-            .try_get::<Option<String>, _>("encryption_key_id")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| LEGACY_KEY_ID.to_string());
-
-        let body_aad = message_body_aad(from_user, to_user);
-        let old_ct: Option<Vec<u8>> = row.try_get("message_ciphertext").ok().flatten();
-        let old_nonce: Option<Vec<u8>> = row.try_get("message_nonce").ok().flatten();
-        let legacy_plain: Option<String> = row.try_get("message").ok().flatten();
-
-        let new_msg = match (
-            old_ct.as_deref(),
-            old_nonce.as_deref(),
-            legacy_plain.as_deref(),
-        ) {
-            (Some(ct), Some(nonce), _) if !ct.is_empty() => {
-                let pt = registry
-                    .decrypt_aad(
-                        &old_key_id,
-                        Domain::DirectMessages,
-                        body_aad.as_bytes(),
-                        ct,
-                        nonce,
-                    )
-                    .map_err(|_| RewrapError::Decrypt(id))?;
-                let (new_ct, new_nonce, _) = registry
-                    .encrypt_aad(Domain::DirectMessages, body_aad.as_bytes(), &pt)
-                    .map_err(|_| RewrapError::Encrypt)?;
-                Some((new_ct, new_nonce))
+        for candidate in candidates {
+            let id: Uuid = candidate.try_get("id")?;
+            let created_at: chrono::DateTime<chrono::Utc> = candidate.try_get("created_at")?;
+            cursor = Some((created_at, id));
+            scanned += 1;
+            if (messages_rewrapped as i64) >= batch_size || scanned > max_scanned {
+                break;
             }
-            (None, _, Some(plain)) => {
-                let (new_ct, new_nonce, _) = registry
-                    .encrypt_str_aad(Domain::DirectMessages, body_aad.as_bytes(), plain)
-                    .map_err(|_| RewrapError::Encrypt)?;
-                Some((new_ct, new_nonce))
-            }
-            _ => None,
-        };
 
-        let attachment_key: Option<String> = row.try_get("attachment_key").ok().flatten();
-        let attachment_nonce: Option<Vec<u8>> = row.try_get("attachment_nonce").ok().flatten();
-        let mut new_attachment: Option<(String, Vec<u8>, PathBuf, PathBuf)> = None;
-
-        if let (Some(file_key), Some(old_n)) = (&attachment_key, &attachment_nonce) {
-            if !is_safe_relative_storage_key(file_key) {
-                tracing::warn!(message_id = %id, "rewrap: unsafe chat attachment_key, skipping");
+            let mut tx = pool.begin().await?;
+            let Some(row) = sqlx::query(
+                r#"SELECT id, from_user, to_user, message,
+                          message_ciphertext, message_nonce,
+                          attachment_key, attachment_nonce, encryption_key_id
+                   FROM direct_messages
+                   WHERE id = $1
+                     AND redacted_at IS NULL
+                     AND deleted_at IS NULL
+                     AND (
+                         (encryption_key_id IS NOT NULL
+                          AND encryption_key_id <> $2
+                          AND (message_ciphertext IS NOT NULL OR attachment_nonce IS NOT NULL))
+                         OR (message IS NOT NULL AND message_ciphertext IS NULL AND e2e_ciphertext IS NULL)
+                     )
+                   FOR UPDATE SKIP LOCKED"#,
+            )
+            .bind(id)
+            .bind(&active)
+            .fetch_optional(&mut *tx)
+            .await?
+            else {
                 tx.commit().await?;
                 continue;
-            }
-            let old_path = chat_dir.join(file_key);
-            match tokio::fs::read(&old_path).await {
-                Ok(old_bytes) => {
-                    let att_aad = message_attachment_aad(from_user, to_user);
+            };
+
+            let from_user: Uuid = row.try_get("from_user").unwrap_or_else(|_| Uuid::nil());
+            let to_user: Uuid = row.try_get("to_user").unwrap_or_else(|_| Uuid::nil());
+            let old_key_id: String = row
+                .try_get::<Option<String>, _>("encryption_key_id")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| LEGACY_KEY_ID.to_string());
+
+            let body_aad = message_body_aad(from_user, to_user);
+            let old_ct: Option<Vec<u8>> = row.try_get("message_ciphertext").ok().flatten();
+            let old_nonce: Option<Vec<u8>> = row.try_get("message_nonce").ok().flatten();
+            let legacy_plain: Option<String> = row.try_get("message").ok().flatten();
+
+            let new_msg = match (
+                old_ct.as_deref(),
+                old_nonce.as_deref(),
+                legacy_plain.as_deref(),
+            ) {
+                (Some(ct), Some(nonce), _) if !ct.is_empty() => {
                     let pt = registry
                         .decrypt_aad(
                             &old_key_id,
-                            Domain::ChatAttachments,
-                            att_aad.as_bytes(),
-                            &old_bytes,
-                            old_n,
+                            Domain::DirectMessages,
+                            body_aad.as_bytes(),
+                            ct,
+                            nonce,
                         )
                         .map_err(|_| RewrapError::Decrypt(id))?;
-                    let (new_bytes, new_n, _) = registry
-                        .encrypt_aad(Domain::ChatAttachments, att_aad.as_bytes(), &pt)
+                    let (new_ct, new_nonce, _) = registry
+                        .encrypt_aad(Domain::DirectMessages, body_aad.as_bytes(), &pt)
                         .map_err(|_| RewrapError::Encrypt)?;
-                    let new_key = new_rotated_storage_key(file_key);
-                    let new_path = chat_dir.join(&new_key);
-                    if let Err(e) = write_new_private_file(&new_path, &new_bytes).await {
-                        let _ = tokio::fs::remove_file(&new_path).await;
-                        tracing::error!(error = %e, message_id = %id, "rewrap write chat attachment");
-                        return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
-                            "fs write failed during rewrap: {e}"
-                        ))));
-                    }
-                    new_attachment = Some((new_key, new_n, new_path, old_path));
+                    Some((new_ct, new_nonce))
                 }
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        message_id = %id,
-                        "rewrap: chat attachment file missing, skipping"
-                    );
+                (None, _, Some(plain)) => {
+                    let (new_ct, new_nonce, _) = registry
+                        .encrypt_str_aad(Domain::DirectMessages, body_aad.as_bytes(), plain)
+                        .map_err(|_| RewrapError::Encrypt)?;
+                    Some((new_ct, new_nonce))
+                }
+                _ => None,
+            };
+
+            let attachment_key: Option<String> = row.try_get("attachment_key").ok().flatten();
+            let attachment_nonce: Option<Vec<u8>> = row.try_get("attachment_nonce").ok().flatten();
+            let mut new_attachment: Option<(String, Vec<u8>, PathBuf, PathBuf)> = None;
+
+            if let (Some(file_key), Some(old_n)) = (&attachment_key, &attachment_nonce) {
+                if !is_safe_relative_storage_key(file_key) {
+                    tracing::warn!(message_id = %id, "rewrap: unsafe chat attachment_key, skipping");
                     tx.commit().await?;
                     continue;
                 }
+                let old_path = chat_dir.join(file_key);
+                match tokio::fs::read(&old_path).await {
+                    Ok(old_bytes) => {
+                        let att_aad = message_attachment_aad(from_user, to_user);
+                        let pt = registry
+                            .decrypt_aad(
+                                &old_key_id,
+                                Domain::ChatAttachments,
+                                att_aad.as_bytes(),
+                                &old_bytes,
+                                old_n,
+                            )
+                            .map_err(|_| RewrapError::Decrypt(id))?;
+                        let (new_bytes, new_n, _) = registry
+                            .encrypt_aad(Domain::ChatAttachments, att_aad.as_bytes(), &pt)
+                            .map_err(|_| RewrapError::Encrypt)?;
+                        let new_key = new_rotated_storage_key(file_key);
+                        let new_path = chat_dir.join(&new_key);
+                        if let Err(e) = write_new_private_file(&new_path, &new_bytes).await {
+                            let _ = tokio::fs::remove_file(&new_path).await;
+                            tracing::error!(error = %e, message_id = %id, "rewrap write chat attachment");
+                            return Err(RewrapError::Sql(sqlx::Error::Protocol(format!(
+                                "fs write failed during rewrap: {e}"
+                            ))));
+                        }
+                        new_attachment = Some((new_key, new_n, new_path, old_path));
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            message_id = %id,
+                            "rewrap: chat attachment file missing, skipping"
+                        );
+                        tx.commit().await?;
+                        continue;
+                    }
+                }
             }
+
+            let (new_msg_ct, new_msg_nonce) = match new_msg {
+                Some((ct, nonce)) => (Some(ct), Some(nonce)),
+                None => (None, None),
+            };
+            let (new_att_key, new_att_nonce) = match &new_attachment {
+                Some((k, n, _, _)) => (Some(k.as_str()), Some(n.as_slice())),
+                None => (None, None),
+            };
+
+            let update_result = sqlx::query(
+                r#"UPDATE direct_messages
+                   SET message = NULL,
+                       message_ciphertext = COALESCE($1, message_ciphertext),
+                       message_nonce = COALESCE($2, message_nonce),
+                       attachment_key = COALESCE($3, attachment_key),
+                       attachment_nonce = COALESCE($4, attachment_nonce),
+                       encryption_key_id = $5
+                   WHERE id = $6"#,
+            )
+            .bind(new_msg_ct.as_deref())
+            .bind(new_msg_nonce.as_deref())
+            .bind(new_att_key)
+            .bind(new_att_nonce)
+            .bind(&active)
+            .bind(id)
+            .execute(&mut *tx)
+            .await;
+
+            if let Err(e) = update_result {
+                if let Some((_, _, new_path, _)) = new_attachment {
+                    let _ = tokio::fs::remove_file(&new_path).await;
+                }
+                return Err(RewrapError::Sql(e));
+            }
+
+            if let Err(e) = tx.commit().await {
+                if let Some((_, _, new_path, _)) = new_attachment {
+                    let _ = tokio::fs::remove_file(&new_path).await;
+                }
+                return Err(RewrapError::Sql(e));
+            }
+
+            if let Some((_, _, _, old_path)) = new_attachment {
+                attachments_rewrapped += 1;
+                if let Err(e) = tokio::fs::remove_file(&old_path).await
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(error = %e, message_id = %id, "rewrap: failed to remove old chat attachment");
+                }
+            }
+            messages_rewrapped += 1;
         }
 
-        let (new_msg_ct, new_msg_nonce) = match new_msg {
-            Some((ct, nonce)) => (Some(ct), Some(nonce)),
-            None => (None, None),
-        };
-        let (new_att_key, new_att_nonce) = match &new_attachment {
-            Some((k, n, _, _)) => (Some(k.as_str()), Some(n.as_slice())),
-            None => (None, None),
-        };
-
-        let update_result = sqlx::query(
-            r#"UPDATE direct_messages
-               SET message = NULL,
-                   message_ciphertext = COALESCE($1, message_ciphertext),
-                   message_nonce = COALESCE($2, message_nonce),
-                   attachment_key = COALESCE($3, attachment_key),
-                   attachment_nonce = COALESCE($4, attachment_nonce),
-                   encryption_key_id = $5
-               WHERE id = $6"#,
-        )
-        .bind(new_msg_ct.as_deref())
-        .bind(new_msg_nonce.as_deref())
-        .bind(new_att_key)
-        .bind(new_att_nonce)
-        .bind(&active)
-        .bind(id)
-        .execute(&mut *tx)
-        .await;
-
-        if let Err(e) = update_result {
-            if let Some((_, _, new_path, _)) = new_attachment {
-                let _ = tokio::fs::remove_file(&new_path).await;
-            }
-            return Err(RewrapError::Sql(e));
+        if fetched_len < batch_size as usize {
+            break;
         }
-
-        if let Err(e) = tx.commit().await {
-            if let Some((_, _, new_path, _)) = new_attachment {
-                let _ = tokio::fs::remove_file(&new_path).await;
-            }
-            return Err(RewrapError::Sql(e));
-        }
-
-        if let Some((_, _, _, old_path)) = new_attachment {
-            attachments_rewrapped += 1;
-            if let Err(e) = tokio::fs::remove_file(&old_path).await
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(error = %e, message_id = %id, "rewrap: failed to remove old chat attachment");
-            }
-        }
-        messages_rewrapped += 1;
     }
 
     // Rotate all remaining encrypted database stores.
@@ -1258,7 +1310,10 @@ pub async fn collect_key_distribution(
            FROM (
                SELECT 'direct_messages' AS store, encryption_key_id AS key_id
                FROM direct_messages
-               WHERE encryption_key_id IS NOT NULL AND redacted_at IS NULL
+               WHERE encryption_key_id IS NOT NULL
+                 AND redacted_at IS NULL
+                 AND deleted_at IS NULL
+                 AND (message_ciphertext IS NOT NULL OR attachment_nonce IS NOT NULL)
                UNION ALL
                SELECT 'direct_messages_legacy_plaintext' AS store, 'plaintext' AS key_id
                FROM direct_messages

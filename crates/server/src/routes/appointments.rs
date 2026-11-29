@@ -1148,6 +1148,13 @@ async fn list_appointment_requests(
         return resp;
     }
 
+    let view_rule_scope = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+        Ok(scope) => scope,
+        Err(resp) => return resp,
+    };
+    let (denied_record_ids, deny_all_patients, allowed_record_ids) =
+        explicit_patient_view_denials(&view_rule_scope);
+
     // The CEO Assistant reads everything, read-only (owner decision
     // 2026-10-11, QA final-C S3-C5).
     let scope_user_id = if matches!(auth.role, Role::Ceo | Role::CeoAssistant) {
@@ -1181,6 +1188,8 @@ async fn list_appointment_requests(
            LEFT JOIN appointments converted ON converted.id = par.converted_appointment_id
            WHERE ($1::text IS NULL OR par.status = $1)
              AND ($2::uuid IS NULL OR par.patient_id = $2)
+             AND NOT (par.patient_id = ANY($4::uuid[]))
+             AND (NOT $5::boolean OR par.patient_id = ANY($6::uuid[]))
              AND (
                 $3::uuid IS NULL
                 OR EXISTS(
@@ -1196,6 +1205,9 @@ async fn list_appointment_requests(
     .bind(query.status)
     .bind(query.patient_id)
     .bind(scope_user_id)
+    .bind(&denied_record_ids)
+    .bind(deny_all_patients)
+    .bind(&allowed_record_ids)
     .fetch_all(&state.db)
     .await
     {
@@ -1445,7 +1457,7 @@ pub(super) async fn cancel_open_appointment_request(
         }
         Some(_) => {}
         None => {
-            if let Err(resp) = ensure_patient_access(state, auth, patient_id).await
+            if let Err(resp) = ensure_patient_change_access(state, auth, patient_id).await
                 && auth.role != Role::Ceo
             {
                 return resp;
@@ -1540,9 +1552,9 @@ pub(super) async fn cancel_open_appointment_request(
         .await
     } else if requested_by != Uuid::nil() {
         sqlx::query_as::<_, (Uuid, Uuid)>(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
                VALUES ($1, 'appointment_request_update', 'Appointment request cancelled', $2,
-                       'appointment_request', $3, $4)
+                       'appointment_request', $3, $4, $5)
                RETURNING id, user_id"#,
         )
         .bind(requested_by)
@@ -1554,6 +1566,7 @@ pub(super) async fn cancel_open_appointment_request(
                 .unwrap_or_default()
         ))
         .bind(id)
+        .bind(patient_id)
         .bind(serde_json::json!({ "status": "cancelled", "reason": reason }))
         .fetch_all(&state.db)
         .await
@@ -1597,7 +1610,14 @@ pub(super) async fn cancel_open_appointment_request(
     .await;
 
     match load_appointment_request_row(state, id).await {
-        Ok(Some(row)) => Json(build_appointment_request_json(&row)).into_response(),
+        Ok(Some(row)) => {
+            let payload = if by_patient {
+                build_portal_appointment_request_json(&row)
+            } else {
+                build_appointment_request_json(&row)
+            };
+            Json(payload).into_response()
+        }
         Ok(None) => err(StatusCode::NOT_FOUND, "Appointment request not found"),
         Err(resp) => resp,
     }
@@ -3148,11 +3168,11 @@ async fn release_order_appointments_to_portal(
             })
             .count();
         let inserted = sqlx::query(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
                SELECT DISTINCT u.id, 'appointment_plan_released'::text,
                       'Your appointment plan is available'::text,
                       'Your appointments are now shown in the patient portal.'::text,
-                      'appointment'::text, $2::uuid, $3::jsonb
+                      'appointment'::text, $2::uuid, $1::uuid, $3::jsonb
                FROM users u
                JOIN patient_assignments pa ON pa.user_id = u.id
                WHERE pa.patient_id = $1
@@ -6024,7 +6044,8 @@ async fn delete_appointment(
 
     let current = match sqlx::query(
         r#"SELECT patient_id, owner_user_id, interpreter_id, order_id, title, date, status,
-                  recurrence_series_id, recurrence_index
+                  recurrence_series_id, recurrence_index,
+                  (portal_released_at IS NOT NULL) AS portal_released
            FROM appointments
            WHERE id = $1
            FOR UPDATE"#,
@@ -6070,6 +6091,7 @@ async fn delete_appointment(
     let recurrence_series_id: Option<Uuid> =
         current.try_get("recurrence_series_id").unwrap_or_default();
     let recurrence_index: i32 = current.try_get("recurrence_index").unwrap_or_default();
+    let portal_released: bool = current.try_get("portal_released").unwrap_or(false);
 
     match can_change_appointment(
         &state,
@@ -6199,6 +6221,61 @@ async fn delete_appointment(
             "Failed to delete appointment",
         );
     }
+
+    // Refuse to delete an appointment linked to an approved, delivered, or invoiced
+    // order line; cancel it instead so billing reversal/credit-note safeguards apply.
+    let has_active_or_invoiced_medical_line = match sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM order_leistungen ol
+               WHERE ol.source_medical_appointment_id = $1
+                 AND (
+                     ol.status NOT IN ('planned', 'cancelled')
+                     OR EXISTS (
+                         SELECT 1
+                         FROM invoice_items ii
+                         JOIN invoices i ON i.id = ii.invoice_id
+                         WHERE ii.order_leistung_id = ol.id
+                           AND i.status <> 'cancelled'
+                     )
+                 )
+           )"#,
+    )
+    .bind(apt_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, appointment_id = %apt_id, "check active order lines before appointment delete");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete appointment",
+            );
+        }
+    };
+    if has_active_or_invoiced_medical_line {
+        return err(
+            StatusCode::CONFLICT,
+            "An appointment linked to a delivered, approved, or invoiced order service cannot be deleted; cancel it instead",
+        );
+    }
+
+    if let Err(resp) = cancel_planned_medical_lines_for_cancelled_appointments_in_tx(
+        &mut tx,
+        &[apt_id],
+        auth.user_id,
+    )
+    .await
+    {
+        return resp;
+    }
+
+    let closed_artifacts =
+        match close_terminal_appointment_artifacts_in_tx(&mut tx, &[apt_id], auth.user_id).await {
+            Ok(artifacts) => artifacts,
+            Err(resp) => return resp,
+        };
 
     let detached_documents = match sqlx::query(
         "UPDATE documents SET appointment_id = NULL WHERE appointment_id = $1",
@@ -6462,6 +6539,13 @@ async fn delete_appointment(
         return err(StatusCode::NOT_FOUND, "Appointment not found");
     }
 
+    if let Some(surviving_series_id) = replacement_series_id
+        .or_else(|| recurrence_series_id.filter(|series_id| *series_id != apt_id))
+        && let Err(resp) = recompute_appointment_series_metadata(&mut tx, surviving_series_id).await
+    {
+        return resp;
+    }
+
     if let Some(interpreter_id) = interpreter_id
         && let Err(error) = booking_links::end_unbooked_in_tx(
             &mut tx,
@@ -6485,6 +6569,9 @@ async fn delete_appointment(
             "Failed to delete appointment",
         );
     }
+    closed_artifacts
+        .publish(&state, auth.user_id, "appointment_deleted")
+        .await;
     publish_appointment_notifications(&state, &booking_notifications).await;
     crate::services::concierge_service_tasks::publish_booking_decision_notifications(
         &state,
@@ -6523,6 +6610,9 @@ async fn delete_appointment(
         serde_json::json!({
             "appointment_id": apt_id,
             "replacement_series_id": replacement_series_id,
+            "portal_released": portal_released,
+            "owner_user_id": owner_user_id,
+            "interpreter_id": interpreter_id,
         }),
     )
     .await;
@@ -6627,12 +6717,44 @@ async fn update_appointment(
         );
     }
     let order_id = body.order_id.unwrap_or(current_order_id);
-    if order_id != current_order_id
-        && let Some(order_id) = order_id
-        && let Err(resp) =
-            ensure_appointment_order_link_allowed(&state, &auth, patient_id, order_id).await
-    {
-        return resp;
+    if order_id != current_order_id {
+        if let Some(next_order_id) = order_id
+            && let Err(resp) =
+                ensure_appointment_order_link_allowed(&state, &auth, patient_id, next_order_id)
+                    .await
+        {
+            return resp;
+        }
+        if current_order_id.is_some() {
+            let has_old_order_links = match sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(
+                       SELECT 1 FROM external_invoice_appointments WHERE appointment_id = $1
+                   ) OR EXISTS(
+                       SELECT 1 FROM order_leistungen
+                       WHERE source_medical_appointment_id = $1
+                         AND status <> 'cancelled'
+                   )"#,
+            )
+            .bind(apt_id)
+            .fetch_one(&state.db)
+            .await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::error!(error = %error, appointment_id = %apt_id, "check old order links before changing appointment order_id");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate appointment order change",
+                    );
+                }
+            };
+            if has_old_order_links {
+                return err(
+                    StatusCode::CONFLICT,
+                    "Cannot change order while the appointment is linked to clinic invoices or active order services",
+                );
+            }
+        }
     }
     let current_category: Option<String> = current.try_get("category").unwrap_or_default();
     let current_notes: Option<String> = current.try_get("notes").unwrap_or_default();
@@ -7189,6 +7311,7 @@ async fn update_appointment(
     let mut updated_targets = Vec::new();
     let mut created_targets = Vec::new();
     let mut cancelled_target_ids = Vec::new();
+    let mut rescheduled_target_ids = Vec::new();
     let mut archived_series_id = None;
     // Interpreter notifications (owner decision 2026-09-28), written after the
     // changes in this transaction and published after commit.
@@ -7512,6 +7635,9 @@ async fn update_appointment(
                 previous: Some((target.date, target.time_start)),
             });
         }
+        if schedule_changed {
+            rescheduled_target_ids.push(target.id);
+        }
         updated_targets.push((target.id, target.patient_id, target_date));
     }
     if !recurrence_dates.is_empty() && recurrence_dates.len() > targets.len() {
@@ -7686,8 +7812,18 @@ async fn update_appointment(
             Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
+        if let Err(resp) = cancel_planned_medical_lines_for_cancelled_appointments_in_tx(
+            &mut tx,
+            &cancelled_target_ids,
+            auth.user_id,
+        )
+        .await
+        {
+            return resp;
+        }
     }
     let updated_target_ids: Vec<Uuid> = updated_targets.iter().map(|(id, _, _)| *id).collect();
+    let mut booking_decision_notifications = Vec::new();
     if current_type == "non_medical" && appointment_type != "non_medical" {
         match close_auto_concierge_artifacts_in_tx(&mut tx, &updated_target_ids, auth.user_id).await
         {
@@ -7712,6 +7848,62 @@ async fn update_appointment(
             .await
             {
                 return resp;
+            }
+        }
+    }
+    if !rescheduled_target_ids.is_empty() {
+        match sqlx::query(
+            r#"UPDATE concierge_services
+               SET booking_decision_required_at = now(),
+                   updated_at = now()
+               WHERE appointment_id = ANY($1)
+                 AND status IN ('booked', 'confirmed', 'in_service')
+                 AND booking_decision_required_at IS NULL
+               RETURNING id, patient_id, title, assigned_concierge_id"#,
+        )
+        .bind(&rescheduled_target_ids)
+        .fetch_all(&mut *tx)
+        .await
+        {
+            Ok(flagged_rows) => {
+                for svc in flagged_rows {
+                    if let Some(concierge_id) = svc
+                        .try_get::<Option<Uuid>, _>("assigned_concierge_id")
+                        .unwrap_or_default()
+                    {
+                        let svc_id: Uuid = svc.try_get("id").unwrap_or_default();
+                        let svc_patient_id: Option<Uuid> =
+                            svc.try_get("patient_id").unwrap_or_default();
+                        let svc_title: String = svc.try_get("title").unwrap_or_default();
+                        if let Ok(notification_id) = sqlx::query_scalar::<_, Uuid>(
+                            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id)
+                               VALUES ($1, 'concierge_booking_decision', $2, $3, 'concierge_service', $4, $5)
+                               RETURNING id"#,
+                        )
+                        .bind(concierge_id)
+                        .bind(format!("Booking decision needed: {svc_title}"))
+                        .bind(format!(
+                            "The linked appointment \"{title}\" was rescheduled. Review partner booking \"{svc_title}\" to confirm or adjust dates."
+                        ))
+                        .bind(svc_id)
+                        .bind(svc_patient_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        {
+                            booking_decision_notifications.push(
+                                crate::services::concierge_service_tasks::PendingBookingDecisionNotification {
+                                    id: notification_id,
+                                    user_id: concierge_id,
+                                    service_id: svc_id,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "flag booked concierge services on appointment reschedule");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
             }
         }
     }
@@ -7798,6 +7990,28 @@ async fn update_appointment(
         } else {
             None
         };
+    // Extended recurring occurrences inherit followup_milestone and the
+    // existing interpreter_needed mark when body.interpreter_needed is omitted.
+    if !created_targets.is_empty() {
+        let created_ids: Vec<Uuid> = created_targets.iter().map(|(id, _, _)| *id).collect();
+        let inherited_interpreter_needed = body.interpreter_needed.or(current_interpreter_needed);
+        if (followup_milestone.is_some() || inherited_interpreter_needed.is_some())
+            && let Err(e) = sqlx::query(
+                "UPDATE appointments
+                 SET followup_milestone = $2,
+                     interpreter_needed = COALESCE($3, interpreter_needed)
+                 WHERE id = ANY($1)",
+            )
+            .bind(&created_ids)
+            .bind(&followup_milestone)
+            .bind(inherited_interpreter_needed)
+            .execute(&mut *tx)
+            .await
+        {
+            tracing::error!(error = %e, appointment_id = %apt_id, "update appointment: propagate extended series metadata");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    }
     // The visit's own mark «an interpreter is needed», for every visit this
     // save touched; absent keeps what is stored.
     if let Some(interpreter_needed) = body.interpreter_needed {
@@ -7867,6 +8081,11 @@ async fn update_appointment(
         .publish(&state, auth.user_id, "appointment_updated")
         .await;
     publish_appointment_notifications(&state, &notifications).await;
+    crate::services::concierge_service_tasks::publish_booking_decision_notifications(
+        &state,
+        &booking_decision_notifications,
+    )
+    .await;
     if appointment_type == "non_medical" {
         let created_ids: HashSet<Uuid> = created_targets.iter().map(|(id, _, _)| *id).collect();
         for (appointment_id, target_patient_id, target_date) in &updated_targets {
@@ -8319,10 +8538,41 @@ async fn update_status(
         }
     }
 
+    let changed_target_ids: Vec<Uuid> = target_rows
+        .iter()
+        .filter(|(_, previous_status, _)| previous_status != &body.status)
+        .map(|(id, _, _)| *id)
+        .collect();
+
+    if changed_target_ids.is_empty() {
+        let _ = tx.rollback().await;
+        return Json(serde_json::json!({
+            "ok": true,
+            "status": body.status,
+            "recurrence_scope": match recurrence_scope {
+                AppointmentRecurrenceScope::Single => "single",
+                AppointmentRecurrenceScope::Following => "following",
+                AppointmentRecurrenceScope::Series => "series",
+            },
+            "split_performed": false,
+            "affected_count": 0,
+            "billing_reversals": Vec::<serde_json::Value>::new(),
+            "auto_preparation_documents": {
+                "matched_templates": 0,
+                "created_documents": 0,
+                "reused_documents": 0,
+                "portal_shares_created": 0,
+                "marked_sent_count": 0,
+                "error_count": 0,
+            },
+        }))
+        .into_response();
+    }
+
     let rows_affected = match sqlx::query(
         "UPDATE appointments SET status = $2, updated_at = now() WHERE id = ANY($1)",
     )
-    .bind(&target_ids)
+    .bind(&changed_target_ids)
     .bind(&body.status)
     .execute(&mut *tx)
     .await
@@ -8344,7 +8594,7 @@ async fn update_status(
     if body.status == "cancelled" {
         match reject_pending_reports_for_cancelled_appointments_in_tx(
             &mut tx,
-            &target_ids,
+            &changed_target_ids,
             auth.user_id,
         )
         .await
@@ -8352,7 +8602,9 @@ async fn update_status(
             Ok(value) => notifications.extend(value),
             Err(resp) => return resp,
         }
-        match notify_interpreters_of_cancellation_in_tx(&mut tx, &target_ids, auth.user_id).await {
+        match notify_interpreters_of_cancellation_in_tx(&mut tx, &changed_target_ids, auth.user_id)
+            .await
+        {
             Ok(value) => notifications.extend(value),
             Err(resp) => return resp,
         }
@@ -8365,10 +8617,9 @@ async fn update_status(
         _ => None,
     };
     if let Some(patient_notice) = patient_notice {
-        let patient_changes: Vec<PatientAppointmentChange> = target_rows
+        let patient_changes: Vec<PatientAppointmentChange> = changed_target_ids
             .iter()
-            .filter(|(_, previous_status, _)| previous_status != &body.status)
-            .map(|(target_id, _, _)| PatientAppointmentChange::new(*target_id))
+            .map(|target_id| PatientAppointmentChange::new(*target_id))
             .collect();
         match insert_patient_appointment_notifications(
             &mut tx,
@@ -8388,22 +8639,26 @@ async fn update_status(
     }
     let mut closed_artifacts = ClosedAppointmentArtifacts::default();
     if body.status == "cancelled" {
-        match close_terminal_appointment_artifacts_in_tx(&mut tx, &target_ids, auth.user_id).await {
+        match close_terminal_appointment_artifacts_in_tx(&mut tx, &changed_target_ids, auth.user_id)
+            .await
+        {
             Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
-        match close_auto_concierge_artifacts_in_tx(&mut tx, &target_ids, auth.user_id).await {
+        match close_auto_concierge_artifacts_in_tx(&mut tx, &changed_target_ids, auth.user_id).await
+        {
             Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
         if let Err(resp) =
-            end_interpreter_links_of_cancelled_in_tx(&mut tx, &target_ids, auth.user_id).await
+            end_interpreter_links_of_cancelled_in_tx(&mut tx, &changed_target_ids, auth.user_id)
+                .await
         {
             return resp;
         }
         if let Err(resp) = cancel_planned_medical_lines_for_cancelled_appointments_in_tx(
             &mut tx,
-            &target_ids,
+            &changed_target_ids,
             auth.user_id,
         )
         .await
@@ -8416,7 +8671,7 @@ async fn update_status(
     // discarded only when this commit fails.
     let mut billing_reversals = Vec::new();
     if let Some(reason) = billing_reversal_reason.as_deref() {
-        match reverse_billed_reports_in_tx(&mut tx, &target_ids, &auth, reason).await {
+        match reverse_billed_reports_in_tx(&mut tx, &changed_target_ids, &auth, reason).await {
             Ok(value) => billing_reversals = value,
             Err(resp) => return resp,
         }
@@ -8448,7 +8703,7 @@ async fn update_status(
     publish_appointment_notifications(&state, &notifications).await;
 
     if body.status == "completed" {
-        for appointment_id in &target_ids {
+        for appointment_id in &changed_target_ids {
             if let Err(error) =
                 sync_completed_medical_appointment_to_billing(&state, auth.user_id, *appointment_id)
                     .await
@@ -8476,7 +8731,7 @@ async fn update_status(
     let mut auto_preparation_marked_sent_count = 0usize;
     let mut auto_preparation_error_count = 0usize;
     if body.status == "confirmed" {
-        for appointment_id in &target_ids {
+        for appointment_id in &changed_target_ids {
             match crate::routes::documents::auto_send_provider_preparation_documents_for_confirmed_appointment(
                 &state,
                 auth.user_id,
@@ -8551,7 +8806,7 @@ async fn update_status(
         ));
     }
 
-    for appointment_id in &target_ids {
+    for appointment_id in &changed_target_ids {
         crate::realtime::publish_appointment_event(
             &state,
             Some(auth.user_id),
@@ -10073,7 +10328,7 @@ async fn submit_report(
         }
     };
     let appointment = match sqlx::query(
-        "SELECT patient_id, interpreter_id, status, COALESCE(end_date, date) AS date FROM appointments WHERE id = $1 FOR UPDATE",
+        "SELECT patient_id, interpreter_id, interpreter_response, status, COALESCE(end_date, date) AS date FROM appointments WHERE id = $1 FOR UPDATE",
     )
     .bind(apt_id)
     .fetch_optional(&mut *tx)
@@ -10095,6 +10350,15 @@ async fn submit_report(
         return err(
             StatusCode::FORBIDDEN,
             "Only the assigned interpreter can submit a report",
+        );
+    }
+    let interpreter_response: Option<String> = appointment
+        .try_get("interpreter_response")
+        .unwrap_or_default();
+    if interpreter_response.as_deref() == Some("declined") {
+        return err(
+            StatusCode::CONFLICT,
+            "Cannot submit a report for a declined booking",
         );
     }
     let appointment_status: String = appointment.try_get("status").unwrap_or_default();
@@ -10829,12 +11093,12 @@ async fn insert_patient_appointment_notifications(
         });
         let linked_appointment_id = link_appointment.then_some(*appointment_id);
         let insert_sql = format!(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
                SELECT DISTINCT u.id, $2::text,
                       {title_sql},
                       {body_sql},
                       CASE WHEN $5::uuid IS NOT NULL THEN 'appointment' END,
-                      $5::uuid, $6::jsonb
+                      $5::uuid, $1::uuid, $6::jsonb
                FROM users u
                JOIN patient_assignments pa ON pa.user_id = u.id
                WHERE pa.patient_id = $1
@@ -10951,8 +11215,10 @@ async fn sync_completed_medical_appointment_to_billing(
 ) -> Result<(), sqlx::Error> {
     let row = sqlx::query(
         r#"SELECT a.order_id, a.patient_id, a.provider_id, a.doctor_id, a.title, a.date, a.status,
-                  a.appointment_type, pr.name AS provider_name, d.name AS doctor_name
+                  a.appointment_type, pr.name AS provider_name, d.name AS doctor_name,
+                  o.status AS order_status
            FROM appointments a
+           LEFT JOIN orders o ON o.id = a.order_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
            WHERE a.id = $1"#,
@@ -10977,6 +11243,10 @@ async fn sync_completed_medical_appointment_to_billing(
     else {
         return Ok(());
     };
+    let order_status: Option<String> = row.try_get("order_status").unwrap_or_default();
+    if matches!(order_status.as_deref(), Some("completed" | "cancelled")) {
+        return Ok(());
+    }
 
     let appointment_date = row
         .try_get::<chrono::NaiveDate, _>("date")
@@ -12071,7 +12341,7 @@ const APPOINTMENT_REMINDER_DELIVERY_INTERVAL_SECS: u64 = 60;
 /// audit row in one transaction. Returns the number of deliveries.
 pub async fn run_appointment_reminder_delivery_once(state: &AppState) -> i64 {
     let candidates = match sqlx::query(
-        r#"SELECT r.id, r.user_id, recipient.role AS recipient_role,
+        r#"SELECT r.id, r.appointment_id, r.user_id, recipient.role AS recipient_role,
                   a.status, a.interpreter_id, a.interpreter_response, a.owner_user_id,
                   EXISTS (
                       SELECT 1 FROM patient_assignments assignment
@@ -12160,7 +12430,7 @@ async fn deliver_appointment_reminder(
              AND r.sent_at IS NULL
              AND r.remind_at <= now()
              AND a.status <> 'cancelled'
-           RETURNING r.user_id, r.appointment_id, r.remind_at,
+           RETURNING r.user_id, r.appointment_id, a.patient_id, r.remind_at,
                      jsonb_build_object(
                          'reminder_id', r.id,
                          'reminder_title', r.title,
@@ -12192,16 +12462,18 @@ async fn deliver_appointment_reminder(
     };
     let user_id: Uuid = claimed.try_get("user_id")?;
     let appointment_id: Uuid = claimed.try_get("appointment_id")?;
+    let patient_id: Option<Uuid> = claimed.try_get("patient_id").unwrap_or_default();
     let remind_at: chrono::DateTime<chrono::Utc> = claimed.try_get("remind_at")?;
     let body: String = claimed.try_get("body")?;
     let notification_id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-           VALUES ($1, 'appointment_reminder', 'Appointment reminder', $2, 'appointment', $3)
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id)
+           VALUES ($1, 'appointment_reminder', 'Appointment reminder', $2, 'appointment', $3, $4)
            RETURNING id"#,
     )
     .bind(user_id)
     .bind(body)
     .bind(appointment_id)
+    .bind(patient_id)
     .fetch_one(&mut *tx)
     .await?;
     audit::write_in_transaction(
@@ -15284,25 +15556,50 @@ async fn ensure_appointment_order_link_allowed(
     appointment_patient_id: Uuid,
     order_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    let row = sqlx::query("SELECT patient_id, order_role FROM orders WHERE id = $1")
-        .bind(order_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, order_id = %order_id, "Failed to load appointment order link");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate appointment order",
-            )
-        })?
-        .ok_or_else(|| err(StatusCode::NOT_FOUND, "Order not found"))?;
-
-    let order_patient_id: Uuid = row.try_get("patient_id").map_err(|_| {
+    let row = sqlx::query(
+        "SELECT patient_id, order_role, status, intake_state FROM orders WHERE id = $1",
+    )
+    .bind(order_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, order_id = %order_id, "Failed to load appointment order link");
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to decode appointment order",
+            "Failed to validate appointment order",
         )
-    })?;
+    })?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "Order not found"))?;
+
+    let order_status: String = row.try_get("status").unwrap_or_default();
+    if matches!(order_status.as_str(), "completed" | "cancelled") {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Cannot link an appointment to a completed or cancelled order",
+        ));
+    }
+    let intake_state: String = row.try_get("intake_state").unwrap_or_default();
+    if intake_state == "draft" {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Cannot link an appointment to a draft order",
+        ));
+    }
+    let order_patient_id: Uuid = match row.try_get::<Option<Uuid>, _>("patient_id") {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Order has no linked patient yet",
+            ));
+        }
+        Err(_) => {
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to decode appointment order",
+            ));
+        }
+    };
     let order_role: String = row.try_get("order_role").unwrap_or_default();
 
     if auth.role == Role::Patient {

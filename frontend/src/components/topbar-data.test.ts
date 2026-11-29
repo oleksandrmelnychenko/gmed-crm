@@ -396,8 +396,11 @@ describe("notificationHrefForRole", () => {
     expect(notificationHrefForRole(notification("concierge_expense"), "ceo")).toBe(
       "/company-finance?tab=concierge-expenses&expense=entity-1",
     );
-    expect(notificationHrefForRole(notification("concierge_expense"), "concierge")).toBe("/concierge");
+    expect(notificationHrefForRole(notification("concierge_expense"), "concierge")).toBe("/task-manager");
     expect(notificationHrefForRole(notification("concierge_expense"), "patient_manager")).toBeNull();
+    expect(notificationHrefForRole(notification("user"), "ceo")).toBe("/admin/users");
+    expect(notificationHrefForRole(notification("user"), "it_admin")).toBe("/admin/users");
+    expect(notificationHrefForRole(notification("user"), "patient_manager")).toBeNull();
   });
 
   it("opens compliance notifications where the recipient decides them", () => {

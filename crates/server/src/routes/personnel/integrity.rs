@@ -211,7 +211,7 @@ pub(crate) fn anchor_hash(lines: &[String]) -> String {
 
 /// Checks that every anchored head still exists unchanged and that each
 /// anchor hash matches its lines.
-fn verify_anchors(
+pub(super) fn verify_anchors(
     rows: &[ChainRow],
     anchors: &[(Uuid, NaiveDate, String, Vec<String>)],
 ) -> Vec<Failure> {

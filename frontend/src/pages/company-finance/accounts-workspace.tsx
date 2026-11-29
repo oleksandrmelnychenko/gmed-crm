@@ -817,9 +817,11 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
                     <Button type="button" size="icon-xs" variant="ghost" data-action="write" aria-label={text.edit} title={text.edit} onClick={() => openEditDialog(account)}>
                       <Pencil />
                     </Button>
-                    <Button type="button" size="icon-xs" variant="ghost" className="text-destructive hover:text-destructive" data-action="write" aria-label={text.delete} title={text.delete} onClick={() => { setDeleteError(null); setDeleteAccount(account); }}>
-                      <Trash2 />
-                    </Button>
+                    {!account.is_default ? (
+                      <Button type="button" size="icon-xs" variant="ghost" className="text-destructive hover:text-destructive" data-action="write" aria-label={text.delete} title={text.delete} onClick={() => { setDeleteError(null); setDeleteAccount(account); }}>
+                        <Trash2 />
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               )}

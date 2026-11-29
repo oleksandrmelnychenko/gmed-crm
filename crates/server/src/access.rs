@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use gmed_db::DbPool;
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::access::resource_access::{
-    AccessEffect, AccessRuleSource, ResourceAccessDecision, ResourceAccessRequest,
-    passes_absolute_resource_boundary,
+    AccessCapability, AccessEffect, AccessRuleSource, ResourceAccessDecision,
+    ResourceAccessRequest, ResourceType, passes_absolute_resource_boundary,
 };
 use gmed_domain::role::Role;
 use sqlx::Row;
@@ -462,6 +462,91 @@ pub async fn resolve_explicit_resource_access(
         (Some(AccessEffect::Deny), Some(source)) => ResourceAccessDecision::Deny(source),
         _ => ResourceAccessDecision::NoExplicitRule,
     })
+}
+
+/// Returns `true` if `user_id` (under `role`) is explicitly denied `patient.view`
+/// on `patient_id` via either a direct user rule or an active reusable access profile.
+pub async fn staff_user_denied_patient_view(
+    pool: &DbPool,
+    user_id: Uuid,
+    role: Role,
+    patient_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if role == Role::Ceo {
+        return Ok(false);
+    }
+    let decision = resolve_explicit_resource_access(
+        pool,
+        user_id,
+        role,
+        ResourceAccessRequest {
+            resource_type: ResourceType::Patient,
+            resource_id: patient_id,
+            capability: AccessCapability::View,
+            is_medical: false,
+        },
+    )
+    .await?;
+    Ok(matches!(
+        decision,
+        ResourceAccessDecision::Deny(_) | ResourceAccessDecision::DenySystemBoundary
+    ))
+}
+
+/// Checks whether a staff user (identified by `user_id` and `role`) currently
+/// holds read access to `patient_id`, honoring both direct user and profile
+/// access rules as well as active `patient_assignments`.
+pub async fn staff_user_can_view_patient(
+    pool: &DbPool,
+    user_id: Uuid,
+    role: Role,
+    patient_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if role == Role::Ceo {
+        return Ok(true);
+    }
+    if role == Role::Patient {
+        return Ok(false);
+    }
+    match resolve_explicit_resource_access(
+        pool,
+        user_id,
+        role,
+        ResourceAccessRequest {
+            resource_type: ResourceType::Patient,
+            resource_id: patient_id,
+            capability: AccessCapability::View,
+            is_medical: false,
+        },
+    )
+    .await?
+    {
+        ResourceAccessDecision::Allow(_) => return Ok(true),
+        ResourceAccessDecision::Deny(_) | ResourceAccessDecision::DenySystemBoundary => {
+            return Ok(false);
+        }
+        ResourceAccessDecision::NoExplicitRule => {}
+    }
+
+    if !role.can(Capability::PatientsView) {
+        return Ok(false);
+    }
+    if !requires_patient_assignment(role) {
+        return Ok(true);
+    }
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM patient_assignments
+               WHERE user_id = $1
+                 AND patient_id = $2
+                 AND revoked_at IS NULL
+           )"#,
+    )
+    .bind(user_id)
+    .bind(patient_id)
+    .fetch_one(pool)
+    .await
 }
 
 pub fn mask_email(value: &str) -> String {

@@ -179,7 +179,8 @@ const PRIVACY_REQUEST_COLUMNS: &str = r#"pr.id, pr.patient_id, p.patient_id AS p
                   p.languages AS patient_languages,
                   (EXISTS (SELECT 1 FROM orders open_order
                            WHERE open_order.patient_id = pr.patient_id
-                             AND open_order.status IN ('active', 'paused'))
+                             AND open_order.status IN ('active', 'paused')
+                             AND open_order.intake_state IS DISTINCT FROM 'draft')
                    OR EXISTS (SELECT 1 FROM invoices invoice
                               WHERE invoice.patient_id = pr.patient_id
                                 AND invoice.status <> 'cancelled'
@@ -3983,6 +3984,14 @@ async fn notify_patient_of_privacy_outcome(
     }
 }
 
+struct PrivacyExecutionOutcome {
+    execution: Value,
+    post_commit_cleanup_files: Vec<String>,
+    post_commit_chat_attachments: Vec<String>,
+    post_commit_audit_events: Vec<audit::AuditEvent>,
+    post_commit_patient_events: Vec<(String, Value)>,
+}
+
 async fn complete_privacy_request_execution(
     state: &AppState,
     patient_id: Uuid,
@@ -3990,21 +3999,84 @@ async fn complete_privacy_request_execution(
     request_type: &str,
     actor_id: Uuid,
 ) -> Result<Value, axum::response::Response> {
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(error = %e, request_id = %request_id, "begin privacy request execution transaction");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to execute privacy request",
+        )
+    })?;
+
+    // Lock the request row BEFORE performing any irreversible mutation so a
+    // concurrent rejection or duplicate execution can never run erasure twice
+    // or erase data after a request was rejected.
+    let current_row = sqlx::query(
+        r#"SELECT status, request_type, patient_id
+           FROM patient_privacy_requests
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(request_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, request_id = %request_id, "lock privacy request for execution");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to execute privacy request",
+        )
+    })?;
+    let Some(current_row) = current_row else {
+        return Err(err(StatusCode::NOT_FOUND, "Privacy request not found"));
+    };
+    let locked_status: String = current_row.try_get("status").unwrap_or_default();
+    if locked_status != "approved" {
+        return Err(err(
+            StatusCode::CONFLICT,
+            if locked_status == "completed" {
+                "Privacy request was already executed"
+            } else {
+                "Privacy request must be approved before execution"
+            },
+        ));
+    }
+    let locked_type: String = current_row
+        .try_get("request_type")
+        .unwrap_or_else(|_| request_type.to_string());
+    let locked_patient_id: Uuid = current_row.try_get("patient_id").unwrap_or(patient_id);
+
     // Dispatch by name: an unknown type must never fall through to erasure.
-    let execution = match request_type {
+    let outcome = match locked_type.as_str() {
         "restriction" => {
-            apply_processing_restriction(state, patient_id, request_id, actor_id).await?
+            apply_processing_restriction_in_tx(&mut tx, locked_patient_id, request_id, actor_id)
+                .await?
         }
         "third_party_revoke" => {
-            revoke_third_party_consents(state, patient_id, request_id, actor_id).await?
+            revoke_third_party_consents_in_tx(&mut tx, locked_patient_id, request_id, actor_id)
+                .await?
         }
-        "erasure" => anonymize_patient_record(state, patient_id, request_id, actor_id).await?,
+        "erasure" => {
+            anonymize_patient_record_in_tx(
+                &mut tx,
+                &state.message_keys,
+                locked_patient_id,
+                request_id,
+                actor_id,
+            )
+            .await?
+        }
         // Answered by staff outside the system (export handed over, data
         // corrected, objection assessed); execution records that it was done.
-        "access" | "rectification" | "portability" | "objection" => json!({
-            "mode": "manual_fulfilment",
-            "request_type": request_type,
-        }),
+        "access" | "rectification" | "portability" | "objection" => PrivacyExecutionOutcome {
+            execution: json!({
+                "mode": "manual_fulfilment",
+                "request_type": locked_type,
+            }),
+            post_commit_cleanup_files: Vec::new(),
+            post_commit_chat_attachments: Vec::new(),
+            post_commit_audit_events: Vec::new(),
+            post_commit_patient_events: Vec::new(),
+        },
         _ => {
             return Err(err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -4014,8 +4086,8 @@ async fn complete_privacy_request_execution(
     };
 
     let executed_at = Utc::now();
-    // Only an approved request completes, and only once: a second, parallel
-    // execution finds it completed and records nothing.
+    // Atomically mark the request completed inside the same transaction as the
+    // mutation above.
     let completed = sqlx::query(
         r#"UPDATE patient_privacy_requests
            SET status = 'completed',
@@ -4028,8 +4100,8 @@ async fn complete_privacy_request_execution(
     .bind(request_id)
     .bind(actor_id)
     .bind(executed_at)
-    .bind(json!({ "execution": execution }))
-    .execute(&state.db)
+    .bind(json!({ "execution": outcome.execution }))
+    .execute(&mut *tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, request_id = %request_id, "complete privacy request");
@@ -4044,6 +4116,44 @@ async fn complete_privacy_request_execution(
             "Privacy request was already executed",
         ));
     }
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(error = %e, request_id = %request_id, "commit privacy request execution");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to finalize privacy request",
+        )
+    })?;
+
+    // Blobs and chat attachments are removed strictly AFTER commit so a rolled
+    // back or conflicted execution never destroys files on disk.
+    if !outcome.post_commit_chat_attachments.is_empty() {
+        let _ = remove_redacted_chat_attachments(
+            locked_patient_id,
+            outcome.post_commit_chat_attachments,
+        )
+        .await;
+    }
+    for storage_key in &outcome.post_commit_cleanup_files {
+        super::documents::remove_document_blob(storage_key).await;
+    }
+    for event in outcome.post_commit_audit_events {
+        state.audit_sender.try_send(event);
+    }
+    for (event_type, payload) in outcome.post_commit_patient_events {
+        crate::realtime::publish_patient_event(
+            state,
+            Some(actor_id),
+            &event_type,
+            locked_patient_id,
+            payload,
+        )
+        .await;
+    }
+
+    let execution = outcome.execution;
+    let request_type = locked_type.as_str();
+    let patient_id = locked_patient_id;
 
     // A parent's login that stays (another child) lost the request with the
     // erased record: nothing in the portal said it was done (QA 2026-11-01,
@@ -4115,12 +4225,12 @@ async fn complete_privacy_request_execution(
     }))
 }
 
-async fn apply_processing_restriction(
-    state: &AppState,
+async fn apply_processing_restriction_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
     request_id: Uuid,
     actor_id: Uuid,
-) -> Result<Value, axum::response::Response> {
+) -> Result<PrivacyExecutionOutcome, axum::response::Response> {
     let restricted_at = Utc::now();
     let restriction_payload = json!({
         "processing_restricted": true,
@@ -4137,7 +4247,7 @@ async fn apply_processing_restriction(
     )
     .bind(patient_id)
     .bind(restriction_payload)
-    .execute(&state.db)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "apply processing restriction");
@@ -4147,11 +4257,17 @@ async fn apply_processing_restriction(
         )
     })?;
 
-    Ok(json!({
-        "mode": "restriction",
-        "restricted": true,
-        "restricted_at": restricted_at.to_rfc3339(),
-    }))
+    Ok(PrivacyExecutionOutcome {
+        execution: json!({
+            "mode": "restriction",
+            "restricted": true,
+            "restricted_at": restricted_at.to_rfc3339(),
+        }),
+        post_commit_cleanup_files: Vec::new(),
+        post_commit_chat_attachments: Vec::new(),
+        post_commit_audit_events: Vec::new(),
+        post_commit_patient_events: Vec::new(),
+    })
 }
 
 /// Replaces everything that identifies a patient with the neutral label
@@ -5598,12 +5714,13 @@ async fn erase_order_intake_facts_in_tx(
     Ok(erased)
 }
 
-async fn anonymize_patient_record(
-    state: &AppState,
+async fn anonymize_patient_record_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    message_keys: &crate::crypto::KeyRegistry,
     patient_id: Uuid,
     request_id: Uuid,
     actor_id: Uuid,
-) -> Result<Value, axum::response::Response> {
+) -> Result<PrivacyExecutionOutcome, axum::response::Response> {
     let anon = format!("ANON-{}", &patient_id.to_string()[..8]);
     let anonymized_at = Utc::now();
     let failed = |e: sqlx::Error, step: &'static str| {
@@ -5613,13 +5730,6 @@ async fn anonymize_patient_record(
             "Failed to anonymize patient",
         )
     };
-    let mut tx = state.db.begin().await.map_err(|e| {
-        tracing::error!(error = %e, patient_id = %patient_id, "begin patient erasure transaction");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to anonymize patient",
-        )
-    })?;
 
     // Never while the medical documentation must be kept (§ 630f Abs. 3 BGB,
     // Art. 17 Abs. 3 lit. b DSGVO). Checked on the locked row, so a clinical
@@ -5632,7 +5742,7 @@ async fn anonymize_patient_record(
            FOR UPDATE"#,
     )
     .bind(patient_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(|e| failed(e, "lock patient"))?
     .flatten();
@@ -5643,7 +5753,7 @@ async fn anonymize_patient_record(
     // or an invoice with an amount still to settle (also a draft, and a paid
     // advance not yet set off against a final invoice). The handler can hold
     // or reject the request meanwhile.
-    let open_business = load_open_business_in_tx(&mut tx, patient_id)
+    let open_business = load_open_business_in_tx(tx, patient_id)
         .await
         .map_err(|e| failed(e, "check open orders and invoices"))?;
     if !open_business.is_empty() {
@@ -5654,23 +5764,22 @@ async fn anonymize_patient_record(
         "SELECT LOWER(BTRIM(concat_ws(' ', first_name, last_name))) FROM patients WHERE id = $1",
     )
     .bind(patient_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| failed(e, "load patient name"))?;
     // The free text of tasks and appointments, while the record still names
     // the patient (the words to replace come from it).
-    let mut scrubbed_free_text =
-        scrub_patient_free_text_in_tx(&mut tx, &state.message_keys, patient_id, &anon)
-            .await
-            .map_err(|e| failed(e, "scrub tasks and appointments"))?;
+    let mut scrubbed_free_text = scrub_patient_free_text_in_tx(tx, message_keys, patient_id, &anon)
+        .await
+        .map_err(|e| failed(e, "scrub tasks and appointments"))?;
     let (task_attachments_deleted, task_attachment_files) =
-        erase_patient_task_attachments_in_tx(&mut tx, patient_id, actor_id)
+        erase_patient_task_attachments_in_tx(tx, patient_id, actor_id)
             .await
             .map_err(|e| failed(e, "erase task attachments"))?;
     scrubbed_free_text.task_attachments_deleted = task_attachments_deleted;
 
     let update = anonymize_patient_identity(
-        &mut *tx,
+        &mut **tx,
         patient_id,
         &anon,
         json!({
@@ -5693,16 +5802,15 @@ async fn anonymize_patient_record(
 
     // Relatives and payers, and the copies an order preparation keeps; before
     // the sanctions purge, which also drops the screening these changes queue.
-    let erased_relations = erase_patient_relations_in_tx(&mut tx, patient_id)
+    let erased_relations = erase_patient_relations_in_tx(tx, patient_id)
         .await
         .map_err(|e| failed(e, "erase patient relations"))?;
-    let erased_order_intakes = erase_order_intake_facts_in_tx(&mut tx, patient_id)
+    let erased_order_intakes = erase_order_intake_facts_in_tx(tx, patient_id)
         .await
         .map_err(|e| failed(e, "erase order preparation facts"))?;
 
     // Sanctions screening results follow the patient's retention.
-    if let Err(e) = crate::sanctions::screening::purge_for_patient_in_tx(&mut tx, patient_id).await
-    {
+    if let Err(e) = crate::sanctions::screening::purge_for_patient_in_tx(tx, patient_id).await {
         tracing::error!(error = %e, patient_id = %patient_id, "remove sanctions hits during patient erasure");
         return Err(err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -5714,7 +5822,7 @@ async fn anonymize_patient_record(
         "UPDATE patient_assignments SET revoked_at = now() WHERE patient_id = $1 AND revoked_at IS NULL",
     )
     .bind(patient_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "revoke assignments during patient erasure");
@@ -5730,7 +5838,7 @@ async fn anonymize_patient_record(
     )
     .bind(patient_id)
     .bind(anonymized_at)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "revoke consents during patient erasure");
@@ -5751,7 +5859,7 @@ async fn anonymize_patient_record(
               OR l.id = (SELECT source_lead_id FROM patients WHERE id = $1)"#,
     )
     .bind(patient_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "load source leads for erasure");
@@ -5774,12 +5882,12 @@ async fn anonymize_patient_record(
                      AND failed_outcome_status = 'none')"#,
         )
         .bind(*lead_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(|e| failed(e, "check open repeat request"))?;
         if open_repeat_request {
             crate::routes::orders::withdraw_lead_orders_in_tx(
-                &mut tx,
+                tx,
                 *lead_id,
                 actor_id,
                 crate::routes::orders::LEAD_DELETED_CANCELLATION_REASON,
@@ -5787,14 +5895,14 @@ async fn anonymize_patient_record(
             )
             .await?;
         }
-        super::lead_portal_account::disable_for_lead_in_tx(&mut tx, *lead_id, Some(actor_id))
+        super::lead_portal_account::disable_for_lead_in_tx(tx, *lead_id, Some(actor_id))
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, lead_id = %lead_id, "purge source lead portal for erasure");
                 err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to anonymize patient")
             })?;
         super::leads::anonymize_lead_pii(
-            &mut tx,
+            tx,
             *lead_id,
             None,
             "dsgvo_erasure",
@@ -5843,7 +5951,7 @@ async fn anonymize_patient_record(
            FOR UPDATE"#,
     )
     .bind(patient_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| failed(e, "load patient documents"))?;
     let erased_document_ids: Vec<Uuid> = erased_documents.iter().map(|(id, _)| *id).collect();
@@ -5874,13 +5982,13 @@ async fn anonymize_patient_record(
     )
     .bind(&erased_document_ids)
     .bind(actor_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| failed(e, "erase patient documents"))?;
     // With it the translations generated from them as documents of their own,
     // also where such a translation belongs to no patient (a lead's document).
     let derived_content = super::documents::purge_document_derived_content_in_tx(
-        &mut tx,
+        tx,
         &erased_document_ids,
         Some(actor_id),
     )
@@ -5893,14 +6001,14 @@ async fn anonymize_patient_record(
     // notifications that name the patient or one of the erased documents.
     let removed_contacts = sqlx::query("DELETE FROM patient_contacts WHERE patient_id = $1")
         .bind(patient_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|e| failed(e, "remove patient contacts"))?
         .rows_affected();
     let removed_medication_plan_imports =
         sqlx::query("DELETE FROM patient_bmp_imports WHERE patient_id = $1")
             .bind(patient_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(|e| failed(e, "remove medication plan imports"))?
             .rows_affected();
@@ -5929,35 +6037,27 @@ async fn anonymize_patient_record(
     .bind(&erased_document_ids)
     .bind(&source_lead_ids)
     .bind(&notified_name)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
 
     let disabled_portal_accounts =
-        disable_patient_portal_accounts_in_tx(&mut tx, patient_id, &source_lead_ids)
+        disable_patient_portal_accounts_in_tx(tx, patient_id, &source_lead_ids)
             .await
             .map_err(|e| failed(e, "disable patient portal accounts"))?;
     // Only the chat of the logins that went with this patient (QA 2026-10-31):
     // a login that still reaches another record or request is one person's
     // whole chat, the other child's included, and stays.
     let (redacted_messages, attachment_keys) =
-        redact_patient_direct_messages(&mut tx, patient_id, &disabled_portal_accounts).await?;
-    tx.commit().await.map_err(|e| {
-        tracing::error!(error = %e, patient_id = %patient_id, "commit patient erasure transaction");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to anonymize patient",
-        )
-    })?;
+        redact_patient_direct_messages(tx, patient_id, &disabled_portal_accounts).await?;
 
-    let removed_attachments = remove_redacted_chat_attachments(patient_id, attachment_keys).await;
-    // Blobs are removed only after the commit, so a failed erasure keeps them.
-    for storage_key in erased_file_keys.iter().chain(&task_attachment_files) {
-        super::documents::remove_document_blob(storage_key).await;
-    }
+    let removed_attachments_count = attachment_keys.len() as u64;
+    let erased_file_count = erased_file_keys.len();
+    let mut cleanup_files = erased_file_keys;
+    cleanup_files.extend(task_attachment_files);
 
-    state.audit_sender.try_send(audit::domain_event(
+    let audit_event = audit::domain_event(
         "dsgvo_anonymize",
         Some(actor_id),
         "patient",
@@ -5969,8 +6069,8 @@ async fn anonymize_patient_record(
             "assignments_revoked": assignments_revoked,
             "consents_revoked": consents_revoked,
             "redacted_messages": redacted_messages,
-            "removed_message_attachments": removed_attachments,
-            "erased_document_files": erased_file_keys.len(),
+            "removed_message_attachments": removed_attachments_count,
+            "erased_document_files": erased_file_count,
             "erased_documents": erased_document_ids.len(),
             "erased_document_content": derived_content,
             "erased_relations": erased_relations,
@@ -5982,30 +6082,36 @@ async fn anonymize_patient_record(
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
-    ));
+    );
 
     tracing::warn!(admin = %actor_id, patient = %patient_id, "Patient anonymized (DSGVO Art. 17)");
 
-    Ok(json!({
-        "mode": "erasure",
-        "anonymized_name": anon,
-        "anonymized_at": anonymized_at.to_rfc3339(),
-        "assignments_revoked": assignments_revoked,
-        "consents_revoked": consents_revoked,
-        "redacted_messages": redacted_messages,
-        "removed_message_attachments": removed_attachments,
-        "erased_document_files": erased_file_keys.len(),
-        "erased_documents": erased_document_ids.len(),
-        "erased_document_content": derived_content,
-        "erased_relations": erased_relations,
-        "erased_order_intake_facts": erased_order_intakes,
-        "scrubbed_free_text": scrubbed_free_text,
-        "removed_contacts": removed_contacts,
-        "removed_medication_plan_imports": removed_medication_plan_imports,
-        "removed_notifications": removed_notifications,
-        "disabled_portal_accounts": disabled_portal_accounts.len(),
-        "anonymized_source_leads": source_lead_ids.len(),
-    }))
+    Ok(PrivacyExecutionOutcome {
+        execution: json!({
+            "mode": "erasure",
+            "anonymized_name": anon,
+            "anonymized_at": anonymized_at.to_rfc3339(),
+            "assignments_revoked": assignments_revoked,
+            "consents_revoked": consents_revoked,
+            "redacted_messages": redacted_messages,
+            "removed_message_attachments": removed_attachments_count,
+            "erased_document_files": erased_file_count,
+            "erased_documents": erased_document_ids.len(),
+            "erased_document_content": derived_content,
+            "erased_relations": erased_relations,
+            "erased_order_intake_facts": erased_order_intakes,
+            "scrubbed_free_text": scrubbed_free_text,
+            "removed_contacts": removed_contacts,
+            "removed_medication_plan_imports": removed_medication_plan_imports,
+            "removed_notifications": removed_notifications,
+            "disabled_portal_accounts": disabled_portal_accounts.len(),
+            "anonymized_source_leads": source_lead_ids.len(),
+        }),
+        post_commit_cleanup_files: cleanup_files,
+        post_commit_chat_attachments: attachment_keys,
+        post_commit_audit_events: vec![audit_event],
+        post_commit_patient_events: Vec::new(),
+    })
 }
 
 /// Switches off the patient's own portal login (and a guardian's login that
@@ -6127,6 +6233,7 @@ async fn redact_patient_direct_messages(
            SET message = '[redacted due to DSGVO erasure]',
                message_ciphertext = NULL,
                message_nonce = NULL,
+               encryption_key_id = NULL,
                e2e_algorithm = NULL,
                e2e_ciphertext = NULL,
                e2e_nonce = NULL,
@@ -6224,12 +6331,12 @@ async fn remove_redacted_chat_attachments(patient_id: Uuid, attachment_keys: Vec
     removed_attachments
 }
 
-async fn revoke_third_party_consents(
-    state: &AppState,
+async fn revoke_third_party_consents_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
     request_id: Uuid,
     actor_id: Uuid,
-) -> Result<Value, axum::response::Response> {
+) -> Result<PrivacyExecutionOutcome, axum::response::Response> {
     let revoked_at = Utc::now();
     let revoked_rows = sqlx::query(
         r#"UPDATE consent_records
@@ -6247,7 +6354,7 @@ async fn revoke_third_party_consents(
     )
     .bind(patient_id)
     .bind(revoked_at)
-    .fetch_all(&state.db)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "revoke third-party consents");
@@ -6278,7 +6385,7 @@ async fn revoke_third_party_consents(
     )
     .bind(patient_id)
     .bind(revoked_at)
-    .fetch_all(&state.db)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "revoke third-party document shares");
@@ -6329,7 +6436,7 @@ async fn revoke_third_party_consents(
     )
     .bind(patient_id)
     .bind(legal_status_payload)
-    .execute(&state.db)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, patient_id = %patient_id, "persist third-party revoke legal status");
@@ -6342,7 +6449,7 @@ async fn revoke_third_party_consents(
     // Schweigepflichtsentbindung: both legal-status items are unticked until
     // a consent signed after it exists (owner decision 2026-10-12).
     let legal_status_items_withdrawn = super::patients::withdraw_document_bound_items(
-        &state.db,
+        &mut **tx,
         patient_id,
         &["dsgvo_data_transfer", "schweigepflicht_release"],
         revoked_at,
@@ -6356,7 +6463,7 @@ async fn revoke_third_party_consents(
         )
     })?;
 
-    state.audit_sender.try_send(audit::domain_event(
+    let mut post_commit_audit_events = vec![audit::domain_event(
         "consent_revoked",
         Some(actor_id),
         "patient",
@@ -6370,26 +6477,10 @@ async fn revoke_third_party_consents(
             "revoked_at": revoked_at.to_rfc3339(),
             "legal_status_items_withdrawn": legal_status_items_withdrawn,
         }),
-    ));
-
-    crate::realtime::publish_patient_event(
-        state,
-        Some(actor_id),
-        "consent.revoked",
-        patient_id,
-        json!({
-            "request_id": request_id,
-            "mode": "third_party_revoke",
-            "consent_type": "third_party_sharing_bundle",
-            "revoked_types": revoked_types,
-            "revoked_count": revoked_count,
-            "revoked_at": revoked_at.to_rfc3339(),
-        }),
-    )
-    .await;
+    )];
 
     if revoked_document_share_count > 0 {
-        state.audit_sender.try_send(audit::domain_event(
+        post_commit_audit_events.push(audit::domain_event(
             "revoke_document_share_bundle",
             Some(actor_id),
             "patient",
@@ -6406,15 +6497,33 @@ async fn revoke_third_party_consents(
         ));
     }
 
-    Ok(json!({
-        "mode": "third_party_revoke",
-        "revoked_count": revoked_count,
-        "revoked_types": revoked_types,
-        "revoked_document_share_count": revoked_document_share_count,
-        "revoked_document_ids": revoked_document_ids,
-        "revoked_provider_ids": revoked_provider_ids,
-        "revoked_at": revoked_at.to_rfc3339(),
-    }))
+    let post_commit_patient_events = vec![(
+        "consent.revoked".to_string(),
+        json!({
+            "request_id": request_id,
+            "mode": "third_party_revoke",
+            "consent_type": "third_party_sharing_bundle",
+            "revoked_types": revoked_types,
+            "revoked_count": revoked_count,
+            "revoked_at": revoked_at.to_rfc3339(),
+        }),
+    )];
+
+    Ok(PrivacyExecutionOutcome {
+        execution: json!({
+            "mode": "third_party_revoke",
+            "revoked_count": revoked_count,
+            "revoked_types": revoked_types,
+            "revoked_document_share_count": revoked_document_share_count,
+            "revoked_document_ids": revoked_document_ids,
+            "revoked_provider_ids": revoked_provider_ids,
+            "revoked_at": revoked_at.to_rfc3339(),
+        }),
+        post_commit_cleanup_files: Vec::new(),
+        post_commit_chat_attachments: Vec::new(),
+        post_commit_audit_events,
+        post_commit_patient_events,
+    })
 }
 
 fn map_privacy_request_row(row: &PgRow) -> Value {

@@ -45,6 +45,10 @@ import type { OrderPlanningStep } from "../sections";
 import { OrderConciergeServicesList } from "./order-concierge-services";
 import { OrderInterpreterCallout } from "./order-interpreter-callout";
 import { OrderInterpretersByDay } from "./order-interpreters-by-day";
+import {
+  OrderNonMedicalAppointmentDialog,
+  type NonMedicalAppointmentSeed,
+} from "./order-non-medical-appointment-dialog";
 import { OrderPlanAgreement } from "./order-plan-agreement";
 import {
   OrderPlannedAppointments,
@@ -146,6 +150,14 @@ export function OrderPlanningWorkspace({
   const [confirmPortalRelease, setConfirmPortalRelease] = useState(false);
   const [portalReleaseError, setPortalReleaseError] = useState<string | null>(null);
   const releasingPortalRef = useRef(false);
+  const [nonMedicalDialogSeed, setNonMedicalDialogSeed] =
+    useState<NonMedicalAppointmentSeed | null>(null);
+  const [nonMedicalNotice, setNonMedicalNotice] = useState("");
+
+  useEffect(() => {
+    setNonMedicalDialogSeed(null);
+    setNonMedicalNotice("");
+  }, [orderDetail.id]);
 
   // Keep unreleased count accurate even when landing directly on step=plan or step=interpreters.
   useEffect(() => {
@@ -294,9 +306,9 @@ export function OrderPlanningWorkspace({
     (planningReadinessApplicable || orderDetail.phase === "discovery") &&
     planning.blocking_reasons.length > 0;
 
-  const nonMedicalAppointmentHref = detailNewAppointmentHref
-    ? `${detailNewAppointmentHref}&type=non_medical`
-    : "";
+  const canCreateNonMedicalAppointment = Boolean(
+    detailNewAppointmentHref && detailPatientId && !orderStepsLocked,
+  );
   const conciergeCreateHref = detailPatientId
     ? `/services?patient=${encodeURIComponent(detailPatientId)}&order=${encodeURIComponent(orderDetail.id)}`
     : "";
@@ -634,10 +646,18 @@ export function OrderPlanningWorkspace({
               onAddToEstimate={onAddToEstimate}
               leadId={detailLeadId}
               patientId={detailPatientId}
-              nonMedicalAppointmentHref={nonMedicalAppointmentHref || undefined}
+              onAddNonMedical={
+                canCreateNonMedicalAppointment
+                  ? (seed) => {
+                      setNonMedicalNotice("");
+                      setNonMedicalDialogSeed(seed);
+                    }
+                  : undefined
+              }
               onChanged={onReload}
             />
           </div>
+          {nonMedicalNotice ? <Banner tone="warning">{nonMedicalNotice}</Banner> : null}
 
           {canReleaseOrderPlan && portalState.unreleased > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
@@ -694,21 +714,21 @@ export function OrderPlanningWorkspace({
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {nonMedicalAppointmentHref ? (
-                    <StaffLink
-                      to={nonMedicalAppointmentHref}
+                  {canCreateNonMedicalAppointment ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
                       data-testid="order-planning-add-non-medical-appointment"
-                      data-slot="button"
-                      data-variant="outline"
-                      data-size="sm"
-                      className={cn(
-                        buttonVariants({ variant: "outline", size: "sm" }),
-                        "h-7 gap-1 bg-background text-xs",
-                      )}
+                      className="h-7 gap-1 bg-background text-xs"
+                      onClick={() => {
+                        setNonMedicalNotice("");
+                        setNonMedicalDialogSeed({});
+                      }}
                     >
                       <Plus className="size-3.5" />
                       {tx("Немедицинский приём", "Nicht-med. Termin")}
-                    </StaffLink>
+                    </Button>
                   ) : null}
                   {conciergeNewServiceHref ? (
                     <StaffLink
@@ -1048,6 +1068,21 @@ export function OrderPlanningWorkspace({
             )}
           </div>
         </div>
+      ) : null}
+
+      {detailPatientId ? (
+        <OrderNonMedicalAppointmentDialog
+          open={nonMedicalDialogSeed !== null}
+          orderId={orderDetail.id}
+          patientId={detailPatientId}
+          seed={nonMedicalDialogSeed}
+          lang={lang}
+          onClose={() => setNonMedicalDialogSeed(null)}
+          onCreated={(notice) => {
+            setNonMedicalNotice(notice);
+            onReload();
+          }}
+        />
       ) : null}
     </section>
   );

@@ -8856,7 +8856,6 @@ async fn list_patient_documents(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
-                  document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
                     FROM document_signature_members consent_member
@@ -8871,9 +8870,8 @@ async fn list_patient_documents(
                                'consent_data_release_single')
                            OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
                   ) AS bundles_consent_document,
-                  -- A translation of a consent document, in any depth, is one too
-                  -- (owner decision 2026-10-11; migration 20261012150000).
                   document_translates_consent(d.id) AS translates_consent_document,
+                  document_translates_closed_paper(d.id) AS translates_closed_paper,
                   NOT EXISTS (
                     SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id
                   ) AS is_latest_version,
@@ -9491,6 +9489,21 @@ async fn load_staff_visible_patient_document_ids(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper
            FROM documents d
            WHERE d.patient_id = $1
@@ -16304,6 +16317,42 @@ async fn save_patient_medications(
                 Ok(pair) => pair,
                 Err(resp) => return resp,
             };
+        let staerke = clinical_opt_text(item.staerke);
+        let form = clinical_opt_text(item.form);
+        let identity_changed = if let Some(id) = row_id {
+            match sqlx::query(
+                "SELECT wirkstoff, handelsname, staerke, form FROM patient_medications WHERE id = $1 AND patient_id = $2",
+            )
+            .bind(id)
+            .bind(patient_uuid)
+            .fetch_optional(&mut *tx)
+            .await
+            {
+                Ok(Some(prev)) => {
+                    let norm = |value: Option<String>| {
+                        value
+                            .unwrap_or_default()
+                            .trim()
+                            .to_lowercase()
+                    };
+                    let prev_wirkstoff = norm(prev.try_get("wirkstoff").unwrap_or_default());
+                    let prev_handelsname = norm(prev.try_get("handelsname").unwrap_or_default());
+                    let prev_staerke = norm(prev.try_get("staerke").unwrap_or_default());
+                    let prev_form = norm(prev.try_get("form").unwrap_or_default());
+                    prev_wirkstoff != norm(Some(wirkstoff.clone()))
+                        || prev_handelsname != norm(Some(handelsname.clone()))
+                        || prev_staerke != norm(staerke.clone())
+                        || prev_form != norm(form.clone())
+                }
+                Ok(None) => false,
+                Err(e) => {
+                    tracing::error!(error = %e, patient_id = %patient_uuid, "load previous patient medication identity");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        } else {
+            false
+        };
         let statement = match row_id {
             Some(_) => {
                 r#"UPDATE patient_medications
@@ -16315,7 +16364,9 @@ async fn save_patient_medications(
                        apothekenpflichtig = $21, rezeptpflichtig = $22, btm = $23,
                        aut_idem_sperre = $24, abgabebeschraenkung = $25, sonstige_vermerke = $26,
                        on_hold = $27, hold_from = $28, hold_until = $29, hold_note = $30,
-                       sort_order = $31, regimen_fingerprint = NULL
+                       sort_order = $31, regimen_fingerprint = NULL,
+                       source_identifiers = CASE WHEN $33::bool THEN NULL ELSE source_identifiers END,
+                       source_country = CASE WHEN $33::bool THEN NULL ELSE source_country END
                    WHERE id = $32 AND patient_id = $1
                    RETURNING id"#
             }
@@ -16332,8 +16383,8 @@ async fn save_patient_medications(
             .bind(&category)
             .bind(&wirkstoff)
             .bind(&handelsname)
-            .bind(clinical_opt_text(item.staerke))
-            .bind(clinical_opt_text(item.form))
+            .bind(&staerke)
+            .bind(&form)
             .bind(clinical_opt_text(item.dose_morgens))
             .bind(clinical_opt_text(item.dose_mittags))
             .bind(clinical_opt_text(item.dose_abends))
@@ -16358,10 +16409,23 @@ async fn save_patient_medications(
             .bind(hold_note)
             .bind(saved);
         if let Some(id) = row_id {
-            query = query.bind(id);
+            query = query.bind(id).bind(identity_changed);
         }
         match query.fetch_one(&mut *tx).await {
-            Ok(id) => written_ids.push(id),
+            Ok(id) => {
+                if identity_changed
+                    && let Err(e) = sqlx::query(
+                        "DELETE FROM medication_drug_matches WHERE patient_medication_id = $1",
+                    )
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                {
+                    tracing::error!(error = %e, patient_id = %patient_uuid, medication_id = %id, "invalidate stale medication drug matches");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+                written_ids.push(id);
+            }
             Err(e) => {
                 tracing::error!(error = %e, patient_id = %patient_uuid, "save patient medication");
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -16386,14 +16450,15 @@ async fn save_patient_medications(
         saved += 1;
     }
     if !query.merge_only()
-        && let Err(e) =
-            sqlx::query(
-                "DELETE FROM patient_medications WHERE patient_id = $1 AND superseded_at IS NULL AND id <> ALL($2)",
-            )
-                .bind(patient_uuid)
-                .bind(&written_ids)
-                .execute(&mut *tx)
-                .await
+        && let Err(e) = sqlx::query(
+            "UPDATE patient_medications
+             SET superseded_at = now()
+             WHERE patient_id = $1 AND superseded_at IS NULL AND id <> ALL($2)",
+        )
+        .bind(patient_uuid)
+        .bind(&written_ids)
+        .execute(&mut *tx)
+        .await
     {
         tracing::error!(error = %e, patient_id = %patient_uuid, "prune patient medications");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");

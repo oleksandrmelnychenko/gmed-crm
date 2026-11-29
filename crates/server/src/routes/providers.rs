@@ -4823,14 +4823,16 @@ struct DoctorIdentityReference {
 
 async fn resolve_existing_doctor_reference(
     state: &AppState,
+    auth: &AuthUser,
+    target_provider_type: &str,
     requested_identity_id: Option<Uuid>,
 ) -> Result<Option<DoctorIdentityReference>, axum::response::Response> {
     let Some(requested_identity_id) = requested_identity_id else {
         return Ok(None);
     };
 
-    match sqlx::query(
-        r#"SELECT id, shared_identity_id
+    let row = match sqlx::query(
+        r#"SELECT id, shared_identity_id, provider_id
            FROM provider_doctors
            WHERE id = $1 OR shared_identity_id = $1
            ORDER BY CASE WHEN id = $1 THEN 0 ELSE 1 END, created_at, id
@@ -4840,32 +4842,106 @@ async fn resolve_existing_doctor_reference(
     .fetch_optional(&state.db)
     .await
     {
-        Ok(Some(row)) => Ok(Some(DoctorIdentityReference {
-            doctor_id: row.try_get::<Uuid, _>("id").map_err(|_| {
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to decode doctor identity",
-                )
-            })?,
-            shared_identity_id: row.try_get::<Uuid, _>("shared_identity_id").map_err(|_| {
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to decode doctor identity",
-                )
-            })?,
-        })),
-        Ok(None) => Err(err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Shared doctor identity not found",
-        )),
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Shared doctor identity not found",
+            ));
+        }
         Err(e) => {
             tracing::error!(error = %e, shared_identity_id = %requested_identity_id, "Failed to resolve doctor shared identity");
-            Err(err(
+            return Err(err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to resolve doctor shared identity",
-            ))
+            ));
+        }
+    };
+
+    let doctor_id = row.try_get::<Uuid, _>("id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to decode doctor identity",
+        )
+    })?;
+    let shared_identity_id = row.try_get::<Uuid, _>("shared_identity_id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to decode doctor identity",
+        )
+    })?;
+    let owner_provider_id = row.try_get::<Uuid, _>("provider_id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to decode doctor identity",
+        )
+    })?;
+
+    // Verify provider type compatibility and caller read access to the existing
+    // doctor's provider(s) so a non-medical role (e.g. Concierge) can never link
+    // a medical doctor into a non-medical provider or read/overwrite their profile.
+    let existing_providers = sqlx::query(
+        r#"SELECT DISTINCT p.id, p.provider_type
+           FROM providers p
+           WHERE p.id = $2
+              OR EXISTS (
+                  SELECT 1
+                  FROM provider_doctor_links l
+                  WHERE l.doctor_id = $1
+                    AND l.provider_id = p.id
+              )"#,
+    )
+    .bind(doctor_id)
+    .bind(owner_provider_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, doctor_id = %doctor_id, "Failed to load existing doctor providers");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to resolve doctor shared identity",
+        )
+    })?;
+
+    if existing_providers.iter().any(|provider_row| {
+        provider_row
+            .try_get::<String, _>("provider_type")
+            .ok()
+            .as_deref()
+            != Some(target_provider_type)
+    }) {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Cannot link a medical doctor to a non-medical provider or vice versa",
+        ));
+    }
+
+    if auth.role != Role::Ceo {
+        let mut can_view_any_source = false;
+        for provider_row in &existing_providers {
+            let Ok(source_provider_id) = provider_row.try_get::<Uuid, _>("id") else {
+                continue;
+            };
+            if ensure_provider_access(state, auth, source_provider_id, false)
+                .await
+                .is_ok()
+            {
+                can_view_any_source = true;
+                break;
+            }
+        }
+        if !can_view_any_source {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "Doctor belongs to a provider outside user scope",
+            ));
         }
     }
+
+    Ok(Some(DoctorIdentityReference {
+        doctor_id,
+        shared_identity_id,
+    }))
 }
 
 async fn ensure_doctor_not_linked_to_provider(
@@ -4947,12 +5023,17 @@ async fn create_doctor(
             "Doctor insurance providers are only allowed for medical providers",
         );
     }
-    if let Some(existing) =
-        match resolve_existing_doctor_reference(&state, doctor.shared_identity_id).await {
-            Ok(value) => value,
-            Err(resp) => return resp,
-        }
+    if let Some(existing) = match resolve_existing_doctor_reference(
+        &state,
+        &auth,
+        &provider_type,
+        doctor.shared_identity_id,
+    )
+    .await
     {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    } {
         if let Err(resp) =
             ensure_doctor_not_linked_to_provider(&state, provider_id, existing.doctor_id).await
         {
@@ -5271,28 +5352,19 @@ async fn update_doctor(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update doctor");
         }
     }
-    if provider_type == "non_medical" {
-        if let Err(resp) =
-            sync_doctor_specializations_tx(&mut tx, doctor_id, &provider_type, &[]).await
+    if provider_type != "non_medical" {
+        if let Some(values) = specializations
+            && let Err(resp) =
+                sync_doctor_specializations_tx(&mut tx, doctor_id, &provider_type, &values).await
         {
             return resp;
         }
-        if let Err(resp) = sync_doctor_insurances_tx(&mut tx, doctor_id, &provider_type, &[]).await
+        if let Some(values) = insurance_providers
+            && let Err(resp) =
+                sync_doctor_insurances_tx(&mut tx, doctor_id, &provider_type, &values).await
         {
             return resp;
         }
-    } else if let Some(values) = specializations
-        && let Err(resp) =
-            sync_doctor_specializations_tx(&mut tx, doctor_id, &provider_type, &values).await
-    {
-        return resp;
-    }
-    if provider_type != "non_medical"
-        && let Some(values) = insurance_providers
-        && let Err(resp) =
-            sync_doctor_insurances_tx(&mut tx, doctor_id, &provider_type, &values).await
-    {
-        return resp;
     }
     if let Some(values) = contacts
         && let Err(resp) =
@@ -5350,7 +5422,8 @@ async fn delete_doctor(
         r#"SELECT d.provider_id
            FROM provider_doctor_links l
            JOIN provider_doctors d ON d.id = l.doctor_id
-           WHERE l.provider_id = $1 AND l.doctor_id = $2"#,
+           WHERE l.provider_id = $1 AND l.doctor_id = $2
+           FOR UPDATE OF d"#,
     )
     .bind(provider_id)
     .bind(doctor_id)
@@ -5364,6 +5437,66 @@ async fn delete_doctor(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
         }
     };
+
+    let next_owner_provider_id = match sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT provider_id
+           FROM provider_doctor_links
+           WHERE doctor_id = $1 AND provider_id <> $2
+           ORDER BY created_at, provider_id
+           LIMIT 1"#,
+    )
+    .bind(doctor_id)
+    .bind(provider_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, provider_id = %provider_id, doctor_id = %doctor_id, "Failed to check remaining doctor links");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
+        }
+    };
+
+    // If removing this link would remove the doctor's last provider link, refuse
+    // deletion whenever appointments, order items, or clinical records still
+    // reference this doctor (avoiding both FK 500s and ON DELETE SET NULL loss
+    // of historical clinical attribution).
+    if next_owner_provider_id.is_none() {
+        let has_references = match sqlx::query_scalar::<_, bool>(
+            r#"SELECT
+                   EXISTS(SELECT 1 FROM appointments WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM order_leistungen WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM order_service_group_participants WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM appointment_doctor_participants WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM order_visit_drafts WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_diagnoses WHERE doctor_id = $1 OR treating_doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_medications WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_examinations WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_procedures WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_clinical_verlauf WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_recommendations WHERE source_doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM patient_feedback_forms WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM cases WHERE zuweiser_doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM operationen WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM medikamente WHERE verordnender_arzt_id = $1)"#,
+        )
+        .bind(doctor_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::error!(error = %e, provider_id = %provider_id, doctor_id = %doctor_id, "Failed to check doctor clinical/order references before delete");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
+            }
+        };
+        if has_references {
+            return err(
+                StatusCode::CONFLICT,
+                "Doctor is referenced by appointments, orders, or clinical records and cannot be deleted",
+            );
+        }
+    }
 
     if let Err(e) =
         sqlx::query("DELETE FROM provider_doctor_links WHERE provider_id = $1 AND doctor_id = $2")
@@ -5387,26 +5520,31 @@ async fn delete_doctor(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
     }
 
-    let remaining_links = match sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM provider_doctor_links WHERE doctor_id = $1",
-    )
-    .bind(doctor_id)
-    .fetch_one(&mut *tx)
-    .await
-    {
-        Ok(value) => value,
-        Err(e) => {
-            tracing::error!(error = %e, provider_id = %provider_id, doctor_id = %doctor_id, "Failed to count remaining doctor links");
+    if let Some(new_owner_id) = next_owner_provider_id {
+        if owner_provider_id == provider_id
+            && let Err(e) =
+                sqlx::query("UPDATE provider_doctors SET provider_id = $2 WHERE id = $1")
+                    .bind(doctor_id)
+                    .bind(new_owner_id)
+                    .execute(&mut *tx)
+                    .await
+        {
+            tracing::error!(error = %e, provider_id = %provider_id, doctor_id = %doctor_id, "Failed to transfer doctor owner provider");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
         }
-    };
-    if owner_provider_id == provider_id
-        && remaining_links == 0
-        && let Err(e) = sqlx::query("DELETE FROM provider_doctors WHERE id = $1")
-            .bind(doctor_id)
-            .execute(&mut *tx)
-            .await
+    } else if let Err(e) = sqlx::query("DELETE FROM provider_doctors WHERE id = $1")
+        .bind(doctor_id)
+        .execute(&mut *tx)
+        .await
     {
+        if let sqlx::Error::Database(db_err) = &e
+            && db_err.code().as_deref() == Some("23503")
+        {
+            return err(
+                StatusCode::CONFLICT,
+                "Doctor is referenced by existing records and cannot be deleted",
+            );
+        }
         tracing::error!(error = %e, provider_id = %provider_id, doctor_id = %doctor_id, "Failed to delete provider doctor");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete doctor");
     }
@@ -9117,7 +9255,17 @@ async fn clear_provider_doctor_specializations_tx(
     sqlx::query(
         r#"DELETE FROM provider_doctor_specializations
            WHERE doctor_id IN (
-               SELECT id FROM provider_doctors WHERE provider_id = $1
+               SELECT d.id
+               FROM provider_doctors d
+               WHERE d.provider_id = $1
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM provider_doctor_links l
+                     JOIN providers p ON p.id = l.provider_id
+                     WHERE l.doctor_id = d.id
+                       AND l.provider_id <> $1
+                       AND p.provider_type = 'medical'
+                 )
            )"#,
     )
     .bind(provider_id)
@@ -9140,7 +9288,17 @@ async fn clear_provider_doctor_insurances_tx(
     sqlx::query(
         r#"DELETE FROM provider_doctor_insurances
            WHERE doctor_id IN (
-               SELECT id FROM provider_doctors WHERE provider_id = $1
+               SELECT d.id
+               FROM provider_doctors d
+               WHERE d.provider_id = $1
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM provider_doctor_links l
+                     JOIN providers p ON p.id = l.provider_id
+                     WHERE l.doctor_id = d.id
+                       AND l.provider_id <> $1
+                       AND p.provider_type = 'medical'
+                 )
            )"#,
     )
     .bind(provider_id)

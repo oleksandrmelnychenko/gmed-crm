@@ -724,6 +724,30 @@ async fn update_patient_recommendation(
     }
     publish_recommendation_task_change(&state, auth.user_id, true, task_change).await;
 
+    // If staff closed or hid the recommendation, cancel any linked open
+    // appointment request so it cannot permanently block future requests.
+    let next_portal_visible = body.portal_visible.unwrap_or_else(|| {
+        current
+            .try_get::<bool, _>("portal_visible")
+            .unwrap_or(false)
+    });
+    if (matches!(
+        next_status.as_str(),
+        "cancelled" | "superseded" | "completed"
+    ) || !next_portal_visible)
+        && let Some(request_id) = current
+            .try_get::<Option<Uuid>, _>("appointment_request_id")
+            .unwrap_or_default()
+    {
+        let response = super::appointments::cancel_open_appointment_request(
+            &state, &auth, request_id, None, None, false,
+        )
+        .await;
+        if response.status().is_server_error() {
+            tracing::error!(%recommendation_id, %request_id, "cancel open request of closed/hidden recommendation");
+        }
+    }
+
     state.audit_sender.try_send(audit::domain_event(
         "recommendation_updated",
         Some(auth.user_id),
@@ -827,7 +851,7 @@ async fn delete_patient_recommendation(
     };
     let deleted = match sqlx::query(
         "DELETE FROM patient_recommendations WHERE id = $1 AND patient_id = $2
-         RETURNING title, portal_visible",
+         RETURNING title, portal_visible, appointment_request_id",
     )
     .bind(recommendation_id)
     .bind(patient_id)
@@ -855,11 +879,23 @@ async fn delete_patient_recommendation(
         );
     }
     publish_recommendation_task_change(&state, auth.user_id, true, task_change).await;
-    // A recommendation the patient saw in the portal is gone: told once.
-    if deleted
-        .try_get::<bool, _>("portal_visible")
-        .unwrap_or(false)
+    if let Some(request_id) = deleted
+        .try_get::<Option<Uuid>, _>("appointment_request_id")
+        .unwrap_or_default()
     {
+        let response = super::appointments::cancel_open_appointment_request(
+            &state, &auth, request_id, None, None, false,
+        )
+        .await;
+        if response.status().is_server_error() {
+            tracing::error!(%recommendation_id, %request_id, "cancel open request of deleted recommendation");
+        }
+    }
+    // A recommendation the patient saw in the portal is gone: told once.
+    let portal_visible = deleted
+        .try_get::<bool, _>("portal_visible")
+        .unwrap_or(false);
+    if portal_visible {
         let recommendation_title = deleted.try_get::<String, _>("title").unwrap_or_default();
         notify_patient_users(
             &state,
@@ -886,7 +922,10 @@ async fn delete_patient_recommendation(
         Some(auth.user_id),
         "recommendation.deleted",
         patient_id,
-        json!({ "recommendation_id": recommendation_id }),
+        json!({
+            "recommendation_id": recommendation_id,
+            "portal_visible": portal_visible,
+        }),
     )
     .await;
 
@@ -1143,20 +1182,69 @@ async fn create_my_recommendation_appointment_request(
         Err(resp) => return resp,
     };
 
-    let row = match load_portal_recommendation_row(&state, patient_id, recommendation_id).await {
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, recommendation_id = %recommendation_id, "begin recommendation appointment request tx");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create appointment request",
+            );
+        }
+    };
+    let locked = match sqlx::query(
+        r#"SELECT pr.status, pr.patient_decision, pr.appointment_request_id,
+                  pr.title, pr.recommendation_type, pr.source_doctor_id, pr.source_order_id,
+                  request.status AS appointment_request_status
+           FROM patient_recommendations pr
+           LEFT JOIN patient_appointment_requests request ON request.id = pr.appointment_request_id
+           WHERE pr.id = $1 AND pr.patient_id = $2 AND pr.portal_visible = true
+           FOR UPDATE OF pr"#,
+    )
+    .bind(recommendation_id)
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
         Ok(Some(row)) => row,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Recommendation not found"),
-        Err(resp) => return resp,
+        Err(e) => {
+            tracing::error!(error = %e, recommendation_id = %recommendation_id, "lock portal recommendation for request");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load recommendation",
+            );
+        }
     };
+    let rec_status = locked.try_get::<String, _>("status").unwrap_or_default();
+    if rec_status != "active" {
+        return err(
+            StatusCode::CONFLICT,
+            "Only an active recommendation can be scheduled",
+        );
+    }
+    let current_decision = locked
+        .try_get::<Option<String>, _>("patient_decision")
+        .unwrap_or_default();
+    if matches!(
+        current_decision.as_deref(),
+        Some("declined" | "already_done")
+    ) {
+        return err(
+            StatusCode::CONFLICT,
+            "Cannot create an appointment request for a declined or completed recommendation",
+        );
+    }
     // A withdrawn or refused request is no request: the card kept «Terminanfrage
     // erstellt» and the visit could not be asked for again (QA 2026-11-01, Y3 BUG-7).
     let request_closed = matches!(
-        row.try_get::<Option<String>, _>("appointment_request_status")
+        locked
+            .try_get::<Option<String>, _>("appointment_request_status")
             .unwrap_or_default()
             .as_deref(),
         Some("cancelled" | "rejected")
     );
-    if row
+    if locked
         .try_get::<Option<Uuid>, _>("appointment_request_id")
         .unwrap_or_default()
         .is_some()
@@ -1168,14 +1256,14 @@ async fn create_my_recommendation_appointment_request(
         );
     }
 
-    let title = row.try_get::<String, _>("title").unwrap_or_default();
-    let recommendation_type = row
+    let title = locked.try_get::<String, _>("title").unwrap_or_default();
+    let recommendation_type = locked
         .try_get::<String, _>("recommendation_type")
         .unwrap_or_else(|_| "follow_up".to_string());
-    let source_doctor_id = row
+    let source_doctor_id = locked
         .try_get::<Option<Uuid>, _>("source_doctor_id")
         .unwrap_or_default();
-    let source_order_id = row
+    let source_order_id = locked
         .try_get::<Option<Uuid>, _>("source_order_id")
         .unwrap_or_default();
     let note = normalize_optional_text(body.note.as_deref());
@@ -1206,7 +1294,7 @@ async fn create_my_recommendation_appointment_request(
     .bind(request_topic)
     .bind(&request_reason)
     .bind(&request_notes)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
         Ok(id) => id,
@@ -1242,7 +1330,7 @@ async fn create_my_recommendation_appointment_request(
     .bind(note.as_deref())
     .bind(auth.user_id)
     .bind(patient_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     {
         tracing::error!(error = %e, recommendation_id = %recommendation_id, request_id = %request_id, "link appointment request to recommendation");
@@ -1252,7 +1340,7 @@ async fn create_my_recommendation_appointment_request(
         );
     }
 
-    let _ = sqlx::query(
+    if let Err(e) = sqlx::query(
         r#"INSERT INTO patient_recommendation_decisions (
                 recommendation_id, patient_id, decided_by, decision, note
            ) VALUES ($1, $2, $3, 'schedule', $4)"#,
@@ -1261,8 +1349,23 @@ async fn create_my_recommendation_appointment_request(
     .bind(patient_id)
     .bind(auth.user_id)
     .bind(note.as_deref())
-    .execute(&state.db)
-    .await;
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %e, recommendation_id = %recommendation_id, "log recommendation schedule decision");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to record recommendation decision",
+        );
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, recommendation_id = %recommendation_id, "commit recommendation appointment request");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create appointment request",
+        );
+    }
 
     state.audit_sender.try_send(audit::domain_event(
         "recommendation_appointment_requested",
@@ -1485,6 +1588,7 @@ fn recommendation_select_sql(where_clause: &str) -> String {
                   appointment.date AS source_appointment_date,
                   appointment.end_date AS source_appointment_end_date,
                   COALESCE(document.original_filename, document.auto_name) AS source_document_name,
+                  (document.visibility = 'patient_visible' AND document.status <> 'archived') AS source_document_portal_visible,
                   source_order.order_number AS source_order_number,
                   request.status AS appointment_request_status
            FROM patient_recommendations pr
@@ -1665,6 +1769,14 @@ fn portal_recommendation_json(row: &sqlx::postgres::PgRow) -> serde_json::Value 
                 "source_doctor_fachbereich".to_string(),
                 serde_json::Value::Null,
             );
+        }
+        let source_document_visible = row
+            .try_get::<Option<bool>, _>("source_document_portal_visible")
+            .unwrap_or_default()
+            .unwrap_or(false);
+        if !source_document_visible {
+            map.insert("source_document_id".to_string(), serde_json::Value::Null);
+            map.insert("source_document_name".to_string(), serde_json::Value::Null);
         }
     }
     value
@@ -2030,11 +2142,11 @@ async fn notify_patient_users(
     // wording in every language.
     let (title_texts, body_texts) = patient_notice_texts(kind, title, body);
     let insert_sql = format!(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT pa.user_id, $2,
                   {title_sql},
                   {body_sql},
-                  'recommendation', $5, $6
+                  'recommendation', $5, $1, $6
            FROM patient_assignments pa
            JOIN users u ON u.id = pa.user_id
            WHERE pa.patient_id = $1
@@ -2097,25 +2209,59 @@ async fn notify_assigned_staff_excluding(
         obj.entry("patient_id")
             .or_insert_with(|| json!(patient_id.to_string()));
     }
-    if let Ok(rows) = sqlx::query(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-           SELECT pa.user_id, $2, $3, $4, 'recommendation', $5, $6
+    let candidates = match sqlx::query(
+        r#"SELECT DISTINCT pa.user_id, u.role
            FROM patient_assignments pa
            JOIN users u ON u.id = pa.user_id
            WHERE pa.patient_id = $1
              AND pa.revoked_at IS NULL
              AND u.is_active = true
              AND u.role IN ('patient_manager', 'ceo')
-             AND ($7::uuid IS NULL OR pa.user_id <> $7)
-           RETURNING id, user_id"#,
+             AND ($2::uuid IS NULL OR pa.user_id <> $2)"#,
     )
     .bind(patient_id)
+    .bind(exclude_user_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return,
+    };
+    let mut allowed_user_ids = Vec::with_capacity(candidates.len());
+    for row in candidates {
+        let Ok(user_id) = row.try_get::<Uuid, _>("user_id") else {
+            continue;
+        };
+        let role_name = row.try_get::<String, _>("role").unwrap_or_default();
+        let Some(role) = Role::parse(&role_name) else {
+            continue;
+        };
+        if role != Role::Ceo
+            && crate::access::staff_user_denied_patient_view(&state.db, user_id, role, patient_id)
+                .await
+                .unwrap_or(true)
+        {
+            continue;
+        }
+        allowed_user_ids.push(user_id);
+    }
+    if allowed_user_ids.is_empty() {
+        return;
+    }
+
+    if let Ok(rows) = sqlx::query(
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
+           SELECT recipient_id, $2, $3, $4, 'recommendation', $5, $6, $7
+           FROM unnest($1::uuid[]) AS recipient_id
+           RETURNING id, user_id"#,
+    )
+    .bind(&allowed_user_ids)
     .bind(kind)
     .bind(title)
     .bind(body)
     .bind(recommendation_id)
+    .bind(patient_id)
     .bind(enriched_params)
-    .bind(exclude_user_id)
     .fetch_all(&state.db)
     .await
     {
@@ -2583,24 +2729,42 @@ const RECOMMENDATION_REMINDER_CHECK_INTERVAL_SECS: u64 = 60 * 60;
 /// Notify a single staff user directly by `user_id`, reusing the exact
 /// `user_notifications` insert + realtime publish path used elsewhere in
 /// this module. Used for the recommendation's `created_by` author (a
-/// `users(id)`); guarded so an inactive/non-staff/deleted account simply
-/// inserts nothing rather than erroring.
+/// `users(id)`); guarded so an inactive, reassigned, denied, or non-staff
+/// account never receives clinical reminder notifications for a patient it
+/// can no longer access.
+#[allow(clippy::too_many_arguments)]
 async fn notify_staff_user(
     state: &AppState,
     user_id: Uuid,
+    patient_id: Uuid,
     recommendation_id: Uuid,
     kind: &str,
     title: &str,
     body: &str,
     params: &Value,
 ) {
+    let role_name = match sqlx::query_scalar::<_, String>(
+        "SELECT role FROM users WHERE id = $1 AND is_active = true AND role <> 'patient'",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(role)) => role,
+        _ => return,
+    };
+    let Some(role) = Role::parse(&role_name) else {
+        return;
+    };
+    if !crate::access::staff_user_can_view_patient(&state.db, user_id, role, patient_id)
+        .await
+        .unwrap_or(false)
+    {
+        return;
+    }
     if let Ok(rows) = sqlx::query(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-           SELECT u.id, $2, $3, $4, 'recommendation', $5, $6
-           FROM users u
-           WHERE u.id = $1
-             AND u.is_active = true
-             AND u.role <> 'patient'
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
+           VALUES ($1, $2, $3, $4, 'recommendation', $5, $6, $7)
            RETURNING id, user_id"#,
     )
     .bind(user_id)
@@ -2608,6 +2772,7 @@ async fn notify_staff_user(
     .bind(title)
     .bind(body)
     .bind(recommendation_id)
+    .bind(patient_id)
     .bind(params.clone())
     .fetch_all(&state.db)
     .await
@@ -2746,6 +2911,7 @@ async fn send_recommendation_reminder(
         notify_staff_user(
             state,
             author,
+            target.patient_id,
             target.recommendation_id,
             kind,
             title,

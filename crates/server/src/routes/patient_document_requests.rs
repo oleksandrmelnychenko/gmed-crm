@@ -619,9 +619,8 @@ async fn notify_assigned_staff(
     title: &str,
     body: &str,
 ) {
-    if let Ok(rows) = sqlx::query(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-           SELECT recipients.user_id, $2, $3, $4, 'translation_request', $5
+    let candidates = match sqlx::query(
+        r#"SELECT DISTINCT u.id, u.role
            FROM (
                SELECT pa.user_id
                FROM patient_assignments pa
@@ -634,31 +633,15 @@ async fn notify_assigned_staff(
                SELECT dtr.assigned_to
                FROM document_translation_requests dtr
                JOIN users u ON u.id = dtr.assigned_to
-               WHERE dtr.id = $5
+               WHERE dtr.id = $2
                  AND u.is_active = true
                UNION
-               SELECT $6::uuid WHERE $6::uuid IS NOT NULL
+               SELECT $3::uuid WHERE $3::uuid IS NOT NULL
                UNION
-               -- The interpreter team lead distributes portal translation
-               -- requests across all patients without needing a manual
-               -- `patient_assignments` row (honoring explicit patient DENY rules).
                SELECT tl.id AS user_id
                FROM users tl
                WHERE tl.is_active = true
                  AND tl.role = 'teamlead_interpreter'
-                 AND NOT EXISTS (
-                     SELECT 1
-                     FROM staff_user_access_rules rar
-                     WHERE rar.user_id = tl.id
-                       AND rar.granted_for_role = 'teamlead_interpreter'
-                       AND rar.resource_type = 'patient'
-                       AND rar.capability = 'view'
-                       AND rar.effect = 'deny'
-                       AND rar.revoked_at IS NULL
-                       AND rar.valid_from <= now()
-                       AND (rar.valid_until IS NULL OR rar.valid_until > now())
-                       AND (rar.scope_type = 'all' OR (rar.scope_type = 'record' AND rar.resource_id = $1))
-                 )
                UNION
                -- A patient without a manager: every CEO hears about it.
                SELECT ceo.id
@@ -675,14 +658,54 @@ async fn notify_assigned_staff(
                        AND manager.role = 'patient_manager'
                  )
            ) AS recipients
-           RETURNING id, user_id"#,
+           JOIN users u ON u.id = recipients.user_id
+           WHERE u.is_active = true
+             AND u.role <> 'patient'"#,
     )
     .bind(patient_id)
+    .bind(request_id)
+    .bind(task_assignee)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return,
+    };
+
+    let mut allowed_user_ids = Vec::with_capacity(candidates.len());
+    for row in candidates {
+        let Ok(user_id) = row.try_get::<Uuid, _>("id") else {
+            continue;
+        };
+        let role_name = row.try_get::<String, _>("role").unwrap_or_default();
+        let Some(role) = Role::parse(&role_name) else {
+            continue;
+        };
+        if role != Role::Ceo
+            && crate::access::staff_user_denied_patient_view(&state.db, user_id, role, patient_id)
+                .await
+                .unwrap_or(true)
+        {
+            continue;
+        }
+        allowed_user_ids.push(user_id);
+    }
+    if allowed_user_ids.is_empty() {
+        return;
+    }
+
+    if let Ok(rows) = sqlx::query(
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id)
+           SELECT recipient_id, $2, $3, $4, 'translation_request', $5, $6
+           FROM unnest($1::uuid[]) AS recipient_id
+           RETURNING id, user_id"#,
+    )
+    .bind(&allowed_user_ids)
     .bind(kind)
     .bind(title)
     .bind(body)
     .bind(request_id)
-    .bind(task_assignee)
+    .bind(patient_id)
     .fetch_all(&state.db)
     .await
     {

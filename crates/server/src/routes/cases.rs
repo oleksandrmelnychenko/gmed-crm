@@ -109,6 +109,7 @@ struct CreateCaseRequest {
     patient_id: Option<Uuid>,
     lead_id: Option<Uuid>,
     hauptanfragegrund: Option<String>,
+    aktuelle_anamnese: Option<String>,
     zuweiser_doctor_id: Option<Uuid>,
     zuweiser: Option<String>,
 }
@@ -142,6 +143,7 @@ struct CaseTextSnippetRequest {
 
 #[derive(Deserialize, Serialize, Clone)]
 struct PainItem {
+    case_id: Option<Uuid>,
     lokalisierung: String,
     seit_wann: Option<String>,
     ursache: Option<String>,
@@ -158,6 +160,7 @@ struct PainItem {
 
 #[derive(Deserialize, Serialize, Clone)]
 struct SymptomItem {
+    case_id: Option<Uuid>,
     beschreibung: String,
     fachrichtung: Option<String>,
 }
@@ -345,6 +348,20 @@ async fn list_cases(
     }
 
     let search_pattern = format!("%{}%", query.search.unwrap_or_default());
+    let view_rule_scope =
+        match crate::routes::patients::load_patient_view_rule_scope(&state, &auth).await {
+            Ok(scope) => scope,
+            Err(resp) => return resp,
+        };
+    let denied_patient_ids: Vec<Uuid> = view_rule_scope
+        .record_rule_ids()
+        .filter(|id| view_rule_scope.decision(*id) == Some(false))
+        .collect();
+    let deny_all_patients = view_rule_scope.all_decision() == Some(false);
+    let allow_all_patients = view_rule_scope.all_decision() == Some(true);
+    let allowed_patient_ids: Vec<Uuid> = view_rule_scope.allowed_record_ids().collect();
+    let full_access = auth.role.has_full_access();
+    let ceo_assistant = auth.role == Role::CeoAssistant;
 
     match sqlx::query(
         r#"SELECT c.id, c.case_id, c.patient_id, c.lead_id, c.source_lead_id, c.manager_id,
@@ -377,6 +394,31 @@ async fn list_cases(
              AND ($2::text IS NULL OR c.status = $2)
              AND ($3::uuid IS NULL OR c.patient_id = $3)
              AND ($4::uuid IS NULL OR c.lead_id = $4 OR c.source_lead_id = $4)
+             AND (
+                 $5::boolean
+                 OR (
+                     c.patient_id IS NOT NULL
+                     AND NOT (c.patient_id = ANY($8::uuid[]))
+                     AND (NOT $9::boolean OR c.patient_id = ANY($11::uuid[]))
+                     AND (
+                         $6::boolean
+                         OR $10::boolean
+                         OR c.patient_id = ANY($11::uuid[])
+                         OR EXISTS (
+                             SELECT 1
+                             FROM patient_assignments pa
+                             WHERE pa.patient_id = c.patient_id
+                               AND pa.user_id = $7
+                               AND pa.revoked_at IS NULL
+                         )
+                     )
+                 )
+                 OR (
+                     c.patient_id IS NULL
+                     AND c.lead_id IS NOT NULL
+                     AND ($6::boolean OR c.manager_id = $7)
+                 )
+             )
            ORDER BY c.created_at DESC
            LIMIT 200"#,
     )
@@ -384,6 +426,13 @@ async fn list_cases(
     .bind(query.status)
     .bind(query.patient_id)
     .bind(query.lead_id)
+    .bind(full_access)
+    .bind(ceo_assistant)
+    .bind(auth.user_id)
+    .bind(&denied_patient_ids)
+    .bind(deny_all_patients)
+    .bind(allow_all_patients)
+    .bind(&allowed_patient_ids)
     .fetch_all(&state.db)
     .await
     {
@@ -812,6 +861,130 @@ async fn create_case(
     let retention_until = row
         .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("retention_until")
         .unwrap_or_default();
+
+    // Persist initial anamnesis submitted in the Create Case form onto the
+    // patient's clinical narrative so clinical intake text is never dropped,
+    // preserving other narrative fields and specializations from any prior
+    // active version.
+    if let (Some(patient_uuid), Some(initial_anamnesis)) = (
+        subject.patient_id(),
+        body.aktuelle_anamnese
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+    ) && let Ok(mut narrative_tx) = state.db.begin().await
+    {
+        let _ = sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(patient_uuid.to_string())
+            .execute(&mut *narrative_tx)
+            .await;
+        let previous = sqlx::query(
+            r#"UPDATE patient_clinical_narrative
+               SET is_active = false
+               WHERE patient_id = $1 AND is_active = true
+               RETURNING id, anamnese_vorgeschichte, anamnese_vegetative, anamnese_sozial,
+                         anamnese_familie, untersuchungsbefund, beurteilung, verlauf, red_flags"#,
+        )
+        .bind(patient_uuid)
+        .fetch_optional(&mut *narrative_tx)
+        .await;
+        match previous {
+            Ok(prev_row) => {
+                let new_narrative_id = Uuid::new_v4();
+                let prev_id = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Uuid, _>("id").ok());
+                let prev_vorgeschichte = prev_row
+                    .as_ref()
+                    .and_then(|r| {
+                        r.try_get::<Option<String>, _>("anamnese_vorgeschichte")
+                            .ok()
+                    })
+                    .flatten();
+                let prev_vegetative = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("anamnese_vegetative").ok())
+                    .flatten();
+                let prev_sozial = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("anamnese_sozial").ok())
+                    .flatten();
+                let prev_familie = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("anamnese_familie").ok())
+                    .flatten();
+                let prev_befund = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("untersuchungsbefund").ok())
+                    .flatten();
+                let prev_beurteilung = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("beurteilung").ok())
+                    .flatten();
+                let prev_verlauf = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("verlauf").ok())
+                    .flatten();
+                let prev_red_flags = prev_row
+                    .as_ref()
+                    .and_then(|r| r.try_get::<Option<String>, _>("red_flags").ok())
+                    .flatten();
+
+                let inserted = sqlx::query(
+                    r#"INSERT INTO patient_clinical_narrative
+                           (id, patient_id, case_id, anamnese_aktuelle,
+                            anamnese_vorgeschichte, anamnese_vegetative, anamnese_sozial,
+                            anamnese_familie, untersuchungsbefund, beurteilung, verlauf,
+                            red_flags, anamnese_at, is_active)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), true)"#,
+                )
+                .bind(new_narrative_id)
+                .bind(patient_uuid)
+                .bind(created_case_id)
+                .bind(initial_anamnesis)
+                .bind(prev_vorgeschichte)
+                .bind(prev_vegetative)
+                .bind(prev_sozial)
+                .bind(prev_familie)
+                .bind(prev_befund)
+                .bind(prev_beurteilung)
+                .bind(prev_verlauf)
+                .bind(prev_red_flags)
+                .execute(&mut *narrative_tx)
+                .await;
+                let specs_ok = if inserted.is_ok() {
+                    if let Some(source_narrative_id) = prev_id {
+                        sqlx::query(
+                            r#"INSERT INTO patient_narrative_specializations
+                                   (narrative_id, specialization_id, narrative_text, assessment_text, sort_order)
+                               SELECT $1, specialization_id, narrative_text, assessment_text, sort_order
+                               FROM patient_narrative_specializations
+                               WHERE narrative_id = $2
+                               ON CONFLICT (narrative_id, specialization_id) DO NOTHING"#,
+                        )
+                        .bind(new_narrative_id)
+                        .bind(source_narrative_id)
+                        .execute(&mut *narrative_tx)
+                        .await
+                    } else {
+                        Ok(sqlx::postgres::PgQueryResult::default())
+                    }
+                } else {
+                    Ok(sqlx::postgres::PgQueryResult::default())
+                };
+                if let Err(error) = inserted {
+                    tracing::error!(error = %error, case_id = %created_case_id, patient_id = %patient_uuid, "save initial case anamnesis narrative");
+                } else if let Err(error) = specs_ok {
+                    tracing::error!(error = %error, case_id = %created_case_id, patient_id = %patient_uuid, "copy narrative specializations on create_case");
+                } else if let Err(error) = narrative_tx.commit().await {
+                    tracing::error!(error = %error, case_id = %created_case_id, patient_id = %patient_uuid, "commit initial case anamnesis narrative");
+                }
+            }
+            Err(error) => {
+                tracing::error!(error = %error, case_id = %created_case_id, patient_id = %patient_uuid, "deactivate prior narrative on create_case");
+            }
+        }
+    }
 
     let overview_snapshot = serde_json::json!({
         "hauptanfragegrund": body.hauptanfragegrund,
@@ -1742,6 +1915,14 @@ async fn save_patient_pain_records(
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
             }
         };
+    let default_case_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM cases WHERE patient_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .ok()
+    .flatten();
     if let Err(error) = sqlx::query("DELETE FROM pain_records WHERE patient_id = $1")
         .bind(patient_id)
         .execute(&mut *tx)
@@ -1751,14 +1932,16 @@ async fn save_patient_pain_records(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     for (sort_order, item) in body.items.iter().enumerate() {
+        let resolved_case_id = item.case_id.or(default_case_id);
         if let Err(error) = sqlx::query(
             "INSERT INTO pain_records
                  (patient_id, case_id, lokalisierung, seit_wann, ursache, qualitaet,
                   kontinuitaet, entwicklung, nrs_aktuell, nrs_anfang, dauer_anfang,
                   dauer_aktuell, ausstrahlung, auftreten, sort_order)
-             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(patient_id)
+        .bind(resolved_case_id)
         .bind(&item.lokalisierung)
         .bind(&item.seit_wann)
         .bind(&item.ursache)
@@ -1865,6 +2048,14 @@ async fn save_patient_symptoms(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    let default_case_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM cases WHERE patient_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(patient_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .ok()
+    .flatten();
     if let Err(error) = sqlx::query("DELETE FROM symptome WHERE patient_id = $1")
         .bind(patient_id)
         .execute(&mut *tx)
@@ -1874,11 +2065,13 @@ async fn save_patient_symptoms(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     for (sort_order, item) in body.items.iter().enumerate() {
+        let resolved_case_id = item.case_id.or(default_case_id);
         if let Err(error) = sqlx::query(
             "INSERT INTO symptome (patient_id, case_id, beschreibung, fachrichtung, sort_order)
-             VALUES ($1, NULL, $2, $3, $4)",
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(patient_id)
+        .bind(resolved_case_id)
         .bind(&item.beschreibung)
         .bind(&item.fachrichtung)
         .bind(sort_order as i32)
@@ -3057,10 +3250,15 @@ async fn load_patient_medication_expiry_candidates(
            JOIN patients p ON p.id = m.patient_id
            LEFT JOIN medication_expiry_events mee
                   ON mee.patient_medication_id = m.id
-                 AND mee.status = 'pending_confirmation'
+                 AND (
+                     mee.status = 'pending_confirmation'
+                     OR (mee.status = 'confirmed' AND mee.expiry_date = m.einnahme_bis::date)
+                 )
            WHERE m.category = 'dauer'
              AND m.status = 'aktiv'
              AND m.superseded_at IS NULL
+             AND p.is_active = true
+             AND COALESCE(p.lifecycle_status, 'active') = 'active'
              AND m.einnahme_bis ~ '^\d{4}-\d{2}-\d{2}$'
              AND m.einnahme_bis::date < $1
              AND mee.id IS NULL

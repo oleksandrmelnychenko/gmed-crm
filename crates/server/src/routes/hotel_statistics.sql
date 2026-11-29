@@ -14,11 +14,11 @@ WITH bookings AS (
     LEFT JOIN LATERAL (
         SELECT task.* FROM tasks task
         WHERE task.concierge_service_id = cs.id
-        ORDER BY (task.service_kind IS NOT NULL) DESC, (task.deleted_at IS NULL) DESC,
+          AND task.deleted_at IS NULL
+        ORDER BY (task.service_kind IS NOT NULL) DESC,
                  (task.task_scope = 'concierge_operational') DESC, task.created_at, task.id LIMIT 1
     ) linked ON true
     WHERE COALESCE(linked.service_kind, cs.service_kind) = 'hotel'
-      AND linked.deleted_at IS NULL
       AND (CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END) IS NOT NULL
       AND (linked.id IS NOT NULL OR NOT EXISTS (
           SELECT 1 FROM tasks task WHERE task.concierge_service_id = cs.id
@@ -40,7 +40,8 @@ WITH bookings AS (
         WHERE assignment.patient_id = booking.patient_id
           AND assignment.user_id = $4 AND assignment.revoked_at IS NULL
     ))
-      AND (starts_at IS NULL OR (starts_at AT TIME ZONE 'Europe/Berlin')::date BETWEEN $1 AND $2)
+      AND starts_at IS NOT NULL
+      AND (starts_at AT TIME ZONE 'Europe/Berlin')::date BETWEEN $1 AND $2
 )
 SELECT jsonb_build_object(
     'id', booking.id, 'source', booking.source, 'task_id', booking.task_id,

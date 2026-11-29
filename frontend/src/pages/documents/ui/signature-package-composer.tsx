@@ -234,7 +234,7 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
  */
 export function expiryDateBounds(maxExpiryDays: number, now: Date | number = new Date()): { min: string; max: string } {
   const today = appDateKey(now);
-  return { min: addDaysToDateKey(today, 1), max: addDaysToDateKey(today, maxExpiryDays) };
+  return { min: addDaysToDateKey(today, 1), max: addDaysToDateKey(today, Math.max(1, maxExpiryDays)) };
 }
 
 /** End of the chosen day in Berlin, as the server expects an instant. */

@@ -83,12 +83,14 @@ const NEW_LEAD_WORDS: PluralWords = {
 const TOPBAR_REALTIME_EVENTS = [
   "notification.created",
   "notification.read",
+  "notification.deleted",
   "notifications.read_all",
   "announcement.created",
   "announcement.updated",
   "announcement.deleted",
   // Hidden in another tab or the bell panel: the banner and count follow.
   "announcement.dismissed",
+  "realtime.resync_required",
 ] as const;
 
 function initials(name: string) {
@@ -979,22 +981,18 @@ function NotificationPanel({
       .catch(() => {});
   };
 
-  const markOne = (id: string) => {
-    void markNotificationRead(id)
-      .then(() => {
-        clearApiCache("/notifications");
-        clearApiCache("/notifications/unread-count");
-        setNotifs((prev) => {
-          const next = prev.map((n) => (n.id === id ? { ...n, is_read: true } : n));
-          onUnreadChange(next.filter((n) => !n.is_read).length);
-          return next;
-        });
-      })
-      .catch(() => {});
-  };
-
   const handleOpen = (entry: NotificationEntry) => {
-    for (const id of entry.unreadIds) markOne(id);
+    if (entry.unreadIds.length > 0) {
+      const ids = new Set(entry.unreadIds);
+      void Promise.all(entry.unreadIds.map((id) => markNotificationRead(id)))
+        .then(() => {
+          clearApiCache("/notifications");
+          clearApiCache("/notifications/unread-count");
+          setNotifs((prev) => prev.map((n) => (ids.has(n.id) ? { ...n, is_read: true } : n)));
+          return fetchUnreadNotificationCount().then(onUnreadChange);
+        })
+        .catch(() => {});
+    }
     const href = notificationHrefForRole(entry.item, staffRole);
     if (href) {
       navigate(staffHrefIfAllowed(staffRole, href, staffCapabilities));

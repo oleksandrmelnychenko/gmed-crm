@@ -658,6 +658,9 @@ async fn prepare_snapshot(
         .map(|snapshot| snapshot.id)
     {
         for medication in &intelligence.medications {
+            if !medication.is_active {
+                continue;
+            }
             let selector = match select_exact_identifier(
                 medication.pzn.as_deref(),
                 medication.atc_code.as_deref(),

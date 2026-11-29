@@ -742,9 +742,22 @@ async fn download_my_document(
         &crate::routes::documents::display_document_file_name(&filename, &auto_name),
     );
 
+    state.audit_sender.try_send(audit::domain_event(
+        "download_document",
+        Some(auth.user_id),
+        "document",
+        Some(id),
+        serde_json::json!({
+            "patient_id": patient_id,
+            "channel": "patient_portal",
+        }),
+    ));
+
     match axum::response::Response::builder()
         .header("content-type", mime_type)
         .header("content-disposition", disposition)
+        .header("cache-control", "private, no-store, max-age=0")
+        .header("pragma", "no-cache")
         .body(Body::from(data))
     {
         Ok(response) => response.into_response(),

@@ -288,7 +288,23 @@ pub(crate) async fn read_document_storage_bytes(
     original_filename: Option<&str>,
     auto_name: Option<&str>,
 ) -> Result<Vec<u8>, std::io::Error> {
-    let path = resolve_safe_upload_path(storage_key)?;
+    let path = match resolve_safe_upload_path(storage_key) {
+        Ok(path) => path,
+        Err(error) => {
+            if let Some(data) =
+                build_seed_demo_document_bytes(storage_key, mime_type, original_filename, auto_name)
+            {
+                let normalized_key = normalize_seed_demo_storage_key(storage_key);
+                tracing::warn!(
+                    document_id = %document_id,
+                    storage_key = %normalized_key,
+                    "using generated seeded demo document placeholder"
+                );
+                return Ok(data);
+            }
+            return Err(error);
+        }
+    };
     match tokio::fs::read(&path).await {
         Ok(data) => open_document_bytes(data),
         Err(error) => {
@@ -14187,13 +14203,49 @@ async fn validate_document_share_target(
                     "Patient shares require a contractually allowed channel",
                 ));
             }
+            let Some(patient_id) = document.patient_id else {
+                return Err(err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Only patient-linked documents can be shared to patients",
+                ));
+            };
+            // Always verify the target portal login is actively linked to this
+            // exact patient (and not an aged-out lead_guardian for an 18+ child).
+            let today = crate::app_time::today();
+            let valid_portal_recipient = sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(
+                       SELECT 1
+                       FROM patient_assignments pa
+                       JOIN patients p ON p.id = pa.patient_id
+                       WHERE pa.patient_id = $1
+                         AND pa.user_id = $2
+                         AND pa.revoked_at IS NULL
+                         AND NOT (
+                             pa.source = 'lead_guardian'
+                             AND p.birth_date IS NOT NULL
+                             AND p.birth_date <= ($3::date - INTERVAL '18 years')::date
+                         )
+                   )"#,
+            )
+            .bind(patient_id)
+            .bind(user_id)
+            .bind(today)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, patient_id = %patient_id, user_id = %user_id, "validate patient portal share recipient");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to validate share target",
+                )
+            })?;
+            if !valid_portal_recipient {
+                return Err(err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Target patient user does not have active access to this patient",
+                ));
+            }
             if channel != "patient_portal" {
-                let Some(patient_id) = document.patient_id else {
-                    return Err(err(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        "Only patient-linked documents can be shared to patients",
-                    ));
-                };
                 let has_consent =
                     has_active_patient_share_consent(state, patient_id, user_id, channel).await?;
                 if !has_consent {
@@ -15165,6 +15217,21 @@ async fn fetch_document_row(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   (d.patient_id IS NULL AND d.lead_id IS NULL AND d.order_id IS NULL
                    AND d.appointment_id IS NULL AND NOT d.is_medical AND d.art = 'provider_document'
@@ -15194,21 +15261,6 @@ async fn fetch_document_row(
                       AND portal_release.channel = 'patient_portal'
                       AND portal_release.revoked_at IS NULL
                   ) AS has_active_portal_release,
-                  EXISTS(
-                    SELECT 1
-                    FROM document_signature_members consent_member
-                    JOIN documents member_document ON member_document.id = consent_member.document_id
-                    WHERE consent_member.result_document_id = d.id
-                      AND (member_document.category = 'consent'
-                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
-                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
-                               'gdpr_consent', 'einverstaendniserklaerung')
-                           OR member_document.generated_template_id IN ('confidentiality_release',
-                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
-                               'consent_data_release_single')
-                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
-                  ) AS bundles_consent_document,
-                  document_translates_consent(d.id) AS translates_consent_document,
                   provider_context.provider_context_ids
            FROM documents d
            LEFT JOIN patients p ON p.id = d.patient_id
@@ -34083,6 +34135,21 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
@@ -34100,21 +34167,6 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                       AND portal_release.channel = 'patient_portal'
                       AND portal_release.revoked_at IS NULL
                   ) AS has_active_portal_release,
-                  EXISTS(
-                    SELECT 1
-                    FROM document_signature_members consent_member
-                    JOIN documents member_document ON member_document.id = consent_member.document_id
-                    WHERE consent_member.result_document_id = d.id
-                      AND (member_document.category = 'consent'
-                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
-                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
-                               'gdpr_consent', 'einverstaendniserklaerung')
-                           OR member_document.generated_template_id IN ('confidentiality_release',
-                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
-                               'consent_data_release_single')
-                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
-                  ) AS bundles_consent_document,
-                  document_translates_consent(d.id) AS translates_consent_document,
                   provider_context.provider_context_ids
            FROM documents d
            LEFT JOIN patients p ON p.id = d.patient_id
@@ -34649,6 +34701,21 @@ async fn list_document_intake_queue(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
@@ -35042,6 +35109,21 @@ async fn list_document_versions(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   EXISTS(
                     SELECT 1
@@ -35208,6 +35290,21 @@ async fn list_document_translation_request_queue(
                     WHERE team_request.document_id = d.id
                        OR team_request.translated_document_id = d.id
                   ) AS translation_request_document,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_signature_members consent_member
+                    JOIN documents member_document ON member_document.id = consent_member.document_id
+                    WHERE consent_member.result_document_id = d.id
+                      AND (member_document.category = 'consent'
+                           OR member_document.art IN ('confidentiality_release', 'privacy_consents',
+                               'privacy_information', 'consent_data_release', 'consent', 'consent_form',
+                               'gdpr_consent', 'einverstaendniserklaerung')
+                           OR member_document.generated_template_id IN ('confidentiality_release',
+                               'privacy_consents', 'privacy_information', 'consent_data_release_child',
+                               'consent_data_release_single')
+                           OR member_document.compliance_kind IN ('dsgvo', 'confidentiality_release'))
+                  ) AS bundles_consent_document,
+                  document_translates_consent(d.id) AS translates_consent_document,
                   document_translates_closed_paper(d.id) AS translates_closed_paper,
                   p.patient_id AS patient_pid,
                   trim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name
@@ -35860,74 +35957,49 @@ async fn update_document_translation_request(
     let current_translated_document_id = request_row
         .try_get::<Option<Uuid>, _>("translated_document_id")
         .unwrap_or_default();
-    let translated_document_id =
-        if body.create_translated_document.unwrap_or(false) && next_status == "completed" {
-            // A changed translation after the first completion produces a new
-            // version of the translated document instead of leaving the stale
-            // file linked to the request.
-            let translated_text_changed = translated_text_update.as_ref().is_some_and(|next| {
-                next.as_deref().map(str::trim).unwrap_or_default()
-                    != current_translated_text
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or_default()
-            });
-            match current_translated_document_id {
-                Some(id) if !translated_text_changed => Some(id),
-                previous_version => {
-                    let translated_body = next_translated_text.clone().unwrap_or_default();
-                    match create_translated_document_from_request(
-                        &state,
-                        auth.user_id,
-                        request_id,
-                        &document_row,
-                        requested_language.as_str(),
-                        translated_body.as_str(),
-                        body.translated_document_auto_name.as_deref(),
-                        request_source.as_str(),
-                        previous_version,
-                    )
-                    .await
-                    {
-                        Ok(id) => Some(id),
-                        Err(resp) => return resp,
-                    }
-                }
-            }
-        } else {
-            None
-        };
+    let translated_text_changed = translated_text_update.as_ref().is_some_and(|next| {
+        next.as_deref().map(str::trim).unwrap_or_default()
+            != current_translated_text
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default()
+    });
+    let should_create_translated_document = body.create_translated_document.unwrap_or(false)
+        && next_status == "completed"
+        && (current_translated_document_id.is_none() || translated_text_changed);
 
+    // Claim the status transition FIRST with the optimistic WHERE status = $14
+    // guard so a concurrent 409/23505 never orphans a created document or
+    // releases an unwanted translation to the patient portal.
     if let Err(e) = sqlx::query(
         r#"UPDATE document_translation_requests
            SET status = $2,
-               note = CASE WHEN $11 THEN $3 ELSE note END,
-               source_language = CASE WHEN $12 THEN $4 ELSE source_language END,
-               source_text = CASE WHEN $13 THEN $5 ELSE source_text END,
-               translated_text = CASE WHEN $14 THEN $6 ELSE translated_text END,
-               translated_document_id = COALESCE($8, translated_document_id),
-               assigned_to = CASE WHEN $10 THEN $9 ELSE assigned_to END,
+               note = CASE WHEN $10 THEN $3 ELSE note END,
+               source_language = CASE WHEN $11 THEN $4 ELSE source_language END,
+               source_text = CASE WHEN $12 THEN $5 ELSE source_text END,
+               translated_text = CASE WHEN $13 THEN $6 ELSE translated_text END,
+               assigned_to = CASE WHEN $9 THEN $8 ELSE assigned_to END,
                assigned_at = CASE
-                   WHEN $10 AND $9 IS NULL THEN NULL
-                   WHEN $10 AND $9 IS NOT NULL AND assigned_to IS DISTINCT FROM $9 THEN now()
+                   WHEN $9 AND $8 IS NULL THEN NULL
+                   WHEN $9 AND $8 IS NOT NULL AND assigned_to IS DISTINCT FROM $8 THEN now()
                    ELSE assigned_at
                END,
                translated_by = CASE
-                   WHEN $12 OR $13 OR $14 OR ($2 = 'completed' AND $15 <> 'completed')
+                   WHEN $11 OR $12 OR $13 OR ($2 = 'completed' AND $14 <> 'completed')
                        THEN $7
                    ELSE translated_by
                END,
                translated_at = CASE
-                   WHEN $12 OR $13 OR $14 OR ($2 = 'completed' AND $15 <> 'completed')
+                   WHEN $11 OR $12 OR $13 OR ($2 = 'completed' AND $14 <> 'completed')
                        THEN now()
                    ELSE translated_at
                END,
                completed_at = CASE
                    WHEN $2 <> 'completed' THEN NULL
-                   WHEN $15 = 'completed' THEN COALESCE(completed_at, now())
+                   WHEN $14 = 'completed' THEN COALESCE(completed_at, now())
                    ELSE now()
                END
-           WHERE id = $1 AND status = $15"#,
+           WHERE id = $1 AND status = $14"#,
     )
     .bind(request_id)
     .bind(next_status)
@@ -35936,7 +36008,6 @@ async fn update_document_translation_request(
     .bind(source_text)
     .bind(translated_text)
     .bind(auth.user_id)
-    .bind(translated_document_id)
     .bind(assigned_to)
     .bind(assigned_to_provided)
     .bind(note_update.is_some())
@@ -35978,6 +36049,46 @@ async fn update_document_translation_request(
             }
         };
     }
+
+    let translated_document_id = if should_create_translated_document {
+        let translated_body = next_translated_text.clone().unwrap_or_default();
+        match create_translated_document_from_request(
+            &state,
+            auth.user_id,
+            request_id,
+            &document_row,
+            requested_language.as_str(),
+            translated_body.as_str(),
+            body.translated_document_auto_name.as_deref(),
+            request_source.as_str(),
+            current_translated_document_id,
+        )
+        .await
+        {
+            Ok(id) => {
+                if let Err(e) = sqlx::query(
+                    "UPDATE document_translation_requests SET translated_document_id = $2 WHERE id = $1",
+                )
+                .bind(request_id)
+                .bind(id)
+                .execute(&state.db)
+                .await
+                {
+                    tracing::error!(error = %e, request_id = %request_id, translated_document_id = %id, "link translated document to request");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to update translation request",
+                    );
+                }
+                Some(id)
+            }
+            Err(resp) => return resp,
+        }
+    } else if body.create_translated_document.unwrap_or(false) && next_status == "completed" {
+        current_translated_document_id
+    } else {
+        None
+    };
 
     state.audit_sender.try_send(audit::domain_event(
         "update_document_translation_request",
@@ -37963,15 +38074,42 @@ pub(crate) async fn load_staff_document_copy(
         Ok(None) => return Err(err(StatusCode::NOT_FOUND, "Document not found")),
         Err(resp) => return Err(resp),
     };
-    // Sales has no documents workspace: it reaches a file only through a
-    // lead (the scans of the lead, its parents and representatives).
-    if auth.role == Role::Sales
-        && row
+    // Sales has no documents workspace: it reaches a file only through an
+    // active lead's identity scan (lead, parent, or representative — never
+    // consents, GwG/AML disclosures, funds proofs, or post-conversion archived
+    // payer identity scans; see docs/backlog/02_rbac-matrix_ua.md:22,93).
+    if auth.role == Role::Sales {
+        let lead_id = row
             .try_get::<Option<Uuid>, _>("lead_id")
+            .unwrap_or_default();
+        let doc_status = row.try_get::<String, _>("status").unwrap_or_default();
+        let doc_art = row
+            .try_get::<Option<String>, _>("art")
             .unwrap_or_default()
-            .is_none()
-    {
-        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let doc_category = row
+            .try_get::<Option<String>, _>("category")
+            .unwrap_or_default();
+        let allowed_identity_scan =
+            is_identity_document_classification(&doc_art, doc_category.as_deref())
+                && !matches!(
+                    doc_art.as_str(),
+                    "payer_identity"
+                        | "payer_funds_proof"
+                        | "lead_funds_proof"
+                        | "enhanced_due_diligence"
+                );
+        if lead_id.is_none()
+            || doc_status == "archived"
+            || is_consent_document_row(&row)
+            || is_gwg_statement_row(&row)
+            || is_aml_paper(&row)
+            || !allowed_identity_scan
+        {
+            return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+        }
     }
 
     let receipt_access = match concierge_expense_receipt_access(state, auth, id).await {
@@ -40189,9 +40327,20 @@ async fn update_document(
     let next_status = status.clone();
     let next_visibility = visibility.clone();
 
-    match sqlx::query(
+    let mut update_tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, document_id = %id, "begin document update tx");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update document",
+            );
+        }
+    };
+    let update_result = sqlx::query(
         r#"UPDATE documents
            SET patient_id = $2,
+               lead_id = $28,
                order_id = $3,
                appointment_id = $4,
                auto_name = $5,
@@ -40246,9 +40395,29 @@ async fn update_document(
     .bind(payment_date)
     .bind(payment_method.as_deref())
     .bind(valid_until)
-    .execute(&state.db)
-    .await
+    .bind(resolved_lead_id)
+    .execute(&mut *update_tx)
+    .await;
+    if let Ok(_) = &update_result
+        && patient_id != current_patient_id
+        && let Err(error) = sqlx::query(
+            "UPDATE document_shares SET revoked_at = now() WHERE document_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .execute(&mut *update_tx)
+        .await
     {
+        tracing::error!(error = %error, document_id = %id, "revoke shares on document patient re-filing");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update document",
+        );
+    }
+    let commit_result = match update_result {
+        Ok(res) => update_tx.commit().await.map(|_| res),
+        Err(error) => Err(error),
+    };
+    match commit_result {
         Ok(_) => {
             if let Err(error) = sqlx::query(
                 r#"UPDATE document_auto_naming_jobs
@@ -41089,9 +41258,9 @@ async fn release_document_to_patient_portal_as(
     let current_visibility = row
         .try_get::<String, _>("visibility")
         .unwrap_or_else(|_| "internal".to_string());
-    // An archived version, also one whose file was deleted, is not handed
-    // out; the code lets the UI say so in the user's language.
-    if row.try_get::<String, _>("status").unwrap_or_default() == "archived" {
+    // An archived, draft, or file-deleted version is never released to the portal.
+    let doc_status = row.try_get::<String, _>("status").unwrap_or_default();
+    if doc_status == "archived" {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({
@@ -41101,9 +41270,39 @@ async fn release_document_to_patient_portal_as(
         )
             .into_response());
     }
+    if doc_status == "draft" {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Draft documents cannot be released to the patient portal",
+        ));
+    }
+    let has_deleted_file = row
+        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("file_deleted_at")
+        .unwrap_or_default()
+        .is_some();
+    let has_storage_key = row
+        .try_get::<Option<String>, _>("storage_key")
+        .unwrap_or_default()
+        .is_some_and(|key| !key.trim().is_empty());
+    if has_deleted_file || !has_storage_key {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Documents without a stored file cannot be released to the patient portal",
+        ));
+    }
     let auto_name = row.try_get::<String, _>("auto_name").unwrap_or_default();
     let channel = "patient_portal".to_string();
     let today = crate::app_time::today();
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, document_id = %id, "begin patient portal release tx");
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to release document to the portal",
+            ));
+        }
+    };
     let recipients = match sqlx::query(
         r#"SELECT DISTINCT u.id
            FROM users u
@@ -41119,7 +41318,7 @@ async fn release_document_to_patient_portal_as(
     )
     .bind(patient_id)
     .bind(today)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     {
         Ok(rows) => rows
@@ -41146,7 +41345,7 @@ async fn release_document_to_patient_portal_as(
         && let Err(e) =
             sqlx::query("UPDATE documents SET visibility = 'patient_visible' WHERE id = $1")
                 .bind(id)
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await
     {
         tracing::error!(error = %e, document_id = %id, "set patient portal visibility");
@@ -41174,7 +41373,7 @@ async fn release_document_to_patient_portal_as(
     .bind(id)
     .bind(patient_id)
     .bind(today)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await
     {
         Ok(rows) => rows,
@@ -41192,6 +41391,7 @@ async fn release_document_to_patient_portal_as(
         .filter_map(|share| share.try_get::<Uuid, _>("shared_with_user_id").ok())
         .collect();
     let mut created_share_ids = Vec::new();
+    let mut pending_notifications = Vec::new();
 
     for recipient_id in recipients.iter().copied() {
         if existing_recipients.contains(&recipient_id) {
@@ -41209,7 +41409,7 @@ async fn release_document_to_patient_portal_as(
         .bind(actor_user_id)
         .bind(channel.as_str())
         .bind(requires_confirmation)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await
         {
             Ok(row) => row,
@@ -41238,21 +41438,32 @@ async fn release_document_to_patient_portal_as(
         .bind(id)
         .bind(json!({ "document_name": auto_name }))
         .bind(patient_id)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await
         {
-            crate::realtime::publish_notification_event(
-                state,
-                recipient_id,
-                "notification.created",
-                Some(notification_id),
-                json!({
-                    "entity_type": "document",
-                    "entity_id": id,
-                }),
-            )
-            .await;
+            pending_notifications.push((recipient_id, notification_id));
         }
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, document_id = %id, "commit patient portal release tx");
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to release document to the portal",
+        ));
+    }
+    for (recipient_id, notification_id) in pending_notifications {
+        crate::realtime::publish_notification_event(
+            state,
+            recipient_id,
+            "notification.created",
+            Some(notification_id),
+            json!({
+                "entity_type": "document",
+                "entity_id": id,
+            }),
+        )
+        .await;
     }
 
     state.audit_sender.try_send(audit::domain_event(

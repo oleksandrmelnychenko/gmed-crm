@@ -33,7 +33,9 @@ import { cn } from "@/lib/utils";
 const PORTAL_NOTIFICATION_EVENTS = [
   "notification.created",
   "notification.read",
+  "notification.deleted",
   "notifications.read_all",
+  "realtime.resync_required",
 ] as const;
 
 type ReadFilter = "all" | "unread" | "read";

@@ -94,24 +94,29 @@ export function AppointmentQuickCreate({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const isMedical = seed.appointmentType === "medical";
   const timeEnd = seed.timeStart ? quickCreateEnd(seed.timeStart, duration) : "";
-  const effectiveTitle = titleTouched ? title : doctor?.doctorName ?? doctor?.providerName ?? "";
+  const effectiveTitle = titleTouched
+    ? title
+    : isMedical
+      ? (doctor?.doctorName ?? doctor?.providerName ?? "")
+      : title;
   const form: AppointmentFormState = useMemo(
     () => ({
       ...seed,
       patientId,
       orderId,
-      providerId: doctor?.providerId ?? "",
-      doctorId: doctor?.doctorId ?? "",
-      appointmentType: "medical",
+      providerId: isMedical ? (doctor?.providerId ?? "") : seed.providerId,
+      doctorId: isMedical ? (doctor?.doctorId ?? "") : "",
+      appointmentType: seed.appointmentType,
       title: effectiveTitle,
       timeEnd,
       // The full sheet fills the place from the provider the same way.
-      location: doctor?.providerName ?? seed.location,
+      location: isMedical ? (doctor?.providerName ?? seed.location) : seed.location,
       // An unticked box leaves the visit to its order's planning.
-      interpreterNeeded: interpreterNeeded ? true : null,
+      interpreterNeeded: isMedical && interpreterNeeded ? true : null,
     }),
-    [seed, patientId, orderId, doctor, effectiveTitle, timeEnd, interpreterNeeded],
+    [seed, isMedical, patientId, orderId, doctor, effectiveTitle, timeEnd, interpreterNeeded],
   );
 
   // The server's conflict check for this patient, doctor and time, named
@@ -226,12 +231,18 @@ export function AppointmentQuickCreate({
         ))}
       </NativeComboboxSelect>
 
-      <PlanningDoctorPicker lang={lang} inline stacked onChange={setDoctor} />
+      {isMedical ? (
+        <PlanningDoctorPicker lang={lang} inline stacked onChange={setDoctor} />
+      ) : null}
 
       <Input
         value={effectiveTitle}
         aria-label={tx("Название приёма", "Bezeichnung des Termins")}
-        placeholder={tx("Название приёма", "Bezeichnung des Termins")}
+        placeholder={
+          isMedical
+            ? tx("Название приёма", "Bezeichnung des Termins")
+            : tx("Трансфер, отель, сопровождение…", "Transfer, Hotel, Begleitung…")
+        }
         onChange={(event) => {
           setTitleTouched(true);
           setTitle(event.target.value);
@@ -257,14 +268,16 @@ export function AppointmentQuickCreate({
         </div>
       ) : null}
 
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={interpreterNeeded}
-          onChange={(event) => setInterpreterNeeded(event.target.checked)}
-        />
-        {tx("Нужен переводчик", "Dolmetscher benötigt")}
-      </label>
+      {isMedical ? (
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={interpreterNeeded}
+            onChange={(event) => setInterpreterNeeded(event.target.checked)}
+          />
+          {tx("Нужен переводчик", "Dolmetscher benötigt")}
+        </label>
+      ) : null}
 
       {patientId && orders.length > 0 ? (
         <NativeComboboxSelect

@@ -1279,12 +1279,45 @@ async fn reverse_provider_payment(
         );
     }
 
-    let amount_vat = if context.amount_gross == Decimal::ZERO {
-        Decimal::ZERO
-    } else {
-        (amount_gross * context.amount_vat / context.amount_gross).round_cents()
+    // Mirror the exact net/VAT split booked on the original payment entry so
+    // partial payment reversals never leave a cumulative +/-0.01 EUR VAT drift
+    // in EUR/DATEV books.
+    let original_entry = sqlx::query(
+        r#"SELECT amount_net, amount_vat, amount_gross
+           FROM accounting_entries
+           WHERE source_external_provider_payment_transaction_id = $1
+           LIMIT 1"#,
+    )
+    .bind(payment_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, payment_id = %payment_id, "load original provider payment accounting entry");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    });
+    let original_entry = match original_entry {
+        Ok(row) => row,
+        Err(response) => return response,
     };
-    let amount_net = amount_gross - amount_vat;
+    let (amount_net, amount_vat, reversal_gross) = if let Some(entry_row) = original_entry {
+        let booked_net = entry_row
+            .try_get::<Decimal, _>("amount_net")
+            .unwrap_or(Decimal::ZERO);
+        let booked_vat = entry_row
+            .try_get::<Decimal, _>("amount_vat")
+            .unwrap_or(Decimal::ZERO);
+        let booked_gross = entry_row
+            .try_get::<Decimal, _>("amount_gross")
+            .unwrap_or(amount_gross);
+        (booked_net, booked_vat, booked_gross)
+    } else {
+        let computed_vat = if context.amount_gross == Decimal::ZERO {
+            Decimal::ZERO
+        } else {
+            (amount_gross * context.amount_vat / context.amount_gross).round_cents()
+        };
+        (amount_gross - computed_vat, computed_vat, amount_gross)
+    };
     if let Err(error) = sqlx::query(
         r#"INSERT INTO accounting_entries (
                entry_kind, direction, category, source_external_invoice_id,
@@ -1308,7 +1341,7 @@ async fn reverse_provider_payment(
     ))
     .bind(-amount_net)
     .bind(-amount_vat)
-    .bind(-amount_gross)
+    .bind(-reversal_gross)
     .bind(&context.currency)
     .bind(json!({
         "external_invoice_number": context.external_invoice_number,

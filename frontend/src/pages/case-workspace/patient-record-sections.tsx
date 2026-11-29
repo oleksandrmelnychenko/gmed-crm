@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import type { ColumnDef } from "@/components/data-table/types";
+import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -149,7 +150,28 @@ function usePatientRecord(patientId: string | null) {
     }
   }
 
-  return { ...state, runSave, reload: () => setVersion((current) => current + 1) };
+  async function runSaveOrThrow(action: () => Promise<unknown>): Promise<void> {
+    setState((current) => ({ ...current, busy: true, error: "" }));
+    try {
+      await action();
+      setVersion((current) => current + 1);
+    } catch (err: unknown) {
+      setState((current) => ({
+        ...current,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      throw err;
+    } finally {
+      setState((current) => ({ ...current, busy: false }));
+    }
+  }
+
+  return {
+    ...state,
+    runSave,
+    runSaveOrThrow,
+    reload: () => setVersion((current) => current + 1),
+  };
 }
 
 function RecordBadge() {
@@ -241,14 +263,14 @@ export function CaseRecordAnamneseSection() {
         canManage={canEdit}
         lang={lang}
         onSave={(narrative) =>
-          record.runSave(() =>
+          record.runSaveOrThrow(() =>
             savePatientNarrative(patientId, {
               ...narrative,
               case_id: narrative.case_id ?? caseUuid,
             }),
           )
         }
-        onDelete={(id) => record.runSave(() => deletePatientNarrative(patientId, id))}
+        onDelete={(id) => record.runSaveOrThrow(() => deletePatientNarrative(patientId, id))}
         loadHistory={() => fetchNarrativeHistory(patientId)}
       />
     </div>
@@ -283,7 +305,7 @@ export function CaseRecordDiagnosesSection() {
         canManage={canEdit}
         lang={lang}
         onSave={(next: ClinicalDiagnosis[]) =>
-          record.runSave(() =>
+          record.runSaveOrThrow(() =>
             savePatientDiagnoses(patientId, stampEpisode(next, caseUuid)),
           )
         }
@@ -294,6 +316,8 @@ export function CaseRecordDiagnosesSection() {
 
 export function CaseRecordMedicationsSection() {
   const { patientId, caseUuid, canEdit, lang } = useRecordContext();
+  const { user } = useAuth();
+  const isCeo = user?.role === "ceo";
   const record = usePatientRecord(patientId);
   const [bmpImportVersion, setBmpImportVersion] = useState(0);
   void caseUuid;
@@ -324,7 +348,7 @@ export function CaseRecordMedicationsSection() {
         allDoctors={record.allDoctors}
         canManage={canEdit}
         lang={lang}
-        headerAction={canEdit ? (
+        headerAction={canEdit && isCeo ? (
           <MedicationBmpImportAction
             patientId={patientId}
             onImported={() => {
@@ -334,17 +358,21 @@ export function CaseRecordMedicationsSection() {
           />
         ) : null}
         onSave={(next: ClinicalMedication[]) =>
-          record.runSave(() => savePatientMedications(patientId, next))
+          record.runSaveOrThrow(() => savePatientMedications(patientId, next))
         }
       />
-      <MedicationIntelligencePanel
-        patientId={patientId}
-        refreshKey={`${bmpImportVersion}:${medicationRefreshKey}`}
-      />
-      <MedicationEvidenceReviewPanel
-        patientId={patientId}
-        refreshKey={`${bmpImportVersion}:${medicationRefreshKey}`}
-      />
+      {isCeo ? (
+        <>
+          <MedicationIntelligencePanel
+            patientId={patientId}
+            refreshKey={`${bmpImportVersion}:${medicationRefreshKey}`}
+          />
+          <MedicationEvidenceReviewPanel
+            patientId={patientId}
+            refreshKey={`${bmpImportVersion}:${medicationRefreshKey}`}
+          />
+        </>
+      ) : null}
     </div>
   );
 }
@@ -355,7 +383,7 @@ export function CaseRecordAllergiesSection() {
   if (!patientId) return null;
   if (record.loading) return <RecordLoading />;
   const saveKind = (kind: "allergie" | "cave") => (next: ClinicalWarning[]) =>
-    record.runSave(() => savePatientClinicalWarnings(patientId, kind, next));
+    record.runSaveOrThrow(() => savePatientClinicalWarnings(patientId, kind, next));
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">

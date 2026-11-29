@@ -183,7 +183,19 @@ export function PatientMedicalRecordPage() {
   // The whole list with its state: what is taken now by group, then what is
   // paused and what has ended (as in the staff card).
   const today = appDateKeyOf(new Date().toISOString());
-  const endedMedication = (item: MedicationState) => item.status !== "aktiv" || Boolean(item.einnahme_bis && /^\d{4}-\d{2}-\d{2}/.test(item.einnahme_bis) && item.einnahme_bis.slice(0, 10) < today);
+  const heldMedication = (item: MedicationState) =>
+    item.on_hold || item.status === "pausiert";
+  const plannedMedication = (item: MedicationState) =>
+    !heldMedication(item) && item.status === "geplant";
+  const endedMedication = (item: MedicationState) =>
+    !heldMedication(item) &&
+    !plannedMedication(item) &&
+    (item.status !== "aktiv" ||
+      Boolean(
+        item.einnahme_bis &&
+          /^\d{4}-\d{2}-\d{2}/.test(item.einnahme_bis) &&
+          item.einnahme_bis.slice(0, 10) < today,
+      ));
   const medicationGroupLabels: Record<string, string> = {
     dauer: tx("Постоянная", "Dauermedikation"),
     besondere: tx("В особое время", "Zu besonderen Zeiten"),
@@ -191,11 +203,42 @@ export function PatientMedicalRecordPage() {
   };
   const medicationGroups: { key: string; label: string; rows: MedicationState[] }[] = [
     ...Object.entries(medicationGroupLabels).map(([key, label]) => ({
-      key, label, rows: medicationList.filter((item) => !endedMedication(item) && !item.on_hold && item.category === key),
+      key,
+      label,
+      rows: medicationList.filter(
+        (item) =>
+          !endedMedication(item) &&
+          !heldMedication(item) &&
+          !plannedMedication(item) &&
+          item.category === key,
+      ),
     })),
-    { key: "other", label: tx("Другое", "Weitere"), rows: medicationList.filter((item) => !endedMedication(item) && !item.on_hold && !(item.category && item.category in medicationGroupLabels)) },
-    { key: "hold", label: tx("На холд", "Auf Hold"), rows: medicationList.filter((item) => !endedMedication(item) && item.on_hold) },
-    { key: "ended", label: tx("Приём завершён", "Einnahme beendet"), rows: medicationList.filter(endedMedication) },
+    {
+      key: "other",
+      label: tx("Другое", "Weitere"),
+      rows: medicationList.filter(
+        (item) =>
+          !endedMedication(item) &&
+          !heldMedication(item) &&
+          !plannedMedication(item) &&
+          !(item.category && item.category in medicationGroupLabels),
+      ),
+    },
+    {
+      key: "planned",
+      label: tx("Запланирована", "Geplant"),
+      rows: medicationList.filter(plannedMedication),
+    },
+    {
+      key: "hold",
+      label: tx("На паузе", "Pausiert"),
+      rows: medicationList.filter(heldMedication),
+    },
+    {
+      key: "ended",
+      label: tx("Приём завершён", "Einnahme beendet"),
+      rows: medicationList.filter(endedMedication),
+    },
   ].filter((group) => group.rows.length > 0);
   const labFlagClass = (flag: string) => flag === "normal" ? "text-emerald-700 dark:text-emerald-400" : ["low", "high", "abnormal"].includes(flag) ? "text-rose-700 dark:text-rose-400" : "text-foreground";
   const labs = record?.lab_results ?? [];
@@ -355,7 +398,7 @@ export function PatientMedicalRecordPage() {
               <tbody className="divide-y divide-border/30">
                 {medicationGroups.map((group) => (
                   <Fragment key={group.key}>
-                    {medicationGroups.length > 1 || group.key === "hold" || group.key === "ended" ? (
+                    {medicationGroups.length > 1 || group.key === "planned" || group.key === "hold" || group.key === "ended" ? (
                       <tr><td colSpan={11} className="bg-muted/55 px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">{group.label}</td></tr>
                     ) : null}
                     {group.rows.map((item) => (

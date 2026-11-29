@@ -19,6 +19,10 @@ import {
   CALENDAR_STORAGE_DATE_KEY,
   CALENDAR_STORAGE_VIEW_KEY,
 } from "./constants";
+import {
+  addAppointmentDuration,
+  DEFAULT_APPOINTMENT_DURATION_MINUTES,
+} from "./time-autofill";
 import type { CalendarView } from "./types";
 
 /** Today's clinic date in Europe/Berlin. */
@@ -264,9 +268,14 @@ export function rescheduledAppointmentSlot(
   const extraDays = source.time_start
     ? daysBetweenDateKeys(source.date, appointmentLastDay(source))
     : 0;
+  const fallbackTimeEnd =
+    source.time_end ||
+    (!source.time_start && slot.timeStart
+      ? (addAppointmentDuration(slot.timeStart, DEFAULT_APPOINTMENT_DURATION_MINUTES)?.timeEnd ?? "")
+      : "");
   return {
     ...slot,
     endDate: extraDays > 0 ? addDaysToDateKey(slot.date, extraDays) : "",
-    timeEnd: source.time_end || "",
+    timeEnd: fallbackTimeEnd,
   };
 }

@@ -61,8 +61,8 @@ type OrderPlannedAppointmentsProps = {
   showReleaseButton?: boolean;
   /** Report portal-release counts upward so step 2 can show a live badge. */
   onPortalStateChange?: (state: { unreleased: number; pendingDrafts: number }) => void;
-  /** Base link for creating a non-medical appointment (`?create=1&type=non_medical`). */
-  nonMedicalAppointmentHref?: string;
+  /** Opens inline creation of a non-medical appointment right inside the order. */
+  onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
 };
 
 type GroupBy = "grid" | "day" | "doctor";
@@ -223,7 +223,7 @@ export function OrderPlannedAppointments({
   onAddToEstimate,
   showReleaseButton = true,
   onPortalStateChange,
-  nonMedicalAppointmentHref,
+  onAddNonMedical,
 }: OrderPlannedAppointmentsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -398,7 +398,10 @@ export function OrderPlannedAppointments({
         specialtyByKey.set(`${member.provider_id}:${member.doctor_id ?? ""}`, member.doctor_specialty);
       }
     }
-    return groupAppointmentsByDoctor(appointments, [
+    const medicalAppointments = appointments.filter(
+      (appointment) => appointment.appointment_type !== "non_medical",
+    );
+    return groupAppointmentsByDoctor(medicalAppointments, [
       ...planningDoctorsFromCareTeam(careTeam ?? []),
       ...extraDoctors,
     ]).flatMap((group) => {
@@ -588,7 +591,8 @@ export function OrderPlannedAppointments({
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}
-            nonMedicalAppointmentHref={nonMedicalAppointmentHref}
+            onAddNonMedical={onAddNonMedical}
+            reloadNonce={reloadNonce}
           />
         ) : null}
         {gridShown ? (

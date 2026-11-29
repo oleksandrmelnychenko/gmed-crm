@@ -91,21 +91,46 @@ async fn get_my_clinical(
                  'fachbereich', dr.fachbereich, 'fachbereich_ru', max(ms.name_ru),
                  'fachbereich_de', max(ms.name_de), 'treating', bool_or(s.treating))
              FROM (
-                 SELECT doctor_id, false AS treating FROM appointments
+                 SELECT doctor_id, true AS treating FROM appointments
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
+                    AND portal_released_at IS NOT NULL
                     AND status = 'completed' AND date <= $2::date
                  UNION ALL
                  SELECT doctor_id, false FROM patient_diagnoses
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
-                    AND (NULLIF(BTRIM(diagnosed_on), '') IS NULL OR LEFT(BTRIM(diagnosed_on), 10) <= $2)
+                    AND (
+                        NULLIF(BTRIM(diagnosed_on), '') IS NULL
+                        OR (CASE
+                                WHEN BTRIM(diagnosed_on) ~ '^\\d{4}-\\d{2}-\\d{2}' THEN LEFT(BTRIM(diagnosed_on), 10)
+                                WHEN BTRIM(diagnosed_on) ~ '^\\d{2}\\.\\d{2}\\.\\d{4}' THEN
+                                    SUBSTRING(BTRIM(diagnosed_on) FROM 7 FOR 4) || '-' ||
+                                    SUBSTRING(BTRIM(diagnosed_on) FROM 4 FOR 2) || '-' ||
+                                    SUBSTRING(BTRIM(diagnosed_on) FROM 1 FOR 2)
+                                ELSE NULL
+                            END) <= $2
+                    )
                  UNION ALL
                  SELECT doctor_id, false FROM patient_procedures
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
-                    AND NULLIF(BTRIM(performed_on), '') IS NOT NULL AND LEFT(BTRIM(performed_on), 10) <= $2
+                    AND (CASE
+                            WHEN BTRIM(performed_on) ~ '^\\d{4}-\\d{2}-\\d{2}' THEN LEFT(BTRIM(performed_on), 10)
+                            WHEN BTRIM(performed_on) ~ '^\\d{2}\\.\\d{2}\\.\\d{4}' THEN
+                                SUBSTRING(BTRIM(performed_on) FROM 7 FOR 4) || '-' ||
+                                SUBSTRING(BTRIM(performed_on) FROM 4 FOR 2) || '-' ||
+                                SUBSTRING(BTRIM(performed_on) FROM 1 FOR 2)
+                            ELSE NULL
+                        END) <= $2
                  UNION ALL
                  SELECT doctor_id, false FROM patient_examinations
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
-                    AND NULLIF(BTRIM(performed_on), '') IS NOT NULL AND LEFT(BTRIM(performed_on), 10) <= $2
+                    AND (CASE
+                            WHEN BTRIM(performed_on) ~ '^\\d{4}-\\d{2}-\\d{2}' THEN LEFT(BTRIM(performed_on), 10)
+                            WHEN BTRIM(performed_on) ~ '^\\d{2}\\.\\d{2}\\.\\d{4}' THEN
+                                SUBSTRING(BTRIM(performed_on) FROM 7 FOR 4) || '-' ||
+                                SUBSTRING(BTRIM(performed_on) FROM 4 FOR 2) || '-' ||
+                                SUBSTRING(BTRIM(performed_on) FROM 1 FOR 2)
+                            ELSE NULL
+                        END) <= $2
              ) s
              JOIN provider_doctors dr ON dr.id = s.doctor_id
              LEFT JOIN medical_specializations ms ON ms.code = dr.fachbereich
@@ -269,6 +294,22 @@ fn pick_list(data: &Value, key: &str, fields: &[&str]) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Normalizes ISO (`YYYY-MM-DD...`) and German (`DD.MM.YYYY...`) date strings
+/// to `YYYY-MM-DD` for reliable chronological comparisons.
+fn normalize_clinical_day_iso(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 10 {
+        let head = &trimmed[..10];
+        if chrono::NaiveDate::parse_from_str(head, "%Y-%m-%d").is_ok() {
+            return Some(head.to_string());
+        }
+        if let Ok(parsed) = chrono::NaiveDate::parse_from_str(head, "%d.%m.%Y") {
+            return Some(parsed.format("%Y-%m-%d").to_string());
+        }
+    }
+    None
+}
+
 /// What the patient reads of the clinical record loaded for the report.
 /// A doctor is named only for what has taken place (owner 2026-11-28): a
 /// procedure or an examination dated after today, or without a day, keeps
@@ -279,8 +320,8 @@ fn dated_list(data: &Value, key: &str, fields: &[&str], today: &str) -> Vec<Valu
         let took_place = row
             .get("performed_on")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .is_some_and(|day| !day.is_empty() && day.get(..10).unwrap_or(day) <= today);
+            .and_then(normalize_clinical_day_iso)
+            .is_some_and(|day| day.as_str() <= today);
         if !took_place {
             row["doctor_name"] = Value::Null;
             row["doctor_title"] = Value::Null;
@@ -310,8 +351,8 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
         let is_future = row
             .get("diagnosed_on")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .is_some_and(|day| !day.is_empty() && day.get(..10).unwrap_or(day) > today);
+            .and_then(normalize_clinical_day_iso)
+            .is_some_and(|day| day.as_str() > today);
         if is_future {
             row["doctor_name"] = Value::Null;
             row["doctor_title"] = Value::Null;

@@ -11497,6 +11497,7 @@ async fn resolve_failed_lead(
             .execute(&mut *tx)
             .await?;
             if result.rows_affected() > 0 {
+                super::lead_payer_link::revoke_for_archive(&mut tx, lead_id, auth.user_id).await?;
                 audit::write_in_transaction(&mut tx, &lead_audit).await?;
                 crate::routes::workflow_lifecycle::insert_event(&mut tx, lifecycle).await?;
             }

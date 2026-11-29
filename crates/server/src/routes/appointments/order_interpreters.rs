@@ -650,7 +650,8 @@ async fn unbook_interpreters_in_tx(
            JOIN appointments a ON a.id = report.appointment_id
            WHERE report.appointment_id = ANY($1)
              AND report.interpreter_id = a.interpreter_id
-             AND report.approval_status IN ('pending', 'approved')"#,
+             AND report.approval_status IN ('pending', 'approved')
+             AND report.billing_reversed_at IS NULL"#,
     )
     .bind(&ids)
     .fetch_all(&mut **tx)

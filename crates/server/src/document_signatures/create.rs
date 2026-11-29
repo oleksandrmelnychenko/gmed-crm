@@ -568,7 +568,8 @@ pub(super) async fn create_request(
     }
     if let Some(expires_at) = plan.expires_at
         && (expires_at < Utc::now() + chrono::Duration::hours(1)
-            || expires_at > Utc::now() + chrono::Duration::days(MAX_EXPIRY_DAYS))
+            || crate::app_time::date_of(expires_at)
+                > crate::app_time::today() + chrono::Duration::days(MAX_EXPIRY_DAYS))
     {
         return Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,

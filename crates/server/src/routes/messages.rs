@@ -375,17 +375,25 @@ async fn create_message_notification(
 async fn delete_message_notifications(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     message_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
+) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
+    let rows = sqlx::query(
         r#"DELETE FROM user_notifications
            WHERE source_message_id = $1
              AND entity_type = 'message_peer'
-             AND kind IN ('direct_message', 'direct_message_attachment')"#,
+             AND kind IN ('direct_message', 'direct_message_attachment')
+           RETURNING id, user_id"#,
     )
     .bind(message_id)
-    .execute(&mut **tx)
-    .await
-    .map(|result| result.rows_affected())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.try_get::<Uuid, _>("id").ok()?;
+            let user_id = row.try_get::<Uuid, _>("user_id").ok()?;
+            Some((id, user_id))
+        })
+        .collect())
 }
 
 async fn write_message_peer_audit(
@@ -458,6 +466,7 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
                       message = NULL,
                       message_ciphertext = NULL,
                       message_nonce = NULL,
+                      encryption_key_id = NULL,
                       e2e_algorithm = NULL,
                       e2e_ciphertext = NULL,
                       e2e_nonce = NULL,
@@ -481,10 +490,15 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
 
         match updated {
             Ok(result) if result.rows_affected() > 0 => {
-                if let Err(error) = delete_message_notifications(&mut tx, message_id).await {
-                    tracing::warn!(error = %error, message_id = %message_id, "delete expired chat message notifications");
-                    continue;
-                }
+                let deleted_notifications = match delete_message_notifications(&mut tx, message_id)
+                    .await
+                {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        tracing::warn!(error = %error, message_id = %message_id, "delete expired chat message notifications");
+                        continue;
+                    }
+                };
                 if let Err(error) = tx.commit().await {
                     tracing::warn!(error = %error, message_id = %message_id, "commit expired direct message purge");
                     continue;
@@ -499,6 +513,20 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
                     {
                         tracing::warn!(error = %error, message_id = %message_id, "remove expired chat attachment");
                     }
+                }
+                for (notification_id, recipient_user_id) in deleted_notifications {
+                    crate::realtime::publish_notification_event(
+                        state,
+                        recipient_user_id,
+                        "notification.deleted",
+                        Some(notification_id),
+                        json!({
+                            "entity_type": "message_peer",
+                            "entity_id": from_user,
+                            "message_id": message_id,
+                        }),
+                    )
+                    .await;
                 }
                 publish_message_event(
                     state,
@@ -575,26 +603,6 @@ async fn write_private_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std:
 /// any caption encrypted under an older key so the single `encryption_key_id`
 /// column stays consistent), and only then removing the legacy object.
 pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u64) {
-    let candidate_ids: Vec<Uuid> = match sqlx::query_scalar(
-        r#"SELECT id
-           FROM direct_messages
-           WHERE attachment_key IS NOT NULL
-             AND attachment_nonce IS NULL
-             AND attachment_e2e_algorithm IS NULL
-             AND deleted_at IS NULL
-           ORDER BY created_at
-           LIMIT 25"#,
-    )
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::warn!(error = %error, "load legacy chat attachments for migration");
-            return (0, 1);
-        }
-    };
-
     let mut migrated = 0_u64;
     let mut errors = 0_u64;
     let upload_dir = std::path::Path::new(UPLOAD_DIR);
@@ -603,184 +611,234 @@ pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u6
         return (0, 1);
     }
     let active_key_id = state.message_keys.active_id().to_string();
+    const TARGET_MIGRATED: u64 = 25;
+    const MAX_SCANNED: u64 = 250;
+    let mut scanned = 0_u64;
+    let mut cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = None;
 
-    for message_id in candidate_ids {
-        let mut tx = match state.db.begin().await {
-            Ok(tx) => tx,
-            Err(error) => {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "begin legacy chat migration tx");
-                continue;
-            }
-        };
-        let row = match sqlx::query(
-            r#"SELECT from_user, to_user, attachment_key,
-                      message_ciphertext, message_nonce, encryption_key_id
+    while migrated < TARGET_MIGRATED && scanned < MAX_SCANNED {
+        let candidates = match sqlx::query(
+            r#"SELECT id, created_at
                FROM direct_messages
-               WHERE id = $1
-                 AND attachment_key IS NOT NULL
+               WHERE attachment_key IS NOT NULL
                  AND attachment_nonce IS NULL
                  AND attachment_e2e_algorithm IS NULL
                  AND deleted_at IS NULL
-               FOR UPDATE SKIP LOCKED"#,
+                 AND ($1::timestamptz IS NULL OR (created_at, id) > ($1, $2))
+               ORDER BY created_at, id
+               LIMIT 25"#,
         )
-        .bind(message_id)
-        .fetch_optional(&mut *tx)
+        .bind(cursor.map(|(ts, _)| ts))
+        .bind(cursor.map(|(_, id)| id))
+        .fetch_all(&state.db)
         .await
         {
-            Ok(Some(row)) => row,
-            Ok(None) => continue,
+            Ok(rows) => rows,
             Err(error) => {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "lock legacy chat attachment row");
-                continue;
+                tracing::warn!(error = %error, "load legacy chat attachments for migration");
+                return (migrated, errors + 1);
             }
         };
-        let from_user = row
-            .try_get::<Uuid, _>("from_user")
-            .unwrap_or_else(|_| Uuid::nil());
-        let to_user = row
-            .try_get::<Uuid, _>("to_user")
-            .unwrap_or_else(|_| Uuid::nil());
-        let Some(old_key) = row
-            .try_get::<Option<String>, _>("attachment_key")
-            .ok()
-            .flatten()
-            .filter(|value| sanitize_filename(value) == *value)
-        else {
-            errors += 1;
-            continue;
-        };
-        let old_path = upload_dir.join(&old_key);
-        let plaintext = match tokio::fs::read(&old_path).await {
-            Ok(value) => value,
-            Err(error) => {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "read legacy chat attachment");
-                continue;
-            }
-        };
+        if candidates.is_empty() {
+            break;
+        }
+        let fetched_len = candidates.len();
 
-        // Re-seal any caption encrypted under an older key (or legacy unscoped
-        // format) so the single `encryption_key_id` column stays consistent.
-        let mut resealed_caption: Option<(Vec<u8>, Vec<u8>)> = None;
-        if let (Some(caption_ct), Some(caption_nonce)) = (
-            row.try_get::<Option<Vec<u8>>, _>("message_ciphertext")
-                .ok()
-                .flatten(),
-            row.try_get::<Option<Vec<u8>>, _>("message_nonce")
-                .ok()
-                .flatten(),
-        ) {
-            let old_key_id = row
-                .try_get::<Option<String>, _>("encryption_key_id")
+        for candidate in candidates {
+            let Ok(message_id) = candidate.try_get::<Uuid, _>("id") else {
+                continue;
+            };
+            let Ok(created_at) =
+                candidate.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
+            else {
+                continue;
+            };
+            cursor = Some((created_at, message_id));
+            scanned += 1;
+            if migrated >= TARGET_MIGRATED || scanned > MAX_SCANNED {
+                break;
+            }
+            let mut tx = match state.db.begin().await {
+                Ok(tx) => tx,
+                Err(error) => {
+                    errors += 1;
+                    tracing::warn!(error = %error, message_id = %message_id, "begin legacy chat migration tx");
+                    continue;
+                }
+            };
+            let row = match sqlx::query(
+                r#"SELECT from_user, to_user, attachment_key,
+                          message_ciphertext, message_nonce, encryption_key_id
+                   FROM direct_messages
+                   WHERE id = $1
+                     AND attachment_key IS NOT NULL
+                     AND attachment_nonce IS NULL
+                     AND attachment_e2e_algorithm IS NULL
+                     AND deleted_at IS NULL
+                   FOR UPDATE SKIP LOCKED"#,
+            )
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await
+            {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(error) => {
+                    errors += 1;
+                    tracing::warn!(error = %error, message_id = %message_id, "lock legacy chat attachment row");
+                    continue;
+                }
+            };
+            let from_user = row
+                .try_get::<Uuid, _>("from_user")
+                .unwrap_or_else(|_| Uuid::nil());
+            let to_user = row
+                .try_get::<Uuid, _>("to_user")
+                .unwrap_or_else(|_| Uuid::nil());
+            let Some(old_key) = row
+                .try_get::<Option<String>, _>("attachment_key")
                 .ok()
                 .flatten()
-                .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
-            if old_key_id != active_key_id || !crate::crypto::is_v2_ciphertext(&caption_ct) {
-                let body_aad = message_body_aad(from_user, to_user);
-                match state
-                    .message_keys
-                    .decrypt_aad(
-                        &old_key_id,
-                        crate::crypto::Domain::DirectMessages,
-                        body_aad.as_bytes(),
-                        &caption_ct,
-                        &caption_nonce,
-                    )
-                    .and_then(|pt| {
-                        state.message_keys.encrypt_aad(
+                .filter(|value| sanitize_filename(value) == *value)
+            else {
+                errors += 1;
+                continue;
+            };
+            let old_path = upload_dir.join(&old_key);
+            let plaintext = match tokio::fs::read(&old_path).await {
+                Ok(value) => value,
+                Err(error) => {
+                    errors += 1;
+                    tracing::warn!(error = %error, message_id = %message_id, "read legacy chat attachment");
+                    continue;
+                }
+            };
+
+            // Re-seal any caption encrypted under an older key (or legacy unscoped
+            // format) so the single `encryption_key_id` column stays consistent.
+            let mut resealed_caption: Option<(Vec<u8>, Vec<u8>)> = None;
+            if let (Some(caption_ct), Some(caption_nonce)) = (
+                row.try_get::<Option<Vec<u8>>, _>("message_ciphertext")
+                    .ok()
+                    .flatten(),
+                row.try_get::<Option<Vec<u8>>, _>("message_nonce")
+                    .ok()
+                    .flatten(),
+            ) {
+                let old_key_id = row
+                    .try_get::<Option<String>, _>("encryption_key_id")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
+                if old_key_id != active_key_id || !crate::crypto::is_v2_ciphertext(&caption_ct) {
+                    let body_aad = message_body_aad(from_user, to_user);
+                    match state
+                        .message_keys
+                        .decrypt_aad(
+                            &old_key_id,
                             crate::crypto::Domain::DirectMessages,
                             body_aad.as_bytes(),
-                            &pt,
+                            &caption_ct,
+                            &caption_nonce,
                         )
-                    }) {
-                    Ok((new_ct, new_nonce, _)) => resealed_caption = Some((new_ct, new_nonce)),
-                    Err(error) => {
-                        errors += 1;
-                        tracing::warn!(error = %error, message_id = %message_id, "reseal caption during legacy attachment migration");
-                        continue;
+                        .and_then(|pt| {
+                            state.message_keys.encrypt_aad(
+                                crate::crypto::Domain::DirectMessages,
+                                body_aad.as_bytes(),
+                                &pt,
+                            )
+                        }) {
+                        Ok((new_ct, new_nonce, _)) => resealed_caption = Some((new_ct, new_nonce)),
+                        Err(error) => {
+                            errors += 1;
+                            tracing::warn!(error = %error, message_id = %message_id, "reseal caption during legacy attachment migration");
+                            continue;
+                        }
                     }
                 }
             }
-        }
 
-        let att_aad = message_attachment_aad(from_user, to_user);
-        let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_aad(
-            crate::crypto::Domain::ChatAttachments,
-            att_aad.as_bytes(),
-            &plaintext,
-        ) {
-            Ok(value) => value,
-            Err(error) => {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "encrypt legacy chat attachment");
-                continue;
-            }
-        };
-        let extension = std::path::Path::new(&old_key)
-            .extension()
-            .and_then(|value| value.to_str())
-            .filter(|value| value.len() <= 16)
-            .map(|value| format!(".{value}"))
-            .unwrap_or_default();
-        let new_key = format!("{}_migrated{extension}", Uuid::new_v4());
-        let new_path = upload_dir.join(&new_key);
-        if let Err(error) = write_private_file_atomic(&new_path, &ciphertext).await {
-            errors += 1;
-            tracing::warn!(error = %error, message_id = %message_id, "write migrated chat attachment");
-            let _ = tokio::fs::remove_file(&new_path).await;
-            continue;
-        }
-
-        let (new_caption_ct, new_caption_nonce) = match resealed_caption {
-            Some((ct, n)) => (Some(ct), Some(n)),
-            None => (None, None),
-        };
-        let updated = sqlx::query(
-            r#"UPDATE direct_messages
-               SET attachment_key = $2,
-                   attachment_nonce = $3,
-                   encryption_key_id = $4,
-                   message_ciphertext = COALESCE($6, message_ciphertext),
-                   message_nonce = COALESCE($7, message_nonce)
-               WHERE id = $1
-                 AND attachment_key = $5
-                 AND attachment_nonce IS NULL
-                 AND attachment_e2e_algorithm IS NULL"#,
-        )
-        .bind(message_id)
-        .bind(&new_key)
-        .bind(&nonce)
-        .bind(&key_id)
-        .bind(&old_key)
-        .bind(new_caption_ct.as_deref())
-        .bind(new_caption_nonce.as_deref())
-        .execute(&mut *tx)
-        .await;
-        match updated {
-            Ok(result) if result.rows_affected() == 1 => {
-                if let Err(error) = tx.commit().await {
+            let att_aad = message_attachment_aad(from_user, to_user);
+            let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_aad(
+                crate::crypto::Domain::ChatAttachments,
+                att_aad.as_bytes(),
+                &plaintext,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
                     errors += 1;
-                    tracing::warn!(error = %error, message_id = %message_id, "commit migrated chat attachment");
-                    let _ = tokio::fs::remove_file(&new_path).await;
+                    tracing::warn!(error = %error, message_id = %message_id, "encrypt legacy chat attachment");
                     continue;
                 }
-                migrated += 1;
-                if let Err(error) = tokio::fs::remove_file(&old_path).await
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!(error = %error, message_id = %message_id, "remove migrated legacy chat attachment");
+            };
+            let extension = std::path::Path::new(&old_key)
+                .extension()
+                .and_then(|value| value.to_str())
+                .filter(|value| value.len() <= 16)
+                .map(|value| format!(".{value}"))
+                .unwrap_or_default();
+            let new_key = format!("{}_migrated{extension}", Uuid::new_v4());
+            let new_path = upload_dir.join(&new_key);
+            if let Err(error) = write_private_file_atomic(&new_path, &ciphertext).await {
+                errors += 1;
+                tracing::warn!(error = %error, message_id = %message_id, "write migrated chat attachment");
+                let _ = tokio::fs::remove_file(&new_path).await;
+                continue;
+            }
+
+            let (new_caption_ct, new_caption_nonce) = match resealed_caption {
+                Some((ct, n)) => (Some(ct), Some(n)),
+                None => (None, None),
+            };
+            let updated = sqlx::query(
+                r#"UPDATE direct_messages
+                   SET attachment_key = $2,
+                       attachment_nonce = $3,
+                       encryption_key_id = $4,
+                       message_ciphertext = COALESCE($6, message_ciphertext),
+                       message_nonce = COALESCE($7, message_nonce)
+                   WHERE id = $1
+                     AND attachment_key = $5
+                     AND attachment_nonce IS NULL
+                     AND attachment_e2e_algorithm IS NULL"#,
+            )
+            .bind(message_id)
+            .bind(&new_key)
+            .bind(&nonce)
+            .bind(&key_id)
+            .bind(&old_key)
+            .bind(new_caption_ct.as_deref())
+            .bind(new_caption_nonce.as_deref())
+            .execute(&mut *tx)
+            .await;
+            match updated {
+                Ok(result) if result.rows_affected() == 1 => {
+                    if let Err(error) = tx.commit().await {
+                        errors += 1;
+                        tracing::warn!(error = %error, message_id = %message_id, "commit migrated chat attachment");
+                        let _ = tokio::fs::remove_file(&new_path).await;
+                        continue;
+                    }
+                    migrated += 1;
+                    if let Err(error) = tokio::fs::remove_file(&old_path).await
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!(error = %error, message_id = %message_id, "remove migrated legacy chat attachment");
+                    }
+                }
+                Ok(_) => {
+                    let _ = tokio::fs::remove_file(&new_path).await;
+                }
+                Err(error) => {
+                    errors += 1;
+                    tracing::warn!(error = %error, message_id = %message_id, "persist migrated chat attachment");
+                    let _ = tokio::fs::remove_file(&new_path).await;
                 }
             }
-            Ok(_) => {
-                let _ = tokio::fs::remove_file(&new_path).await;
-            }
-            Err(error) => {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "persist migrated chat attachment");
-                let _ = tokio::fs::remove_file(&new_path).await;
-            }
+        }
+
+        if fetched_len < 25 {
+            break;
         }
     }
     (migrated, errors)
@@ -1817,9 +1875,11 @@ async fn delete_message(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
-        return resp;
-    }
+    let allowed_patient_ids =
+        match ensure_message_peer_access_with_patient_scope(&state, &auth, user_id).await {
+            Ok(scope) => scope,
+            Err(resp) => return resp,
+        };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -1839,6 +1899,7 @@ async fn delete_message(
                   AND from_user = $1
                   AND to_user = $2
                   AND deleted_at IS NULL
+                  AND ($4::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($4))
                 FOR UPDATE
            ), updated AS (
                UPDATE direct_messages AS dm
@@ -1849,6 +1910,7 @@ async fn delete_message(
                       message = NULL,
                       message_ciphertext = NULL,
                       message_nonce = NULL,
+                      encryption_key_id = NULL,
                       e2e_algorithm = NULL,
                       e2e_ciphertext = NULL,
                       e2e_nonce = NULL,
@@ -1874,6 +1936,7 @@ async fn delete_message(
     .bind(auth.user_id)
     .bind(user_id)
     .bind(message_id)
+    .bind(allowed_patient_ids.as_deref())
     .fetch_optional(&mut *tx)
     .await
     {
@@ -1894,7 +1957,7 @@ async fn delete_message(
     };
 
     let deleted_notifications = match delete_message_notifications(&mut tx, message_id).await {
-        Ok(count) => count,
+        Ok(rows) => rows,
         Err(error) => {
             tracing::error!(error = %error, message_id = %message_id, "delete direct message notifications");
             return err(
@@ -1943,12 +2006,12 @@ async fn delete_message(
         }
     }
 
-    if deleted_notifications > 0 {
+    for (notification_id, recipient_user_id) in deleted_notifications {
         crate::realtime::publish_notification_event(
             &state,
-            user_id,
+            recipient_user_id,
             "notification.deleted",
-            None,
+            Some(notification_id),
             json!({
                 "entity_type": "message_peer",
                 "entity_id": auth.user_id,
@@ -1995,7 +2058,7 @@ async fn load_convertible_message_peer(
     message_id: Uuid,
 ) -> Result<(Uuid, Uuid, Uuid), axum::response::Response> {
     let row = sqlx::query(
-        r#"SELECT from_user, to_user
+        r#"SELECT from_user, to_user, patient_id
              FROM direct_messages
             WHERE id = $1
               AND (from_user = $2 OR to_user = $2)
@@ -2023,12 +2086,19 @@ async fn load_convertible_message_peer(
     let to_user = row
         .try_get::<Uuid, _>("to_user")
         .unwrap_or_else(|_| Uuid::nil());
+    let msg_patient_id = row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten();
     let peer_id = if from_user == auth.user_id {
         to_user
     } else {
         from_user
     };
-    ensure_message_peer_access(state, auth, peer_id).await?;
+    let allowed_patient_ids =
+        ensure_message_peer_access_with_patient_scope(state, auth, peer_id).await?;
+    if let (Some(allowed), Some(pid)) = (allowed_patient_ids.as_deref(), msg_patient_id)
+        && !allowed.contains(&pid)
+    {
+        return Err(err(StatusCode::NOT_FOUND, "Message not found"));
+    }
     Ok((peer_id, from_user, to_user))
 }
 
@@ -3509,20 +3579,94 @@ async fn unread_total(
         None
     };
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
-    let count = sqlx::query_scalar::<_, i64>(
-        r#"SELECT count(*) AS "c!"
-             FROM direct_messages
-            WHERE to_user = $1
-              AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
-              AND NOT is_read
-              AND deleted_at IS NULL
-              AND (expires_at IS NULL OR expires_at > now())"#,
+    let grouped = match sqlx::query(
+        r#"SELECT dm.from_user, sender.role AS sender_role, dm.patient_id, count(*)::bigint AS cnt
+             FROM direct_messages dm
+             JOIN users sender
+               ON sender.id = dm.from_user
+              AND sender.is_active = true
+            WHERE dm.to_user = $1
+              AND ($2::uuid IS NULL OR dm.patient_id IS NULL OR dm.patient_id = $2)
+              AND NOT dm.is_read
+              AND dm.deleted_at IS NULL
+              AND dm.redacted_at IS NULL
+              AND (dm.expires_at IS NULL OR dm.expires_at > now())
+            GROUP BY dm.from_user, sender.role, dm.patient_id"#,
     )
     .bind(auth.user_id)
     .bind(patient_scope)
-    .fetch_one(&state.db)
+    .fetch_all(&state.db)
     .await
-    .unwrap_or(0);
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(%error, user_id = %auth.user_id, "count unread messages");
+            return Json(serde_json::json!({"count": 0})).into_response();
+        }
+    };
+
+    // Only count unread messages belonging to conversations the caller can
+    // currently open, so revoked assignments, expired 14-day interpreter links,
+    // explicit DENY rules, or 18+ guardian cutoffs never leave phantom badges.
+    let mut peer_scopes: std::collections::HashMap<Uuid, Option<Option<Vec<Uuid>>>> =
+        std::collections::HashMap::new();
+    let mut count: i64 = 0;
+
+    for row in grouped {
+        let Ok(from_user) = row.try_get::<Uuid, _>("from_user") else {
+            continue;
+        };
+        let sender_role_name = row.try_get::<String, _>("sender_role").unwrap_or_default();
+        let Some(sender_role) = parse_role_name(&sender_role_name) else {
+            continue;
+        };
+        let msg_patient_id = row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten();
+        let group_count = row.try_get::<i64, _>("cnt").unwrap_or(0);
+        if group_count <= 0 {
+            continue;
+        }
+
+        let scope = if let Some(cached) = peer_scopes.get(&from_user) {
+            cached.clone()
+        } else {
+            let computed = if auth.role == Role::Patient {
+                match can_message_known_peer(&state, &auth, from_user, sender_role).await {
+                    Ok(true) => Some(patient_scope.map(|pid| vec![pid])),
+                    _ => None,
+                }
+            } else if sender_role == Role::Patient {
+                if !can_have_patient_chat(auth.role) {
+                    None
+                } else {
+                    match load_shared_active_patients_for_staff_and_portal(&state, &auth, from_user)
+                        .await
+                    {
+                        Ok(shared) if !shared.is_empty() => {
+                            Some(Some(shared.into_iter().map(|p| p.id).collect()))
+                        }
+                        _ => None,
+                    }
+                }
+            } else if staff_roles_may_chat(auth.role, sender_role) {
+                Some(None)
+            } else {
+                None
+            };
+            peer_scopes.insert(from_user, computed.clone());
+            computed
+        };
+
+        let Some(allowed_patients) = scope else {
+            continue;
+        };
+        if let (Some(allowed), Some(pid)) = (allowed_patients.as_deref(), msg_patient_id)
+            && !allowed.contains(&pid)
+        {
+            continue;
+        }
+        count += group_count;
+    }
+
     Json(serde_json::json!({"count": count})).into_response()
 }
 
@@ -3668,55 +3812,18 @@ async fn load_active_peer(
 async fn has_explicit_patient_deny(
     db: &sqlx::PgPool,
     staff_user_id: Uuid,
+    staff_role: Role,
     patient_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
-    sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
-               SELECT 1
-               FROM staff_user_access_rules r
-               JOIN users su
-                 ON su.id = r.user_id
-                AND r.granted_for_role = su.role
-               WHERE r.user_id = $1
-                 AND r.resource_type = 'patient'
-                 AND r.capability = 'view'
-                 AND r.effect = 'deny'
-                 AND r.revoked_at IS NULL
-                 AND r.valid_from <= now()
-                 AND (r.valid_until IS NULL OR r.valid_until > now())
-                 AND (
-                     (r.scope_type = 'record' AND r.resource_id = $2)
-                     OR (
-                         r.scope_type = 'all'
-                         AND NOT EXISTS (
-                             SELECT 1
-                             FROM staff_user_access_rules a
-                             WHERE a.user_id = r.user_id
-                               AND a.granted_for_role = r.granted_for_role
-                               AND a.resource_type = 'patient'
-                               AND a.scope_type = 'record'
-                               AND a.resource_id = $2
-                               AND a.capability = 'view'
-                               AND a.effect = 'allow'
-                               AND a.revoked_at IS NULL
-                               AND a.valid_from <= now()
-                               AND (a.valid_until IS NULL OR a.valid_until > now())
-                         )
-                     )
-                 )
-           )"#,
-    )
-    .bind(staff_user_id)
-    .bind(patient_id)
-    .fetch_one(db)
-    .await
-    .map_err(|error| {
-        tracing::error!(%error, staff_user_id = %staff_user_id, patient_id = %patient_id, "check patient chat deny rule");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to validate chat permissions",
-        )
-    })
+    crate::access::staff_user_denied_patient_view(db, staff_user_id, staff_role, patient_id)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, staff_user_id = %staff_user_id, patient_id = %patient_id, "check patient chat deny rule");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate chat permissions",
+            )
+        })
 }
 
 #[allow(clippy::result_large_err)]
@@ -3888,7 +3995,7 @@ async fn can_message_known_peer(
             return Ok(false);
         }
         if peer_role != Role::Ceo
-            && has_explicit_patient_deny(&state.db, peer_id, patient_id).await?
+            && has_explicit_patient_deny(&state.db, peer_id, peer_role, patient_id).await?
         {
             return Ok(false);
         }
@@ -4017,7 +4124,7 @@ async fn load_allowed_peer_rows(
         // The patient sees the name and role of the team: a staff e-mail
         // address is neither sent nor searched (global QA 2026-11-10).
         let patient_id = resolve_self_patient_id(state, auth).await?;
-        return sqlx::query(
+        let candidates = sqlx::query(
             r#"SELECT DISTINCT
                     u.id, u.name, ''::text AS email, u.role,
                     CASE WHEN u.role = 'ceo' THEN 0 ELSE 1 END AS role_sort
@@ -4036,41 +4143,6 @@ async fn load_allowed_peer_rows(
                     'interpreter',
                     'concierge'
                  )
-                 AND (
-                     u.role = 'ceo'
-                     OR NOT EXISTS (
-                         SELECT 1
-                         FROM staff_user_access_rules r
-                         WHERE r.user_id = u.id
-                           AND r.granted_for_role = u.role
-                           AND r.resource_type = 'patient'
-                           AND r.capability = 'view'
-                           AND r.effect = 'deny'
-                           AND r.revoked_at IS NULL
-                           AND r.valid_from <= now()
-                           AND (r.valid_until IS NULL OR r.valid_until > now())
-                           AND (
-                               (r.scope_type = 'record' AND r.resource_id = $1)
-                               OR (
-                                   r.scope_type = 'all'
-                                   AND NOT EXISTS (
-                                       SELECT 1
-                                       FROM staff_user_access_rules a
-                                       WHERE a.user_id = r.user_id
-                                         AND a.granted_for_role = r.granted_for_role
-                                         AND a.resource_type = 'patient'
-                                         AND a.scope_type = 'record'
-                                         AND a.resource_id = $1
-                                         AND a.capability = 'view'
-                                         AND a.effect = 'allow'
-                                         AND a.revoked_at IS NULL
-                                         AND a.valid_from <= now()
-                                         AND (a.valid_until IS NULL OR a.valid_until > now())
-                                   )
-                               )
-                           )
-                     )
-                 )
                  AND ($3::text = '%%' OR u.name ILIKE $3)
                ORDER BY role_sort, u.name"#,
         )
@@ -4085,7 +4157,24 @@ async fn load_allowed_peer_rows(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load allowed chat peers",
             )
-        });
+        })?;
+        let mut allowed = Vec::with_capacity(candidates.len());
+        for row in candidates {
+            let Ok(staff_id) = row.try_get::<Uuid, _>("id") else {
+                continue;
+            };
+            let role_name = row.try_get::<String, _>("role").unwrap_or_default();
+            let Some(staff_role) = parse_role_name(&role_name) else {
+                continue;
+            };
+            if staff_role != Role::Ceo
+                && has_explicit_patient_deny(&state.db, staff_id, staff_role, patient_id).await?
+            {
+                continue;
+            }
+            allowed.push(row);
+        }
+        return Ok(allowed);
     }
 
     // Internal peers are the staff roles holding chat.use (capability registry),
@@ -4121,9 +4210,9 @@ async fn load_allowed_peer_rows(
 
     if can_have_patient_chat(auth.role) {
         let today = crate::app_time::today();
-        let is_ceo = auth.role == Role::Ceo;
+        let view_scope = super::patients::load_patient_view_rule_scope(state, auth).await?;
         let patient_rows = sqlx::query(
-            r#"SELECT DISTINCT u.id, u.name, u.email, u.role
+            r#"SELECT p.id AS patient_id, u.id, u.name, u.email, u.role
                FROM patient_assignments pa_staff
                JOIN patient_assignments pa_patient
                  ON pa_patient.patient_id = pa_staff.patient_id
@@ -4141,53 +4230,15 @@ async fn load_allowed_peer_rows(
                      AND p.birth_date IS NOT NULL
                      AND (p.birth_date + INTERVAL '18 years')::date <= $3
                  )
-                 AND (
-                     $4::bool
-                     OR NOT EXISTS (
-                         SELECT 1
-                         FROM staff_user_access_rules r
-                         JOIN users su
-                           ON su.id = r.user_id
-                          AND r.granted_for_role = su.role
-                         WHERE r.user_id = $1
-                           AND r.resource_type = 'patient'
-                           AND r.capability = 'view'
-                           AND r.effect = 'deny'
-                           AND r.revoked_at IS NULL
-                           AND r.valid_from <= now()
-                           AND (r.valid_until IS NULL OR r.valid_until > now())
-                           AND (
-                               (r.scope_type = 'record' AND r.resource_id = p.id)
-                               OR (
-                                   r.scope_type = 'all'
-                                   AND NOT EXISTS (
-                                       SELECT 1
-                                       FROM staff_user_access_rules a
-                                       WHERE a.user_id = r.user_id
-                                         AND a.granted_for_role = r.granted_for_role
-                                         AND a.resource_type = 'patient'
-                                         AND a.scope_type = 'record'
-                                         AND a.resource_id = p.id
-                                         AND a.capability = 'view'
-                                         AND a.effect = 'allow'
-                                         AND a.revoked_at IS NULL
-                                         AND a.valid_from <= now()
-                                         AND (a.valid_until IS NULL OR a.valid_until > now())
-                                   )
-                               )
-                           )
-                     )
-                 )
                  AND u.is_active = true
                  AND u.role = 'patient'
                  AND u.id <> $1
                  AND ($2::text = '%%' OR u.name ILIKE $2 OR u.email ILIKE $2)
-               ORDER BY u.name"#,
+               ORDER BY u.name, p.id"#,
         )
         .bind(auth.user_id)
         .bind(search_pattern)
         .bind(today)
-        .bind(is_ceo)
         .fetch_all(&state.db)
         .await
         .map_err(|e| {
@@ -4198,7 +4249,21 @@ async fn load_allowed_peer_rows(
             )
         })?;
 
-        rows.extend(patient_rows);
+        let mut seen_portal_users = std::collections::HashSet::new();
+        for row in patient_rows {
+            let Ok(pid) = row.try_get::<Uuid, _>("patient_id") else {
+                continue;
+            };
+            if auth.role != Role::Ceo && view_scope.decision(pid) == Some(false) {
+                continue;
+            }
+            let Ok(uid) = row.try_get::<Uuid, _>("id") else {
+                continue;
+            };
+            if seen_portal_users.insert(uid) {
+                rows.push(row);
+            }
+        }
     }
 
     Ok(rows)

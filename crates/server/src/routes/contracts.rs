@@ -350,8 +350,10 @@ fn is_valid_contract_status(value: &str) -> bool {
 /// A signed contract goes back to draft or sent only while no order runs
 /// under it (status active or paused): those orders were accepted on the
 /// signed contract.
-fn contract_status_rollback_blocked(current: &str, next: &str, running_orders: i64) -> bool {
-    current == "signed" && matches!(next, "draft" | "sent") && running_orders > 0
+/// A signed framework contract is binding once signed with evidence and cannot
+/// be rolled back to `draft` or `sent`; terminate it and issue a new contract.
+fn contract_status_rollback_blocked(current: &str, next: &str, _running_orders: i64) -> bool {
+    current == "signed" && matches!(next, "draft" | "sent")
 }
 
 /// The fields a signed framework contract was signed with.
@@ -2986,19 +2988,7 @@ async fn can_access_patient(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
-        return Ok(true);
-    }
-
-    access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "validate patient access");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
-            )
-        })
+    super::patients::has_patient_access(state, auth, patient_id).await
 }
 
 async fn ensure_patient_access(
@@ -3015,8 +3005,18 @@ async fn ensure_patient_access(
 
 async fn ensure_lead_access(
     state: &AppState,
+    auth: &AuthUser,
     lead_id: Uuid,
+    write: bool,
 ) -> Result<(), axum::response::Response> {
+    let required = if write {
+        Capability::LeadsEdit
+    } else {
+        Capability::LeadsView
+    };
+    if !auth.can(required) {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
     let converted_patient_id = sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT converted_patient_id FROM leads WHERE id = $1",
     )
@@ -3050,7 +3050,25 @@ async fn ensure_subject_access(
         access::RecordSubject::Patient(patient_id) => {
             ensure_patient_access(state, auth, patient_id).await
         }
-        access::RecordSubject::Lead(lead_id) => ensure_lead_access(state, lead_id).await,
+        access::RecordSubject::Lead(lead_id) => {
+            ensure_lead_access(state, auth, lead_id, false).await
+        }
+    }
+}
+
+async fn ensure_subject_write_access(
+    state: &AppState,
+    auth: &AuthUser,
+    subject: access::RecordSubject,
+) -> Result<(), axum::response::Response> {
+    match subject {
+        access::RecordSubject::Patient(patient_id) => {
+            ensure_patient_access(state, auth, patient_id).await?;
+            super::patients::ensure_patient_processing_not_restricted(state, patient_id).await
+        }
+        access::RecordSubject::Lead(lead_id) => {
+            ensure_lead_access(state, auth, lead_id, true).await
+        }
     }
 }
 
@@ -3236,11 +3254,18 @@ async fn list_framework_contracts(
                         );
                     }
                 };
-                if let access::RecordSubject::Patient(patient_id) = subject {
-                    match can_access_patient(&state, &auth, patient_id).await {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(resp) => return resp,
+                match subject {
+                    access::RecordSubject::Patient(patient_id) => {
+                        match can_access_patient(&state, &auth, patient_id).await {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(resp) => return resp,
+                        }
+                    }
+                    access::RecordSubject::Lead(_) => {
+                        if !auth.can(Capability::LeadsView) {
+                            continue;
+                        }
                     }
                 }
 
@@ -3314,7 +3339,7 @@ async fn create_framework_contract(
         }
     };
 
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -3657,7 +3682,7 @@ async fn set_framework_contract_party(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Framework contract not found"),
         Err(resp) => return resp,
     };
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
     let mut transaction = match state.db.begin().await {
@@ -3819,7 +3844,7 @@ async fn update_framework_contract_status(
         Err(resp) => return resp,
     };
 
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -3875,7 +3900,7 @@ async fn update_framework_contract_status(
                   contract.valid_to, contract.conditions,
                   (SELECT COUNT(*) FROM orders o
                     WHERE o.contract_id = contract.id
-                      AND o.status IN ('active', 'paused')) AS running_orders
+                      AND o.status IN ('active', 'paused', 'completed')) AS running_orders
            FROM framework_contracts contract
            WHERE contract.id = $1
            FOR UPDATE OF contract"#,
@@ -3957,11 +3982,10 @@ async fn update_framework_contract_status(
             .or_else(|| stored_terms.conditions.clone()),
     };
     if contract_status_rollback_blocked(&previous_status, &body.status, running_orders) {
-        return err(
+        return coded_err(
             StatusCode::CONFLICT,
-            &format!(
-                "The contract is signed and {running_orders} order(s) run under it; it cannot go back to draft or sent"
-            ),
+            "framework_contract_signed_locked",
+            "A signed framework contract cannot go back to draft or sent; terminate it and create a new contract instead",
         );
     }
     // A lead's contract: GMED countersigns only after the client and the payer.
@@ -4120,7 +4144,7 @@ async fn terminate_framework_contract(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Framework contract not found"),
         Err(resp) => return resp,
     };
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -5157,6 +5181,9 @@ async fn list_quotes(
                         Err(resp) => return resp,
                     }
                 } else {
+                    if !auth.can(Capability::LeadsView) {
+                        continue;
+                    }
                     match access::RecordSubject::from_ids(None, lead_id) {
                         Ok(subject) => subject,
                         Err(error) => {
@@ -5312,7 +5339,7 @@ async fn create_quote(
             );
         }
     };
-    if let Err(resp) = ensure_subject_access(&state, &auth, order_subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, order_subject).await {
         return resp;
     }
 
@@ -5886,7 +5913,7 @@ async fn delete_quote(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Quote not found"),
         Err(response) => return response,
     };
-    if let Err(response) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(response) = ensure_subject_write_access(&state, &auth, subject).await {
         return response;
     }
 
@@ -5898,7 +5925,11 @@ async fn delete_quote(
         }
     };
     let quote = match sqlx::query(
-        "SELECT order_id, quote_number, status FROM quotes WHERE id = $1 FOR UPDATE",
+        r#"SELECT q.order_id, q.quote_number, q.status, q.created_by, o.patient_id
+           FROM quotes q
+           JOIN orders o ON o.id = q.order_id
+           WHERE q.id = $1
+           FOR UPDATE OF q"#,
     )
     .bind(quote_id)
     .fetch_optional(&mut *tx)
@@ -5916,6 +5947,25 @@ async fn delete_quote(
         return err(
             StatusCode::CONFLICT,
             "Only draft, rejected, or expired quotes can be deleted",
+        );
+    }
+    let was_ever_accepted = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM quote_versions WHERE quote_id = $1 AND status = 'accepted')",
+    )
+    .bind(quote_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(%error, %quote_id, "check accepted quote versions before deletion");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
+        }
+    };
+    if was_ever_accepted {
+        return err(
+            StatusCode::CONFLICT,
+            "A quote that was accepted cannot be deleted",
         );
     }
     let has_invoices = match sqlx::query_scalar::<_, bool>(
@@ -5975,6 +6025,12 @@ async fn delete_quote(
     let quote_number = quote
         .try_get::<String, _>("quote_number")
         .unwrap_or_default();
+    let quote_created_by = quote
+        .try_get::<Option<Uuid>, _>("created_by")
+        .unwrap_or_default();
+    let quote_patient_id = quote
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
     state.audit_sender.try_send(audit::domain_event(
         "delete_quote",
         Some(auth.user_id),
@@ -5986,11 +6042,12 @@ async fn delete_quote(
             "status": status,
         }),
     ));
-    crate::realtime::publish_quote_event(
+    crate::realtime::publish_deleted_quote_event(
         &state,
         Some(auth.user_id),
-        "quote.deleted",
         quote_id,
+        quote_patient_id,
+        quote_created_by,
         json!({ "order_id": order_id }),
     )
     .await;
@@ -6102,7 +6159,7 @@ async fn update_quote_status(
         Err(resp) => return resp,
     };
 
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -6149,6 +6206,13 @@ async fn update_quote_status(
             StatusCode::CONFLICT,
             "quote_superseded",
             "A superseded quote is closed; use the quote that replaced it",
+        );
+    }
+    if previous_status == "accepted" && body.status != "accepted" {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "quote_accepted_locked",
+            "An accepted quote is binding and cannot be reverted; create a new quote version instead",
         );
     }
     // An expired quote is no longer an offer: it cannot be accepted, and a
@@ -6425,7 +6489,7 @@ async fn update_quote_internal_note(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Quote not found"),
         Err(resp) => return resp,
     };
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -6579,7 +6643,7 @@ async fn extend_estimate_quote_validity(
             );
         }
     };
-    if let Err(resp) = ensure_subject_access(&state, &auth, subject).await {
+    if let Err(resp) = ensure_subject_write_access(&state, &auth, subject).await {
         return resp;
     }
 
@@ -6657,6 +6721,13 @@ async fn extend_estimate_quote_validity(
                 StatusCode::CONFLICT,
                 "quote_rejected",
                 "A rejected quote is closed; create a new quote",
+            );
+        }
+        "accepted" => {
+            return coded_err(
+                StatusCode::CONFLICT,
+                "quote_accepted_locked",
+                "An accepted quote's validity cannot be changed",
             );
         }
         _ => {}
@@ -6968,7 +7039,7 @@ mod tests {
         use super::contract_status_rollback_blocked as blocked;
         assert!(blocked("signed", "draft", 1));
         assert!(blocked("signed", "sent", 2));
-        assert!(!blocked("signed", "sent", 0));
+        assert!(blocked("signed", "sent", 0));
         assert!(!blocked("signed", "signed", 3));
         assert!(!blocked("sent", "draft", 3));
     }

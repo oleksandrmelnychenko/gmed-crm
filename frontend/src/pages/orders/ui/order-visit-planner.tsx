@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Check, ChevronLeft, ChevronRight, ClipboardList, LoaderCircle, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 
-import { StaffLink } from "@/components/staff-link";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui-shell";
@@ -139,8 +138,10 @@ type OrderVisitPlannerProps = {
   confirmingVisitIds?: readonly string[] | null;
   /** «Подтвердить» on a visit's card: the clinic confirmed the slot. */
   onConfirmVisit?: (appointmentId: string) => void;
-  /** Base link for creating a non-medical appointment (`?create=1&type=non_medical`). */
-  nonMedicalAppointmentHref?: string;
+  /** Opens inline creation of a non-medical appointment for the clicked slot. */
+  onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
+  /** External reload trigger so inline-created visits appear on the grid immediately. */
+  reloadNonce?: number;
 };
 
 export type { PlannerWorkType };
@@ -186,7 +187,8 @@ export function OrderVisitPlanner({
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
-  nonMedicalAppointmentHref,
+  onAddNonMedical,
+  reloadNonce = 0,
 }: OrderVisitPlannerProps) {
   const draftMode = mode === "draft";
   const de = lang === "de";
@@ -378,7 +380,7 @@ export function OrderVisitPlanner({
     return () => {
       cancelled = true;
     };
-  }, [orderId, busyWindowsKey, doctorIds, interpreterIds, busyNonce]);
+  }, [orderId, busyWindowsKey, doctorIds, interpreterIds, busyNonce, reloadNonce]);
 
   const mapFailuresByKey = (
     failures: readonly BatchFailure[],
@@ -810,19 +812,23 @@ export function OrderVisitPlanner({
               placeDraft(doctor, popover.date, popover.start);
             }}
           />
-          {!draftMode && nonMedicalAppointmentHref ? (
+          {!draftMode && onAddNonMedical ? (
             <div className="border-t border-border/60 pt-2">
-              <StaffLink
-                to={`${nonMedicalAppointmentHref}&date=${encodeURIComponent(popover.date)}&time=${encodeURIComponent(minutesToTime(popover.start))}`}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 data-testid="order-visit-planner-non-medical"
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  "h-7 w-full justify-center gap-1.5 text-xs",
-                )}
+                className="h-7 w-full justify-center gap-1.5 text-xs"
+                onClick={() => {
+                  const slot = { date: popover.date, timeStart: minutesToTime(popover.start) };
+                  setPopover(null);
+                  onAddNonMedical(slot);
+                }}
               >
                 <Plus aria-hidden="true" className="size-3.5" />
                 {tx("Немедицинский приём", "Nicht-medizinischer Termin")}
-              </StaffLink>
+              </Button>
             </div>
           ) : null}
           <Button type="button" variant="outline" size="sm" className="h-7 w-full" onClick={() => setPopover(null)}>

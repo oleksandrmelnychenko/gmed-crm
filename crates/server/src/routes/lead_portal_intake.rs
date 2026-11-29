@@ -521,9 +521,9 @@ impl AccessKind {
 /// rule) and not converted (a converted lead is a normal patient record). The
 /// payer's own link serves the same leads ([`crate::routes::lead_payer_link`]).
 pub(crate) const PORTAL_LEAD_SQL: &str = r#"
-    l.qualification_status <> 'deleted'
+    l.qualification_status NOT IN ('deleted', 'archived')
     AND l.converted_patient_id IS NULL
-    AND COALESCE(l.failed_outcome_status, 'none') <> 'delete_anonymized'"#;
+    AND COALESCE(l.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')"#;
 
 /// The lead's own login (`l.portal_user_id`) is closed for the request (QA
 /// 2026-10-12, A3-01; owner decision 2026-10-03: a minor has no login of its

@@ -49,7 +49,7 @@ export function OrderCommercialSubNav({
   }> = [
     {
       key: "services",
-      label: tx("Услуги и сметы (КВ)", "Leistungen & KV"),
+      label: tx("Услуги и сметы", "Leistungen & KV"),
       count: servicesCount,
       icon: ClipboardList,
     },
@@ -229,7 +229,7 @@ export function OrderQuotesEmbeddedPanel({
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-semibold text-foreground">
             <SectionHeading icon={FileSpreadsheet}>
-              {tx("Сметы / КВ по заказу", "Kostenvoranschläge (KV)")}
+              {tx("Сметы по заказу", "Kostenvoranschläge (KV)")}
             </SectionHeading>
           </h3>
           {quotes ? (
@@ -251,8 +251,8 @@ export function OrderQuotesEmbeddedPanel({
           >
             {canCreateQuote ? <Plus className="size-3.5" /> : <ArrowUpRight className="size-3.5" />}
             {canCreateQuote
-              ? tx("Создать / открыть КВ", "KV erstellen / öffnen")
-              : tx("Открыть КВ", "KV öffnen")}
+              ? tx("Создать / открыть смету", "KV erstellen / öffnen")
+              : tx("Открыть смету", "KV öffnen")}
           </StaffLink>
         ) : null}
       </div>

@@ -43,18 +43,19 @@ import {
   hasValidAppointmentTimeRange,
 } from "@/pages/appointments/model/date-time";
 import { useAppointmentEndAutofill } from "@/pages/appointments/model/time-autofill";
-import type {
-  AppointmentAttentionItem,
-  AppointmentListItem,
-  AppointmentRequestItem,
-  AppointmentRequestStatus,
-  AppointmentRecurringActionScope,
-  AppointmentStatus,
-  DoctorOption,
-  InterpreterOption,
-  OperationalScope,
-  ProviderSummary,
-  StaffOption,
+import {
+  assignableInterpreterOptions,
+  type AppointmentAttentionItem,
+  type AppointmentListItem,
+  type AppointmentRequestItem,
+  type AppointmentRequestStatus,
+  type AppointmentRecurringActionScope,
+  type AppointmentStatus,
+  type DoctorOption,
+  type InterpreterOption,
+  type OperationalScope,
+  type ProviderSummary,
+  type StaffOption,
 } from "@/pages/appointments/model/types";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
 import { ProviderSelectWithTaxonomyFilter } from "@/pages/providers/ui/provider-select-with-taxonomy-filter";
@@ -868,7 +869,10 @@ function useQueueSheetContent({
                             className={selectClass}
                           >
                             <option value="">{t.common_not_set}</option>
-                            {interpreters.map((member) => (
+                            {assignableInterpreterOptions(
+                              interpreters,
+                              visibleScheduleForm.interpreterId,
+                            ).map((member) => (
                               <option key={member.id} value={member.id}>
                                 {staffLabel(member)}
                               </option>
@@ -1036,10 +1040,7 @@ function useQueueSheetContent({
                 >
                   {t.providers_open}
                 </Button>
-                {canManageStatus &&
-                item.status !== "confirmed" &&
-                item.status !== "completed" &&
-                item.status !== "cancelled" ? (
+                {canManageStatus && item.status === "planned" ? (
                   <Button
                     type="button"
                     size="sm"

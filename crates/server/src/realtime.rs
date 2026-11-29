@@ -107,6 +107,12 @@ pub async fn publish_company_finance_event(
     .await;
 }
 
+pub async fn latest_realtime_event_seq(state: &AppState) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(seq), 0) FROM realtime_events")
+        .fetch_one(&state.db)
+        .await
+}
+
 pub async fn load_realtime_events_after(
     state: &AppState,
     after_seq: i64,
@@ -318,6 +324,31 @@ pub async fn publish_concierge_service_event(
     publish_event(
         state,
         RealtimeEvent::new(event_type, "concierge_service", service_id)
+            .patient_id(patient_id)
+            .actor(actor_user_id)
+            .target_users(target_user_ids)
+            .roles(&["ceo", "billing"])
+            .payload(payload),
+    )
+    .await;
+}
+
+pub async fn publish_deleted_concierge_service_event(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    service_id: Uuid,
+    patient_id: Uuid,
+    assigned_concierge_id: Option<Uuid>,
+    payload: Value,
+) {
+    let mut target_user_ids = load_active_patient_assignment_user_ids(state, patient_id)
+        .await
+        .unwrap_or_default();
+    target_user_ids.extend([actor_user_id, assigned_concierge_id].into_iter().flatten());
+
+    publish_event(
+        state,
+        RealtimeEvent::new("concierge_service.deleted", "concierge_service", service_id)
             .patient_id(patient_id)
             .actor(actor_user_id)
             .target_users(target_user_ids)
@@ -675,6 +706,38 @@ pub async fn publish_quote_event(
             .payload(payload),
     )
     .await;
+}
+
+pub async fn publish_deleted_quote_event(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    quote_id: Uuid,
+    patient_id: Option<Uuid>,
+    created_by: Option<Uuid>,
+    payload: Value,
+) {
+    let mut target_user_ids = if let Some(patient_id) = patient_id {
+        load_active_patient_assignment_user_ids_for_roles(
+            state,
+            patient_id,
+            &["patient_manager", "patient"],
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    target_user_ids.extend([actor_user_id, created_by].into_iter().flatten());
+
+    let mut event = RealtimeEvent::new("quote.deleted", "quote", quote_id)
+        .actor(actor_user_id)
+        .target_users(target_user_ids)
+        .roles(&["ceo", "ceo_assistant", "billing"])
+        .payload(payload);
+    if let Some(patient_id) = patient_id {
+        event = event.patient_id(patient_id);
+    }
+    publish_event(state, event).await;
 }
 
 pub async fn publish_case_event(
@@ -1199,25 +1262,41 @@ pub async fn publish_announcement_event(
     actor_user_id: Option<Uuid>,
     event_type: &str,
     announcement_id: Uuid,
+    audience: &str,
     payload: Value,
 ) {
+    let roles: &[&str] = match audience {
+        "staff" => &[
+            "ceo",
+            "ceo_assistant",
+            "patient_manager",
+            "teamlead_interpreter",
+            "interpreter",
+            "concierge",
+            "billing",
+            "sales",
+            "it_admin",
+        ],
+        "patients" => &["ceo", "it_admin", "patient"],
+        _ => &[
+            "ceo",
+            "ceo_assistant",
+            "patient_manager",
+            "teamlead_interpreter",
+            "interpreter",
+            "concierge",
+            "billing",
+            "sales",
+            "it_admin",
+            "patient",
+        ],
+    };
     publish_event(
         state,
         RealtimeEvent::new(event_type, "announcement", announcement_id)
             .actor(actor_user_id)
             .target_users(actor_user_id.into_iter().collect())
-            .roles(&[
-                "ceo",
-                "ceo_assistant",
-                "patient_manager",
-                "teamlead_interpreter",
-                "interpreter",
-                "concierge",
-                "billing",
-                "sales",
-                "it_admin",
-                "patient",
-            ])
+            .roles(roles)
             .payload(payload),
     )
     .await;

@@ -524,13 +524,16 @@ export function appointmentReportActions(params: {
   >;
   currentUserId?: string | null;
   interpreterId?: string | null;
+  interpreterResponse?: string | null;
   report?: { approval_status: string; interpreter_id?: string | null } | null;
 }) {
-  const { permissions, currentUserId, interpreterId, report } = params;
+  const { permissions, currentUserId, interpreterId, interpreterResponse, report } = params;
   const isAssignedInterpreter =
     Boolean(currentUserId) && currentUserId === interpreterId;
+  const isDeclined = interpreterResponse === "declined";
   const canResubmitRejectedReport =
     permissions.canSubmitReport &&
+    !isDeclined &&
     canResubmitInterpreterReport({
       approvalStatus: report?.approval_status,
       currentUserId,
@@ -540,6 +543,7 @@ export function appointmentReportActions(params: {
     canSubmitInterpreterReport:
       permissions.canSubmitReport &&
       isAssignedInterpreter &&
+      !isDeclined &&
       (!report || report.approval_status === "rejected"),
     canResubmitRejectedReport,
     showReportReviewActions:

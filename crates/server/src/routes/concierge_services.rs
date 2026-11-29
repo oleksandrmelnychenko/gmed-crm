@@ -1515,11 +1515,12 @@ async fn delete_concierge_service(
             "assigned_concierge_id": assigned_concierge_id,
         }),
     ));
-    crate::realtime::publish_concierge_service_event(
+    crate::realtime::publish_deleted_concierge_service_event(
         &state,
         Some(auth.user_id),
-        "concierge_service.deleted",
         service_id,
+        patient_id,
+        assigned_concierge_id,
         serde_json::json!({
             "patient_id": patient_id,
             "assigned_concierge_id": assigned_concierge_id,
@@ -6526,11 +6527,11 @@ async fn deliver_patient_service_notice(
     actor_id: Uuid,
 ) {
     let insert_sql = format!(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT DISTINCT u.id, $2::text,
                   {title_sql},
                   {body_sql},
-                  'concierge_service'::text, cs.id, $5::jsonb
+                  'concierge_service'::text, cs.id, cs.patient_id, $5::jsonb
            FROM concierge_services cs
            LEFT JOIN appointments a ON a.id = cs.appointment_id
            JOIN patient_assignments pa ON pa.patient_id = cs.patient_id

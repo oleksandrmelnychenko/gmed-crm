@@ -274,12 +274,12 @@ async fn list_feedback(
         return resp;
     }
 
-    let rows = match load_feedback_rows(&state, &auth, &query, Some(250)).await {
+    let rows = match load_feedback_rows(&state, &auth, &query, None).await {
         Ok(rows) => rows,
         Err(resp) => return resp,
     };
-    let scoped_rows = match filter_accessible_feedback_rows(&state, &auth, rows).await {
-        Ok(rows) => rows,
+    let scoped_rows: Vec<_> = match filter_accessible_feedback_rows(&state, &auth, rows).await {
+        Ok(rows) => rows.into_iter().take(250).collect(),
         Err(resp) => return resp,
     };
     let redact_clinical = feedback_role_redacts_clinical(auth.role);
@@ -927,9 +927,8 @@ async fn create_feedback_record(
         // with an interpreter score, the concierge those with a concierge score
         // (RBAC matrix «Feedback по перекладачах» / «Feedback по сервісу»);
         // QA 2026-11-12 B-06.
-        if let Ok(notification_rows) = sqlx::query(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-               SELECT DISTINCT u.id, 'feedback', $2, $3, 'patient', $1, $4
+        let candidate_rows = sqlx::query(
+            r#"SELECT DISTINCT u.id, u.role
                FROM users u
                LEFT JOIN patient_assignments pa
                  ON pa.user_id = u.id
@@ -939,19 +938,52 @@ async fn create_feedback_record(
                  AND (
                     u.role = 'ceo'
                     OR (pa.user_id IS NOT NULL AND u.role = 'patient_manager')
-                    OR (pa.user_id IS NOT NULL AND u.role = 'teamlead_interpreter' AND $5)
-                    OR (pa.user_id IS NOT NULL AND u.role = 'concierge' AND $6)
-                 )
-               RETURNING id, user_id"#,
+                    OR (pa.user_id IS NOT NULL AND u.role = 'teamlead_interpreter' AND $2)
+                    OR (pa.user_id IS NOT NULL AND u.role = 'concierge' AND $3)
+                 )"#,
         )
         .bind(patient_id)
-        .bind(format!("New patient feedback: {patient_label}"))
-        .bind("A patient submitted a satisfaction survey in the portal.")
-        .bind(json!({ "patient_label": patient_label }))
         .bind(interpreter_score.is_some())
         .bind(body.concierge_score.is_some())
         .fetch_all(&state.db)
         .await
+        .unwrap_or_default();
+
+        let mut recipient_ids = Vec::with_capacity(candidate_rows.len());
+        for candidate in candidate_rows {
+            let Ok(user_id) = candidate.try_get::<Uuid, _>("id") else {
+                continue;
+            };
+            let role_name = candidate.try_get::<String, _>("role").unwrap_or_default();
+            let Some(role) = Role::parse(&role_name) else {
+                continue;
+            };
+            if role != Role::Ceo
+                && crate::access::staff_user_denied_patient_view(
+                    &state.db, user_id, role, patient_id,
+                )
+                .await
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            recipient_ids.push(user_id);
+        }
+
+        if !recipient_ids.is_empty()
+            && let Ok(notification_rows) = sqlx::query(
+                r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
+                   SELECT recipient_id, 'feedback', $2, $3, 'patient', $1, $1, $4
+                   FROM unnest($5::uuid[]) AS recipient_id
+                   RETURNING id, user_id"#,
+            )
+            .bind(patient_id)
+            .bind(format!("New patient feedback: {patient_label}"))
+            .bind("A patient submitted a satisfaction survey in the portal.")
+            .bind(json!({ "patient_label": patient_label }))
+            .bind(&recipient_ids)
+            .fetch_all(&state.db)
+            .await
         {
             for notification_row in notification_rows {
                 let notification_id = notification_row
@@ -1731,14 +1763,14 @@ fn feedback_row_json(
                         .unwrap_or_default()
                 ),
             );
+            object.insert(
+                "review_note".to_string(),
+                json!(
+                    row.try_get::<Option<String>, _>("review_note")
+                        .unwrap_or_default()
+                ),
+            );
         }
-        object.insert(
-            "review_note".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("review_note")
-                    .unwrap_or_default()
-            ),
-        );
         object.insert(
             "submitted_by_name".to_string(),
             json!(
