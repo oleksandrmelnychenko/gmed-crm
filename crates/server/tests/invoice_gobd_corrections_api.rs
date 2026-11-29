@@ -536,6 +536,60 @@ async fn credit_notes_are_numbered_without_gaps_archived_and_fully_credited_show
     assert_eq!(stored, 1);
 }
 
+/// Client 2026-11-21: every invoice document is German. The correction
+/// documents followed the patient's language until 2026-11-29 (PROD data
+/// check I04 found an English Stornorechnung).
+#[tokio::test]
+async fn corrections_of_a_non_german_patient_are_stored_in_german() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = format!("corr-de-{}", Uuid::new_v4().simple());
+    let (credit_patient, _, credit_invoice) =
+        seed_released_invoice(&ctx.pool, ctx.admin_id, &tag, 10).await;
+    let (storno_patient, _, storno_invoice) =
+        seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-2"), 10).await;
+    sqlx::query("UPDATE patients SET languages = ARRAY['en', 'uk'] WHERE id = ANY($1)")
+        .bind(vec![credit_patient, storno_patient])
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    let ceo = auth_header(ctx.admin_id, "ceo");
+
+    let (status, created) = request_json(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{credit_invoice}/credit-notes"),
+        &ceo,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "lines": [{ "line_index": 0 }],
+            "reason": "Leistung entfallen",
+            "issued_on": gmed_server::app_time::today().to_string(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let (status, cancelled) = request_json(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{storno_invoice}/status"),
+        &ceo,
+        Some(json!({ "status": "cancelled", "reason": "Behandlung abgesagt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled:?}");
+
+    let languages: Vec<String> = sqlx::query_scalar(
+        "SELECT document_language FROM invoice_documents WHERE invoice_id = ANY($1) AND (credit_note_transaction_id IS NOT NULL OR storno_document_id IS NOT NULL)",
+    )
+    .bind(vec![credit_invoice, storno_invoice])
+    .fetch_all(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(languages, vec!["de".to_string(), "de".to_string()]);
+}
+
 async fn seed_agency_einvoice_settings(pool: &PgPool, admin_id: Uuid) {
     for (key, value) in [
         ("agency_name", "GMED Test Agentur"),
