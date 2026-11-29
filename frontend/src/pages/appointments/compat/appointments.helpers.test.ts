@@ -487,3 +487,52 @@ describe("buildInterpreterMobileAgendaSections", () => {
     expect(sections[1].items.map((item) => item.id)).toEqual(["apt-3"]);
   });
 });
+
+describe("buildInterpreterMobileAgendaSections for a visit over several days", () => {
+  const items = [
+    {
+      id: "overnight",
+      date: "2026-12-01",
+      end_date: "2026-12-02",
+      time_start: "20:00",
+      time_end: "10:00",
+      status: "confirmed",
+      interpreter_response: "accepted",
+    },
+    {
+      id: "morning",
+      date: "2026-12-02",
+      time_start: "08:00",
+      status: "planned",
+      interpreter_response: "pending",
+    },
+    {
+      id: "stay",
+      date: "2026-12-02",
+      end_date: "2026-12-04",
+      time_start: null,
+      status: "planned",
+      interpreter_response: null,
+    },
+  ];
+
+  it("lists the visit under each of its days, a running one first", () => {
+    const sections = buildInterpreterMobileAgendaSections(items, "2026-11-30");
+    expect(sections.map((section) => [section.date, section.items.map((item) => item.id)])).toEqual([
+      ["2026-12-01", ["overnight"]],
+      ["2026-12-02", ["overnight", "morning", "stay"]],
+      ["2026-12-03", ["stay"]],
+      ["2026-12-04", ["stay"]],
+    ]);
+    expect(sections[1].itemCount).toBe(3);
+  });
+
+  it("stays inside the loaded period", () => {
+    const sections = buildInterpreterMobileAgendaSections(items, "2026-11-30", undefined, {
+      dateFrom: "2026-12-02",
+      dateTo: "2026-12-03",
+    });
+    expect(sections.map((section) => section.date)).toEqual(["2026-12-02", "2026-12-03"]);
+    expect(sections[0].items.map((item) => item.id)).toEqual(["overnight", "morning", "stay"]);
+  });
+});

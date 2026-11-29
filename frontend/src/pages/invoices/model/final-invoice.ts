@@ -135,7 +135,11 @@ export function finalLineComparison(
   // заказа»): its quantity is not the estimate line's actual, or following
   // the pill bills it twice (QA 2026-11-19, B S2-2 / D S2-3).
   void extras;
-  const actual = roundCents(numberOf(line.invoiced_quantity) + (Number.isFinite(own) ? own : 0));
+  // What earlier invoices billed and the order never delivered comes off
+  // again when the line bills nothing more: eight hours paid ahead, five
+  // worked, are five actual hours (owner 2026-11-29).
+  const credited = own > 0 ? 0 : numberOf(line.not_delivered_credit_quantity);
+  const actual = roundCents(numberOf(line.invoiced_quantity) + (Number.isFinite(own) ? own : 0) - credited);
   const difference = roundCents(actual - estimate);
   // The difference priced as one line (VAT on its net), as the invoice prices
   // a line: −2,5 h is −254,36, not 2,5 × a rounded unit gross (QA 2026-11-19).

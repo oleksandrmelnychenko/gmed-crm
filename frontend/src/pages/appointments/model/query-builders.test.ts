@@ -84,3 +84,26 @@ describe("buildConflictQuery", () => {
     expect(url.searchParams.has("time_end")).toBe(false);
   });
 });
+
+describe("buildConflictQuery with an end date", () => {
+  const query = (endDate: string, timeStart = "20:00", timeEnd = "10:00") =>
+    new URL(
+      buildConflictQuery("patient-1", "", "2026-12-01", timeStart, timeEnd, "", "", endDate),
+      "http://localhost",
+    ).searchParams;
+
+  it("sends the end date of a visit that ends on a later day", () => {
+    const params = query("2026-12-02");
+    expect(params.get("end_date")).toBe("2026-12-02");
+    expect(params.get("time_start")).toBe("20:00");
+    expect(params.get("time_end")).toBe("10:00");
+    // A visit without times takes all its days.
+    expect(query("2026-12-03", "", "").get("end_date")).toBe("2026-12-03");
+  });
+
+  it("leaves the parameter out for a visit of one day", () => {
+    expect(query("").has("end_date")).toBe(false);
+    expect(query("2026-12-01").has("end_date")).toBe(false);
+    expect(query("2026-11-30").has("end_date")).toBe(false);
+  });
+});

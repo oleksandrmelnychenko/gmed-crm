@@ -1,7 +1,11 @@
 import { normalizeCarePathKindForAppointmentType } from "./labels";
 import {
+  hasValidAppointmentSpanTimes,
+  normalizeAppointmentEndDate,
+} from "./appointment-span";
+import { appointmentEndDateError } from "./create-payload";
+import {
   hasPairedAppointmentTimes,
-  hasValidAppointmentTimeRange,
   serializeAppointmentTimes,
 } from "./date-time";
 import type {
@@ -17,6 +21,12 @@ export type EditAppointmentValidationMessages = {
   medicalProviderRequired: string;
   timePairError: string;
   timeRangeError: string;
+  /** The end date lies before the date; falls back to `timeRangeError`. */
+  endDateBeforeStartError?: string;
+  /** The visit is longer than the server accepts; falls back to `timeRangeError`. */
+  endDateTooFarError?: string;
+  /** A visit of a series cannot get an end date; falls back to `timeRangeError`. */
+  multiDayRepeatError?: string;
   repeatIntervalError: string;
   repeatRequireEndError: string;
 };
@@ -72,8 +82,16 @@ export function validateEditAppointmentForm(
   if (!hasPairedAppointmentTimes(form.timeStart, form.timeEnd)) {
     return { error: messages.timePairError };
   }
-  if (!hasValidAppointmentTimeRange(form.timeStart, form.timeEnd)) {
+  const endDateError = appointmentEndDateError(form, messages);
+  if (endDateError) {
+    return { error: endDateError };
+  }
+  if (!hasValidAppointmentSpanTimes(form.date, form.endDate, form.timeStart, form.timeEnd)) {
     return { error: messages.timeRangeError };
+  }
+  // The server refuses an end date on a visit of a series, whatever the scope.
+  if (detail.recurrence_frequency && normalizeAppointmentEndDate(form.date, form.endDate)) {
+    return { error: messages.multiDayRepeatError ?? messages.timeRangeError };
   }
   if (
     form.appointmentType === "medical" &&
@@ -129,6 +147,8 @@ export function buildEditAppointmentUpdatePayload({
     order_id: form.orderId || null,
     title: form.title.trim(),
     date: form.date,
+    // Always explicit: without the key the server would keep the old length.
+    end_date: normalizeAppointmentEndDate(form.date, form.endDate),
     time_start: times.timeStart,
     time_end: times.timeEnd,
     location: form.location.trim() || null,

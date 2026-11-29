@@ -1,7 +1,11 @@
 import { normalizeCarePathKindForAppointmentType } from "./labels";
 import {
+  appointmentEndDateProblem,
+  hasValidAppointmentSpanTimes,
+  normalizeAppointmentEndDate,
+} from "./appointment-span";
+import {
   hasPairedAppointmentTimes,
-  hasValidAppointmentTimeRange,
   serializeAppointmentTimes,
 } from "./date-time";
 import type { AppointmentFormState } from "./types";
@@ -14,9 +18,36 @@ export type CreateAppointmentValidationMessages = {
   medicalProviderRequired: string;
   timePairError: string;
   timeRangeError: string;
+  /** The end date lies before the date; falls back to `timeRangeError`. */
+  endDateBeforeStartError?: string;
+  /** The visit is longer than the server accepts; falls back to `timeRangeError`. */
+  endDateTooFarError?: string;
+  /** A visit with an end date cannot repeat; falls back to `timeRangeError`. */
+  multiDayRepeatError?: string;
   repeatIntervalError: string;
   repeatRequireEndError: string;
 };
+
+/**
+ * What is wrong with the form's end date: before the date, or further away
+ * than the server accepts. "" when it is fine.
+ */
+export function appointmentEndDateError(
+  form: Pick<AppointmentFormState, "date" | "endDate">,
+  messages: Pick<
+    CreateAppointmentValidationMessages,
+    "timeRangeError" | "endDateBeforeStartError" | "endDateTooFarError"
+  >,
+): string {
+  const problem = appointmentEndDateProblem(form.date, form.endDate);
+  if (problem === "end_before_start") {
+    return messages.endDateBeforeStartError ?? messages.timeRangeError;
+  }
+  if (problem === "span_too_long") {
+    return messages.endDateTooFarError ?? messages.timeRangeError;
+  }
+  return "";
+}
 
 export function validateCreateAppointmentForm(
   form: AppointmentFormState,
@@ -37,8 +68,19 @@ export function validateCreateAppointmentForm(
   if (!hasPairedAppointmentTimes(form.timeStart, form.timeEnd)) {
     return { error: messages.timePairError, repeatCount, repeatInterval };
   }
-  if (!hasValidAppointmentTimeRange(form.timeStart, form.timeEnd)) {
+  const endDateError = appointmentEndDateError(form, messages);
+  if (endDateError) {
+    return { error: endDateError, repeatCount, repeatInterval };
+  }
+  if (!hasValidAppointmentSpanTimes(form.date, form.endDate, form.timeStart, form.timeEnd)) {
     return { error: messages.timeRangeError, repeatCount, repeatInterval };
+  }
+  if (form.repeatEnabled && normalizeAppointmentEndDate(form.date, form.endDate)) {
+    return {
+      error: messages.multiDayRepeatError ?? messages.timeRangeError,
+      repeatCount,
+      repeatInterval,
+    };
   }
   if (
     form.appointmentType === "medical" &&
@@ -103,6 +145,7 @@ export function buildCreateAppointmentPayload(
     ),
     title: form.title.trim(),
     date: form.date,
+    end_date: normalizeAppointmentEndDate(form.date, form.endDate),
     time_start: times.timeStart,
     time_end: times.timeEnd,
     location: form.location.trim() || null,

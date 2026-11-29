@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 
 import { selectClass } from "@/components/ui-shell";
 import { cn } from "@/lib/utils";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { isAppointmentCompletionTooEarly } from "@/pages/appointments/model/completion-rules";
 import { statusActionKey } from "@/pages/appointments/model/form-factories";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
@@ -42,7 +43,7 @@ export function AppointmentCalendarQuickActionsMenu({
   onStatusChange,
 }: AppointmentCalendarQuickActionsMenuProps) {
   const { appointmentText } = useAppointmentLabels();
-  const completionTooEarly = isAppointmentCompletionTooEarly(item.date);
+  const completionTooEarly = isAppointmentCompletionTooEarly(appointmentLastDay(item));
   // A cancelled or completed visit is closed: confirming or completing it is
   // refused by the server, so the menu does not offer it (release QA C S3-6).
   const closed = item.status === "cancelled" || item.status === "completed";

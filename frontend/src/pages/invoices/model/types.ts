@@ -50,6 +50,8 @@ export type InvoiceDunningBlockState = {
 
 export type InvoiceLineItem = {
   description: string;
+  /** The day the position was rendered (`YYYY-MM-DD`), when it has one. */
+  service_date?: string | null;
   quantity: string;
   unit_price: string;
   vat_rate: string;
@@ -101,6 +103,8 @@ export type InvoiceLineItem = {
 /** A delivered, unbilled order service no quote line links (final invoice). */
 export type DeliveredOrderService = {
   order_leistung_id: string;
+  /** The day the service was rendered (`YYYY-MM-DD`). */
+  service_date?: string | null;
   description: string;
   name: string;
   unit?: string | null;

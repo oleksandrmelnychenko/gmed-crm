@@ -560,8 +560,8 @@ const DOCUMENT_GENERATION_ERRORS: Array<{
   },
   {
     match: ["Treatment plan template requires at least one appointment"],
-    ru: "Для плана лечения нужен хотя бы один приём пациента: выберите заказ или приём с назначенными визитами.",
-    de: "Für den Behandlungsplan ist mindestens ein Termin erforderlich: Wählen Sie einen Auftrag oder Termin mit geplanten Terminen.",
+    ru: "Для программы обследований нужен хотя бы один приём пациента: выберите заказ или приём с назначенными визитами.",
+    de: "Für den Untersuchungsplan ist mindestens ein Termin erforderlich: Wählen Sie einen Auftrag oder Termin mit geplanten Terminen.",
   },
   {
     match: ["Medication summary template requires at least one case"],

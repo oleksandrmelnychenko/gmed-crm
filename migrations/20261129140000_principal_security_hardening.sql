@@ -1,5 +1,5 @@
 -- Principal-Engineer security, privacy, and GoBD hardening (2026-11-29).
--- Built on top of 20261129020000_finance_economy_audit_fixes.sql without
+-- Built on top of 20261129130000_finance_economy_audit_fixes.sql without
 -- altering or weakening any previously introduced constraints or triggers.
 --
 -- Covers:
@@ -339,7 +339,7 @@ CREATE CONSTRAINT TRIGGER enforce_cash_account_non_negative_transfer_trigger
     FOR EACH ROW
     EXECUTE FUNCTION enforce_cash_account_non_negative_on_transfer();
 
--- 9. Extend invoices_release_guard (preserving all 20261129020000 checks) to
+-- 9. Extend invoices_release_guard (preserving all 20261129130000 checks) to
 --    freeze order_id, quote_id, patient_id, and issued_at, and prevent DELETE
 --    or TRUNCATE of released / non-draft invoices.
 CREATE OR REPLACE FUNCTION invoices_release_guard()

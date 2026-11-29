@@ -401,6 +401,11 @@ const EXACT: Record<string, Pair> = {
 
 /** Machine-readable error codes of the payer and release checks. */
 const CODES: Record<string, Pair> = {
+  // Owner 2026-11-29: hours paid ahead and fewer worked, nothing else to bill.
+  invoice_total_negative: [
+    "Die Positionen ergeben einen negativen Betrag: Es wurde mehr abgerechnet als erbracht. Die Differenz per Gutschrift zur früheren Rechnung erstatten.",
+    "Сумма позиций отрицательная: выставлено больше, чем оказано. Верните разницу кредит-нотой к ранее выставленному счёту.",
+  ],
   // QA 2026-11-19 (S1-1, S2-2, D S2-3).
   invoice_passthrough_line_with_vat: [
     "Eine Durchlaufkostenposition ist mit Mehrwertsteuer berechnet. Entwurf stornieren und eine neue Rechnung erstellen.",

@@ -1,5 +1,10 @@
 import type { EventInput } from "@fullcalendar/react";
 
+import { addDaysToDateKey } from "@/lib/app-time-zone";
+import {
+  appointmentLastDay,
+  isMultiDayAppointment,
+} from "@/pages/appointments/model/appointment-span";
 import { canRescheduleAppointmentItem } from "@/pages/appointments/model/selectors";
 import type {
   AppointmentListItem,
@@ -27,11 +32,25 @@ export function toCalendarEvent(
   canEditSchedule: boolean,
 ): EventInput {
   const timed = Boolean(item.time_start);
+  const lastDay = appointmentLastDay(item);
+  // A visit over several days ends on its last day; an all-day event ends
+  // exclusively, on the day after it. A timed one without an end time takes
+  // its last day in full.
+  let end: string | undefined;
+  if (timed) {
+    end = item.time_end
+      ? `${lastDay}T${item.time_end}`
+      : isMultiDayAppointment(item)
+        ? `${addDaysToDateKey(lastDay, 1)}T00:00`
+        : undefined;
+  } else if (isMultiDayAppointment(item)) {
+    end = addDaysToDateKey(lastDay, 1);
+  }
   return {
     id: item.id,
     title: `${item.patient_pid} · ${item.title}`,
     start: timed ? `${item.date}T${item.time_start}` : item.date,
-    end: timed && item.time_end ? `${item.date}T${item.time_end}` : undefined,
+    end,
     allDay: !timed,
     editable: canRescheduleAppointmentItem(canEditSchedule, item),
     className: appointmentEventClass(item),

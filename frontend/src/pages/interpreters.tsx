@@ -2569,6 +2569,12 @@ export function InterpretersPage() {
                           <span className="font-medium">
                             {compactDate(item.date)} ·{" "}
                             {displayValue(item.time_start)}-
+                            {/* A visit over several days ends on its last day. */}
+                            {typeof item.end_date === "string" &&
+                            typeof item.date === "string" &&
+                            item.end_date > item.date
+                              ? `${compactDate(item.end_date)} `
+                              : ""}
                             {displayValue(item.time_end)}
                           </span>
                           <span className="mt-1 block text-muted-foreground">

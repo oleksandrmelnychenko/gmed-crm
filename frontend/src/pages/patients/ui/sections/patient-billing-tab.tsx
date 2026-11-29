@@ -1,3 +1,4 @@
+import { ServiceDay } from "@/pages/invoices/ui/service-day";
 import { ReleaseDueDateField } from "@/pages/invoices/ui/release-due-date-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Ban, BriefcaseMedical, CheckCircle2, ConciergeBell, Eye, FilePlus2, LoaderCircle, ReceiptText, RefreshCw, Undo2, Wallet } from "lucide-react";
@@ -647,7 +648,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
               const checked = selectedLines.includes(index);
               return <div key={`${quote.id}-${index}`} className={cn(!checked && "bg-muted/15")}><label className="grid cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
                 <input className={checkboxClass} type="checkbox" checked={checked} disabled={saving || invoiceType === "final"} onChange={event => setSelectedLines(current => event.target.checked ? [...current, index] : current.filter(value => value !== index))} />
-                <span className="min-w-0"><span className="block text-sm font-medium">{line.description}</span><span className="mt-1 block text-xs text-muted-foreground">{formatBillingQuantity(available)} × {formatMoneyAmount(line.unit_price, activeCurrency)} · {de ? "MwSt." : "НДС"} {line.vat_rate}%</span></span>
+                <span className="min-w-0"><span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium"><ServiceDay date={line.service_date} /><span className="min-w-0">{line.description}</span></span><span className="mt-1 block text-xs text-muted-foreground">{formatBillingQuantity(available)} × {formatMoneyAmount(line.unit_price, activeCurrency)} · {de ? "MwSt." : "НДС"} {line.vat_rate}%</span></span>
                 <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{formatMoneyAmount(String(lineGross(line, invoiceType)), activeCurrency)}</span>
               </label>
                 {checked ? <label className="block space-y-1 px-4 pb-3 pl-[2.75rem] text-xs text-muted-foreground"><span>{copy.comment}</span><Input type="text" maxLength={INVOICE_LINE_COMMENT_MAX_LENGTH} disabled={saving} aria-label={`${copy.comment}: ${line.description}`} placeholder={copy.commentHint} value={lineComments[index] ?? ""} onChange={event => setLineComments(current => ({ ...current, [index]: event.target.value }))} /></label> : null}
@@ -655,7 +656,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
             })}
             {finalExtras.map(extra => <div key={extra.order_leistung_id} data-testid="patient-billing-final-extra" className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
               <span />
-              <span className="min-w-0"><span className="block text-sm font-medium">{extra.description}</span><span className="mt-1 block text-xs text-muted-foreground">{formatBillingQuantity(Number(extra.quantity))} × {formatMoneyAmount(extra.unit_price, activeCurrency)} · {de ? "MwSt." : "НДС"} {extra.vat_rate}% · {de ? "nicht im Angebot" : "вне сметы"}</span></span>
+              <span className="min-w-0"><span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium"><ServiceDay date={extra.service_date} /><span className="min-w-0">{extra.description}</span></span><span className="mt-1 block text-xs text-muted-foreground">{formatBillingQuantity(Number(extra.quantity))} × {formatMoneyAmount(extra.unit_price, activeCurrency)} · {de ? "MwSt." : "НДС"} {extra.vat_rate}% · {de ? "nicht im Angebot" : "вне сметы"}</span></span>
               <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{formatMoneyAmount(String(finalServiceAmounts(extra, Number(extra.quantity)).gross), activeCurrency)}</span>
             </div>)}
           </div>}

@@ -15,8 +15,12 @@ import { getLang, useLanguageBound } from "@/lib/i18n";
 
 const LOCALIZED_TRANSPORT_CODES = new Set(["aborted", "network", "timeout"]);
 
+/** A visit with an end date was given a recurrence, or belongs to a series. */
+export const APPOINTMENT_MULTI_DAY_RECURRENCE_CODE = "appointment_multi_day_recurrence";
+
 /** Server rejections whose reason the staff can act on get a localized text. */
 const LOCALIZED_BODY_CODE_KEYS = new Map<string, string>([
+  [APPOINTMENT_MULTI_DAY_RECURRENCE_CODE, "appointments_multi_day_recurrence_error"],
   [
     APPOINTMENT_COMPLETION_BEFORE_DATE_CODE,
     "appointments_status_completion_not_before_date",

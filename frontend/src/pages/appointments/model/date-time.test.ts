@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  calendarRangeSlot,
   currentDateInput,
   normalizeAppointmentTimePair,
   serializeAppointmentTimes,
   inclusiveCalendarVisibleRange,
   initialCalendarVisibleRange,
+  rescheduledAppointmentSlot,
   endOfWeekInput,
   startOfWeekInput,
   shiftAppointmentSlot,
@@ -99,5 +101,113 @@ describe("follow-up slot presets", () => {
   it("leaves the end empty when the source has none", () => {
     expect(shiftAppointmentSlot({ date: "2026-10-05", timeStart: "10:00", timeEnd: null }, { months: 1 }))
       .toMatchObject({ date: "2026-11-05", timeStart: "10:00", timeEnd: "" });
+  });
+});
+
+describe("calendarRangeSlot", () => {
+  it("keeps a range inside one day on that day", () => {
+    expect(
+      calendarRangeSlot({
+        start: new Date("2026-12-01T09:00:00"),
+        end: new Date("2026-12-01T10:30:00"),
+        allDay: false,
+      }),
+    ).toEqual({ date: "2026-12-01", endDate: "", timeStart: "09:00", timeEnd: "10:30" });
+  });
+
+  it("gives a range over midnight its end date", () => {
+    expect(
+      calendarRangeSlot({
+        start: new Date("2026-12-01T20:00:00"),
+        end: new Date("2026-12-02T10:00:00"),
+        allDay: false,
+      }),
+    ).toEqual({ date: "2026-12-01", endDate: "2026-12-02", timeStart: "20:00", timeEnd: "10:00" });
+  });
+
+  it("reads the exclusive end of an all-day range", () => {
+    // One day cell: the end is the next midnight.
+    expect(
+      calendarRangeSlot({
+        start: new Date("2026-12-01T00:00:00"),
+        end: new Date("2026-12-02T00:00:00"),
+        allDay: true,
+      }),
+    ).toEqual({ date: "2026-12-01", endDate: "", timeStart: "", timeEnd: "" });
+    expect(
+      calendarRangeSlot({
+        start: new Date("2026-12-01T00:00:00"),
+        end: new Date("2026-12-04T00:00:00"),
+        allDay: true,
+      }),
+    ).toEqual({ date: "2026-12-01", endDate: "2026-12-03", timeStart: "", timeEnd: "" });
+    expect(
+      calendarRangeSlot({ start: new Date("2026-12-01T00:00:00"), end: null, allDay: true }),
+    ).toEqual({ date: "2026-12-01", endDate: "", timeStart: "", timeEnd: "" });
+  });
+});
+
+describe("rescheduledAppointmentSlot", () => {
+  const overnight = {
+    date: "2026-12-01",
+    end_date: "2026-12-02",
+    time_start: "20:00",
+    time_end: "10:00",
+  };
+
+  it("keeps the length of an overnight visit that was dragged to another day", () => {
+    expect(
+      rescheduledAppointmentSlot(overnight, {
+        start: new Date("2026-12-03T20:00:00"),
+        end: new Date("2026-12-04T10:00:00"),
+        allDay: false,
+      }),
+    ).toEqual({ date: "2026-12-03", endDate: "2026-12-04", timeStart: "20:00", timeEnd: "10:00" });
+    // The calendar gave no end: the visit's own length counts.
+    expect(
+      rescheduledAppointmentSlot(overnight, {
+        start: new Date("2026-12-03T21:00:00"),
+        end: null,
+        allDay: false,
+      }),
+    ).toEqual({ date: "2026-12-03", endDate: "2026-12-04", timeStart: "21:00", timeEnd: "10:00" });
+  });
+
+  it("sets and clears the end date when a visit is resized over midnight and back", () => {
+    const sameDay = { date: "2026-12-01", end_date: null, time_start: "20:00", time_end: "22:00" };
+    expect(
+      rescheduledAppointmentSlot(sameDay, {
+        start: new Date("2026-12-01T20:00:00"),
+        end: new Date("2026-12-02T01:30:00"),
+        allDay: false,
+      }),
+    ).toMatchObject({ date: "2026-12-01", endDate: "2026-12-02", timeEnd: "01:30" });
+    expect(
+      rescheduledAppointmentSlot(overnight, {
+        start: new Date("2026-12-01T20:00:00"),
+        end: new Date("2026-12-01T23:00:00"),
+        allDay: false,
+      }),
+    ).toMatchObject({ date: "2026-12-01", endDate: "", timeEnd: "23:00" });
+  });
+
+  it("moves an all-day visit over several days as a whole", () => {
+    const stay = { date: "2026-12-01", end_date: "2026-12-03", time_start: null, time_end: null };
+    expect(
+      rescheduledAppointmentSlot(stay, {
+        start: new Date("2026-12-08T00:00:00"),
+        end: new Date("2026-12-11T00:00:00"),
+        allDay: true,
+      }),
+    ).toEqual({ date: "2026-12-08", endDate: "2026-12-10", timeStart: "", timeEnd: "" });
+  });
+
+  it("leaves a visit of one day without an end date", () => {
+    expect(
+      rescheduledAppointmentSlot(
+        { date: "2026-12-01", time_start: "09:00", time_end: null },
+        { start: new Date("2026-12-02T11:00:00"), end: null, allDay: false },
+      ),
+    ).toEqual({ date: "2026-12-02", endDate: "", timeStart: "11:00", timeEnd: "" });
   });
 });

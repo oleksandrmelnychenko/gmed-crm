@@ -49,3 +49,32 @@ describe("named clashes in the quick create", () => {
     expect(namedConflictLines(null, "de")).toEqual([]);
   });
 });
+
+describe("a clash with a visit over several days", () => {
+  it("names the days of the other visit", () => {
+    const lines = namedConflictLines(
+      {
+        has_conflicts: true,
+        patient_conflict_count: 1,
+        interpreter_conflict_count: 0,
+        patient_conflicts: [
+          {
+            id: "a-1",
+            title: "OP",
+            date: "2026-12-01",
+            end_date: "2026-12-02",
+            time_start: "20:00",
+            time_end: "10:00",
+            doctor_name: "Dr. Weber",
+            is_blocked: false,
+          },
+        ],
+        interpreter_conflicts: [],
+      } as unknown as Parameters<typeof namedConflictLines>[0],
+      "de",
+    );
+    expect(lines).toEqual([
+      "Patient schon gebucht: 01.12.2026 · 20:00 – 02.12.2026 10:00 OP (Dr. Weber)",
+    ]);
+  });
+});

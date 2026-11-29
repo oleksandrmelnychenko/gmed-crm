@@ -1,6 +1,7 @@
 import { berlinLocalInputToIso } from "@/lib/app-time-zone";
 import { getLang, useLanguageBound } from "@/lib/i18n";
 import { localizeTaskNote } from "@/lib/task-labels";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { toDateTimeLocalInput } from "@/pages/appointments/model/date-time";
 import { appointmentText } from "@/pages/appointments/model/labels";
 import {
@@ -57,9 +58,15 @@ export function buildServiceDraft(
   };
 }
 
+/**
+ * The moment follow-up deadlines count from: the visit's end, which for a
+ * visit over several days lies on its last day.
+ */
 export function appointmentAnchorDateTime(detail: AppointmentDetail) {
   const time = detail.time_end ?? detail.time_start ?? "09:00";
-  return `${detail.date}T${time.slice(0, 5)}`;
+  const day =
+    detail.time_end || !detail.time_start ? appointmentLastDay(detail) : detail.date;
+  return `${day}T${time.slice(0, 5)}`;
 }
 
 export function buildHandoffStakeholders(

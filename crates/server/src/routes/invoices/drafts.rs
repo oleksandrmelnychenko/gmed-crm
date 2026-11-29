@@ -891,6 +891,9 @@ pub(super) async fn update_invoice_draft(
             Ok(ids) => extra_service_ids = ids,
             Err(response) => return response,
         }
+        if let Err(response) = super::ensure_invoice_total_not_negative(&snapshot) {
+            return response;
+        }
         if snapshot.line_items.as_array().is_none_or(Vec::is_empty) {
             return err(
                 StatusCode::UNPROCESSABLE_ENTITY,

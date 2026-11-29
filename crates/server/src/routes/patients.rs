@@ -8497,7 +8497,7 @@ async fn list_patient_appointments(
     // one booking still sees only the visits it runs or owns.
     let scope = crate::access::AppointmentScope::for_role(auth.role);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.time_start, a.appointment_type, a.care_path_kind, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.status,
                   a.interpreter_id, a.interpreter_response,
                   a.order_id, o.order_number,
                   p.name AS provider_name, d.name AS doctor_name
@@ -8541,6 +8541,8 @@ async fn list_patient_appointments(
                 "title": if blocked { "Blocked medical slot".to_string() } else { row.try_get::<String, _>("title").unwrap_or_default() },
                 "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
                 "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
+                "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
+                "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
                 "apt_type": appointment_type,
                 "care_path_kind": if blocked { None } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),

@@ -187,7 +187,7 @@ const DOCUMENT_TYPES = [
   "Gutachten",
   "Verordnung",
   "Überweisung",
-  "Behandlungsplan",
+  "Untersuchungsplan",
   "Medikationsplan",
   "Rechnung",
   "Kostenvoranschlag",

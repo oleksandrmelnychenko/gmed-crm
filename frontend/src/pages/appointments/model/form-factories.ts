@@ -1,6 +1,11 @@
+import { isMultiDayAppointment } from "./appointment-span";
 import { FOLLOW_UP_PRESETS, appointmentTypeOptionsForRole } from "./constants";
 import { currentDateInput, shiftLocalDateTime } from "./date-time";
 import { activePatientAssigneeIds, canRemindAboutAppointment } from "./staff-roles";
+import {
+  DEFAULT_APPOINTMENT_DURATION_MINUTES,
+  addAppointmentDuration,
+} from "./time-autofill";
 import type {
   AppointmentDetail,
   AppointmentFormState,
@@ -40,6 +45,7 @@ export function blankAppointmentForm(): AppointmentFormState {
     checklistPhase: "preparation",
     title: "",
     date: today,
+    endDate: "",
     timeStart: "",
     timeEnd: "",
     location: "",
@@ -119,6 +125,7 @@ export function nextAppointmentForm(
     ...form,
     interpreterId: blank.interpreterId,
     title: blank.title,
+    endDate: blank.endDate,
     timeStart: blank.timeStart,
     timeEnd: blank.timeEnd,
     category: blank.category,
@@ -165,6 +172,7 @@ const APPOINTMENT_FORM_DIRTY_FIELDS: Array<keyof AppointmentFormState> = [
   "checklistPhase",
   "title",
   "date",
+  "endDate",
   "timeStart",
   "timeEnd",
   "location",
@@ -208,6 +216,7 @@ export function buildEditAppointmentForm(
     checklistPhase: detail.checklist_phase || "preparation",
     title: detail.title,
     date: detail.date,
+    endDate: detail.end_date && detail.end_date > detail.date ? detail.end_date : "",
     timeStart: detail.time_start ?? "",
     timeEnd: detail.time_end ?? "",
     location: detail.location ?? "",
@@ -244,19 +253,41 @@ export function restoreEditAppointmentRecurrenceFields(
   };
 }
 
+/**
+ * The slot a follow-up visit is derived from. A follow-up is a visit of one
+ * day: after a visit that ran over several days it takes the start time and
+ * the usual length, not the end of the last day.
+ */
+export function followUpSourceSlot(
+  detail: Pick<AppointmentDetail, "date" | "end_date" | "time_start" | "time_end">,
+): { date: string; timeStart: string | null; timeEnd: string | null } {
+  if (!isMultiDayAppointment(detail)) {
+    return { date: detail.date, timeStart: detail.time_start, timeEnd: detail.time_end };
+  }
+  return {
+    date: detail.date,
+    timeStart: detail.time_start,
+    timeEnd: detail.time_start
+      ? (addAppointmentDuration(detail.time_start, DEFAULT_APPOINTMENT_DURATION_MINUTES)
+          ?.timeEnd ?? null)
+      : null,
+  };
+}
+
 export function buildFollowUpVisitForm(
   detail: AppointmentDetail,
   defaultReminderUserId = "",
   followUpLabel = "Follow-up",
   defaultOwnerUserId = detail.owner_user_id ?? "",
 ): FollowUpVisitFormState {
-  const start = detail.time_start
-    ? shiftLocalDateTime(`${detail.date}T${detail.time_start.slice(0, 5)}`, {
+  const source = followUpSourceSlot(detail);
+  const start = source.timeStart
+    ? shiftLocalDateTime(`${source.date}T${source.timeStart.slice(0, 5)}`, {
         months: 1,
       })
     : "";
-  const end = detail.time_end
-    ? shiftLocalDateTime(`${detail.date}T${detail.time_end.slice(0, 5)}`, {
+  const end = source.timeEnd
+    ? shiftLocalDateTime(`${source.date}T${source.timeEnd.slice(0, 5)}`, {
         months: 1,
       })
     : "";
@@ -278,6 +309,7 @@ export function buildFollowUpVisitForm(
       ? `${detail.category} ${followUpLabel}`
       : `${followUpLabel}: ${detail.title}`,
     date: start ? start.slice(0, 10) : currentDateInput(),
+    endDate: "",
     timeStart: start ? start.slice(11, 16) : "",
     timeEnd: end ? end.slice(11, 16) : "",
     location: detail.location ?? "",

@@ -1,4 +1,5 @@
 import type { FiltersState, LinkedDocumentItem } from "./types";
+import { normalizeAppointmentEndDate } from "./appointment-span";
 import { normalizeAppointmentTimePair } from "./date-time";
 
 export function buildAppointmentsQuery(filters: FiltersState): string {
@@ -30,9 +31,12 @@ export function buildConflictQuery(
   timeEnd: string,
   interpreterId: string,
   doctorId = "",
+  endDate = "",
 ): string {
   const params = new URLSearchParams({ patient_id: patientId, date });
   const times = normalizeAppointmentTimePair(timeStart, timeEnd);
+  const lastDay = normalizeAppointmentEndDate(date, endDate);
+  if (lastDay) params.set("end_date", lastDay);
   if (appointmentId) params.set("appointment_id", appointmentId);
   if (times.timeStart && times.timeEnd) {
     params.set("time_start", times.timeStart);

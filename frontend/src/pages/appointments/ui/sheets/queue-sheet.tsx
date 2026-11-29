@@ -19,6 +19,7 @@ import { useLang, useLanguageBound } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { appointmentTimeOfDayLabel } from "@/pages/patients/model/portal-shared";
 import { getProviderDoctors } from "@/pages/appointments/data/provider-doctors";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { isAppointmentCompletionTooEarly } from "@/pages/appointments/model/completion-rules";
 import {
   defaultAppointmentOwnerUserId,
@@ -1063,10 +1064,10 @@ function useQueueSheetContent({
                     className="h-8 rounded-lg"
                     disabled={
                       Boolean(actionBusy) ||
-                      isAppointmentCompletionTooEarly(item.date)
+                      isAppointmentCompletionTooEarly(appointmentLastDay(item))
                     }
                     title={
-                      isAppointmentCompletionTooEarly(item.date)
+                      isAppointmentCompletionTooEarly(appointmentLastDay(item))
                         ? appointmentText(
                             "appointments_status_completion_not_before_date",
                           )

@@ -107,6 +107,43 @@ describe("order planned appointments", () => {
     ).toBe("10:00–11:30");
     expect(plannedTimeLabel(appointment("a", { time_start: "10:00:00" }))).toBe("10:00");
     expect(plannedTimeLabel(appointment("a"))).toBe("");
+    // An end day equal to the first one, or none, changes nothing.
+    expect(
+      plannedTimeLabel(appointment("a", { end_date: "2026-11-02", time_start: "10:00", time_end: "11:30" })),
+    ).toBe("10:00–11:30");
+    expect(plannedTimeLabel(appointment("a", { end_date: null, time_start: "10:00" }))).toBe("10:00");
+  });
+
+  it("puts a visit that ends on a later day under each of its days, with both days in its time", () => {
+    const operation = appointment("operation", {
+      date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00:00", time_end: "10:00:00",
+    });
+    const stay = appointment("stay", { date: "2026-12-02", end_date: "2026-12-04" });
+    const groups = groupAppointmentsByDay([
+      appointment("early", { date: "2026-12-01", time_start: "09:00" }),
+      operation,
+      appointment("check", { date: "2026-12-02", time_start: "12:00" }),
+      stay,
+      appointment("cancelled", { date: "2026-12-03", end_date: "2026-12-05", status: "cancelled" }),
+      appointment("late", { date: "2026-12-06" }),
+    ]);
+    expect(groups.map((group) => [group.date, group.appointments.map((item) => item.id)])).toEqual([
+      ["2026-12-01", ["early", "operation"]],
+      ["2026-12-02", ["operation", "check", "stay"]],
+      ["2026-12-03", ["stay"]],
+      ["2026-12-04", ["stay"]],
+      ["2026-12-06", ["late"]],
+    ]);
+    expect(groups.map((group) => group.key)).toEqual(groups.map((group) => group.date));
+    expect(plannedTimeLabel(operation)).toBe("01.12 20:00 – 02.12 10:00");
+    expect(plannedTimeLabel(stay)).toBe("02.12 – 04.12");
+    // By doctor the visit stays one row.
+    expect(groupAppointmentsByDoctor([operation]).map((group) => group.appointments.length)).toEqual([1]);
+    // A visit that ends at midnight takes no time on the next day.
+    const untilMidnight = appointment("m", {
+      date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "00:00",
+    });
+    expect(groupAppointmentsByDay([untilMidnight]).map((group) => group.date)).toEqual(["2026-12-01"]);
   });
 
   it("counts the planned appointments the patient does not see yet", () => {

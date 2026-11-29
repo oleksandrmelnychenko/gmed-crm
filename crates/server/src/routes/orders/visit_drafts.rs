@@ -40,6 +40,8 @@ struct DraftItem {
     doctor_id: Option<Uuid>,
     title: String,
     date: String,
+    /// The day the visit ends when that is later than `date`.
+    end_date: Option<String>,
     time_start: String,
     time_end: String,
     #[serde(default)]
@@ -58,6 +60,8 @@ struct ReplaceDrafts {
 #[derive(Debug, PartialEq)]
 pub(super) struct DraftSlot {
     pub(super) date: chrono::NaiveDate,
+    /// `None` for a visit that ends on its first day.
+    pub(super) end_date: Option<chrono::NaiveDate>,
     pub(super) time_start: chrono::NaiveTime,
     pub(super) time_end: chrono::NaiveTime,
 }
@@ -65,6 +69,7 @@ pub(super) struct DraftSlot {
 pub(super) fn parse_draft_slot(
     title: &str,
     date: &str,
+    end_date: Option<&str>,
     time_start: &str,
     time_end: &str,
 ) -> Result<DraftSlot, &'static str> {
@@ -77,11 +82,16 @@ pub(super) fn parse_draft_slot(
         .map_err(|_| "Invalid time (HH:MM)")?;
     let time_end =
         chrono::NaiveTime::parse_from_str(time_end, "%H:%M").map_err(|_| "Invalid time (HH:MM)")?;
-    if time_end <= time_start {
-        return Err("time_end must be later than time_start");
-    }
+    // The same span rules as a visit: a later end day lifts the time order.
+    let end_date = crate::routes::appointments::parse_optional_end_date(end_date, date)?;
+    crate::routes::appointments::validate_appointment_time_range(
+        Some(time_start),
+        Some(time_end),
+        end_date,
+    )?;
     Ok(DraftSlot {
         date,
+        end_date,
         time_start,
         time_end,
     })
@@ -111,7 +121,7 @@ async fn list_visit_drafts(
     let rows = match sqlx::query(
         r#"SELECT draft.id, draft.provider_id, provider.name AS provider_name,
                   draft.doctor_id, doctor.name AS doctor_name, draft.title, draft.date,
-                  draft.time_start, draft.time_end, draft.interpreter_needed, draft.interpreter_id,
+                  draft.end_date, draft.time_start, draft.time_end, draft.interpreter_needed, draft.interpreter_id,
                   draft.patient_plan_text, draft.patient_preparation_note
            FROM order_visit_drafts draft
            JOIN providers provider ON provider.id = draft.provider_id
@@ -147,6 +157,7 @@ async fn list_visit_drafts(
                 "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
                 "time_start": time(row, "time_start"),
                 "time_end": time(row, "time_end"),
+                "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
                 "interpreter_needed": row.try_get::<bool, _>("interpreter_needed").unwrap_or(false),
                 "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default(),
                 "patient_plan_text": row.try_get::<Option<String>, _>("patient_plan_text").unwrap_or_default(),
@@ -181,7 +192,13 @@ async fn replace_visit_drafts(
     }
     let mut slots = Vec::with_capacity(body.items.len());
     for item in &body.items {
-        match parse_draft_slot(&item.title, &item.date, &item.time_start, &item.time_end) {
+        match parse_draft_slot(
+            &item.title,
+            &item.date,
+            item.end_date.as_deref(),
+            &item.time_start,
+            &item.time_end,
+        ) {
             Ok(slot) => slots.push(slot),
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
         }
@@ -205,8 +222,8 @@ async fn replace_visit_drafts(
         let inserted = sqlx::query(
             r#"INSERT INTO order_visit_drafts (order_id, provider_id, doctor_id, title, date,
                     time_start, time_end, interpreter_needed, interpreter_id, position, created_by,
-                    patient_plan_text, patient_preparation_note)
-               SELECT $1, $2, doctor.id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+                    patient_plan_text, patient_preparation_note, end_date)
+               SELECT $1, $2, doctor.id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
                FROM providers provider
                LEFT JOIN provider_doctors doctor
                  ON doctor.id = $3
@@ -245,6 +262,7 @@ async fn replace_visit_drafts(
                 .map(str::trim)
                 .filter(|text| !text.is_empty()),
         )
+        .bind(slot.end_date)
         .execute(&mut *tx)
         .await;
         match inserted {
@@ -293,18 +311,34 @@ mod tests {
 
     #[test]
     fn a_draft_line_needs_a_title_a_day_and_a_forward_time_range() {
-        assert!(parse_draft_slot("Echo", "2026-11-16", "09:00", "10:00").is_ok());
+        assert!(parse_draft_slot("Echo", "2026-11-16", None, "09:00", "10:00").is_ok());
         assert_eq!(
-            parse_draft_slot(" ", "2026-11-16", "09:00", "10:00"),
+            parse_draft_slot(" ", "2026-11-16", None, "09:00", "10:00"),
             Err("title is required")
         );
         assert_eq!(
-            parse_draft_slot("Echo", "16.11.2026", "09:00", "10:00"),
+            parse_draft_slot("Echo", "16.11.2026", None, "09:00", "10:00"),
             Err("Invalid date (YYYY-MM-DD)")
         );
         assert_eq!(
-            parse_draft_slot("Echo", "2026-11-16", "10:00", "10:00"),
+            parse_draft_slot("Echo", "2026-11-16", None, "10:00", "10:00"),
             Err("time_end must be later than time_start")
+        );
+    }
+
+    #[test]
+    fn a_draft_line_may_end_on_a_later_day() {
+        let slot = parse_draft_slot("OP", "2026-12-01", Some("2026-12-02"), "20:00", "10:00")
+            .expect("overnight draft");
+        assert_eq!(slot.end_date, chrono::NaiveDate::from_ymd_opt(2026, 12, 2));
+        // The visit's own day is a same-day visit and keeps the time order.
+        assert_eq!(
+            parse_draft_slot("OP", "2026-12-01", Some("2026-12-01"), "20:00", "10:00"),
+            Err("time_end must be later than time_start")
+        );
+        assert_eq!(
+            parse_draft_slot("OP", "2026-12-01", Some("2026-11-30"), "20:00", "10:00"),
+            Err("end_date must not be before date")
         );
     }
 }

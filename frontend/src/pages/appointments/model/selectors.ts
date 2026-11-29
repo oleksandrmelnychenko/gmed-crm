@@ -12,6 +12,11 @@ import {
   useLanguageBound,
 } from "@/lib/i18n";
 import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
+import {
+  appointmentListDays,
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 import { isClosedAppointmentStatus } from "@/pages/appointments/model/completion-rules";
 import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 import {
@@ -218,6 +223,7 @@ type TimelineDetail = {
   id: string;
   title: string;
   date: string;
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   patient_pid: string;
@@ -314,6 +320,9 @@ const BILLING_HANDOFF_PREFIX = "Billing handoff:";
 const FINDINGS_CHECKLIST_PREFIX = "[Findings]";
 const INCOMING_DATA_CHECKLIST_PREFIX = "[Incoming data]";
 function buildSlotLabel(detail: TimelineDetail) {
+  if (isMultiDayAppointment(detail)) {
+    return multiDayAppointmentLabel(detail, (day) => formatAppDate(day) || day);
+  }
   const date = formatAppDate(detail.date) || detail.date;
   return detail.time_start
     ? `${date} ${detail.time_start}${detail.time_end ? `-${detail.time_end}` : ""}`
@@ -449,22 +458,31 @@ export function buildInterpreterMobileAgendaSections<
   items: T[],
   todayDate: string,
   todayLabel = translateCatalog(getLang()).dash_patients_today,
+  /** The loaded window of days: a visit that began before it is not listed under earlier days. */
+  range?: { dateFrom?: string | null; dateTo?: string | null },
 ): InterpreterMobileAgendaSection<T>[] {
   const grouped = new Map<string, T[]>();
+  // A visit over several days stands under each of its days; on a later day
+  // it has been running since midnight and sorts first.
   const sorted = items
     .filter((item) => item.status !== "cancelled")
-    .toSorted((left, right) =>
-      `${left.date}T${left.time_start ?? "23:59"}${left.id}`.localeCompare(
-        `${right.date}T${right.time_start ?? "23:59"}${right.id}`,
-      ),
-    );
+    .flatMap((item) =>
+      appointmentListDays(item, range).map((day) => ({
+        day,
+        item,
+        key: `${day}T${
+          day === item.date ? (item.time_start ?? "23:59") : item.time_start ? "00:00" : "23:59"
+        }${item.id}`,
+      })),
+    )
+    .toSorted((left, right) => left.key.localeCompare(right.key));
 
-  for (const item of sorted) {
-    const existing = grouped.get(item.date);
+  for (const { day, item } of sorted) {
+    const existing = grouped.get(day);
     if (existing) {
       existing.push(item);
     } else {
-      grouped.set(item.date, [item]);
+      grouped.set(day, [item]);
     }
   }
 

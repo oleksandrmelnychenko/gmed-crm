@@ -74,6 +74,7 @@ import {
   WalletCards,
   X,
   type LucideIcon,
+  Pencil,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -106,7 +107,7 @@ import {
 } from "@/components/ui-shell";
 import { apiFetch, clearApiCache, type ApiRequestError } from "@/lib/api";
 import { localizeTaskTitle } from "@/lib/task-labels";
-import { appDateKey, berlinLocalInputToIso } from "@/lib/app-time-zone";
+import { appDateKey, berlinLocalInputToIso, formatAppDate } from "@/lib/app-time-zone";
 import { hasFormChanges } from "@/lib/form-changes";
 import {
   agencyCatalogItemDescription,
@@ -224,7 +225,6 @@ import {
 } from "./model/leistung-cancellation";
 import {
   approveOrderLeistung,
-  deliverOrderLeistung,
   completeWorkflowChecklistItem,
   markWorkflowChecklistItemNotRequired,
   reopenWorkflowChecklistItem,
@@ -355,6 +355,10 @@ import {
   CancelLeistungDialog,
   type CancelLeistungTarget,
 } from "./ui/cancel-leistung-dialog";
+import {
+  DeliverLeistungDialog,
+  type DeliverLeistungTarget,
+} from "./ui/deliver-leistung-dialog";
 import {
   OrderCancellationBanner,
   OrderCancellationDialog,
@@ -541,6 +545,18 @@ function MiniMetric({
       <span className="min-w-0 max-w-full break-words text-sm font-semibold leading-snug text-foreground">
         {value}
       </span>
+    </div>
+  );
+}
+
+/** One fact of an order line: a label over its value in an even grid, no boxes. */
+function LineFact({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <div className="break-words text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 min-w-0 break-words text-sm font-medium leading-snug text-foreground">
+        {value}
+      </div>
     </div>
   );
 }
@@ -1283,6 +1299,8 @@ function useOrdersPageContent() {
   const [completeOrderOpenServices, setCompleteOrderOpenServices] = useState<string[]>([]);
   const [cancelLeistungTarget, setCancelLeistungTarget] =
     useState<CancelLeistungTarget | null>(null);
+  const [deliverLeistungTarget, setDeliverLeistungTarget] =
+    useState<DeliverLeistungTarget | null>(null);
   const [agencyServices, setAgencyServices] = useState<AgencyServiceItem[]>([]);
   const [agencyServicesLoaded, setAgencyServicesLoaded] = useState(false);
   // «Добавить в смету» at a visit: the new line belongs to that appointment.
@@ -3419,20 +3437,15 @@ function useOrdersPageContent() {
     }
   }
 
-  async function handleDeliverLeistung(leistungId: string) {
+  // «Отметить как оказанную» asks for the day the service was rendered
+  // (owner 2026-11-28); the dialog sends it.
+  function handleDeliverLeistung(leistungId: string) {
     if (!selectedOrderId) return;
-
-    setApprovingLeistungId(leistungId);
-    try {
-      await deliverOrderLeistung(selectedOrderId, leistungId);
-      triggerReload();
-    } catch (error) {
-      setDetailError(
-        error instanceof Error ? error.message : l("orders_error_approve_leistung"),
-      );
-    } finally {
-      setApprovingLeistungId(null);
-    }
+    const line = orderDetail?.leistungen?.find((item) => item.id === leistungId);
+    setDeliverLeistungTarget({
+      id: leistungId,
+      name: line ? normalizeLeistungDescription(line.description) : "",
+    });
   }
 
   async function handleApproveLeistung(leistungId: string) {
@@ -5838,7 +5851,7 @@ function useOrdersPageContent() {
                             const providerValue = leistung.provider_id ? (
                               <StaffLink
                                 to={`/providers/${leistung.provider_id}?return_to=/orders/${orderDetail.id}`}
-                                className="min-w-0 max-w-full break-words text-right font-semibold text-sky-700 hover:text-sky-800"
+                                className="min-w-0 max-w-full break-words text-left font-semibold text-sky-700 hover:text-sky-800"
                               >
                                 {leistung.provider_name || t.orders_open_provider}
                               </StaffLink>
@@ -5849,7 +5862,7 @@ function useOrdersPageContent() {
                               leistung.provider_id && leistung.doctor_id ? (
                                 <StaffLink
                                   to={`/appointments?provider=${leistung.provider_id}&doctor=${leistung.doctor_id}`}
-                                  className="min-w-0 max-w-full break-words text-right font-semibold text-sky-700 hover:text-sky-800"
+                                  className="min-w-0 max-w-full break-words text-left font-semibold text-sky-700 hover:text-sky-800"
                                 >
                                   {leistung.doctor_name ||
                                     t.orders_open_doctor_context}
@@ -5859,10 +5872,10 @@ function useOrdersPageContent() {
                               );
                             const supportingDocumentValue =
                               leistung.external_document_id ? (
-                                <div className="flex flex-wrap items-center justify-end gap-1">
+                                <div className="flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
-                                  className="min-w-0 max-w-full break-words text-right font-semibold text-sky-700 hover:text-sky-800"
+                                  className="min-w-0 max-w-full break-words text-left font-semibold text-sky-700 hover:text-sky-800"
                                   onClick={() =>
                                     staffGo(detailDocumentsHref)
                                   }
@@ -5912,8 +5925,11 @@ function useOrdersPageContent() {
                                 key={leistung.id}
                                 className="overflow-hidden rounded-2xl border border-border bg-card"
                               >
-                                <div className="grid 2xl:grid-cols-[minmax(0,1fr)_170px]">
-                                  <div className="p-4">
+                                {/* Title and amount in one line, the actions as a row of
+                                    one-line buttons under them (owner 2026-11-28: the narrow
+                                    side column broke every label into three lines). */}
+                                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                                  <div className="min-w-0 flex-1">
                                     <div className="flex items-start gap-3">
                                       <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted/30 text-xs font-semibold text-muted-foreground">
                                         {index + 1}
@@ -6024,7 +6040,7 @@ function useOrdersPageContent() {
                                     </div>
                                   </div>
 
-                                  <div className="relative border-t border-border p-4 2xl:border-t-0 2xl:pl-5 2xl:before:absolute 2xl:before:bottom-4 2xl:before:left-0 2xl:before:top-4 2xl:before:border-l 2xl:before:border-dashed 2xl:before:border-border">
+                                  <div className="shrink-0 sm:pl-4 sm:text-right">
                                     {leistung.status === "cancelled" ? (
                                       // A cancelled line adds nothing to the order total.
                                       <div
@@ -6049,12 +6065,15 @@ function useOrdersPageContent() {
                                     </div>
                                       </>
                                     )}
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 px-4 pb-4 empty:hidden sm:pl-16" data-testid="leistung-actions">
                                     {permissions.canManagePartnerCosts && leistung.status !== "cancelled" ? (
                                       <Button
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        className="mt-4 h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
+                                        className="h-8 rounded-lg px-3"
                                         onClick={() => {
                                           setPlannedCostError(null);
                                           setPlannedCostEditor({
@@ -6081,7 +6100,8 @@ function useOrdersPageContent() {
                                       leistung.description.trim() === "Voraussichtliche Auslagen") ? (
                                       <Button
                                         variant="outline"
-                                        className="mt-4 h-auto min-h-8 w-full whitespace-normal rounded-lg py-1.5 text-center"
+                                        size="sm"
+                                        className="h-8 rounded-lg px-3"
                                         onClick={() =>
                                           void handleDeliverLeistung(leistung.id)
                                         }
@@ -6104,7 +6124,8 @@ function useOrdersPageContent() {
                                       <Button
                                         type="button"
                                         variant="destructive"
-                                        className="mt-2 h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
+                                        size="sm"
+                                        className="h-8 rounded-lg px-3"
                                         onClick={() =>
                                           setCancelLeistungTarget({
                                             id: leistung.id,
@@ -6124,7 +6145,8 @@ function useOrdersPageContent() {
                                     {permissions.canApproveLeistung &&
                                     leistung.status === "delivered" ? (
                                       <Button
-                                        className="mt-4 h-8 w-full rounded-lg"
+                                        size="sm"
+                                        className="h-8 rounded-lg px-3"
                                         onClick={() =>
                                           void handleApproveLeistung(leistung.id)
                                         }
@@ -6140,31 +6162,29 @@ function useOrdersPageContent() {
                                         {t.orders_approve}
                                       </Button>
                                     ) : null}
-                                  </div>
                                 </div>
 
-                                <div className="grid gap-1.5 border-t border-border bg-muted/15 p-3 min-[760px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                                  <MiniMetric
+                                <div className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border px-4 py-3 md:grid-cols-3 xl:grid-cols-4" data-testid="leistung-facts">
+                                  <LineFact
                                     label={t.common_provider}
                                     value={providerValue}
-                                    className="min-[760px]:col-span-2"
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={t.common_doctor}
                                     value={doctorValue}
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={l("orders_menge")}
                                     value={formatNumber(leistung.quantity, locale)}
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={l("orders_einzelpreis")}
                                     value={formatMoney(
                                       leistung.unit_price,
                                       leistung.currency,
                                     )}
                                   />
-                                  {Number(leistung.discount_percent ?? 0) > 0 ? <MiniMetric
+                                  {Number(leistung.discount_percent ?? 0) > 0 ? <LineFact
                                     label={lang === "de" ? "Rabatt" : "Скидка"}
                                     value={`${formatNumber(leistung.discount_percent, locale)} % · −${formatMoney(
                                       moneyLineDiscount(
@@ -6175,47 +6195,81 @@ function useOrdersPageContent() {
                                       leistung.currency,
                                     )}`}
                                   /> : null}
-                                  <MiniMetric
+                                  <LineFact
                                     label={l("orders_mwst")}
                                     value={leistungVatLabel(leistung, locale, lang)}
                                   />
-                                  {permissions.canManagePartnerCosts ? <MiniMetric
+                                  {permissions.canManagePartnerCosts ? <LineFact
                                     label={lang === "de" ? "Geplante Partnerkosten mit Mehrwertsteuer" : "Плановые затраты на партнёра с налогом"}
                                     value={formatMoney(
                                       leistung.planned_partner_cost_gross,
                                       leistung.currency,
                                     )}
                                   /> : null}
-                                  <MiniMetric
+                                  <LineFact
                                     label={l("orders_erbracht")}
-                                    value={formatDateTimeLabel(
-                                      leistung.delivered_at,
-                                    )}
+                                    // The day stated at «Отметить как оказанную»,
+                                    // else the moment it was marked.
+                                    value={
+                                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                                        <span>
+                                          {leistung.service_date
+                                            ? formatAppDate(leistung.service_date) || leistung.service_date
+                                            : formatDateTimeLabel(leistung.delivered_at)}
+                                        </span>
+                                        {/* The day can be corrected (or stated for a service
+                                            delivered before the field existed) until an
+                                            invoice is issued; a visit or a report dates
+                                            its service itself. */}
+                                        {permissions.canApproveLeistung
+                                        && leistung.delivered_at
+                                        && (leistung.status === "delivered" || leistung.status === "approved")
+                                        && !leistung.source_interpreter_report_id
+                                        && !leistung.source_medical_appointment_id
+                                        && invoiceReferences.length === 0 ? (
+                                          <button
+                                            type="button"
+                                            data-testid="leistung-service-date-edit"
+                                            aria-label={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                            title={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            onClick={() =>
+                                              setDeliverLeistungTarget({
+                                                id: leistung.id,
+                                                name: normalizeLeistungDescription(leistung.description),
+                                                correctDate: leistung.service_date ?? "",
+                                              })
+                                            }
+                                          >
+                                            <Pencil aria-hidden="true" className="size-3.5" />
+                                          </button>
+                                        ) : null}
+                                      </span>
+                                    }
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={l("orders_freigegeben_2")}
                                     value={formatDateTimeLabel(
                                       leistung.approved_at,
                                     )}
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={t.orders_supporting_document}
                                     value={supportingDocumentValue}
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={t.orders_agency_service}
                                     value={agencyServiceValue}
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={t.orders_billing_source}
                                     value={billingSourceLabel(leistung, lang)}
-                                    className="min-[760px]:col-span-2"
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={lang === "de" ? "Abrechnung" : "Расчёты"}
                                     value={
                                       invoiceReferences.length > 0 ? (
-                                        <span className="flex min-w-0 flex-wrap justify-end gap-1.5">
+                                        <span className="flex min-w-0 flex-wrap gap-1.5">
                                           {invoiceReferences.map((invoice) => (
                                             <button
                                               key={invoice.invoice_id}
@@ -6238,12 +6292,10 @@ function useOrdersPageContent() {
                                         leistungBillingStatusLabel("not_invoiced")
                                       )
                                     }
-                                    className="min-[760px]:col-span-2"
                                   />
-                                  <MiniMetric
+                                  <LineFact
                                     label={lang === "de" ? "Abgerechnete Menge" : "Выставленное количество"}
                                     value={`${formatNumber(leistung.invoiced_quantity ?? 0, locale)} / ${formatNumber(leistung.quantity, locale)}`}
-                                    className="min-[760px]:col-span-2"
                                   />
                                 </div>
 
@@ -7122,6 +7174,13 @@ function useOrdersPageContent() {
         </SheetContent>
       </Sheet>
 
+      <DeliverLeistungDialog
+        orderId={selectedOrderId}
+        leistung={deliverLeistungTarget}
+        lang={lang}
+        onClose={() => setDeliverLeistungTarget(null)}
+        onDelivered={triggerReload}
+      />
       <CancelLeistungDialog
         orderId={selectedOrderId}
         leistung={cancelLeistungTarget}

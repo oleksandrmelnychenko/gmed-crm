@@ -29,8 +29,9 @@ import {
 } from "../model/order-pipeline";
 import { AppointmentEntryRow, PlanningDoctorPicker } from "./order-appointment-entry";
 import { storedPlannerDraftCount } from "../model/order-visit-planner";
-import { OrderVisitPlanner } from "./order-visit-planner";
+import { OrderVisitPlanner, type PlannerWorkType } from "./order-visit-planner";
 import { appDateKey } from "@/lib/app-time-zone";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { formatCount } from "@/lib/i18n/plural";
 
 type OrderPlannedAppointmentsProps = {
@@ -226,6 +227,7 @@ export function OrderPlannedAppointments({
     orderId: string;
     items: OrderPipelineAppointment[];
     careTeam: OrderPipelineCareTeamMember[];
+    workTypes: PlannerWorkType[];
   } | null>(null);
   const [addedDoctors, setAddedDoctors] = useState<{
     orderId: string;
@@ -274,7 +276,13 @@ export function OrderPlannedAppointments({
     apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
       .then((pipeline) => {
         if (!cancelled) {
-          setLoaded({ orderId, items: localizePipelineAppointments(pipeline).appointments, careTeam: pipeline.care_team ?? [] });
+          setLoaded({
+            orderId,
+            items: localizePipelineAppointments(pipeline).appointments,
+            careTeam: pipeline.care_team ?? [],
+            // The estimate's work types: the grid offers them as a visit's title.
+            workTypes: pipeline.medical?.visible ? (pipeline.medical.work_types ?? []) : [],
+          });
         }
       })
       .catch((reason: unknown) => {
@@ -389,8 +397,9 @@ export function OrderPlannedAppointments({
   const gridFirstDay = useMemo(() => {
     const today = appDateKey();
     const next = (appointments ?? [])
-      .filter((appointment) => appointment.status !== "cancelled" && appointment.date >= today)
-      .map((appointment) => appointment.date)
+      // A visit that began earlier and still runs counts for today.
+      .filter((appointment) => appointment.status !== "cancelled" && appointmentLastDay(appointment) >= today)
+      .map((appointment) => (appointment.date < today ? today : appointment.date))
       .sort()[0];
     return next ?? today;
   }, [appointments]);
@@ -552,6 +561,7 @@ export function OrderPlannedAppointments({
             mode={drafting ? "draft" : "create"}
             preferredSpecialtyCodes={preferredSpecialtyCodes}
             onPendingChange={(count) => setPending({ orderId, count })}
+            workTypes={loaded?.orderId === orderId ? loaded.workTypes : []}
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}

@@ -330,10 +330,12 @@ pub(super) async fn load_invoice_service_period(
         let sql = format!(
             r#"SELECT min(days.first_day) AS first_day, max(days.last_day) AS last_day
                FROM (
-                   SELECT COALESCE(dated.appointment_day, planned.first_day, dated.delivered_day)
-                              AS first_day,
-                          COALESCE(dated.appointment_day, planned.last_day, dated.delivered_day)
-                              AS last_day
+                   -- The day staff stated when marking the service delivered
+                   -- comes right after the service's own appointment.
+                   SELECT COALESCE(dated.appointment_day, service.service_date,
+                                   planned.first_day, dated.delivered_day) AS first_day,
+                          COALESCE(dated.appointment_day, service.service_date,
+                                   planned.last_day, dated.delivered_day) AS last_day
                    FROM order_leistungen service
                    LEFT JOIN orders o ON o.id = service.order_id
                    CROSS JOIN LATERAL (
@@ -516,9 +518,9 @@ fn day_span(days: &[NaiveDate]) -> Option<(NaiveDate, NaiveDate)> {
 
 /// The day an order service (alias `service`) was rendered (§ 14 Abs. 4
 /// Nr. 6 UStG): the day of its medical appointment, of the appointment its
-/// interpreter report covers, or of the service group's appointment; only a
-/// service without any of them (marked delivered by hand) falls back to the
-/// day it was marked delivered. Before, interpreter hours were dated by the
+/// interpreter report covers, or of the service group's appointment; a
+/// service without any of them (marked delivered by hand) has the day staff
+/// stated then (`service_date`), else the day it was marked delivered. Before, interpreter hours were dated by the
 /// approval of the report (verify2-A S2-4).
 pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
     (SELECT appointment.date FROM appointments appointment
@@ -534,12 +536,13 @@ pub(crate) const ORDER_SERVICE_DAY_SQL: &str = r#"COALESCE(
        JOIN appointments appointment ON appointment.id = service_group.appointment_id
       WHERE service_group.id = service.source_service_group_id
         AND appointment.status <> 'cancelled'),
+    service.service_date,
     (service.delivered_at AT TIME ZONE 'Europe/Berlin')::date
 )"#;
 
 /// [`ORDER_SERVICE_DAY_SQL`] without the fallback to the day the service was
 /// marked delivered: NULL for a service without an appointment.
-const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
+pub(super) const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
     (SELECT appointment.date FROM appointments appointment
       WHERE appointment.id = service.source_medical_appointment_id
         AND appointment.status <> 'cancelled'),
@@ -560,7 +563,7 @@ const ORDER_SERVICE_APPOINTMENT_DAY_SQL: &str = r#"COALESCE(
 /// A planned block whose units were delivered on lines of their own (a
 /// completed appointment, a second interpreter report) is rendered by them
 /// (QA3 B S3: an interim of delivered hours read «услуги ещё не оказаны»).
-const SERVICE_NOT_RENDERED_SQL: &str = r#"(
+pub(super) const SERVICE_NOT_RENDERED_SQL: &str = r#"(
     (( service.status = 'planned'
        OR (service.status = 'invoiced'
            AND service.delivered_at IS NULL
@@ -1010,6 +1013,7 @@ mod tests {
         InvoicePdfLineItem {
             description: "Line".to_string(),
             comment: None,
+            service_day: None,
             quantity: "1".to_string(),
             unit_price: net.to_string(),
             vat_rate: rate.to_string(),

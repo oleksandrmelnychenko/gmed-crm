@@ -106,3 +106,51 @@ describe("applyAppointmentStartChange", () => {
     expect(moved).toMatchObject({ timeStart: "11:00", timeEnd: "10:30" });
   });
 });
+
+describe("a visit that ends on a later day", () => {
+  const span = { date: "2026-12-01", endDate: "2026-12-02" };
+
+  it("leaves the end time of the last day alone when the start moves", () => {
+    // Loaded 20:00 → 10:00 of the next day: nothing was typed yet.
+    const moved = applyAppointmentStartChange(
+      { ...span, timeStart: "20:00", timeEnd: "10:00" },
+      fresh,
+      "21:30",
+    );
+    expect(moved).toMatchObject({ timeStart: "21:30", timeEnd: "10:00" });
+    expect(moved.state.endCapped).toBe(false);
+    const cleared = applyAppointmentStartChange(
+      { ...span, timeStart: "20:00", timeEnd: "10:00" },
+      fresh,
+      "",
+    );
+    expect(cleared).toMatchObject({ timeStart: "", timeEnd: "10:00" });
+  });
+
+  it("fills an empty end without the 23:59 limit", () => {
+    const filled = applyAppointmentStartChange({ ...span, timeStart: "", timeEnd: "" }, fresh, "23:30");
+    expect(filled).toMatchObject({ timeStart: "23:30", timeEnd: "00:30" });
+    expect(filled.state.endCapped).toBe(false);
+    expect(isAppointmentEndCapped(filled.state, filled.timeEnd)).toBe(false);
+  });
+
+  it("keeps a typed end that lies before the start", () => {
+    const typed = applyAppointmentEndChange(
+      { ...span, timeStart: "20:00", timeEnd: "21:00" },
+      fresh,
+      "08:00",
+    );
+    expect(typed).toMatchObject({ timeStart: "20:00", timeEnd: "08:00" });
+  });
+
+  it("follows the start as before once the end date is the visit's own day", () => {
+    const sameDay = { date: "2026-12-01", endDate: "2026-12-01", timeStart: "09:00", timeEnd: "10:00" };
+    expect(applyAppointmentStartChange(sameDay, fresh, "11:00")).toMatchObject({
+      timeStart: "11:00",
+      timeEnd: "12:00",
+    });
+    const capped = applyAppointmentStartChange({ ...sameDay, endDate: "" }, fresh, "23:30");
+    expect(capped).toMatchObject({ timeEnd: "23:59" });
+    expect(capped.state.endCapped).toBe(true);
+  });
+});

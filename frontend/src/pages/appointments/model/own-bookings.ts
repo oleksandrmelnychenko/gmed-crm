@@ -1,5 +1,7 @@
 import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 
+import { normalizeAppointmentEndDate } from "./appointment-span";
+
 /**
  * The visits the signed-in interpreter is booked on, with the answer given to
  * each (owner 2026-11-28): the calendar shows one week, a booking for a later
@@ -11,6 +13,8 @@ export type OwnBooking = {
   id: string;
   title: string;
   date: string;
+  /** The visit's last day when it ends on a later day than `date`, else null. */
+  endDate: string | null;
   timeStart: string | null;
   timeEnd: string | null;
   patientName: string;
@@ -22,6 +26,7 @@ export type OwnBookingRow = {
   id: string;
   title: string;
   date: string;
+  end_date?: string | null;
   time_start: string | null;
   time_end?: string | null;
   status: string;
@@ -72,6 +77,7 @@ export function ownInterpreterBookings(
       id: row.id,
       title: row.title,
       date: row.date,
+      endDate: normalizeAppointmentEndDate(row.date, row.end_date),
       timeStart: row.time_start,
       timeEnd: row.time_end ?? null,
       patientName: row.patient_name,

@@ -46,6 +46,10 @@ import {
 } from "@/components/ui-shell";
 import { clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
+import {
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 import { useAuth } from "@/lib/auth";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import { isPortalSubscriptionPaused } from "@/lib/portal-subscription";
@@ -457,7 +461,7 @@ function usePatientAppointmentsPageContent() {
       <PortalSummary items={[
         { label: t.portal_appointments_upcoming_visits, value: upcomingAppointments.length, visible: upcomingAppointments.length > 0 },
         { label: t.portal_appointments_open_requests, value: openRequests.length, visible: openRequests.length > 0 },
-        { label: t.portal_appointments_next_slot, value: nextAppointment ? <PortalDateChip>{formatPortalDate(nextAppointment.date)}</PortalDateChip> : "", visible: Boolean(nextAppointment) },
+        { label: t.portal_appointments_next_slot, value: nextAppointment ? <PortalDateChip>{isMultiDayAppointment(nextAppointment) ? multiDayAppointmentLabel({ date: nextAppointment.date, end_date: nextAppointment.end_date }, formatPortalDate) : formatPortalDate(nextAppointment.date)}</PortalDateChip> : "", visible: Boolean(nextAppointment) },
       ]} />
 
       <section className="space-y-3">
@@ -495,7 +499,11 @@ function usePatientAppointmentsPageContent() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium tabular-nums" data-slot="visit-schedule">
-                      <PortalDateChip><time dateTime={item.date}>{formatPortalDate(item.date)}</time>{item.time_start ? " · " + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? " · " + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}</PortalDateChip>
+                      {isMultiDayAppointment(item) ? (
+                        <PortalDateChip><time dateTime={item.date}>{multiDayAppointmentLabel(item, formatPortalDate)}</time></PortalDateChip>
+                      ) : (
+                        <PortalDateChip><time dateTime={item.date}>{formatPortalDate(item.date)}</time>{item.time_start ? " · " + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? " · " + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}</PortalDateChip>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground">
                       {item.doctor_name ? <span className="inline-flex min-w-0 items-center gap-1.5"><UserRound aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />{item.doctor_name}</span> : null}

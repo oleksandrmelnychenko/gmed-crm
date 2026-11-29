@@ -1,7 +1,22 @@
 import { getAccessTokenSubject } from "@/lib/api";
-import { addDaysToDateKey, startOfIsoWeekKey } from "@/lib/app-time-zone";
+import { addDaysToDateKey, daysBetweenDateKeys, parseDateKey, startOfIsoWeekKey } from "@/lib/app-time-zone";
+import {
+  APPOINTMENT_MAX_EXTRA_DAYS,
+  appointmentDaySegment,
+  appointmentDurationMinutes,
+  appointmentEndDateProblem,
+  appointmentEndFromDuration,
+  appointmentLastDay,
+  appointmentSpansOverlap,
+  isMultiDayAppointment,
+  normalizeAppointmentEndDate,
+  type AppointmentSpanSource,
+} from "@/pages/appointments/model/appointment-span";
 
 import type { PlanningDoctor } from "./order-planned-appointments";
+import { multiDaySpanLabel, shortDayLabel } from "./visit-span-label";
+
+const MINUTES_PER_DAY = 24 * 60;
 
 /**
  * The grid (planning stage 6): 07:00–20:00 in half hours, Europe/Berlin wall
@@ -29,6 +44,7 @@ export type DraftVisit = {
   date: string;
   /** Minutes after midnight. */
   start: number;
+  /** Minutes; a duration that runs past midnight ends on a later day. */
   duration: number;
   title: string;
   interpreterNeeded: boolean;
@@ -42,7 +58,10 @@ export type DraftVisit = {
 /** Taken time the server reports (`GET /orders/{id}/appointments/busy`). */
 export type BusySlot = {
   id: string | null;
+  /** The first day; a slot that began before the asked days is reported too. */
   date: string;
+  /** The last day when it is later than `date`; null or absent for one day. */
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   scopes: Array<"patient" | "doctor" | "interpreter">;
@@ -55,15 +74,103 @@ export type BusySlot = {
   provider_name?: string | null;
 };
 
-/** Start and end in minutes; a visit without times blocks the whole day. */
-export function busyRange(slot: BusySlot): [number, number] {
-  return [timeToMinutes(slot.time_start) ?? 0, timeToMinutes(slot.time_end) ?? 24 * 60];
+/** A planned visit as the days and times the shared span helpers read. */
+export type DraftSpan = {
+  date: string;
+  end_date: string | null;
+  time_start: string;
+  time_end: string;
+};
+
+/** The planned visit's first and last day with its times. */
+export function draftSpan(draft: Pick<DraftVisit, "date" | "start" | "duration">): DraftSpan {
+  const end = appointmentEndFromDuration(draft.date, draft.start, draft.duration);
+  return {
+    date: draft.date,
+    end_date: end.endDate,
+    time_start: minutesToTime(draft.start),
+    time_end: end.timeEnd,
+  };
+}
+
+/** Whether the planned visit ends on a later day than it starts. */
+export function isMultiDayDraft(draft: Pick<DraftVisit, "start" | "duration">): boolean {
+  return draft.start + draft.duration >= MINUTES_PER_DAY;
+}
+
+/** A visit's part on one day of the grid. */
+export type GridSegment = {
+  /**
+   * Minutes of the day, cut to the visible hours; for an `edge` part the
+   * real minutes, which lie outside them.
+   */
+  start: number;
+  end: number;
+  /**
+   * The part lies wholly outside the visible hours (an evening start, a
+   * morning end): a marker at that edge of the day column.
+   */
+  edge: "top" | "bottom" | null;
+  startsHere: boolean;
+  endsHere: boolean;
+};
+
+/**
+ * Where a visit shows in a day column: its part of that day cut to
+ * 07:00–20:00. A visit of several days whose part lies outside those hours
+ * still shows, as an edge marker; a visit of one day outside them is off the
+ * grid.
+ */
+export function gridDaySegment(item: AppointmentSpanSource, day: string): GridSegment | null {
+  const segment = appointmentDaySegment(item, day);
+  if (!segment) return null;
+  const start = Math.max(segment.start, GRID_START_MINUTES);
+  const end = Math.min(segment.end, GRID_END_MINUTES);
+  if (end > start) return { ...segment, start, end, edge: null };
+  if (!isMultiDayAppointment(item)) return null;
+  return { ...segment, edge: segment.start >= GRID_END_MINUTES ? "bottom" : "top" };
+}
+
+/** «с 20:00» / «до 06:00»: what an edge marker says. */
+export function edgeMarkerLabel(segment: GridSegment, lang: string): string {
+  const de = lang === "de";
+  return segment.edge === "bottom"
+    ? `${de ? "ab" : "с"} ${minutesToTime(segment.start)}`
+    : `${de ? "bis" : "до"} ${minutesToTime(segment.end)}`;
+}
+
+/** «10:00–11:00»; «01.12 20:00 – 02.12 10:00» for taken time that ends on a later day. */
+export function busySpanLabel(slot: BusySlot): string {
+  return multiDaySpanLabel(slot) ?? `${slot.time_start ?? ""}–${slot.time_end ?? ""}`;
+}
+
+/** «10:00–11:00» of a planned visit; with both days when it ends on a later one. */
+export function draftSpanLabel(draft: Pick<DraftVisit, "date" | "start" | "duration">): string {
+  const span = draftSpan(draft);
+  return multiDaySpanLabel(span) ?? `${span.time_start}–${span.time_end}`;
+}
+
+/**
+ * The last day taken time is asked for: the grid's Sunday, or later when a
+ * planned visit of the week runs past it.
+ */
+export function busyWindowEnd(days: readonly string[], drafts: readonly DraftVisit[]): string {
+  const first = days[0];
+  let end = days[days.length - 1];
+  const sunday = end;
+  for (const draft of drafts) {
+    const last = appointmentLastDay(draftSpan(draft));
+    if (draft.date <= sunday && last >= first && last > end) end = last;
+  }
+  return end;
 }
 
 /** «08:00 Check up-Kardiologie (Hölzenbein)»: the patient's existing visit, named. */
 export function existingVisitLabel(slot: BusySlot) {
   const who = slot.doctor_name || slot.provider_name;
-  return [slot.time_start ?? "", slot.title ?? "", who ? `(${who})` : ""].filter(Boolean).join(" ");
+  return [multiDaySpanLabel(slot) ?? slot.time_start ?? "", slot.title ?? "", who ? `(${who})` : ""]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export type ConflictDetail =
@@ -84,12 +191,11 @@ export function draftConflictDetails(
   const push = (key: string, detail: ConflictDetail) => {
     result.set(key, [...(result.get(key) ?? []), detail]);
   };
-  for (const draft of drafts) {
-    const end = draft.start + draft.duration;
+  const spans = drafts.map(draftSpan);
+  drafts.forEach((draft, index) => {
+    const span = spans[index];
     for (const slot of busy) {
-      if (slot.date !== draft.date) continue;
-      const [start, stop] = busyRange(slot);
-      if (!(draft.start < stop && start < end)) continue;
+      if (!appointmentSpansOverlap(span, slot)) continue;
       if (slot.scopes.includes("patient")) push(draft.key, { kind: "existing", slot });
       else if (slot.scopes.includes("doctor") && slot.doctor_id && slot.doctor_id === draft.doctor.doctorId) {
         push(draft.key, { kind: "doctor_busy", slot });
@@ -101,22 +207,27 @@ export function draftConflictDetails(
         push(draft.key, { kind: "interpreter_busy", slot });
       }
     }
-    for (const other of drafts) {
-      if (other.key === draft.key || other.date !== draft.date) continue;
-      if (!(draft.start < other.start + other.duration && other.start < end)) continue;
+    drafts.forEach((other, otherIndex) => {
+      if (other.key === draft.key) return;
+      if (!appointmentSpansOverlap(span, spans[otherIndex])) return;
       const scopes: Array<"patient" | "doctor" | "interpreter"> = ["patient"];
       if (draft.doctor.doctorId && draft.doctor.doctorId === other.doctor.doctorId) scopes.push("doctor");
       if (draft.interpreterId && draft.interpreterId === other.interpreterId) scopes.push("interpreter");
       push(draft.key, { kind: "plan", other, scopes });
-    }
-  }
+    });
+  });
   return result;
 }
 
 /** One line per clash, in the planner's words. */
 export function conflictDetailText(detail: ConflictDetail, lang: string): string {
   const de = lang === "de";
-  const range = (slot: BusySlot) => `${slot.time_start ?? ""}–${slot.time_end ?? ""}`;
+  const range = busySpanLabel;
+  // A planned visit of several days is named with its first day.
+  const planStart = (other: DraftVisit) =>
+    isMultiDayDraft(other)
+      ? `${shortDayLabel(other.date)} ${minutesToTime(other.start)}`
+      : minutesToTime(other.start);
   switch (detail.kind) {
     case "existing":
       return de
@@ -129,8 +240,8 @@ export function conflictDetailText(detail: ConflictDetail, lang: string): string
     default: {
       const who = detail.other.doctor.doctorName ?? detail.other.doctor.providerName;
       return de
-        ? `überschneidet sich mit ${minutesToTime(detail.other.start)} ${who} im Plan`
-        : `пересекается с ${minutesToTime(detail.other.start)} ${who} в плане`;
+        ? `überschneidet sich mit ${planStart(detail.other)} ${who} im Plan`
+        : `пересекается с ${planStart(detail.other)} ${who} в плане`;
     }
   }
 }
@@ -145,12 +256,9 @@ export function existingVisitAt(
   duration: number,
   busy: readonly BusySlot[],
 ): BusySlot | null {
+  const span = draftSpan({ date, start, duration });
   return (
-    busy.find((slot) => {
-      if (slot.date !== date || !slot.scopes.includes("patient")) return false;
-      const [from, to] = busyRange(slot);
-      return start < to && from < start + duration;
-    }) ?? null
+    busy.find((slot) => slot.scopes.includes("patient") && appointmentSpansOverlap(span, slot)) ?? null
   );
 }
 
@@ -254,17 +362,12 @@ export function coveredSlotStarts(
   busy: readonly BusySlot[],
   drafts: readonly DraftVisit[],
 ): Set<number> {
-  const ranges: Array<[number, number]> = [
-    ...busy
-      .filter((slot) => slot.date === date)
-      .map((slot): [number, number] => [
-        timeToMinutes(slot.time_start) ?? 0,
-        timeToMinutes(slot.time_end) ?? 24 * 60,
-      ]),
-    ...drafts
-      .filter((draft) => draft.date === date)
-      .map((draft): [number, number] => [draft.start, draft.start + draft.duration]),
-  ];
+  // Each visit's part of this day: one that began earlier takes the morning,
+  // one that ends later the evening, a day in between all of it.
+  const ranges = [...busy, ...drafts.map(draftSpan)].flatMap((item): Array<[number, number]> => {
+    const segment = appointmentDaySegment(item, date);
+    return segment ? [[segment.start, segment.end]] : [];
+  });
   const covered = new Set<number>();
   for (const minutes of gridSlots()) {
     if (ranges.some(([start, end]) => minutes < end && start < minutes + GRID_STEP_MINUTES)) {
@@ -307,8 +410,38 @@ export function newDraft(
   };
 }
 
-function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number) {
-  return aStart < bEnd && bStart < aEnd;
+export type DraftEndProblem = "end_before_start" | "span_too_long";
+
+/**
+ * The duration a planned visit gets from an entered end («Дата окончания»
+ * and «Конец»). An empty end date, or the first day itself, is a visit of one
+ * day: it keeps its duration, and one that ran overnight goes back to an
+ * hour. An end date before the start or more than 60 days after it is not
+ * accepted.
+ */
+export function draftDurationForEnd(
+  draft: Pick<DraftVisit, "date" | "start" | "duration">,
+  endDate: string,
+  timeEnd: string,
+): { duration: number; problem: null } | { duration: null; problem: DraftEndProblem } {
+  if (!endDate || endDate === draft.date) {
+    const sameDay = Math.max(
+      GRID_STEP_MINUTES,
+      Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - draft.start),
+    );
+    return { duration: isMultiDayDraft(draft) ? sameDay : draft.duration, problem: null };
+  }
+  if (!parseDateKey(endDate) || !parseDateKey(draft.date)) {
+    return { duration: null, problem: "end_before_start" };
+  }
+  const problem = appointmentEndDateProblem(draft.date, endDate);
+  if (problem) return { duration: null, problem };
+  // Without an entered time the visit ends at the time of day it ended before.
+  const end = timeToMinutes(timeEnd) ?? (draft.start + draft.duration) % MINUTES_PER_DAY;
+  return {
+    duration: daysBetweenDateKeys(draft.date, endDate) * MINUTES_PER_DAY + end - draft.start,
+    problem: null,
+  };
 }
 
 /**
@@ -326,10 +459,12 @@ export function draftConflicts(
     current.add(scope);
     result.set(key, current);
   };
+  const spans = drafts.map(draftSpan);
   drafts.forEach((a, index) => {
-    const aEnd = a.start + a.duration;
-    for (const b of drafts.slice(index + 1)) {
-      if (a.date !== b.date || !rangesOverlap(a.start, aEnd, b.start, b.start + b.duration)) continue;
+    const aSpan = spans[index];
+    for (let other = index + 1; other < drafts.length; other += 1) {
+      const b = drafts[other];
+      if (!appointmentSpansOverlap(aSpan, spans[other])) continue;
       for (const draft of [a, b]) mark(draft.key, "patient");
       if (a.doctor.doctorId && a.doctor.doctorId === b.doctor.doctorId) {
         mark(a.key, "doctor");
@@ -341,10 +476,7 @@ export function draftConflicts(
       }
     }
     for (const slot of busy) {
-      if (slot.date !== a.date) continue;
-      const start = timeToMinutes(slot.time_start) ?? 0;
-      const end = timeToMinutes(slot.time_end) ?? 24 * 60;
-      if (!rangesOverlap(a.start, aEnd, start, end)) continue;
+      if (!appointmentSpansOverlap(aSpan, slot)) continue;
       if (slot.scopes.includes("patient")) mark(a.key, "patient");
       if (slot.scopes.includes("doctor") && slot.doctor_id && slot.doctor_id === a.doctor.doctorId) {
         mark(a.key, "doctor");
@@ -365,22 +497,28 @@ export function draftConflicts(
 export function batchPayload(drafts: readonly DraftVisit[], dryRun: boolean) {
   return {
     dry_run: dryRun,
-    items: drafts.map((draft) => ({
-      provider_id: draft.doctor.providerId,
-      doctor_id: draft.doctor.doctorId,
-      title: draft.title.trim(),
-      date: draft.date,
-      time_start: minutesToTime(draft.start),
-      time_end: minutesToTime(draft.start + draft.duration),
-      // An unticked box leaves the visit to the order's planning (null), as
-      // the appointment form does; only a tick is the visit's own answer.
-      interpreter_needed: draft.interpreterNeeded ? true : null,
-      interpreter_id: draft.interpreterNeeded && draft.interpreterId ? draft.interpreterId : null,
-      patient_plan_text: draft.patientPlanText.trim() || null,
-      patient_preparation_note: draft.patientPreparationNote.trim() || null,
-      // The appointment form fills the place from the provider the same way.
-      location: draft.doctor.providerName,
-    })),
+    items: drafts.map((draft) => {
+      const span = draftSpan(draft);
+      return {
+        provider_id: draft.doctor.providerId,
+        doctor_id: draft.doctor.doctorId,
+        title: draft.title.trim(),
+        date: span.date,
+        time_start: span.time_start,
+        // Null for a visit that ends on its first day; with a later day the
+        // end time may lie before the start time.
+        end_date: span.end_date,
+        time_end: span.time_end,
+        // An unticked box leaves the visit to the order's planning (null), as
+        // the appointment form does; only a tick is the visit's own answer.
+        interpreter_needed: draft.interpreterNeeded ? true : null,
+        interpreter_id: draft.interpreterNeeded && draft.interpreterId ? draft.interpreterId : null,
+        patient_plan_text: draft.patientPlanText.trim() || null,
+        patient_preparation_note: draft.patientPreparationNote.trim() || null,
+        // The appointment form fills the place from the provider the same way.
+        location: draft.doctor.providerName,
+      };
+    }),
   };
 }
 
@@ -393,6 +531,8 @@ export type SavedVisitDraft = {
   doctor_name: string | null;
   title: string;
   date: string;
+  /** The last day when it is later than `date`; null or absent for one day. */
+  end_date?: string | null;
   time_start: string;
   time_end: string;
   interpreter_needed: boolean;
@@ -405,8 +545,18 @@ export type SavedVisitDraft = {
 export function draftsFromSaved(saved: readonly SavedVisitDraft[]): DraftVisit[] {
   return saved.flatMap((item) => {
     const start = timeToMinutes(item.time_start);
-    const end = timeToMinutes(item.time_end);
-    if (start === null || end === null || end <= start) return [];
+    if (start === null || !parseDateKey(item.date)) return [];
+    const endDate = normalizeAppointmentEndDate(item.date, item.end_date);
+    if (endDate && (!parseDateKey(endDate) || appointmentEndDateProblem(item.date, endDate))) return [];
+    // From the start to the end across the days: an end time before the
+    // start is a duration only with a later end day.
+    const duration = appointmentDurationMinutes({
+      date: item.date,
+      end_date: endDate,
+      time_start: item.time_start,
+      time_end: item.time_end,
+    });
+    if (duration === null || !(duration > 0)) return [];
     return [
       {
         key: `saved-${item.id}`,
@@ -418,7 +568,7 @@ export function draftsFromSaved(saved: readonly SavedVisitDraft[]): DraftVisit[]
         },
         date: item.date,
         start,
-        duration: end - start,
+        duration,
         title: item.title,
         interpreterNeeded: item.interpreter_needed,
         interpreterId: item.interpreter_id ?? "",
@@ -438,6 +588,7 @@ export function draftSavePayload(drafts: readonly DraftVisit[]) {
       title: item.title,
       date: item.date,
       time_start: item.time_start,
+      end_date: item.end_date,
       time_end: item.time_end,
       interpreter_needed: item.interpreter_needed === true,
       interpreter_id: item.interpreter_id,
@@ -509,9 +660,15 @@ function isStoredDraft(value: unknown): value is DraftVisit {
     typeof draft.key === "string" &&
     typeof draft.date === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(draft.date) &&
+    // A real calendar day: the end day of an overnight visit is counted from it.
+    parseDateKey(draft.date) !== null &&
     typeof draft.start === "number" &&
+    draft.start >= 0 &&
+    draft.start < MINUTES_PER_DAY &&
     typeof draft.duration === "number" &&
     draft.duration > 0 &&
+    // The longest visit ends within 60 days after its first day.
+    draft.start + draft.duration < (APPOINTMENT_MAX_EXTRA_DAYS + 1) * MINUTES_PER_DAY &&
     typeof draft.title === "string" &&
     typeof draft.interpreterNeeded === "boolean" &&
     typeof draft.interpreterId === "string" &&

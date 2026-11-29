@@ -723,6 +723,8 @@ export type PortalAppointmentItem = {
   id: string;
   title: string;
   date: string;
+  /** The visit's last day when it ends on a later day than `date`. */
+  end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
   appointment_type: string;

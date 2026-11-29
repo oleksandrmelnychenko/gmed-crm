@@ -19,7 +19,8 @@ import type {
   EventDisplayInfo,
 } from "@fullcalendar/react";
 import { AppointmentQuickCreate } from "./ui/scheduler/appointment-quick-create";
-import { toDateInput, toTimeInput } from "./model/date-time";
+import { appointmentCoversDay, appointmentTouchesRange } from "./model/appointment-span";
+import { calendarRangeSlot, toTimeInput } from "./model/date-time";
 import {
   LoaderCircle,
 } from "lucide-react";
@@ -1286,15 +1287,21 @@ function useStaffAppointmentsPageContent() {
       // A plain click selects one half-hour slot: it starts with an hour, as
       // the full sheet does; a dragged range keeps its length.
       const span = info.end ? info.end.getTime() - info.start.getTime() : 0;
-      const end = span > 30 * 60 * 1000
-        ? (info.end as Date)
-        : new Date(info.start.getTime() + 60 * 60 * 1000);
-      const seed: AppointmentFormState = {
-        ...base,
-        date: toDateInput(info.start),
-        timeStart: info.allDay ? "" : toTimeInput(info.start),
-        timeEnd: info.allDay ? "" : toTimeInput(end),
-      };
+      const dragged = span > 30 * 60 * 1000;
+      const slot =
+        info.allDay || dragged
+          ? calendarRangeSlot({ start: info.start, end: info.end, allDay: info.allDay })
+          : {
+              ...calendarRangeSlot({ start: info.start, end: null, allDay: false }),
+              timeEnd: toTimeInput(new Date(info.start.getTime() + 60 * 60 * 1000)),
+            };
+      const seed: AppointmentFormState = { ...base, ...slot };
+      // A range over several days goes to the full form with its end date:
+      // the popover plans a visit of one day by its length.
+      if (seed.endDate) {
+        openCreateSeedSheet(seed);
+        return;
+      }
       const event = info.jsEvent;
       setQuickCreate({
         seed,
@@ -1304,7 +1311,14 @@ function useStaffAppointmentsPageContent() {
         },
       });
     },
-    [createContextOrderId, createContextPatientId, permissions.canCreate, user?.id, user?.role],
+    [
+      createContextOrderId,
+      createContextPatientId,
+      openCreateSeedSheet,
+      permissions.canCreate,
+      user?.id,
+      user?.role,
+    ],
   );
 
   const scopedAppointments = useMemo(
@@ -1334,7 +1348,7 @@ function useStaffAppointmentsPageContent() {
     let mobileWeekCount = 0;
 
     for (const item of scopedAppointments) {
-      if (item.date === todayDate) todayCount += 1;
+      if (appointmentCoversDay(item, todayDate)) todayCount += 1;
       if (ACTIVE_APPOINTMENT_STATUSES.has(item.status)) {
         activeCount += 1;
       }
@@ -1347,8 +1361,7 @@ function useStaffAppointmentsPageContent() {
       }
       if (
         item.status !== "cancelled" &&
-        item.date >= weekStart &&
-        item.date <= weekEnd
+        appointmentTouchesRange(item, weekStart, weekEnd)
       ) {
         mobileWeekCount += 1;
       }
@@ -1377,9 +1390,19 @@ function useStaffAppointmentsPageContent() {
             scopedAppointments,
             todayDate,
             t.appointments_today,
+            // A visit that began before the chosen period stands under the
+            // days of the period only.
+            { dateFrom: filters.dateFrom, dateTo: filters.dateTo },
           )
         : [],
-    [scopedAppointments, t.appointments_today, todayDate, useMobileAgenda],
+    [
+      filters.dateFrom,
+      filters.dateTo,
+      scopedAppointments,
+      t.appointments_today,
+      todayDate,
+      useMobileAgenda,
+    ],
   );
   const calendarEvents = useMemo(
     () =>

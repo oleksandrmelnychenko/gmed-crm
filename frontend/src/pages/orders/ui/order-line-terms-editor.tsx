@@ -49,24 +49,24 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
   }
 
   return (
-    <div className="flex flex-wrap items-end gap-2 border-t border-border px-3 py-2" data-testid="order-line-terms-editor">
-      <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+    <div className="flex flex-wrap items-end gap-3 border-t border-border px-4 py-3" data-testid="order-line-terms-editor">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         {tx("Скидка, %", "Rabatt, %")}
         <Input
           inputMode="decimal"
           autoComplete="off"
           aria-invalid={parsed === null || undefined}
-          className={cn("h-7 w-20 bg-field px-2 text-right font-mono text-xs", parsed === null && "border-destructive")}
+          className={cn("h-8 w-24 bg-field px-2 text-right font-mono text-sm", parsed === null && "border-destructive")}
           value={isCostPassthrough ? "" : discount}
           placeholder="0"
           disabled={busy || isCostPassthrough}
           onChange={(event) => setDiscount(event.target.value)}
         />
       </label>
-      <label className="flex min-w-0 flex-col gap-0.5 text-[11px] text-muted-foreground">
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
         {tx("Налоговый профиль", "Steuerprofil")}
         <NativeComboboxSelect
-          className="h-7 max-w-56 px-1.5 text-xs"
+          className="h-8 w-64 max-w-full px-2 text-sm"
           value={profileId}
           disabled={busy || choices.length === 0}
           onChange={(event) => setProfileId(event.target.value)}
@@ -75,7 +75,7 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
           {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileLabel(profile, lang)}</option>)}
         </NativeComboboxSelect>
       </label>
-      <Button type="button" size="sm" variant="outline" className="h-7" disabled={busy || !changed || parsed === null} onClick={() => void save()}>
+      <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg px-3" disabled={busy || !changed || parsed === null} onClick={() => void save()}>
         {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
         {tx("Сохранить", "Speichern")}
       </Button>

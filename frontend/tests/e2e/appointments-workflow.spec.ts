@@ -327,11 +327,11 @@ test.describe("appointments workflow detail", () => {
     await expect(
       readiness.getByRole("button", { name: "Abschließen & planen" }),
     ).toBeDisabled();
-    // The status buttons stand in the header of every tab (owner 2026-11-28).
-    await expect(readiness.getByRole("group", { name: "Status" })).toHaveCount(0);
+    // The status combobox stands in the header of every tab (owner 2026-11-28).
+    await expect(readiness.getByTestId("appointment-status-select")).toHaveCount(0);
     await expect(
-      page.getByTestId("appointment-header-status").getByRole("group", { name: "Status" }).getByRole("button", { name: "Bestätigt" }),
-    ).toHaveAttribute("aria-pressed", "true");
+      page.getByTestId("appointment-header-status").getByTestId("appointment-status-select"),
+    ).toContainText("Bestätigt");
 
     await expect(page.getByRole("heading", { name: "Termin", exact: true })).toBeVisible();
     await expect(page.getByText("Dolmetscherbesetzung", { exact: true })).toBeVisible();

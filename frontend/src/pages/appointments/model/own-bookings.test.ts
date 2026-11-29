@@ -46,3 +46,23 @@ describe("ownInterpreterBookings", () => {
     expect(ownInterpreterBookings([row({})], null)).toEqual([]);
   });
 });
+
+describe("a booking that ends on a later day", () => {
+  it("carries the end date, null for a visit of one day", () => {
+    const [overnight, plain] = ownInterpreterBookings(
+      [
+        row({ id: "overnight", end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" }),
+        row({ id: "plain", date: "2026-12-05", end_date: null }),
+      ],
+      "me",
+    );
+    expect(overnight).toMatchObject({
+      id: "overnight",
+      date: "2026-12-01",
+      endDate: "2026-12-02",
+      timeStart: "20:00",
+      timeEnd: "10:00",
+    });
+    expect(plain.endDate).toBeNull();
+  });
+});

@@ -31,6 +31,7 @@ import {
   appointmentPreviewInfoCardClassName,
   appointmentTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import {
   isInterpreterReportStatusOpen,
   isInterpreterReportTooEarly,
@@ -364,7 +365,7 @@ function useAppointmentReportSectionContent({
   // interpreter cannot change the status, so say who has to act.
   const reportStatusClosed = !isInterpreterReportStatusOpen(detail.status);
   const reportTooEarly =
-    isInterpreterReportTooEarly(detail.date) || reportStatusClosed;
+    isInterpreterReportTooEarly(appointmentLastDay(detail)) || reportStatusClosed;
   const reportTooEarlyHint = reportStatusClosed
     ? appointmentText("appointments_report_requires_confirmed_appointment")
     : appointmentText("appointments_report_not_before_date");

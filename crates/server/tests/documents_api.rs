@@ -6650,7 +6650,7 @@ async fn document_templates_can_generate_treatment_plan_pdf_document() {
     assert_eq!(status, StatusCode::OK);
     let document_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
     let preview_html = body["preview_html"].as_str().unwrap();
-    assert!(preview_html.contains("Behandlungsplan"));
+    assert!(preview_html.contains("Untersuchungsplan"));
     assert!(preview_html.contains("Bitte nüchtern bleiben"));
     assert!(!preview_html.contains("Patient benötigt Dolmetscherkoordination"));
     assert!(preview_html.contains("Mi., 15.04.2026"), "{preview_html}");
@@ -7335,7 +7335,7 @@ async fn ceo_can_generate_every_builtin_document_template_as_pdf() {
             bindings: json!({}),
             text_block_keys: vec!["fasting"],
             min_pdf_size: 1000,
-            expected_pdf_text: "Behandlungsplan",
+            expected_pdf_text: "Untersuchungsplan",
         },
         TemplateCase {
             template_id: "medication_summary",
@@ -8884,7 +8884,7 @@ async fn document_templates_are_german_only_even_when_patient_prefers_another_la
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["language"], "de");
     let preview_html = body["preview_html"].as_str().unwrap();
-    assert!(preview_html.contains("Behandlungsplan"));
+    assert!(preview_html.contains("Untersuchungsplan"));
     assert!(preview_html.contains("Bitte nüchtern bleiben"));
 
     let (status, catalog_body) = json_request(

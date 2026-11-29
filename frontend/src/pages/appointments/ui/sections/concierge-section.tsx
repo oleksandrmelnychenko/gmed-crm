@@ -23,6 +23,7 @@ import {
   appointmentWhiteSelectControlClassName,
   appointmentWhiteTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   blankConciergeServiceForm,
@@ -189,7 +190,9 @@ function useAppointmentConciergeSectionContent({
         startsAt: detail.time_start
           ? `${detail.date}T${detail.time_start.slice(0, 5)}`
           : "",
-        endsAt: detail.time_end ? `${detail.date}T${detail.time_end.slice(0, 5)}` : "",
+        endsAt: detail.time_end
+          ? `${appointmentLastDay(detail)}T${detail.time_end.slice(0, 5)}`
+          : "",
         currency: "EUR",
       }),
     [detail, nonMedicalProviders],

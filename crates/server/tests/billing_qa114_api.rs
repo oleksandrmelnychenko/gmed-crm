@@ -1416,3 +1416,315 @@ async fn the_outlays_credit_with_a_paid_advance_leaves_the_overpayment_refundabl
         "{advance:?}"
     );
 }
+
+/// Owner request 2026-11-28: «послуга перекладу 2 години були вчора … завтра
+/// 3 години відпрацює». Every approved report is a position of its own,
+/// dated by the day of its visit — in what the dialog offers, in the invoice
+/// and in the «Datum» column of the printed one. A position of more hours
+/// than its report (hours invoiced ahead) states no single day.
+#[tokio::test]
+async fn interpreter_hours_of_two_days_are_two_dated_positions() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    report_hours(&ctx, &ceo, &case, 2.0, 2).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 1).await;
+    let day = |days_ago: i64| gmed_server::app_time::today() - chrono::Duration::days(days_ago);
+
+    // What the create dialog is offered: both reports with their day.
+    let dated_positions = |lists: &[&Value]| {
+        let mut dated = lists
+            .iter()
+            .flat_map(|list| list.as_array().into_iter().flatten())
+            .filter_map(|line| {
+                Some((
+                    line["service_date"].as_str()?.to_string(),
+                    money(&line["quantity"]),
+                ))
+            })
+            .collect::<Vec<_>>();
+        dated.sort();
+        dated
+    };
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    let offered = dated_positions(&[
+        &quote["line_items"],
+        &quote["delivered_services_outside_quote"],
+    ]);
+    assert_eq!(
+        offered
+            .iter()
+            .map(|(date, _)| date.clone())
+            .collect::<Vec<_>>(),
+        vec![day(2).to_string(), day(1).to_string()],
+        "{quote:?}"
+    );
+
+    // The final invoice: two hours of the first day on the quote line, the
+    // three of the second as the service outside it.
+    let second_report = quote["delivered_services_outside_quote"][0]["order_leistung_id"]
+        .as_str()
+        .expect("the second report is offered as a service of its own")
+        .to_string();
+    let (status, invoice) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 2 }],
+            "order_services": [{ "order_leistung_id": second_report, "quantity": 3 }],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let detail = invoice_detail(&ctx, &ceo, &invoice_id).await;
+    assert_eq!(
+        dated_positions(&[&detail["line_items"]]),
+        vec![
+            (day(2).to_string(), Decimal::from(2)),
+            (day(1).to_string(), Decimal::from(3)),
+        ],
+        "{detail:?}"
+    );
+
+    let (status, pdf) = raw_get(
+        &ctx.app,
+        &format!("/api/v1/invoices/{invoice_id}/pdf"),
+        &ceo,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
+    assert!(text.contains("DATUM"), "{text}");
+    // Each day stands in the period of the header and again in its row (the
+    // second report also carries its day in the description of its line).
+    let printed =
+        |date: chrono::NaiveDate| text.matches(&date.format("%d.%m.%Y").to_string()).count();
+    assert!(printed(day(2)) >= 2, "{text}");
+    assert!(printed(day(1)) >= 3, "{text}");
+
+    // Hours invoiced ahead with the first report linked afterwards: eight
+    // hours are not the work of that one day.
+    sqlx::query(
+        r#"UPDATE order_leistungen SET quantity = 8
+           WHERE order_id = $1
+             AND source_interpreter_report_id IN (
+                 SELECT report.id FROM interpreter_reports report WHERE report.hours = 2
+             )"#,
+    )
+    .bind(case.order_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let detail = invoice_detail(&ctx, &ceo, &invoice_id).await;
+    assert_eq!(
+        dated_positions(&[&detail["line_items"]]),
+        vec![(day(1).to_string(), Decimal::from(3))],
+        "{detail:?}"
+    );
+}
+
+/// Owner case 2026-11-29: eight interpreter hours invoiced ahead, then
+/// reports of two and three hours. Every report is weighed against the
+/// hours the order already carries, not only the first: the second report
+/// added three billable hours on top of the eight. Only hours beyond those
+/// on the order get a line of their own.
+#[tokio::test]
+async fn reports_within_hours_invoiced_ahead_add_no_billable_hours() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+
+    let services = || async {
+        sqlx::query_as::<_, (Decimal, String)>(
+            r#"SELECT quantity, status FROM order_leistungen
+               WHERE order_id = $1 AND status <> 'cancelled' ORDER BY created_at, id"#,
+        )
+        .bind(case.order_id)
+        .fetch_all(&ctx.pool)
+        .await
+        .unwrap()
+    };
+    report_hours(&ctx, &ceo, &case, 2.0, 3).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 2).await;
+    assert_eq!(
+        services().await,
+        vec![(Decimal::from(8), "invoiced".to_string())],
+        "five reported hours lie within the eight invoiced"
+    );
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert_eq!(
+        quote["delivered_services_outside_quote"],
+        json!([]),
+        "{quote:?}"
+    );
+    // The scheduler meets the covered report again: still nothing to add.
+    gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&ctx.state)
+        .await
+        .unwrap();
+    assert_eq!(services().await.len(), 1);
+
+    // Four more hours: nine in all, one beyond the eight.
+    report_hours(&ctx, &ceo, &case, 4.0, 1).await;
+    assert_eq!(
+        services().await,
+        vec![
+            (Decimal::from(8), "invoiced".to_string()),
+            (Decimal::from(1), "approved".to_string()),
+        ]
+    );
+}
+
+/// Owner decision 2026-11-29 («Так, за фактом»): interpreter hours paid ahead
+/// are settled by the hours worked. Eight hours on an interim, reports of two
+/// and three hours: the final credits the three hours not worked and names
+/// the days that were. Before, a service invoiced ahead counted as delivered
+/// in full and the eight hours stood.
+#[tokio::test]
+async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let case = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+
+    // No report yet says nothing about the hours worked: the paid hours
+    // stand, and a final after the interim still closes the order at 0,00 €.
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert!(
+        quote["line_items"][0]
+            .get("not_delivered_credit_quantity")
+            .is_none(),
+        "{quote:?}"
+    );
+    let (status, preview) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{}/final-preview", case.quote_id),
+        &ceo,
+        Some(json!({ "invoice_type": "final" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview:?}");
+    assert_eq!(money(&preview["total_gross"]), Decimal::ZERO, "{preview:?}");
+    assert_eq!(preview["rows"], json!([]), "{preview:?}");
+
+    report_hours(&ctx, &ceo, &case, 2.0, 2).await;
+    report_hours(&ctx, &ceo, &case, 3.0, 1).await;
+    let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
+    assert_eq!(
+        money(&quote["line_items"][0]["not_delivered_credit_quantity"]),
+        Decimal::from(3),
+        "{quote:?}"
+    );
+
+    // Nothing else to bill: the credit alone is no invoice. The difference
+    // goes back with a credit note on the interim.
+    let credit_gross = gross_of(Decimal::from(3), case.unit_price);
+    let (status, refused) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({ "invoice_type": "final" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "invoice_total_negative", "{refused:?}");
+    assert_eq!(money(&refused["credit_gross"]), credit_gross, "{refused:?}");
+
+    // With other work to bill the final carries the credit as a position.
+    let extra_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+               status, delivered_at, approved_at
+           ) VALUES ($1, $2, 'Zusatzbegleitung', 5, 80, 'EUR', 19, 'approved', now(), now())
+           RETURNING id"#,
+    )
+    .bind(case.order_id)
+    .bind(case.patient_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, final_invoice) = create_invoice(
+        &ctx,
+        &ceo,
+        &case.quote_id,
+        json!({
+            "invoice_type": "final",
+            "line_items": [],
+            "order_services": [{ "order_leistung_id": extra_id, "quantity": 5 }],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{final_invoice:?}");
+    let credit = final_invoice["line_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["source"] == "final_not_delivered_credit")
+        .unwrap_or_else(|| panic!("no credit line: {final_invoice:?}"));
+    assert_eq!(money(&credit["quantity"]), Decimal::from(-3), "{credit:?}");
+    assert_eq!(money(&credit["line_gross"]), -credit_gross, "{credit:?}");
+    assert_eq!(
+        money(&final_invoice["total_gross"]),
+        gross_of(Decimal::from(5), Decimal::from(80)) - credit_gross
+    );
+    let day = |days_ago: i64| {
+        (gmed_server::app_time::today() - chrono::Duration::days(days_ago))
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    assert_eq!(
+        credit["comment"],
+        format!("Erbracht: 2 Std. am {}, 3 Std. am {}", day(2), day(1)),
+        "{credit:?}"
+    );
+
+    // All eight worked: nothing to credit, nothing more to bill.
+    let full = interpreter_case(&ctx, &ceo, 8).await;
+    let (status, interim) = create_invoice(
+        &ctx,
+        &ceo,
+        &full.quote_id,
+        json!({ "invoice_type": "interim", "line_items": [{ "line_index": 0, "quantity": 8 }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
+    report_hours(&ctx, &ceo, &full, 8.0, 1).await;
+    let quote = get_quote(&ctx, &ceo, &full.quote_id).await;
+    assert!(
+        quote["line_items"][0]
+            .get("not_delivered_credit_quantity")
+            .is_none(),
+        "{quote:?}"
+    );
+    assert_eq!(
+        money(&quote["line_items"][0]["final_quantity"]),
+        Decimal::ZERO
+    );
+}

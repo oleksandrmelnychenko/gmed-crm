@@ -49,6 +49,7 @@ pub(crate) mod final_delivery;
 mod final_preview;
 pub(crate) mod ledger_text;
 pub(crate) mod line_comments;
+pub(crate) mod line_dates;
 pub(crate) mod line_terms;
 pub(crate) mod online_payment;
 mod patient_notices;
@@ -879,6 +880,9 @@ struct InvoicePdfLineItem {
     description: String,
     /// Remark printed under the description, see [`line_comments`].
     comment: Option<String>,
+    /// The day the position was rendered, see [`line_dates`]: the first
+    /// column of the positions table.
+    service_day: Option<NaiveDate>,
     quantity: String,
     unit_price: String,
     vat_rate: String,
@@ -1117,6 +1121,30 @@ pub(crate) fn invoice_line_profile_conflict(
             json!({}),
         )
     })
+}
+
+/// Error code of an invoice whose positions add up to less than nothing: the
+/// credit for what an earlier invoice billed and the order never delivered
+/// is larger than what the invoice bills.
+const INVOICE_TOTAL_NEGATIVE: &str = "invoice_total_negative";
+
+/// An invoice never has a negative amount: money billed too much on an
+/// earlier invoice is given back with a credit note on that invoice. Checked
+/// once the services outside the estimate have joined the positions — they
+/// may outweigh the credit (hours paid ahead and fewer worked, owner
+/// 2026-11-29).
+fn ensure_invoice_total_not_negative(
+    snapshot: &InvoiceCreationSnapshot,
+) -> Result<(), axum::response::Response> {
+    if snapshot.total_gross >= Decimal::ZERO {
+        return Ok(());
+    }
+    Err(coded_err(
+        StatusCode::CONFLICT,
+        INVOICE_TOTAL_NEGATIVE,
+        "The positions add up to a negative amount: more was billed before than was delivered. Credit the difference with a credit note on the earlier invoice",
+        json!({ "credit_gross": money::money_string(-snapshot.total_gross) }),
+    ))
 }
 
 fn estimate_terms_outdated(line_index: usize) -> axum::response::Response {
@@ -3571,6 +3599,9 @@ fn invoice_pdf_label<'a>(language: &str, key: &'a str) -> &'a str {
         ("ru", "item_description") => "Позиция",
         ("en", "item_description") => "Item",
         (_, "item_description") => "Leistung",
+        ("uk", "item_date") | ("ru", "item_date") => "Дата",
+        ("en", "item_date") => "Date",
+        (_, "item_date") => "Datum",
         ("uk", "item_quantity") => "К-сть",
         ("ru", "item_quantity") => "Кол-во",
         ("en", "item_quantity") => "Qty",
@@ -3753,6 +3784,7 @@ fn parse_invoice_pdf_line_items(line_items: &Value) -> Vec<InvoicePdfLineItem> {
             InvoicePdfLineItem {
                 description: invoice_pdf_value_to_string(item.get("description")),
                 comment: line_comments::line_comment(item),
+                service_day: None,
                 quantity: invoice_pdf_value_to_string(item.get("quantity")),
                 unit_price: invoice_pdf_value_to_string(item.get("unit_price")),
                 vat_rate: invoice_pdf_value_to_string(item.get("vat_rate")),
@@ -4956,7 +4988,17 @@ async fn build_selected_invoice_snapshot_on(
                         gross: billed.gross,
                     },
                 );
-                if let Some((line, amounts)) = credit {
+                if let Some((mut line, amounts)) = credit {
+                    // Hours paid ahead, fewer worked: the credit names the
+                    // days and hours that were worked.
+                    if let Some(remark) = delivery
+                        .lines
+                        .get(line_index)
+                        .and_then(|line| final_delivery::reported_days_remark(&line.reported_days))
+                        && let Some(map) = line.as_object_mut()
+                    {
+                        map.insert("comment".to_string(), json!(remark));
+                    }
                     total_net = (total_net + amounts.net).round_cents();
                     total_vat = (total_vat + amounts.vat).round_cents();
                     total_gross = (total_gross + amounts.gross).round_cents();
@@ -6403,7 +6445,7 @@ async fn load_invoice_detail(
     };
     let direct_document_ids = extract_external_document_ids(&raw_line_items);
     let source_line_ids = extract_source_line_ids(&raw_line_items);
-    let line_items = enrich_invoice_line_items(state, &raw_line_items).await?;
+    let mut line_items = enrich_invoice_line_items(state, &raw_line_items).await?;
 
     let supporting_documents = if direct_document_ids.is_empty() && source_line_ids.is_empty() {
         Vec::new()
@@ -6810,8 +6852,17 @@ async fn load_invoice_detail(
     .map_err(|e| {
         tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice recipient");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load invoice")
-    })?
-    .map(|recipient| recipient.to_json());
+    })?;
+    // The day each position was rendered, exactly as the printed invoice
+    // dates it: the invoice of a third-party payer carries no visit days.
+    if !recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.is_third_party_payer())
+        && let Err(e) = line_dates::attach_invoice_line_days(&state.db, &mut line_items).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "load the service days of invoice positions");
+    }
+    let recipient = recipient.map(|recipient| recipient.to_json());
     // A draft shows what its release will check about the recipient (missing
     // address, minor patient, recipient other than the contracting party).
     let release_checks = if row
@@ -7307,6 +7358,16 @@ async fn load_invoice_pdf_context_on(
     };
     let third_party_payer = recipient.is_third_party_payer();
     let mut pdf_lines = parse_invoice_pdf_line_items(&line_items);
+    // The day each position was rendered (owner 2026-11-28). A third-party
+    // payer reads categories and amounts only, no visit days.
+    if !third_party_payer {
+        for (line, day) in pdf_lines
+            .iter_mut()
+            .zip(line_dates::invoice_line_days(&mut *conn, &line_items).await?)
+        {
+            line.service_day = day;
+        }
+    }
     for (line, terms) in pdf_lines
         .iter_mut()
         .zip(line_terms::invoice_line_terms(&mut *conn, &line_items).await?)
@@ -7886,6 +7947,9 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
     layout.y_mm = top_mm - block_height_mm - 4.0;
 }
 
+/// Width of «Datum» in the positions table: `dd.mm.yyyy` on one line.
+const INVOICE_PDF_DATE_COLUMN_MM: f32 = 21.0;
+
 fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static str> {
     let language = context.language.as_str();
     // A draft has no number and no invoice date yet: it is printed as a
@@ -8172,38 +8236,51 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             4.0,
         );
     } else {
-        layout.table_row(
-            &[
-                (
-                    invoice_pdf_label(language, "item_description"),
-                    82.0,
-                    InvoicePdfCellAlign::Left,
-                ),
-                (
-                    invoice_pdf_label(language, "item_quantity"),
-                    18.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-                (
-                    invoice_pdf_label(language, "item_unit_price"),
-                    27.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-                (
-                    invoice_pdf_label(language, "item_vat_rate"),
-                    18.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-                (
-                    invoice_pdf_label(language, "item_total"),
-                    29.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-            ],
-            true,
-            true,
-            false,
-        );
+        // «Datum» leads the table when a position has its day (owner
+        // 2026-11-28); an invoice of undated positions (an advance) keeps
+        // the table without it.
+        let dated = context
+            .line_items
+            .iter()
+            .any(|item| item.service_day.is_some());
+        // The date takes its width from the description and the quantity.
+        let (description_width, quantity_width) = if dated { (65.0, 14.0) } else { (82.0, 18.0) };
+        let mut header = Vec::with_capacity(6);
+        if dated {
+            header.push((
+                invoice_pdf_label(language, "item_date"),
+                INVOICE_PDF_DATE_COLUMN_MM,
+                InvoicePdfCellAlign::Left,
+            ));
+        }
+        header.extend([
+            (
+                invoice_pdf_label(language, "item_description"),
+                description_width,
+                InvoicePdfCellAlign::Left,
+            ),
+            (
+                invoice_pdf_label(language, "item_quantity"),
+                quantity_width,
+                InvoicePdfCellAlign::Right,
+            ),
+            (
+                invoice_pdf_label(language, "item_unit_price"),
+                27.0,
+                InvoicePdfCellAlign::Right,
+            ),
+            (
+                invoice_pdf_label(language, "item_vat_rate"),
+                18.0,
+                InvoicePdfCellAlign::Right,
+            ),
+            (
+                invoice_pdf_label(language, "item_total"),
+                29.0,
+                InvoicePdfCellAlign::Right,
+            ),
+        ]);
+        layout.table_row(&header, true, true, false);
         for item in &context.line_items {
             let mut description = item.description.trim().to_string();
             if item.is_cost_passthrough {
@@ -8228,34 +8305,46 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             };
             let unit_price = format_invoice_pdf_money(&item.unit_price, &context.currency);
             let total = format_invoice_pdf_money(&item.line_gross, &context.currency);
-            layout.table_row(
-                &[
-                    (&description, 82.0, InvoicePdfCellAlign::Left),
-                    (quantity, 18.0, InvoicePdfCellAlign::Right),
-                    (&unit_price, 27.0, InvoicePdfCellAlign::Right),
-                    (&vat_rate, 18.0, InvoicePdfCellAlign::Right),
-                    (&total, 29.0, InvoicePdfCellAlign::Right),
-                ],
-                false,
-                false,
-                false,
-            );
+            let service_day = item
+                .service_day
+                .map(|day| day.format("%d.%m.%Y").to_string())
+                .unwrap_or_default();
+            let mut cells = Vec::with_capacity(6);
+            if dated {
+                cells.push((
+                    service_day.as_str(),
+                    INVOICE_PDF_DATE_COLUMN_MM,
+                    InvoicePdfCellAlign::Left,
+                ));
+            }
+            cells.extend([
+                (
+                    description.as_str(),
+                    description_width,
+                    InvoicePdfCellAlign::Left,
+                ),
+                (quantity, quantity_width, InvoicePdfCellAlign::Right),
+                (unit_price.as_str(), 27.0, InvoicePdfCellAlign::Right),
+                (vat_rate.as_str(), 18.0, InvoicePdfCellAlign::Right),
+                (total.as_str(), 29.0, InvoicePdfCellAlign::Right),
+            ]);
+            layout.table_row(&cells, false, false, false);
             // The discount on its own line under the position: the price
             // above is the list price, the total after the discount.
             if let Some(discount) = item.discount {
                 let text = invoice_pdf_discount_text(language, discount, &context.currency);
-                layout.table_row(
-                    &[
-                        (&text, 82.0, InvoicePdfCellAlign::Left),
-                        ("", 18.0, InvoicePdfCellAlign::Right),
-                        ("", 27.0, InvoicePdfCellAlign::Right),
-                        ("", 18.0, InvoicePdfCellAlign::Right),
-                        ("", 29.0, InvoicePdfCellAlign::Right),
-                    ],
-                    false,
-                    false,
-                    false,
-                );
+                let mut cells = Vec::with_capacity(6);
+                if dated {
+                    cells.push(("", INVOICE_PDF_DATE_COLUMN_MM, InvoicePdfCellAlign::Left));
+                }
+                cells.extend([
+                    (text.as_str(), description_width, InvoicePdfCellAlign::Left),
+                    ("", quantity_width, InvoicePdfCellAlign::Right),
+                    ("", 27.0, InvoicePdfCellAlign::Right),
+                    ("", 18.0, InvoicePdfCellAlign::Right),
+                    ("", 29.0, InvoicePdfCellAlign::Right),
+                ]);
+                layout.table_row(&cells, false, false, false);
             }
         }
         layout.spacer(6.0);
@@ -9917,6 +10006,9 @@ async fn create_patient_billing_invoice(
             Ok(ids) => extra_service_ids = ids,
             Err(response) => return response,
         }
+        if let Err(response) = ensure_invoice_total_not_negative(&value) {
+            return response;
+        }
         if let Err(response) =
             validate_invoice_creation_for_quote(&state, context, &invoice_type, false).await
         {
@@ -10685,6 +10777,9 @@ async fn create_invoice_from_quote(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_invoice_total_not_negative(&invoice_snapshot) {
+        return resp;
+    }
     if let Err(resp) =
         validate_invoice_creation_for_quote(&state, &ctx, &invoice_type, prepayment_basis).await
     {
@@ -16608,6 +16703,13 @@ async fn load_einvoice(
     };
     // Unit and exemption reason per line (QA3, `line_terms`).
     let terms = line_terms::invoice_line_terms(&mut *conn, &line_items).await?;
+    // The day of each position, as the printed row states it (XML = PDF):
+    // none for a third-party payer.
+    let line_days = if third_party_payer {
+        Vec::new()
+    } else {
+        line_dates::invoice_line_days(&mut *conn, &line_items).await?
+    };
     let lines = line_items
         .as_array()
         .map(Vec::as_slice)
@@ -16645,6 +16747,7 @@ async fn load_einvoice(
                     description.to_string()
                 },
                 note: line_comments::line_comment(line).filter(|_| !third_party_payer),
+                service_day: line_days.get(index).copied().flatten(),
                 quantity,
                 unit_net,
                 line_net: decimal(line.get("line_net")).unwrap_or(net),

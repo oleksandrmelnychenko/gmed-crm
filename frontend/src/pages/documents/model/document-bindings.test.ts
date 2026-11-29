@@ -497,9 +497,9 @@ describe("document template binding payloads", () => {
 
   it("never shows a raw English generation refusal (QA 2026-10-11 B-19)", () => {
     const treatmentPlan = new Error("Treatment plan template requires at least one appointment in scope");
-    expect(formatDocumentGenerationError(treatmentPlan, "ru")).toContain("план");
+    expect(formatDocumentGenerationError(treatmentPlan, "ru")).toContain("программы обследований");
     expect(formatDocumentGenerationError(treatmentPlan, "ru")).not.toContain("Treatment plan");
-    expect(formatDocumentGenerationError(treatmentPlan, "de")).toContain("Behandlungsplan");
+    expect(formatDocumentGenerationError(treatmentPlan, "de")).toContain("Untersuchungsplan");
     const leadOnly = Object.assign(new Error("The patient form is generated for a lead"), {
       code: "lead_document_only",
     });

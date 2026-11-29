@@ -46,6 +46,7 @@ import {
   recurringLineageSplitLabel,
   useRecurrenceLabels,
 } from "@/pages/appointments/model/recurrence";
+import { isMultiDayAppointment } from "@/pages/appointments/model/appointment-span";
 import { useAppointmentFormatters } from "@/pages/appointments/model/runtime-formatters";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import type { AppointmentDetail } from "@/pages/appointments/model/types";
@@ -90,7 +91,7 @@ function AppointmentOverviewSection({
     responseLabel,
     statusLabel,
   } = useAppointmentLabels();
-  const { formatAppointmentDateLabel } = useAppointmentFormatters();
+  const { formatAppointmentDateLabel, formatAppointmentSlotLabel } = useAppointmentFormatters();
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { t } = useLang();
   const { user } = useAuth();
@@ -274,16 +275,18 @@ function AppointmentOverviewSection({
             className="flex flex-wrap items-start gap-x-3 gap-y-2 border-t border-border/60 pt-3"
             data-testid="appointment-header-status"
           >
-            <span className="pt-1.5 text-xs font-medium text-muted-foreground">{t.users_status}</span>
+            <span className="pt-2.5 text-xs font-medium text-muted-foreground">{t.users_status}</span>
             <div className="min-w-0 flex-1">{statusControl}</div>
           </div>
         ) : null}
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-6 gap-y-3 border-t border-border/60 pt-3">
           <OverviewFact icon={Clock3} label={t.appointments_date}>
             <span className="block text-[15px] font-semibold leading-snug tabular-nums text-foreground">
-              {formatAppointmentDateLabel(detail.date)}
+              {isMultiDayAppointment(detail)
+                ? formatAppointmentSlotLabel(detail)
+                : formatAppointmentDateLabel(detail.date)}
             </span>
-            {detail.time_start ? (
+            {detail.time_start && !isMultiDayAppointment(detail) ? (
               <span className="block text-sm tabular-nums text-foreground">
                 {detail.time_start}
                 {detail.time_end ? ` - ${detail.time_end}` : ""}

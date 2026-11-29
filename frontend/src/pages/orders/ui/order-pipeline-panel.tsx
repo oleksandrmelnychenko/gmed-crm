@@ -21,6 +21,10 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { apiFetch } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+import {
+  isMultiDayAppointment,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 
 import {
   currentPipelineStage,
@@ -268,7 +272,7 @@ export function OrderPipelinePanel({
                 })}
               </div>
             ) : null}
-            <div>{openSection("medical", tx("План лечения", "Behandlungsplan"))}</div>
+            <div>{openSection("medical", tx("Программа обследований", "Untersuchungsplan"))}</div>
           </>
         )}
       </StageBlock>
@@ -356,7 +360,10 @@ export function OrderPipelinePanel({
                     </StaffLink>
                     <div className="text-xs text-muted-foreground">
                       {[
-                        `${formatDate(appointment.date)}${appointment.time_start ? ` ${appointment.time_start}` : ""}`,
+                        // A visit that ends on a later day reads with both days.
+                        isMultiDayAppointment(appointment)
+                          ? multiDayAppointmentLabel(appointment, formatDate)
+                          : `${formatDate(appointment.date)}${appointment.time_start ? ` ${appointment.time_start}` : ""}`,
                         appointment.provider_name,
                         appointment.doctor_name,
                         appointment.interpreter_name

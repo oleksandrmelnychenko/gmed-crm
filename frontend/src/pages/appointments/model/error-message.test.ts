@@ -163,3 +163,18 @@ describe("appointmentActionErrorMessage", () => {
     ).toBe("Заполните дату");
   });
 });
+
+describe("a visit over several days that cannot repeat", () => {
+  it("names the reason of the server's refusal in the UI language", () => {
+    const error = new ApiRequestError("multi-day appointments cannot recur", {
+      status: 422,
+      code: "Unprocessable Entity",
+      body: { code: "appointment_multi_day_recurrence" },
+    });
+    const message = appointmentActionErrorMessage(error, "Fallback");
+    expect([
+      "Повторяющийся приём не может длиться несколько дней.",
+      "Ein Serientermin kann nicht über mehrere Tage gehen.",
+    ]).toContain(message);
+  });
+});

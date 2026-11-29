@@ -8,6 +8,7 @@ import {
   localizePipelineAppointments,
   pipelineMissingLabel,
   pipelineStageSection,
+  type OrderPipelineAppointment,
   type OrderPipelineStage,
 } from "./order-pipeline";
 
@@ -70,5 +71,27 @@ describe("order pipeline", () => {
     });
     expect(localized.appointments[0].title).not.toBe(BLOCKED_MEDICAL_SLOT_TITLE);
     expect(localized.appointments[1].title).toBe("Cardiology follow-up");
+  });
+
+  it("keeps the end day of a visit that runs over several days", () => {
+    const base = {
+      appointment_type: "medical",
+      status: "planned",
+      location: null,
+      provider_name: null,
+      doctor_name: null,
+      interpreter_name: null,
+      interpreter_response: null,
+    };
+    const appointments: OrderPipelineAppointment[] = [
+      { ...base, id: "a", title: BLOCKED_MEDICAL_SLOT_TITLE, is_blocked: true,
+        date: "2026-12-01", end_date: "2026-12-02", time_start: "20:00", time_end: "10:00" },
+      { ...base, id: "b", title: "Check", date: "2026-12-03", end_date: null, time_start: null, time_end: null },
+      // An older server sends no end day at all.
+      { ...base, id: "c", title: "Check", date: "2026-12-04", time_start: null, time_end: null },
+    ];
+    const localized = localizePipelineAppointments({ appointments });
+    expect(localized.appointments.map((item) => item.end_date)).toEqual(["2026-12-02", null, undefined]);
+    expect(localized.appointments[0]).toMatchObject({ date: "2026-12-01", time_start: "20:00", time_end: "10:00" });
   });
 });

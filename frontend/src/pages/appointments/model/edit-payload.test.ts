@@ -68,6 +68,7 @@ const form = {
   checklistPhase: "preparation",
   title: " Updated control visit ",
   date: "2026-07-01",
+  endDate: "",
   timeStart: "11:00",
   timeEnd: "12:00",
   location: " Room 2 ",
@@ -88,6 +89,9 @@ const validationMessages = {
   medicalProviderRequired: "Provider or opt-out required",
   timePairError: "Provide both times or neither",
   timeRangeError: "End must be after start",
+  endDateBeforeStartError: "End date before the date",
+  endDateTooFarError: "End date too far",
+  multiDayRepeatError: "A visit of a series cannot run over several days",
   repeatIntervalError: "Repeat interval is invalid",
   repeatRequireEndError: "Choose one recurrence ending",
 };
@@ -380,5 +384,94 @@ describe("validateEditAppointmentForm", () => {
         validationMessages,
       ).error,
     ).toBe("Choose one recurrence ending");
+  });
+});
+
+describe("editing a visit that ends on a later day", () => {
+  const single = {
+    ...detail,
+    recurrence_series_id: null,
+    recurrence_frequency: null,
+    recurrence_interval: null,
+    recurrence_end_mode: null,
+    recurrence_count: null,
+    recurrence_until: null,
+    recurrence_series_size: 0,
+  } as unknown as AppointmentDetail;
+  const overnight = {
+    ...form,
+    repeatEnabled: false,
+    date: "2026-12-01",
+    endDate: "2026-12-02",
+    timeStart: "20:00",
+    timeEnd: "10:00",
+  } satisfies AppointmentFormState;
+  const build = (next: AppointmentFormState) =>
+    buildEditAppointmentUpdatePayload({
+      detail: single,
+      form: next,
+      recurrenceScope: "single",
+      canEditAppointmentType: false,
+      canManageChecklist: false,
+    }).payload;
+
+  it("always sends the end date: the day, or null for a visit of one day", () => {
+    expect(build(overnight)).toMatchObject({
+      date: "2026-12-01",
+      end_date: "2026-12-02",
+      time_start: "20:00",
+      time_end: "10:00",
+    });
+    expect(build({ ...overnight, endDate: "" })).toHaveProperty("end_date", null);
+    expect(build({ ...overnight, endDate: "2026-12-01" })).toHaveProperty("end_date", null);
+  });
+
+  it("loads the end date of the saved visit into the form", () => {
+    expect(buildEditAppointmentForm({ ...single, end_date: "2026-07-02" }).endDate).toBe(
+      "2026-07-02",
+    );
+    expect(buildEditAppointmentForm({ ...single, end_date: null }).endDate).toBe("");
+    expect(buildEditAppointmentForm(single).endDate).toBe("");
+  });
+
+  it("accepts an end time before the start only with a later end date", () => {
+    expect(validateEditAppointmentForm(single, overnight, "single", validationMessages).error).toBe(
+      "",
+    );
+    expect(
+      validateEditAppointmentForm(
+        single,
+        { ...overnight, endDate: "" },
+        "single",
+        validationMessages,
+      ).error,
+    ).toBe("End must be after start");
+  });
+
+  it("rejects an end date before the date and a span of more than 60 days", () => {
+    expect(
+      validateEditAppointmentForm(
+        single,
+        { ...overnight, endDate: "2026-11-30" },
+        "single",
+        validationMessages,
+      ).error,
+    ).toBe("End date before the date");
+    expect(
+      validateEditAppointmentForm(
+        single,
+        { ...overnight, endDate: "2027-01-31" },
+        "single",
+        validationMessages,
+      ).error,
+    ).toBe("End date too far");
+  });
+
+  it("refuses an end date on a visit of a series, whatever the scope", () => {
+    for (const scope of ["single", "following", "series"] as const) {
+      expect(
+        validateEditAppointmentForm(detail, overnight, scope, validationMessages).error,
+      ).toBe("A visit of a series cannot run over several days");
+    }
   });
 });

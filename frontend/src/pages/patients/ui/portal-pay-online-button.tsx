@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CreditCard, LoaderCircle } from "lucide-react";
 
+import { MollieMark } from "@/components/mollie-mark";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,7 @@ export function PortalPayOnlineButton({
       >
         {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <CreditCard className="size-3.5" />}
         {lang === "de" ? "Online bezahlen" : "Оплатить онлайн"}
+        <MollieMark className="h-4 bg-white px-1 text-[10px] text-black dark:bg-black dark:text-white" />
       </Button>
       {failed ? (
         <span role="alert" className="text-xs text-destructive">

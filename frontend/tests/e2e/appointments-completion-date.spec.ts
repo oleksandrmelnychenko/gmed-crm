@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { coldStartTestTimeout, lazyPageLoad } from "./lazy-pages";
+import { chooseComboboxOption } from "./helpers";
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
@@ -198,9 +199,7 @@ async function expectWorkflowReady(page: Page) {
   await expect(
     page.getByRole("button", { name: completeAndScheduleButton }).first(),
   ).toBeVisible(lazyPageLoad);
-  await expect(
-    page.getByRole("button", { name: completedStatusButton }),
-  ).toBeVisible();
+  await expect(page.getByTestId("appointment-status-select").first()).toBeVisible();
 }
 
 async function openReportReview(page: Page) {
@@ -281,9 +280,12 @@ test.describe("appointment completion date rule", () => {
     const { statusPosts } = await openMockedAppointment(page, berlinDate(10));
     await expectWorkflowReady(page);
 
-    const completed = page.getByRole("button", { name: completedStatusButton });
-    await expect(completed).toBeDisabled();
-    await expect(completed).toHaveAttribute("title", dateHint);
+    // The statuses are one combobox: the closed one is a disabled option,
+    // the others stay available.
+    await page.getByTestId("appointment-status-select").first().click();
+    await expect(page.getByRole("option", { name: completedStatusButton })).toBeDisabled();
+    await expect(page.getByRole("option", { name: /^Läuft$/ })).toBeEnabled();
+    await page.keyboard.press("Escape");
     await expect(
       page.getByTestId("appointment-status-completion-date-hint"),
     ).toHaveText(dateHint);
@@ -292,12 +294,8 @@ test.describe("appointment completion date rule", () => {
       .first();
     await expect(completeAndSchedule).toBeDisabled();
     await expect(completeAndSchedule).toHaveAttribute("title", dateHint);
-    // One hint per card: the status toggle carries it under its buttons.
+    // One hint per card: the status combobox carries it underneath.
     await expect(page.getByText(dateHint, { exact: true })).toHaveCount(1);
-    // Other statuses stay available.
-    await expect(page.getByRole("button", { name: /^Läuft$/ })).toBeEnabled();
-
-    await completed.click({ force: true });
     expect(statusPosts).toEqual([]);
   });
 
@@ -313,7 +311,11 @@ test.describe("appointment completion date rule", () => {
       page.getByTestId("appointment-status-completion-date-hint"),
     ).toHaveCount(0);
 
-    await page.getByRole("button", { name: completedStatusButton }).click();
+    await chooseComboboxOption(
+      page,
+      page.getByTestId("appointment-status-select").first(),
+      completedStatusButton,
+    );
     await expect.poll(() => statusPosts).toEqual([
       { status: "completed", recurrence_scope: "single" },
     ]);

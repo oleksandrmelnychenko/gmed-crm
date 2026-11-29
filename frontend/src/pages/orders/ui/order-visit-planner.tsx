@@ -15,6 +15,10 @@ import {
   appointmentTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import {
+  appointmentEndDateBounds,
+  isMultiDayAppointment,
+} from "@/pages/appointments/model/appointment-span";
+import {
   assignableInterpreterOptions,
   type InterpreterOption,
 } from "@/pages/appointments/model/types";
@@ -39,17 +43,23 @@ import {
   gridDays,
   gridRangeLabel,
   gridSlots,
-  busyRange,
+  busySpanLabel,
+  busyWindowEnd,
   conflictDetailText,
   draftConflictDetails,
+  draftDurationForEnd,
+  draftSpan,
+  draftSpanLabel,
+  edgeMarkerLabel,
   existingVisitAt,
+  gridDaySegment,
+  isMultiDayDraft,
   layoutLanes,
   patientTakenSlotStarts,
   coveredSlotStarts,
   minutesToTime,
   newDraft,
   scopesLabel,
-  timeToMinutes,
   type BatchFailure,
   type BusySlot,
   type DraftVisit,
@@ -60,13 +70,16 @@ import {
   readStoredPlannerDrafts,
   writeStoredPlannerDrafts,
 } from "../model/order-visit-planner";
+import { useEndDateRefusal } from "./end-date-refusal";
 import { PlanningDoctorPicker } from "./order-appointment-entry";
 
 const ROW_PX = 28;
+/** An edge marker: a visit's part of the day outside the visible hours. */
+const EDGE_MARKER_PX = 16;
 /** Room the popover needs below its slot before it opens higher up. */
 const POPOVER_HEIGHT_PX = 330;
-/** The visit editor: wider, with two-line texts and the long durations. */
-const EDITOR_HEIGHT_PX = 400;
+/** The visit editor: wider, with two-line texts, the long durations and the end day. */
+const EDITOR_HEIGHT_PX = 456;
 const INTERPRETER_META_TTL_MS = 120_000;
 const DRY_RUN_DELAY_MS = 500;
 
@@ -99,6 +112,12 @@ type OrderVisitPlannerProps = {
   preferredSpecialtyCodes?: readonly string[];
   /** A patient order's visits on the grid not created yet, after every change. */
   onPendingChange?: (count: number) => void;
+  /**
+   * The order's work types from the estimate («Кардиология: Обследование и
+   * консультация кардиолога»): the visit editor offers them as the title
+   * (owner 2026-11-28: «а как тут из сметы добавить?»).
+   */
+  workTypes?: readonly PlannerWorkType[];
   /** The order's visits still «Запланирован»: their card offers the confirmation. */
   plannedVisitIds?: ReadonlySet<string>;
   /** Visits being confirmed right now. */
@@ -107,10 +126,26 @@ type OrderVisitPlannerProps = {
   onConfirmVisit?: (appointmentId: string) => void;
 };
 
+/** A work type of the order's estimate, as the pipeline names it. */
+export type PlannerWorkType = {
+  id: string;
+  name_de: string;
+  name_ru: string;
+  specialization_de: string;
+  specialization_ru: string;
+};
+
 type DragPayload = { kind: "draft"; key: string };
 
-/** What the popover next to the grid shows: «Какой врач?» for a slot, or a visit's settings. */
-type Popover = { kind: "slot"; date: string; start: number } | { kind: "draft"; key: string } | null;
+/**
+ * What the popover next to the grid shows: «Какой врач?» for a slot, or a
+ * visit's settings. `day` is the column a visit of several days was clicked
+ * in; without it the editor opens at the visit's first visible day.
+ */
+type Popover =
+  | { kind: "slot"; date: string; start: number }
+  | { kind: "draft"; key: string; day?: string }
+  | null;
 
 function failuresOf(error: unknown): BatchFailure[] | null {
   if (!(error instanceof ApiRequestError)) return null;
@@ -135,6 +170,7 @@ export function OrderVisitPlanner({
   mode = "create",
   preferredSpecialtyCodes = [],
   onPendingChange,
+  workTypes = [],
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
@@ -245,7 +281,7 @@ export function OrderVisitPlanner({
   );
   const busyBounds = useMemo(() => {
     let from = days[0];
-    let to = days[days.length - 1];
+    let to = busyWindowEnd(days, drafts);
     for (const draft of drafts) {
       if (draft.date < from) from = draft.date;
       if (draft.date > to) to = draft.date;
@@ -269,6 +305,7 @@ export function OrderVisitPlanner({
     };
   }, []);
 
+  // Taken time of the week; covers drafts outside the visible week and overnight visits past Sunday.
   useEffect(() => {
     let cancelled = false;
     const [from, to] = busyBounds.split("|");
@@ -413,7 +450,13 @@ export function OrderVisitPlanner({
     setDrafts((current) =>
       current.map((draft) =>
         draft.key === key
-          ? { ...draft, date, start, duration: snapDuration(draft.duration) }
+          ? {
+              ...draft,
+              date,
+              start,
+              // A visit of one day ends by 20:00 (snapped to valid durations); one that runs overnight keeps its length.
+              duration: isMultiDayDraft(draft) ? draft.duration : snapDuration(draft.duration),
+            }
           : draft,
       ),
     );
@@ -434,6 +477,20 @@ export function OrderVisitPlanner({
     });
     setPopover(null);
   };
+  // «Дата окончания» and «Конец» set the visit's length. A day before the
+  // start or too far away is not taken: the field says why, the visit keeps its end.
+  const endDateRefusal = useEndDateRefusal(lang);
+  const endDateRefusalRef = useRef(endDateRefusal);
+  endDateRefusalRef.current = endDateRefusal;
+  const changeDraftEnd = (draft: DraftVisit, endDate: string, timeEnd: string) => {
+    const next = draftDurationForEnd(draft, endDate, timeEnd);
+    if (next.problem === null) updateDraft(draft.key, { duration: next.duration });
+  };
+  // Another visit's editor (or none) starts without the refusal of the last one.
+  const editedDraftKey = popover?.kind === "draft" ? popover.key : null;
+  useEffect(() => {
+    endDateRefusalRef.current.reset();
+  }, [editedDraftKey]);
 
   useEffect(() => {
     if (!popover) return;
@@ -443,6 +500,8 @@ export function OrderVisitPlanner({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (popoverElement.current?.querySelector('[aria-expanded="true"]')) return;
+      // The same for the open calendar or time list of «Дата окончания» / «Конец».
+      if (document.querySelector(".gmed-picker-paper")) return;
       setPopover(null);
     };
     window.addEventListener("keydown", onKey, true);
@@ -534,8 +593,19 @@ export function OrderVisitPlanner({
 
   const activeDraft =
     popover?.kind === "draft" ? drafts.find((draft) => draft.key === popover.key) ?? null : null;
-  const popoverDate = popover?.kind === "slot" ? popover.date : activeDraft?.date ?? null;
-  const popoverStart = popover?.kind === "slot" ? popover.start : activeDraft?.start ?? null;
+  const activeSpan = activeDraft ? draftSpan(activeDraft) : null;
+  // The editor opens next to the clicked part of the visit, else at its first day on the grid.
+  const activeAnchor = (() => {
+    if (!activeDraft || !activeSpan || popover?.kind !== "draft") return null;
+    const clicked = popover.day && days.includes(popover.day) ? [popover.day] : [];
+    for (const day of [...clicked, ...days]) {
+      const segment = gridDaySegment(activeSpan, day);
+      if (segment) return { date: day, start: day === activeDraft.date ? activeDraft.start : segment.start };
+    }
+    return { date: activeDraft.date, start: activeDraft.start };
+  })();
+  const popoverDate = popover?.kind === "slot" ? popover.date : activeAnchor?.date ?? null;
+  const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
   const interpreterOptions = assignableInterpreterOptions(interpreters, activeDraft?.interpreterId);
 
   const renderPopover = (day: string, dayIndex: number) => {
@@ -610,7 +680,8 @@ export function OrderVisitPlanner({
         </div>
       );
     }
-    if (!activeDraft) return null;
+    if (!activeDraft || !activeSpan) return null;
+    const activeEndDate = activeSpan.end_date;
     return (
       <div
         data-testid="order-visit-planner-editor"
@@ -624,8 +695,14 @@ export function OrderVisitPlanner({
         <div>
           <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
           <div className="text-xs text-muted-foreground tabular-nums">
-            {plannedDayLabel(activeDraft.date, lang)}, {minutesToTime(activeDraft.start)}–
-            {minutesToTime(activeDraft.start + activeDraft.duration)}
+            {activeEndDate ? (
+              `${plannedDayLabel(activeDraft.date, lang)}, ${activeSpan.time_start} – ${plannedDayLabel(activeEndDate, lang)}, ${activeSpan.time_end}`
+            ) : (
+              <>
+                {plannedDayLabel(activeDraft.date, lang)}, {minutesToTime(activeDraft.start)}–
+                {minutesToTime(activeDraft.start + activeDraft.duration)}
+              </>
+            )}
           </div>
         </div>
         <Input
@@ -635,22 +712,86 @@ export function OrderVisitPlanner({
           onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
           className="h-8 text-[13px]"
         />
-        <div className="flex flex-wrap gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
-          {VISIT_DURATIONS.map((minutes) => (
-            <Button
-              key={minutes}
-              type="button"
-              size="sm"
-              variant={activeDraft.duration === minutes ? "default" : "outline"}
-              aria-pressed={activeDraft.duration === minutes}
-              disabled={activeDraft.start + minutes > GRID_END_MINUTES}
-              className="h-7 px-2 text-xs"
-              onClick={() => updateDraft(activeDraft.key, { duration: minutes })}
-            >
-              {visitDurationLabel(minutes, de)}
-            </Button>
-          ))}
+        {workTypes.length > 0 ? (
+          <NativeComboboxSelect
+            aria-label={tx("Из сметы", "Aus dem Kostenvoranschlag")}
+            data-testid="order-visit-planner-work-type"
+            value=""
+            onChange={(event) => {
+              const picked = workTypes.find((item) => item.id === event.target.value);
+              // Visit titles are written in German; the list reads in the staff language.
+              if (picked) updateDraft(activeDraft.key, { title: picked.name_de || picked.name_ru });
+            }}
+            className={appointmentSelectControlClassName}
+          >
+            <option value="">{tx("Из сметы…", "Aus dem Kostenvoranschlag…")}</option>
+            {workTypes.map((item) => (
+              <option key={item.id} value={item.id}>
+                {de
+                  ? `${item.specialization_de}: ${item.name_de}`
+                  : `${item.specialization_ru}: ${item.name_ru}`}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+        ) : null}
+        {/* The durations are for a visit of one day; an end day sets the length itself. */}
+        {activeEndDate ? null : (
+          <div className="flex flex-wrap gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
+            {VISIT_DURATIONS.map((minutes) => (
+              <Button
+                key={minutes}
+                type="button"
+                size="sm"
+                variant={activeDraft.duration === minutes ? "default" : "outline"}
+                aria-pressed={activeDraft.duration === minutes}
+                disabled={activeDraft.start + minutes > GRID_END_MINUTES}
+                className="h-7 px-2 text-xs"
+                onClick={() => updateDraft(activeDraft.key, { duration: minutes })}
+              >
+                {visitDurationLabel(minutes, de)}
+              </Button>
+            ))}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-xs text-muted-foreground">
+            <span className="block">{tx("Дата окончания", "Enddatum")}</span>
+            {endDateRefusal.wrap(
+              <Input
+                // Each visit starts with its own field: nothing typed for another one stays in it.
+                key={activeDraft.key}
+                type="date"
+                data-testid="order-visit-planner-end-date"
+                {...appointmentEndDateBounds(activeDraft.date)}
+                value={activeEndDate ?? ""}
+                aria-invalid={endDateRefusal.message ? true : undefined}
+                onPickerValidation={endDateRefusal.onPickerValidation}
+                onChange={(event) => changeDraftEnd(activeDraft, event.target.value, activeSpan.time_end)}
+                className="h-8 text-[13px] text-foreground"
+              />,
+            )}
+          </label>
+          {activeEndDate ? (
+            <label className="space-y-1 text-xs text-muted-foreground">
+              <span className="block">{tx("Конец", "Ende")}</span>
+              <Input
+                type="time"
+                data-testid="order-visit-planner-end-time"
+                value={activeSpan.time_end}
+                onChange={(event) => {
+                  // A half-typed time is no end yet: the visit keeps the one it has.
+                  if (event.target.value) changeDraftEnd(activeDraft, activeEndDate, event.target.value);
+                }}
+                className="h-8 text-[13px] text-foreground"
+              />
+            </label>
+          ) : null}
         </div>
+        {endDateRefusal.message ? (
+          <p role="alert" data-testid="order-visit-planner-end-error" className="text-xs text-rose-700 dark:text-rose-400">
+            {endDateRefusal.message}
+          </p>
+        ) : null}
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -707,7 +848,17 @@ export function OrderVisitPlanner({
             <Trash2 className="size-3.5" />
             {tx("Убрать", "Entfernen")}
           </Button>
-          <Button type="button" size="sm" className="h-7" onClick={() => setPopover(null)}>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7"
+            onClick={() => {
+              // «Дата окончания» shows a day it did not take: the editor stays
+              // and says why, instead of closing over the visit's previous end.
+              if (endDateRefusal.refused) endDateRefusal.show();
+              else setPopover(null);
+            }}
+          >
             {tx("Готово", "Fertig")}
           </Button>
         </div>
@@ -840,19 +991,25 @@ export function OrderVisitPlanner({
           {days.map((day, dayIndex) => {
             const covered = coveredSlotStarts(day, busy, drafts);
             const taken = patientTakenSlotStarts(day, busy);
-            const dayBusy = busy.filter((slot) => slot.date === day);
+            // Every visit that touches the day, with its part of it: one that
+            // began the day before takes the morning, one that ends later the evening.
+            const dayBusy = busy.flatMap((slot, index) => {
+              const segment = gridDaySegment(slot, day);
+              return segment ? [{ slot, segment, id: `busy-${index}` }] : [];
+            });
+            const dayDrafts = drafts.flatMap((draft) => {
+              const span = draftSpan(draft);
+              const segment = gridDaySegment(span, day);
+              return segment ? [{ draft, span, segment }] : [];
+            });
             // The patient's existing visits and the new ones share the column side by side.
             const lanes = layoutLanes([
               ...dayBusy
-                .map((slot, index) => ({ slot, index }))
-                .filter(({ slot }) => slot.scopes.includes("patient"))
-                .map(({ slot, index }) => {
-                  const [start, end] = busyRange(slot);
-                  return { id: `busy-${index}`, start, end };
-                }),
-              ...drafts
-                .filter((draft) => draft.date === day)
-                .map((draft) => ({ id: draft.key, start: draft.start, end: draft.start + draft.duration })),
+                .filter(({ slot, segment }) => !segment.edge && slot.scopes.includes("patient"))
+                .map(({ id, segment }) => ({ id, start: segment.start, end: segment.end })),
+              ...dayDrafts
+                .filter(({ segment }) => !segment.edge)
+                .map(({ draft, segment }) => ({ id: draft.key, start: segment.start, end: segment.end })),
             ]);
             const laneStyle = (id: string) => {
               const place = lanes.get(id);
@@ -860,6 +1017,21 @@ export function OrderVisitPlanner({
               return {
                 left: `calc(${(place.lane * 100) / place.lanes}% + 2px)`,
                 width: `calc(${100 / place.lanes}% - 4px)`,
+              };
+            };
+            // Parts outside the visible hours: markers side by side at the column's edge.
+            const edgeIds = { top: [] as string[], bottom: [] as string[] };
+            for (const { id, segment } of dayBusy) if (segment.edge) edgeIds[segment.edge].push(id);
+            for (const { draft, segment } of dayDrafts) if (segment.edge) edgeIds[segment.edge].push(draft.key);
+            const edgeStyle = (id: string, edge: "top" | "bottom") => {
+              const ids = edgeIds[edge];
+              const share = 100 / ids.length;
+              return {
+                ...(edge === "top" ? { top: 1 } : { bottom: 1 }),
+                height: EDGE_MARKER_PX,
+                ...(ids.length === 1
+                  ? { left: 2, right: 2 }
+                  : { left: `calc(${ids.indexOf(id) * share}% + 2px)`, width: `calc(${share}% - 4px)` }),
               };
             };
             return (
@@ -908,11 +1080,35 @@ export function OrderVisitPlanner({
                 </button>
               ))}
               {dayBusy
-                .map((slot, index) => {
-                  const start = Math.max(timeToMinutes(slot.time_start) ?? GRID_START_MINUTES, GRID_START_MINUTES);
-                  const end = Math.min(timeToMinutes(slot.time_end) ?? GRID_END_MINUTES, GRID_END_MINUTES);
-                  if (end <= start) return null;
+                .map(({ slot, segment, id }) => {
+                  const { start, end } = segment;
                   const own = slot.scopes.includes("patient");
+                  // «10:00–11:00», or both days of taken time that ends on a later day.
+                  const range = busySpanLabel(slot);
+                  if (segment.edge) {
+                    const text = own
+                      ? `${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""}`
+                      : `${range} ${tx("Занято", "Belegt")}: ${scopesLabel(slot.scopes, lang)}`;
+                    return (
+                      <div
+                        key={id}
+                        data-testid="order-visit-planner-edge"
+                        data-edge={segment.edge}
+                        title={text.trim()}
+                        className={cn(
+                          "pointer-events-none absolute overflow-hidden whitespace-nowrap rounded border px-1 text-[10px] font-semibold leading-[14px] tabular-nums",
+                          own
+                            ? "z-[2] border-l-4 border-slate-300 border-l-slate-500 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            : "z-[1] border-border bg-card bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_6px,transparent_6px_10px)] text-muted-foreground",
+                        )}
+                        style={edgeStyle(id, segment.edge)}
+                      >
+                        <span className={own ? undefined : "rounded-sm bg-card/90 px-0.5"}>
+                          {edgeMarkerLabel(segment, lang)}
+                        </span>
+                      </div>
+                    );
+                  }
                   if (own) {
                     const who = [slot.doctor_name, slot.provider_name].filter(Boolean).join(" · ");
                     // A visit of this order still «Запланирован»: the clinic's
@@ -920,9 +1116,9 @@ export function OrderVisitPlanner({
                     const visitId = slot.same_order && slot.id && plannedVisitIds?.has(slot.id) && onConfirmVisit ? slot.id : null;
                     return (
                       <div
-                        key={`busy-${index}`}
+                        key={id}
                         data-testid="order-visit-planner-existing"
-                        title={`${tx("Уже записан", "Schon gebucht")}: ${slot.time_start ?? ""}–${slot.time_end ?? ""} ${slot.title ?? ""} ${who}`}
+                        title={`${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""} ${who}`}
                         className={cn(
                           "pointer-events-none absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
                           visitId ? "border-l-amber-500 pr-6" : "border-l-slate-500",
@@ -930,12 +1126,10 @@ export function OrderVisitPlanner({
                         style={{
                           top: topOf(start) + 1,
                           height: ((end - start) / GRID_STEP_MINUTES) * ROW_PX - 2,
-                          ...laneStyle(`busy-${index}`),
+                          ...laneStyle(id),
                         }}
                       >
-                        <span className="font-semibold tabular-nums">
-                          {slot.time_start ?? ""}–{slot.time_end ?? ""}
-                        </span>{" "}
+                        <span className="font-semibold tabular-nums">{range}</span>{" "}
                         {slot.title ?? tx("Приём пациента", "Termin des Patienten")}
                         {who ? <span className="block truncate text-slate-600 dark:text-slate-300">{who}</span> : null}
                         <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -967,48 +1161,80 @@ export function OrderVisitPlanner({
                   const text = `${tx("Занято", "Belegt")}: ${scopesLabel(slot.scopes, lang)}`;
                   return (
                     <div
-                      key={`busy-${index}`}
+                      key={id}
                       data-testid="order-visit-planner-busy"
-                      title={`${slot.time_start ?? ""}–${slot.time_end ?? ""} ${text}`}
+                      title={`${range} ${text}`}
                       className="pointer-events-none absolute inset-x-0.5 z-[1] overflow-hidden rounded border border-border bg-card bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_6px,transparent_6px_10px)] px-1 text-[11px] leading-4 text-muted-foreground"
                       style={{ top: topOf(start) + 1, height: ((end - start) / GRID_STEP_MINUTES) * ROW_PX - 2 }}
                     >
-                      <span className="rounded-sm bg-card/90 px-0.5">{`${slot.time_start ?? ""} ${text}`}</span>
+                      <span className="rounded-sm bg-card/90 px-0.5">
+                        {`${isMultiDayAppointment(slot) ? range : (slot.time_start ?? "")} ${text}`}
+                      </span>
                     </div>
                   );
                 })}
-              {drafts
-                .filter((draft) => draft.date === day)
-                .map((draft) => (
+              {dayDrafts.map(({ draft, span, segment }) => {
+                const multiDay = Boolean(span.end_date);
+                const tone = cn(
+                  toneOf(draft.doctor),
+                  conflictText(draft) && "ring-2 ring-rose-500",
+                  popover?.kind === "draft" && popover.key === draft.key && "ring-2 ring-orange-500",
+                );
+                // A visit of several days opens its editor next to the clicked day.
+                const open = () =>
+                  setPopover(multiDay ? { kind: "draft", key: draft.key, day } : { kind: "draft", key: draft.key });
+                if (segment.edge) {
+                  return (
+                    <button
+                      key={draft.key}
+                      type="button"
+                      data-testid="order-visit-planner-draft-part"
+                      data-edge={segment.edge}
+                      title={`${draftSpanLabel(draft)} ${doctorName(draft.doctor)}`}
+                      onClick={open}
+                      className={cn(
+                        "absolute z-[5] overflow-hidden whitespace-nowrap rounded border px-1 text-left text-[10px] font-semibold leading-[14px] tabular-nums text-foreground",
+                        tone,
+                      )}
+                      style={edgeStyle(draft.key, segment.edge)}
+                    >
+                      {edgeMarkerLabel(segment, lang)}
+                    </button>
+                  );
+                }
+                return (
                   <button
                     key={draft.key}
                     type="button"
-                    draggable={!saving}
-                    data-testid="order-visit-planner-draft"
+                    // The visit is moved by its first day; its later days follow.
+                    draggable={!saving && segment.startsHere}
+                    data-testid={segment.startsHere ? "order-visit-planner-draft" : "order-visit-planner-draft-part"}
+                    title={multiDay ? `${draftSpanLabel(draft)} ${doctorName(draft.doctor)}` : undefined}
                     onDragStart={() => {
-                      if (!saving) dragRef.current = { kind: "draft", key: draft.key };
+                      if (!saving && segment.startsHere) dragRef.current = { kind: "draft", key: draft.key };
                     }}
                     onClick={() => {
-                      if (!saving) setPopover({ kind: "draft", key: draft.key });
+                      if (!saving) open();
                     }}
                     className={cn(
                       "absolute z-[5] overflow-hidden rounded border px-1 text-left text-[11px] leading-4 text-foreground",
-                      toneOf(draft.doctor),
-                      conflictText(draft) && "ring-2 ring-rose-500",
-                      popover?.kind === "draft" && popover.key === draft.key && "ring-2 ring-orange-500",
+                      tone,
                     )}
                     style={{
-                      top: topOf(draft.start) + 1,
-                      height: (draft.duration / GRID_STEP_MINUTES) * ROW_PX - 2,
+                      top: topOf(segment.start) + 1,
+                      height: ((segment.end - segment.start) / GRID_STEP_MINUTES) * ROW_PX - 2,
                       ...laneStyle(draft.key),
                     }}
                   >
-                    <span className="font-semibold tabular-nums">{minutesToTime(draft.start)}</span>{" "}
+                    <span className="font-semibold tabular-nums">
+                      {multiDay ? draftSpanLabel(draft) : minutesToTime(draft.start)}
+                    </span>{" "}
                     {doctorName(draft.doctor)}
                     {draft.title && draft.title !== doctorName(draft.doctor) ? ` · ${draft.title}` : ""}
                     {draft.interpreterNeeded ? ` · ${tx("переводчик", "Dolmetscher")}` : ""}
                   </button>
-                ))}
+                );
+              })}
               {renderPopover(day, dayIndex)}
             </div>
             );
@@ -1050,9 +1276,7 @@ export function OrderVisitPlanner({
                     className="cursor-pointer border-t border-border/60 hover:bg-muted/30"
                   >
                     <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
-                    <td className="px-3 py-1.5 tabular-nums">
-                      {minutesToTime(draft.start)}–{minutesToTime(draft.start + draft.duration)}
-                    </td>
+                    <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
                     <td className="px-3 py-1.5">{doctorName(draft.doctor)}</td>
                     <td className="px-3 py-1.5">{draft.title || "—"}</td>
                     <td className="px-3 py-1.5">{draft.interpreterNeeded ? tx("нужен", "benötigt") : "—"}</td>

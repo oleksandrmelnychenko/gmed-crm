@@ -87,6 +87,58 @@ fn remember(key: (String, String), value: Option<String>) {
     }
 }
 
+/// One short staff-written text in the target language, for a document the
+/// server writes itself (the patient's programme of examinations). `None`
+/// when the service is off, the text already is in that language, is no
+/// label, or could not be translated: the caller keeps the original.
+pub(crate) async fn translate_short_text(
+    state: &AppState,
+    text: &str,
+    target_language: &str,
+) -> Option<String> {
+    let target = target_language.trim().to_ascii_lowercase();
+    let text = text.trim();
+    if !TARGET_LANGUAGES.contains(&target.as_str())
+        || text.is_empty()
+        || text.chars().count() > MAX_TEXT_CHARS
+        || !state
+            .machine_translation
+            .capability()
+            .external_calls_enabled
+    {
+        return None;
+    }
+    let key = (target.clone(), text.to_string());
+    if let Some(known) = cached(&key) {
+        return known;
+    }
+    let _permit = SLOTS
+        .get_or_init(|| Semaphore::new(1))
+        .acquire()
+        .await
+        .ok()?;
+    match state
+        .machine_translation
+        .translate(text, None, &target)
+        .await
+    {
+        Ok(result) => {
+            let value = Some(result.text.trim().to_string())
+                .filter(|value| !value.is_empty() && value != text);
+            remember(key, value.clone());
+            value
+        }
+        Err(MachineTranslationError::UnsupportedLanguage) => {
+            remember(key, None);
+            None
+        }
+        Err(error) => {
+            tracing::warn!(code = error.code(), "document text translation failed");
+            None
+        }
+    }
+}
+
 /// `POST /translations/texts`: every signed-in user, patients included. The
 /// answer lists each distinct text with its translation, or `null` when the
 /// text already is in the target language or could not be translated.

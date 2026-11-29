@@ -5,7 +5,10 @@ import {
   applyAppointmentCreateContext,
   blankAppointmentForm,
   buildEditAppointmentForm,
+  buildFollowUpVisitForm,
   blankAppointmentFormForCurrentUser,
+  followUpSourceSlot,
+  hasAppointmentFormChanges,
   appointmentReturnPath,
   defaultAppointmentOwnerUserId,
   nextAppointmentForm,
@@ -258,5 +261,80 @@ describe("appointment create context", () => {
     expect(applyAppointmentCreateContext(blank, { orderId: "order-1" })).toBe(
       blank,
     );
+  });
+});
+
+describe("the end date in appointment forms", () => {
+  const overnight = {
+    id: "appointment-1",
+    patient_id: "patient-1",
+    title: "OP",
+    type: "medical",
+    status: "planned",
+    date: "2026-12-01",
+    end_date: "2026-12-02",
+    time_start: "20:00",
+    time_end: "10:00",
+    provider_id: "provider-1",
+    category: null,
+    notes: null,
+    followup_notes: null,
+    order_id: null,
+  } as unknown as AppointmentDetail;
+
+  it("starts empty and is cleared for the next appointment of an order", () => {
+    expect(blankAppointmentForm().endDate).toBe("");
+    expect(
+      nextAppointmentForm({ ...blankAppointmentForm(), date: "2026-12-01", endDate: "2026-12-03" })
+        .endDate,
+    ).toBe("");
+  });
+
+  it("is loaded from the saved visit and counts as a change", () => {
+    const form = buildEditAppointmentForm(overnight);
+    expect(form).toMatchObject({
+      date: "2026-12-01",
+      endDate: "2026-12-02",
+      timeStart: "20:00",
+      timeEnd: "10:00",
+    });
+    expect(hasAppointmentFormChanges({ ...form, endDate: "" }, form)).toBe(true);
+    expect(hasAppointmentFormChanges({ ...form }, form)).toBe(false);
+    // An end date on the visit's own day is none.
+    expect(buildEditAppointmentForm({ ...overnight, end_date: "2026-12-01" }).endDate).toBe("");
+  });
+
+  it("makes the follow-up of a visit over several days a visit of one day", () => {
+    expect(followUpSourceSlot(overnight)).toEqual({
+      date: "2026-12-01",
+      timeStart: "20:00",
+      timeEnd: "21:00",
+    });
+    const form = buildFollowUpVisitForm(overnight);
+    expect(form).toMatchObject({
+      date: "2027-01-01",
+      endDate: "",
+      timeStart: "20:00",
+      timeEnd: "21:00",
+    });
+    // A stay without times: a follow-up without times.
+    expect(
+      followUpSourceSlot({ ...overnight, end_date: "2026-12-03", time_start: null, time_end: null }),
+    ).toEqual({ date: "2026-12-01", timeStart: null, timeEnd: null });
+  });
+
+  it("keeps the slot of a visit of one day for its follow-up", () => {
+    const sameDay = { ...overnight, end_date: null, time_start: "09:00", time_end: "10:30" };
+    expect(followUpSourceSlot(sameDay)).toEqual({
+      date: "2026-12-01",
+      timeStart: "09:00",
+      timeEnd: "10:30",
+    });
+    expect(buildFollowUpVisitForm(sameDay)).toMatchObject({
+      date: "2027-01-01",
+      endDate: "",
+      timeStart: "09:00",
+      timeEnd: "10:30",
+    });
   });
 });

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, title, date, time_start, time_end, appointment_type, status, location, notes FROM appointments WHERE patient_id = $1 ORDER BY date DESC",
+  "query": "SELECT id, title, date, time_start, time_end, appointment_type, status, location, notes, end_date FROM appointments WHERE patient_id = $1 ORDER BY date DESC",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "notes"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "end_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "appointments",
+            "name": "end_date"
+          }
+        }
       }
     ],
     "parameters": {
@@ -117,8 +128,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "9b737f0958c850731f6eaaa45586b56db55fb12227b2f18039ffc5480fb88e90"
+  "hash": "ae5958998ce717d35f533146dd7ab8c0c14fa2f760be27eb30472d8e0fd59610"
 }

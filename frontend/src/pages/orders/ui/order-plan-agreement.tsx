@@ -274,11 +274,11 @@ export function OrderPlanAgreement({
               <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               {documentHref ? (
                 <StaffLink to={documentHref} className="min-w-0 break-words font-medium text-foreground hover:underline">
-                  {tx("PDF плана лечения", "Behandlungsplan (PDF)")}
+                  {tx("PDF программы обследований", "Untersuchungsplan (PDF)")}
                 </StaffLink>
               ) : (
                 <span className="text-muted-foreground">
-                  {tx("PDF плана ещё не сформирован", "Noch kein Behandlungsplan als PDF")}
+                  {tx("PDF плана ещё не сформирован", "Noch kein Untersuchungsplan als PDF")}
                 </span>
               )}
             </div>

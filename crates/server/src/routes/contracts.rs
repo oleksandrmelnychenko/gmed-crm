@@ -4850,7 +4850,7 @@ async fn load_quote_detail(
     ensure_subject_access(state, auth, subject).await?;
     let invoiceable = invoiceable_quote_lines(&row);
 
-    Ok(Some(serde_json::json!({
+    let mut quote = serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
         "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),
         "order_number": row.try_get::<String, _>("order_number").unwrap_or_default(),
@@ -4891,7 +4891,20 @@ async fn load_quote_detail(
         "superseded_quotes": row.try_get::<Value, _>("superseded_quotes").unwrap_or_else(|_| json!([])),
         "created_at": row.try_get::<DateTime<Utc>, _>("created_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
         "updated_at": row.try_get::<DateTime<Utc>, _>("updated_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
-    })))
+    });
+    attach_quote_service_days(state, std::slice::from_mut(&mut quote)).await;
+    Ok(Some(quote))
+}
+
+/// The day each delivered service was rendered, beside the quote lines and
+/// the services outside the estimate (the create dialog shows it; the
+/// printed invoice dates its positions the same way).
+async fn attach_quote_service_days(state: &AppState, quotes: &mut [Value]) {
+    if let Err(e) =
+        crate::routes::invoices::line_dates::attach_quote_service_days(&state.db, quotes).await
+    {
+        tracing::error!(error = %e, "load the service days of quote lines");
+    }
 }
 
 async fn list_quotes(
@@ -5210,6 +5223,7 @@ async fn list_quotes(
                     "updated_at": row.try_get::<DateTime<Utc>, _>("updated_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
                 }));
             }
+            attach_quote_service_days(&state, &mut items).await;
             Json(items).into_response()
         }
         Err(e) => {

@@ -9,7 +9,9 @@ import type {
   AppointmentKind,
   CalendarEventExtendedProps,
 } from "@/pages/appointments/model/types";
-import { useLanguageBound } from "@/lib/i18n";
+import { formatAppDate } from "@/lib/app-time-zone";
+import { getLang, t as translateCatalog, useLanguageBound } from "@/lib/i18n";
+import { toDateInput, toTimeInput } from "@/pages/appointments/model/date-time";
 
 type CalendarEventContentDictionary = Record<string, string>;
 type CalendarEventRuntimeProps = Partial<CalendarEventExtendedProps>;
@@ -37,6 +39,23 @@ function resolveCalendarEventDurationMinutes(arg: EventDisplayInfo): number {
 
   const diffMinutes = Math.round((end.getTime() - start.getTime()) / 60_000);
   return diffMinutes > 0 ? diffMinutes : 30;
+}
+
+/**
+ * The time line of a visit that ends on a later day, which the calendar
+ * draws as one tile per day: «20:00 – 02.12.2026 10:00» on its first day,
+ * «до 02.12.2026 10:00» on the days after (the calendar's own text would
+ * read «00:00» there). Null for a visit of one day and for an all-day one.
+ */
+function resolveMultiDayCalendarEventTimeText(arg: EventDisplayInfo): string | null {
+  const { start, end, allDay } = arg.event;
+  if (allDay || !(start instanceof Date) || !(end instanceof Date)) return null;
+  const lastDay = toDateInput(end);
+  if (lastDay <= toDateInput(start)) return null;
+  const endText = `${formatAppDate(lastDay) || lastDay} ${toTimeInput(end)}`;
+  return arg.isStart === false
+    ? `${translateCatalog(getLang()).appointments_until} ${endText}`
+    : `${toTimeInput(start)} – ${endText}`;
 }
 
 function resolveCalendarEventPrimaryTitle(
@@ -91,10 +110,11 @@ export function renderStaticCalendarEventContent(
   // and title, so the tile draws the list's time column itself and the line
   // below the title leaves the time out (as with FullCalendar 6).
   const isListView = Boolean(arg.view?.type?.startsWith("list"));
+  const timeText = resolveMultiDayCalendarEventTimeText(arg) ?? arg.timeText;
   // Doctor, provider, place or curator — whatever is known. A visit with none
   // of them prints nothing there (the word «Приём» used to stand in).
   const secondaryLine = [
-    isListView ? "" : arg.timeText,
+    isListView ? "" : timeText,
     props.patientName,
     props.doctorName || props.providerName || props.location || props.ownerName || "",
     interpreterName
@@ -113,7 +133,7 @@ export function renderStaticCalendarEventContent(
   const compact = durationMinutes <= 15;
   const card = [
       `<div class="fc-apt-event-card group relative${compact ? " fc-apt-event-card-compact" : ""}" data-event-duration-minutes="${durationMinutes}">`,
-      `<div class="fc-apt-event-row-primary"${compact && arg.timeText ? ` data-event-time="${escapeCalendarEventHtml(arg.timeText)}"` : ""}>${escapeCalendarEventHtml(resolveCalendarEventPrimaryTitle(arg.event.title, props))}</div>`,
+      `<div class="fc-apt-event-row-primary"${compact && timeText ? ` data-event-time="${escapeCalendarEventHtml(timeText)}"` : ""}>${escapeCalendarEventHtml(resolveCalendarEventPrimaryTitle(arg.event.title, props))}</div>`,
       secondaryLine
         ? `<div class="fc-apt-event-row-secondary">${escapeCalendarEventHtml(secondaryLine)}</div>`
         : "",
@@ -127,7 +147,7 @@ export function renderStaticCalendarEventContent(
     ].join("");
   if (!isListView) return { html: card };
   return {
-    html: `<div class="fc-apt-event-list-row"><div class="fc-apt-event-list-time">${escapeCalendarEventHtml(arg.timeText)}</div>${card}</div>`,
+    html: `<div class="fc-apt-event-list-row"><div class="fc-apt-event-list-time">${escapeCalendarEventHtml(timeText)}</div>${card}</div>`,
   };
 }
 

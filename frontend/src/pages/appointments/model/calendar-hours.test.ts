@@ -41,3 +41,41 @@ describe("resolveTimeGridHours", () => {
     ).toEqual({ slotMinTime: "05:00:00", slotMaxTime: "22:00:00" });
   });
 });
+
+describe("resolveTimeGridHours for a visit over midnight", () => {
+  const overnight = { id: "op", start: "2027-04-06T20:00", end: "2027-04-07T10:00" };
+
+  it("shows the evening up to 24:00 and the morning from 00:00", () => {
+    expect(resolveTimeGridHours([overnight])).toEqual({
+      slotMinTime: "00:00:00",
+      slotMaxTime: "24:00:00",
+    });
+  });
+
+  it("counts only the part inside the shown period", () => {
+    // The day view of the first day: the evening only.
+    expect(resolveTimeGridHours([overnight], "2027-04-06", "2027-04-07")).toEqual({
+      slotMinTime: "06:00:00",
+      slotMaxTime: "24:00:00",
+    });
+    // The day view of the second day: from midnight; the visit began before the period.
+    expect(resolveTimeGridHours([overnight], "2027-04-07", "2027-04-08")).toEqual({
+      slotMinTime: "00:00:00",
+      slotMaxTime: "22:00:00",
+    });
+    expect(resolveTimeGridHours([overnight], "2027-04-08", "2027-04-09")).toEqual({
+      slotMinTime: "06:00:00",
+      slotMaxTime: "22:00:00",
+    });
+  });
+
+  it("takes nothing of the day a visit ends on at 00:00", () => {
+    expect(
+      resolveTimeGridHours(
+        [{ id: "late", start: "2027-04-06T22:00", end: "2027-04-07T00:00" }],
+        "2027-04-07",
+        "2027-04-08",
+      ),
+    ).toEqual({ slotMinTime: "06:00:00", slotMaxTime: "22:00:00" });
+  });
+});

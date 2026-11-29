@@ -41,6 +41,9 @@ pub(super) struct EInvoiceLine {
     pub name: String,
     /// Invoice line note (BT-127): the remark on the position.
     pub note: Option<String>,
+    /// The day the position was rendered (`line_dates`): the invoice line
+    /// period (BG-26, BT-134 and BT-135), as «Datum» of the printed row.
+    pub service_day: Option<NaiveDate>,
     pub quantity: Decimal,
     pub unit_net: Decimal,
     pub line_net: Decimal,
@@ -569,6 +572,7 @@ pub(super) fn build_cii_xml(invoice: &EInvoice) -> String {
                 "<ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{unit}\">{quantity}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>",
                 "<ram:SpecifiedLineTradeSettlement>",
                 "<ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{category}</ram:CategoryCode><ram:RateApplicablePercent>{rate}</ram:RateApplicablePercent></ram:ApplicableTradeTax>",
+                "{period}",
                 "{allowance}",
                 "<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{net}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>",
                 "</ram:SpecifiedLineTradeSettlement>",
@@ -576,6 +580,13 @@ pub(super) fn build_cii_xml(invoice: &EInvoice) -> String {
             ),
             id = index + 1,
             note = note,
+            period = line
+                .service_day
+                .map(|day| format!(
+                    "<ram:BillingSpecifiedPeriod><ram:StartDateTime>{0}</ram:StartDateTime><ram:EndDateTime>{0}</ram:EndDateTime></ram:BillingSpecifiedPeriod>",
+                    date(day)
+                ))
+                .unwrap_or_default(),
             name = escape(line.name.trim()),
             price = plain(line.unit_net),
             quantity = plain(line.quantity),
@@ -991,6 +1002,7 @@ mod tests {
                     exemption: None,
                     discount: None,
                     note: Some("2. & 3. Quartal 2026".to_string()),
+                    service_day: None,
                 },
                 EInvoiceLine {
                     name: "Klinikrechnung".to_string(),
@@ -1004,6 +1016,7 @@ mod tests {
                     exemption: None,
                     discount: None,
                     note: None,
+                    service_day: None,
                 },
             ],
             total_gross: dec("319"),
@@ -1079,6 +1092,7 @@ mod tests {
             .map(|name| EInvoiceLine {
                 name: name.to_string(),
                 note: None,
+                service_day: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("10.03"),
                 line_net: dec("10.03"),
@@ -1147,6 +1161,28 @@ mod tests {
     }
 
     #[test]
+    fn a_dated_position_states_its_line_period() {
+        // «Datum» of the printed row is the invoice line period (BG-26),
+        // between the line's tax and its allowance; an undated row has none.
+        let mut invoice = sample();
+        // The invoice's own period (BG-14) is there with and without it.
+        let periods = |xml: &str| xml.matches("<ram:BillingSpecifiedPeriod>").count();
+        let undated = periods(&build_cii_xml(&invoice));
+        invoice.lines[0].service_day = NaiveDate::from_ymd_opt(2026, 11, 27);
+        let xml = build_cii_xml(&invoice);
+        assert_eq!(periods(&xml), undated + 1);
+        assert!(
+            xml.contains(concat!(
+                "</ram:ApplicableTradeTax><ram:BillingSpecifiedPeriod>",
+                r#"<ram:StartDateTime><udt:DateTimeString format="102">20261127</udt:DateTimeString></ram:StartDateTime>"#,
+                r#"<ram:EndDateTime><udt:DateTimeString format="102">20261127</udt:DateTimeString></ram:EndDateTime>"#,
+                "</ram:BillingSpecifiedPeriod>",
+            )),
+            "{xml}"
+        );
+    }
+
+    #[test]
     fn midpoint_vat_matches_the_stored_invoice_without_rounding_amount() {
         // 2.5 h x 95 EUR: 237.50 net, 19 % VAT 45.125 -> 45.13, gross 282.63,
         // exactly what the stored invoice line and total carry.
@@ -1163,6 +1199,7 @@ mod tests {
             exemption: None,
             discount: None,
             note: None,
+            service_day: None,
         }];
         invoice.total_gross = dec("282.63");
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1192,6 +1229,7 @@ mod tests {
                 amount: dec("36"),
             }),
             note: None,
+            service_day: None,
         };
         invoice.total_gross = dec("585.56");
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1218,6 +1256,7 @@ mod tests {
             exemption: None,
             discount: None,
             note: None,
+            service_day: None,
         }];
         invoice.total_gross = Decimal::ZERO;
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1407,6 +1446,7 @@ mod tests {
                 exemption: None,
                 discount: None,
                 note: None,
+                service_day: None,
             },
             EInvoiceLine {
                 name: "Klinikanzahlung".to_string(),
@@ -1420,6 +1460,7 @@ mod tests {
                 exemption: None,
                 discount: None,
                 note: None,
+                service_day: None,
             },
         ];
         invoice.total_gross = dec("1145");
@@ -1468,6 +1509,7 @@ mod tests {
                 exemption: None,
                 discount: None,
                 note: None,
+                service_day: None,
             },
             EInvoiceLine {
                 name: "Organisation der Behandlung".to_string(),
@@ -1481,6 +1523,7 @@ mod tests {
                 exemption: None,
                 discount: None,
                 note: None,
+                service_day: None,
             },
         ];
         invoice.total_gross = dec("3608.90");
@@ -1510,6 +1553,7 @@ mod tests {
             EInvoiceLine {
                 name: "Anzahlung Dolmetscherleistung".to_string(),
                 note: None,
+                service_day: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("314.98"),
                 line_net: dec("314.98"),
@@ -1523,6 +1567,7 @@ mod tests {
             EInvoiceLine {
                 name: "Anzahlung Organisation der Behandlung".to_string(),
                 note: None,
+                service_day: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("625.17"),
                 line_net: dec("625.17"),
@@ -1847,6 +1892,14 @@ mod tests {
             sample_final_fully_prepaid(),
             sample_discounted(),
             sample_closing_final(),
+            // A dated position with its allowance: the line period (BG-26)
+            // stands between the line's tax and the allowance.
+            {
+                let mut dated = sample_discounted();
+                dated.number = format!("{}-LINE-DAY", dated.number);
+                dated.lines[0].service_day = NaiveDate::from_ymd_opt(2026, 9, 15);
+                dated
+            },
         ] {
             assert!(missing_requirements(&invoice).is_empty());
             let path = std::path::Path::new(&dir).join(format!("{}.xml", invoice.number));

@@ -2,6 +2,7 @@ import {
   addDaysToDateKey,
   addMonthsToDateKey,
   appDateKey,
+  daysBetweenDateKeys,
   endOfMonthKey,
   isoToBerlinLocalInput,
   parseDateKey,
@@ -9,6 +10,11 @@ import {
   startOfMonthKey,
 } from "@/lib/app-time-zone";
 
+import {
+  appointmentLastDay,
+  normalizeAppointmentEndDate,
+  type AppointmentSpanSource,
+} from "./appointment-span";
 import {
   CALENDAR_STORAGE_DATE_KEY,
   CALENDAR_STORAGE_VIEW_KEY,
@@ -204,4 +210,63 @@ export function toTimeInput(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(11, 16);
+}
+
+export type CalendarRangeSlot = {
+  date: string;
+  /** The last day when the range ends on a later day; "" otherwise. */
+  endDate: string;
+  timeStart: string;
+  timeEnd: string;
+};
+
+/**
+ * The slot of a FullCalendar range (a selection, a dropped or resized event).
+ * An all-day range ends exclusively, on the day after its last day; a timed
+ * range that reaches into a later day ends there at its time.
+ */
+export function calendarRangeSlot(range: {
+  start: Date;
+  end: Date | null | undefined;
+  allDay: boolean;
+}): CalendarRangeSlot {
+  const date = toDateInput(range.start);
+  if (range.allDay) {
+    const lastDay = range.end ? addDaysToDateKey(toDateInput(range.end), -1) : "";
+    return {
+      date,
+      endDate: normalizeAppointmentEndDate(date, lastDay) ?? "",
+      timeStart: "",
+      timeEnd: "",
+    };
+  }
+  return {
+    date,
+    endDate: range.end
+      ? (normalizeAppointmentEndDate(date, toDateInput(range.end)) ?? "")
+      : "",
+    timeStart: toTimeInput(range.start),
+    timeEnd: range.end ? toTimeInput(range.end) : "",
+  };
+}
+
+/**
+ * Where a visit lands after its calendar event was dragged or resized. An
+ * event the calendar gives no end for keeps the visit's end time and its
+ * length in days.
+ */
+export function rescheduledAppointmentSlot(
+  source: AppointmentSpanSource,
+  range: { start: Date; end: Date | null | undefined; allDay: boolean },
+): CalendarRangeSlot {
+  const slot = calendarRangeSlot(range);
+  if (range.allDay || range.end) return slot;
+  const extraDays = source.time_start
+    ? daysBetweenDateKeys(source.date, appointmentLastDay(source))
+    : 0;
+  return {
+    ...slot,
+    endDate: extraDays > 0 ? addDaysToDateKey(slot.date, extraDays) : "",
+    timeEnd: source.time_end || "",
+  };
 }

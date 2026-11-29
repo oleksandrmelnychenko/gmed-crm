@@ -66,7 +66,13 @@ import {
   defaultEditAppointmentRecurrenceScope,
   validateEditAppointmentForm,
 } from "@/pages/appointments/model/edit-payload";
-import { hasValidAppointmentTimeRange } from "@/pages/appointments/model/date-time";
+import {
+  appointmentEndDateProblem,
+  hasValidAppointmentSpanTimes,
+  isMultiDayAppointment,
+  moveAppointmentFormDate,
+  multiDayAppointmentLabel,
+} from "@/pages/appointments/model/appointment-span";
 import { useAppointmentEndAutofill } from "@/pages/appointments/model/time-autofill";
 import {
   doctorLabel,
@@ -482,6 +488,7 @@ function useEditAppointmentSectionContentContent({
           date: form.date,
           timeStart: form.timeStart,
           timeEnd: form.timeEnd,
+          endDate: form.endDate,
           ownerUserId: form.ownerUserId || detail.owner_user_id || null,
           providerId: form.providerId || null,
           doctorId: form.doctorId || null,
@@ -493,6 +500,7 @@ function useEditAppointmentSectionContentContent({
       detail.id,
       detail.owner_user_id,
       form.date,
+      form.endDate,
       form.timeStart,
       form.timeEnd,
       form.ownerUserId,
@@ -527,11 +535,13 @@ function useEditAppointmentSectionContentContent({
       form.timeEnd,
       form.interpreterId,
       form.doctorId,
+      form.endDate,
     );
   }, [
     detail.id,
     detail.patient_id,
     form.date,
+    form.endDate,
     form.timeStart,
     form.timeEnd,
     form.interpreterId,
@@ -616,6 +626,9 @@ function useEditAppointmentSectionContentContent({
           ),
           timePairError: t.appointments_time_pair_error,
           timeRangeError: t.appointments_time_range_error,
+          endDateBeforeStartError: appointmentText("appointments_end_date_before_start_error"),
+          endDateTooFarError: appointmentText("appointments_end_date_too_far_error"),
+          multiDayRepeatError: appointmentText("appointments_multi_day_recurrence_error"),
           repeatIntervalError: t.appointments_repeat_interval_error,
           repeatRequireEndError: t.appointments_repeat_require_end_error,
         },
@@ -816,6 +829,13 @@ function useEditAppointmentSectionContentContent({
   const timeSummary =
     [form.timeStart, form.timeEnd].filter(Boolean).join(" - ") ||
     t.common_not_set;
+  // A visit over several days names its first and last day.
+  const formDays = { date: form.date, end_date: form.endDate || null };
+  const dateSummary = !form.date
+    ? t.common_not_set
+    : isMultiDayAppointment(formDays)
+      ? multiDayAppointmentLabel(formDays, (day) => formatAppDate(day) || day)
+      : formatAppDate(form.date) || form.date;
 
   return (
     <>
@@ -869,7 +889,7 @@ function useEditAppointmentSectionContentContent({
             />
             <EditOverviewLine
               label={t.appointments_date}
-              value={form.date ? formatAppDate(form.date) || form.date : t.common_not_set}
+              value={dateSummary}
             />
             <EditOverviewLine label={t.appointments_time} value={timeSummary} />
             <EditOverviewLine label={t.common_provider} value={providerSummary} />
@@ -1007,7 +1027,7 @@ function useEditAppointmentSectionContentContent({
           </NativeComboboxSelect>
         </Field>
         </div>
-        <div className="grid gap-4 @lg:grid-cols-3">
+        <div className="grid gap-4 @lg:grid-cols-2 @2xl:grid-cols-4">
           <Field compact required label={t.appointments_date}>
             <Input
               type="date"
@@ -1015,10 +1035,9 @@ function useEditAppointmentSectionContentContent({
               required
               aria-invalid={!form.date}
               onChange={(event) =>
-                setFormFromUser((current) => ({
-                  ...current,
-                  date: event.target.value,
-                }))
+                setFormFromUser((current) =>
+                  moveAppointmentFormDate(current, event.target.value),
+                )
               }
               className={inputClassName}
             />
@@ -1028,7 +1047,12 @@ function useEditAppointmentSectionContentContent({
               type="time"
               value={form.timeStart}
               aria-invalid={
-                !hasValidAppointmentTimeRange(form.timeStart, form.timeEnd)
+                !hasValidAppointmentSpanTimes(
+                  form.date,
+                  form.endDate,
+                  form.timeStart,
+                  form.timeEnd,
+                )
               }
               onChange={(event) => {
                 const next = endAutofill.changeStart(form, event.target.value);
@@ -1042,7 +1066,12 @@ function useEditAppointmentSectionContentContent({
               type="time"
               value={form.timeEnd}
               aria-invalid={
-                !hasValidAppointmentTimeRange(form.timeStart, form.timeEnd)
+                !hasValidAppointmentSpanTimes(
+                  form.date,
+                  form.endDate,
+                  form.timeStart,
+                  form.timeEnd,
+                )
               }
               onChange={(event) => {
                 const next = endAutofill.changeEnd(form, event.target.value);
@@ -1051,8 +1080,22 @@ function useEditAppointmentSectionContentContent({
               className={inputClassName}
             />
           </Field>
+          <Field compact label={appointmentText("appointments_end_date")}>
+            <Input
+              type="date"
+              value={form.endDate}
+              aria-invalid={Boolean(appointmentEndDateProblem(form.date, form.endDate))}
+              onChange={(event) =>
+                setFormFromUser((current) => ({
+                  ...current,
+                  endDate: event.target.value,
+                }))
+              }
+              className={inputClassName}
+            />
+          </Field>
         </div>
-        {endAutofill.isEndCapped(form.timeEnd) ? (
+        {endAutofill.isEndCapped(form.timeEnd, form) ? (
           <p className="text-xs text-amber-700 dark:text-amber-300">
             {t.appointments_time_end_capped}
           </p>
@@ -1324,7 +1367,7 @@ function useEditAppointmentSectionContentContent({
         {/* The patient's treatment plan names neither the doctor nor the
             clinic (owner 2026-11-14): this line replaces the generated
             «Untersuchung und Beratung – <Fachrichtung>». */}
-        <Field compact label={lang === "de" ? "Text für den Patienten (Behandlungsplan)" : "Текст для пациента (план лечения)"}>
+        <Field compact label={lang === "de" ? "Text für den Patienten (Untersuchungsplan)" : "Текст для пациента (программа обследований)"}>
           <Input
             value={form.patientPlanText ?? ""}
             maxLength={300}

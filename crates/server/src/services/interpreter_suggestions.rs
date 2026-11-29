@@ -33,7 +33,7 @@ pub async fn load_appointment_interpreter_suggestions(
 ) -> Result<Vec<InterpreterSuggestion>, sqlx::Error> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH target AS (
-                SELECT a.id, a.patient_id, a.date, a.time_start, a.time_end,
+                SELECT a.id, a.patient_id, a.date, a.end_date, a.time_start, a.time_end,
                        COALESCE(p.languages, ARRAY[]::text[]) AS patient_languages
                 FROM appointments a
                 JOIN patients p ON p.id = a.patient_id
@@ -66,17 +66,30 @@ pub async fn load_appointment_interpreter_suggestions(
                 SELECT DISTINCT other.interpreter_id
                 FROM target
                 JOIN appointments other
-                  ON other.date = target.date
-                 AND other.id <> target.id
+                  ON other.id <> target.id
                 WHERE other.interpreter_id IS NOT NULL
                   AND other.status <> 'cancelled'
                   AND other.interpreter_response IS DISTINCT FROM 'declined'
-                  AND (
-                        (target.time_start IS NULL AND target.time_end IS NULL)
-                     OR (other.time_start IS NULL AND other.time_end IS NULL)
-                     OR (target.time_start < other.time_end
-                         AND other.time_start < target.time_end)
-                  )
+                  -- From the start on the first day to the end on the last
+                  -- one; a visit without times takes its days in full.
+                  AND tsrange(
+                        target.date::timestamp + COALESCE(target.time_start, time '00:00'),
+                        CASE
+                            WHEN target.time_start IS NULL
+                                THEN (COALESCE(target.end_date, target.date) + 1)::timestamp
+                            ELSE COALESCE(target.end_date, target.date)::timestamp + target.time_end
+                        END,
+                        '[)'
+                      )
+                      && tsrange(
+                        other.date::timestamp + COALESCE(other.time_start, time '00:00'),
+                        CASE
+                            WHEN other.time_start IS NULL
+                                THEN (COALESCE(other.end_date, other.date) + 1)::timestamp
+                            ELSE COALESCE(other.end_date, other.date)::timestamp + other.time_end
+                        END,
+                        '[)'
+                      )
            ),
            feedback AS (
                 SELECT interpreter_id,
