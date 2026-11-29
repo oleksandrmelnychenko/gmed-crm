@@ -169,6 +169,7 @@ test("the wizard opens the client's form in a dialog and the entries reach the l
   expect(saved.personal_data.middle_name).toBe("Maria");
   // «Заказ и документы» shows how the client gave the consent staff recorded (owner 2026-10-29).
   await page.locator('.lead-wizard-step-tabs [data-step="order_docs"]').click();
+  await page.getByRole("button", { name: /Договор и документы/ }).click();
   await expect(page.getByTestId("portal-inquiry-consent").getByTestId("portal-consent-recorded-by-staff"))
     .toHaveText("Записал сотрудник · по телефону · Telefonat 30.10.2026");
 });

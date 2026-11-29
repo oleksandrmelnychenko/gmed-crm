@@ -3487,7 +3487,8 @@ async fn order_service_state(pool: &PgPool, leistung_id: Uuid) -> (String, Strin
 
 /// QA 2026-11-01 (R3 BUG-1, double billing): a free-text interpreter line on an
 /// issued invoice already billed the hours, like a catalog line: the report
-/// takes that line and adds nothing up to its quantity.
+/// draws its hours from that line and adds nothing up to its quantity. The
+/// line is a pool several reports draw from, so it names no single report.
 #[tokio::test]
 async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
@@ -3530,13 +3531,12 @@ async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() 
         2,
     )
     .await;
-    sqlx::query(
-        "UPDATE order_leistungen SET status = 'invoiced', delivered_at = now(), approved_at = now() WHERE id = $1",
-    )
-    .bind(free_text)
-    .execute(&pool)
-    .await
-    .unwrap();
+    // Invoiced ahead of the work: a line delivered by hand is work of its own.
+    sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE id = $1")
+        .bind(free_text)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let fixture = InterpreterReportFixture {
         app: &app,
@@ -3552,7 +3552,19 @@ async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() 
     let (status, quantity, linked) = order_service_state(&pool, free_text).await;
     assert_eq!(status, "invoiced");
     assert_eq!(quantity.parse::<f64>().unwrap(), 4.0);
-    assert_eq!(linked.map(|id| id.to_string()), Some(report));
+    assert_eq!(linked, None);
+    let consumed: Vec<(Uuid, String)> = sqlx::query_as(
+        r#"SELECT order_leistung_id, consumed_hours::text
+           FROM interpreter_report_invoiced_line_consumptions
+           WHERE report_id = $1::uuid"#,
+    )
+    .bind(&report)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(consumed.len(), 1, "{consumed:?}");
+    assert_eq!(consumed[0].0, free_text);
+    assert_eq!(consumed[0].1.parse::<f64>().unwrap(), 3.0);
     let lines: i64 =
         sqlx::query_scalar("SELECT count(*) FROM order_leistungen WHERE order_id = $1")
             .bind(order_id)
