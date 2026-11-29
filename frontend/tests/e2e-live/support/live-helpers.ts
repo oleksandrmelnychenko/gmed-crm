@@ -285,8 +285,9 @@ async function ensureBackendHealthy(forceRestart = false) {
       JWT_SECRET: "gmed-e2e-jwt-secret-at-least-32-bytes!!",
       CORS_ORIGIN: state.frontendUrl,
       AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
+      // A fixed test key: the backend refuses an all-zero one.
       MESSAGE_ENCRYPTION_KEYS:
-        "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "v1:CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
       ENABLE_E2E_SUPPORT: "1",
       E2E_SUPPORT_SECRET: state.secret,
       RUST_LOG: process.env.RUST_LOG ?? "warn",

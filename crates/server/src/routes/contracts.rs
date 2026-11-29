@@ -767,7 +767,18 @@ fn quote_lines_match_persisted(value: &Value, persisted: &[QuoteLineItem]) -> bo
     let Some(stored) = stored_quote_line_signatures(value) else {
         return false;
     };
-    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted, true)
+    // A quote stored before its lines named the tax profile states none: it
+    // is compared without it, like a request that names none. Else every such
+    // quote would read as outdated, since each order service has a profile.
+    let compare_tax_profiles = value.as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item.get("tax_profile_id")
+                .and_then(Value::as_str)
+                .is_some_and(|raw| Uuid::parse_str(raw).is_ok())
+        })
+    });
+    !stored.is_empty()
+        && stored == normalized_quote_line_signatures(persisted, compare_tax_profiles)
 }
 
 /// The quote lines with what invoices bill of them and what a final invoice
@@ -7065,5 +7076,11 @@ mod tests {
             !quote_lines_match_persisted(&stored_a, &items_b),
             "changing between 0% tax profiles must mark the quote line as changed"
         );
+        // A quote stored without tax profiles still matches the same services.
+        let items_plain =
+            normalize_custom_line_items(&[quote_line(1.0, 200.0, 0.0)]).expect("valid");
+        let stored_plain = serde_json::to_value(&items_plain).expect("json");
+        assert!(quote_lines_match_persisted(&stored_plain, &items_a));
+        assert!(quote_lines_match_persisted(&stored_plain, &items_b));
     }
 }

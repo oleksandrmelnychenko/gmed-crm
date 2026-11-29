@@ -264,7 +264,8 @@ services:
       EXEC: "0"
       IMAGES: "0"
       INFO: "0"
-      NETWORKS: "0"
+      # Promtail labels each container with its networks and finds none without.
+      NETWORKS: "1"
       NODES: "0"
       PLUGINS: "0"
       SECRETS: "0"

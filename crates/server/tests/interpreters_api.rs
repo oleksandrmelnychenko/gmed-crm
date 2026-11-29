@@ -176,7 +176,7 @@ async fn manager_can_save_interpreter_profile_and_interpreter_can_view_self() {
     let profile = json!({
         "status": "active",
         "contractType": "freelancer",
-        "employmentKind": "external",
+        "employmentKind": "internal",
         "phone": "+49 170 000000",
         "workCountries": ["DE"],
         "workLocations": ["Berlin", "Charite"],
@@ -388,6 +388,27 @@ async fn manager_can_save_interpreter_profile_and_interpreter_can_view_self() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["message"], "Insufficient permissions");
+
+    // External staff hold no login: once the profile says "external", the
+    // interpreter's session is refused on the next request.
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile"),
+        &pm_bearer,
+        Some(json!({ "status": "active", "employmentKind": "external" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile"),
+        &interpreter_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body:?}");
 }
 
 #[tokio::test]

@@ -491,6 +491,7 @@ jobs:
           GMED_PARSER_IMAGE: ghcr.io/example/gmed-clinical-document-parser@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
           GMED_INVOICE_PARSER_IMAGE: ghcr.io/example/gmed-invoice-parser@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
           GMED_INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
+          GMED_MT_API_KEY: 0000000000000000000000000000000000000000000000000000000000000000
         run: >-
           docker compose
           -f docker-compose.yml
