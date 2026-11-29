@@ -1090,7 +1090,7 @@ async fn patients_list_search_matches_contact_full_name_and_insurance() {
 
 #[tokio::test]
 async fn order_detail_includes_provider_and_doctor_chain_for_leistungen() {
-    let Some((app, pool, admin_id, _)) = test_context().await else {
+    let Some((app, pool, admin_id, ceo_bearer)) = test_context().await else {
         return;
     };
 
@@ -1135,6 +1135,25 @@ async fn order_detail_includes_provider_and_doctor_chain_for_leistungen() {
     };
     let billing_bearer = auth_header_for(billing_id, "billing");
 
+    // A role with the medical view reads the whole chain.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}"),
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let leistungen = body["leistungen"].as_array().unwrap();
+    assert_eq!(leistungen.len(), 1);
+    assert_eq!(leistungen[0]["provider_id"], provider_id.to_string());
+    assert_eq!(leistungen[0]["doctor_id"], doctor_id.to_string());
+    assert_eq!(leistungen[0]["provider_name"], format!("Clinic {tag}"));
+    assert_eq!(leistungen[0]["doctor_name"], format!("Doctor {tag}"));
+
+    // Billing bills the clinic's services and reads the clinic; the doctor is
+    // medical data, which Billing does not see.
     let (status, body) = json_request(
         &app,
         "GET",
@@ -1143,13 +1162,17 @@ async fn order_detail_includes_provider_and_doctor_chain_for_leistungen() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{body}");
     let leistungen = body["leistungen"].as_array().unwrap();
     assert_eq!(leistungen.len(), 1);
     assert_eq!(leistungen[0]["provider_id"], provider_id.to_string());
-    assert_eq!(leistungen[0]["doctor_id"], doctor_id.to_string());
     assert_eq!(leistungen[0]["provider_name"], format!("Clinic {tag}"));
-    assert_eq!(leistungen[0]["doctor_name"], format!("Doctor {tag}"));
+    assert!(leistungen[0]["doctor_id"].is_null(), "{body}");
+    assert!(leistungen[0]["doctor_name"].is_null(), "{body}");
+    assert!(
+        !body.to_string().contains(&format!("Doctor {tag}")),
+        "{body}"
+    );
 }
 
 #[tokio::test]

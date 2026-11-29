@@ -193,7 +193,8 @@ services:
       AUTH: "0"
       EXEC: "0"
       IMAGES: "0"
-      NETWORKS: "0"
+      # Promtail labels each container with its networks and finds none without.
+      NETWORKS: "1"
       SERVICES: "0"
       VOLUMES: "0"
     volumes:

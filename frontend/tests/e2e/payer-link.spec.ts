@@ -758,11 +758,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 720 
     await expect(details.getByTestId("payer-link-summary").getByRole("button")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(details).toHaveCount(0);
+    // The verified session ends with the submission (CAB-09): a reload asks
+    // for a code again and then shows the confirmation, never the form.
     await page.reload();
-    await expect(thanks).toBeVisible(lazyPageLoad);
-    await expect(page.getByTestId("payer-link-summary")).toHaveCount(0);
-    await page.goto("/payer");
+    const code = page.getByLabel(/Bestätigungscode|Код подтверждения/);
+    await expect(code).toBeVisible(lazyPageLoad);
+    await expect(thanks).toHaveCount(0);
+    await code.fill(CODE);
+    await page.getByTestId("payer-link-verify").click();
+    await expect(thanks).toBeVisible();
     await expect(page).toHaveURL(/\/payer\/completed$/);
+    await expect(page.getByTestId("payer-link-summary")).toHaveCount(0);
     await expect(page.getByTestId("payer-link-form")).toHaveCount(0);
     expect(calls.payer.filter((call) => call.path.endsWith("/submit"))).toHaveLength(1);
     expect(calls.others).toEqual([]);

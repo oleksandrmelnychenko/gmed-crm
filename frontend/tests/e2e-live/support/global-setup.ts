@@ -112,8 +112,9 @@ export default async function globalSetup() {
       JWT_SECRET: "gmed-e2e-jwt-secret-at-least-32-bytes!!",
       CORS_ORIGIN: FRONTEND_URL,
       AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
+      // A fixed test key: the backend refuses an all-zero one.
       MESSAGE_ENCRYPTION_KEYS:
-        "v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+        "v1:CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
       ENABLE_E2E_SUPPORT: "1",
       // Synthetic test addresses have no mail DNS (email_domain.rs).
       GMED_EMAIL_DOMAIN_CHECK: process.env.GMED_EMAIL_DOMAIN_CHECK ?? "off",
@@ -175,7 +176,7 @@ export default async function globalSetup() {
           CORS_ORIGIN: FRONTEND_URL,
           AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
           MESSAGE_ENCRYPTION_KEYS:
-            "v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+            "v1:CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
           ENABLE_E2E_SUPPORT: "1",
           // Synthetic test addresses have no mail DNS (email_domain.rs).
           GMED_EMAIL_DOMAIN_CHECK: process.env.GMED_EMAIL_DOMAIN_CHECK ?? "off",

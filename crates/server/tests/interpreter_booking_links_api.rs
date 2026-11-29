@@ -785,7 +785,8 @@ fn hours_of(report: &Value) -> f64 {
 
 /// QA C-13: taken off a visit, the interpreter keeps reading the reports it
 /// wrote there (hours, visit date and time, the decision and its reason, its
-/// own text), read-only; the visit card and the patient follow the booking.
+/// own text), read-only; a report still open is returned with the change;
+/// the visit card and the patient follow the booking.
 #[tokio::test]
 async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     let tag = format!("booking-link-own-report-{}", Uuid::new_v4().simple());
@@ -806,7 +807,7 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
         .unwrap();
     assert_eq!(patient_card(&fx, interpreter).await, StatusCode::OK);
 
-    // First report returned with a reason, the second one approved.
+    // First report returned with a reason, the second one handed in.
     let report_path = format!("/api/v1/appointments/{visit}/report");
     let (status, body) = json_request(
         &fx.app,
@@ -835,18 +836,10 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    let approved_report_id = body["id"].as_str().unwrap().to_string();
-    let (status, body) = json_request(
-        &fx.app,
-        "POST",
-        &format!("/api/v1/appointments/{visit}/report/approve"),
-        &teamlead_bearer,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let latest_report_id = body["id"].as_str().unwrap().to_string();
 
-    // The manager takes the interpreter off the visit.
+    // The manager takes the interpreter off the visit. An approved report
+    // would hold the interpreter there; the one handed in is returned.
     let (status, body) = json_request(
         &fx.app,
         "POST",
@@ -882,9 +875,15 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     let (status, report) =
         json_request(&fx.app, "GET", &report_path, &interpreter_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{report}");
-    assert_eq!(report["id"], approved_report_id.as_str());
+    assert_eq!(report["id"], latest_report_id.as_str());
     assert!((hours_of(&report) - 1.25).abs() < 1e-9, "{report}");
-    assert_eq!(report["approval_status"], "approved");
+    assert_eq!(report["approval_status"], "rejected");
+    assert!(
+        report["notes"]
+            .as_str()
+            .is_some_and(|notes| notes.contains("assigned interpreter changed")),
+        "{report}"
+    );
     assert_eq!(report["report_text"], "Synthetic corrected report");
     assert_eq!(report["appointment_date"], visit_date.to_string());
     assert_eq!(report["appointment_time_start"], "09:00");
@@ -915,9 +914,9 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     );
     let returned = reports
         .iter()
-        .find(|item| item["approval_status"] == "rejected")
+        .find(|item| item["notes"] == "Please correct the hours")
         .expect("returned report");
-    assert_eq!(returned["notes"], "Please correct the hours");
+    assert_eq!(returned["approval_status"], "rejected");
     assert!((hours_of(returned) - 1.5).abs() < 1e-9, "{list}");
     assert!(
         !list.to_string().contains(&format!("Patient {tag}")),
@@ -935,28 +934,11 @@ async fn unbooked_interpreter_keeps_reading_its_own_reports_read_only() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Its KPI still counts the approved hours.
-    let (status, kpis) = json_request(
-        &fx.app,
-        "GET",
-        "/api/v1/stats/my-kpis",
-        &interpreter_bearer,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{kpis}");
-    let approved_hours: f64 = kpis["kpi"]["approved_hours_30d"]
-        .as_str()
-        .expect("approved hours")
-        .parse()
-        .unwrap();
-    assert!((approved_hours - 1.25).abs() < f64::EPSILON, "{kpis}");
-
     // The team lead and the manager read the report as before.
     for reader in [&teamlead_bearer, &fx.pm] {
         let (status, report) = json_request(&fx.app, "GET", &report_path, reader, None).await;
         assert_eq!(status, StatusCode::OK, "{report}");
-        assert_eq!(report["id"], approved_report_id.as_str());
+        assert_eq!(report["id"], latest_report_id.as_str());
         assert_eq!(report["interpreter_id"], interpreter.to_string());
         assert!(report.get("read_only").is_none(), "{report}");
     }

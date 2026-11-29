@@ -6932,17 +6932,6 @@ async fn update_appointment(
                        WHERE r.appointment_id = $1
                          AND r.approval_status = 'approved'
                          AND r.billing_reversed_at IS NULL
-                         AND (
-                             EXISTS (
-                                 SELECT 1 FROM order_leistungen ol
-                                 WHERE ol.source_interpreter_report_id = r.id
-                                   AND ol.status <> 'cancelled'
-                             )
-                             OR EXISTS (
-                                 SELECT 1 FROM interpreter_report_invoiced_line_consumptions c
-                                 WHERE c.report_id = r.id
-                             )
-                         )
                    )"#,
             )
             .bind(target.id)
@@ -8338,17 +8327,6 @@ async fn assign_interpreter(
                    WHERE r.appointment_id = $1
                      AND r.approval_status = 'approved'
                      AND r.billing_reversed_at IS NULL
-                     AND (
-                         EXISTS (
-                             SELECT 1 FROM order_leistungen ol
-                             WHERE ol.source_interpreter_report_id = r.id
-                               AND ol.status <> 'cancelled'
-                         )
-                         OR EXISTS (
-                             SELECT 1 FROM interpreter_report_invoiced_line_consumptions c
-                             WHERE c.report_id = r.id
-                         )
-                     )
                )"#,
         )
         .bind(apt_id)

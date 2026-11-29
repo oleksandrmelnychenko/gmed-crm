@@ -409,18 +409,7 @@ async fn book_interpreter_in_tx(
                FROM interpreter_reports r
                WHERE r.appointment_id = ANY($1)
                  AND r.approval_status = 'approved'
-                 AND r.billing_reversed_at IS NULL
-                 AND (
-                     EXISTS (
-                         SELECT 1 FROM order_leistungen ol
-                         WHERE ol.source_interpreter_report_id = r.id
-                           AND ol.status <> 'cancelled'
-                     )
-                     OR EXISTS (
-                         SELECT 1 FROM interpreter_report_invoiced_line_consumptions c
-                         WHERE c.report_id = r.id
-                     )
-                 )"#,
+                 AND r.billing_reversed_at IS NULL"#,
         )
         .bind(&reassigned_ids)
         .fetch_all(&mut **tx)

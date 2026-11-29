@@ -746,13 +746,13 @@ fn stored_quote_line_signatures(value: &Value) -> Option<(Vec<String>, bool)> {
     let mut has_tax_profile = false;
     for item in items {
         let item = item.as_object()?;
-        if item.contains_key("tax_profile_id") {
-            has_tax_profile = true;
-        }
         let tax_profile_id = item
             .get("tax_profile_id")
             .and_then(Value::as_str)
             .and_then(|raw| Uuid::parse_str(raw).ok());
+        if tax_profile_id.is_some() {
+            has_tax_profile = true;
+        }
         signatures.push(quote_line_signature(
             item.get("description")?.as_str()?,
             strict_quote_decimal_value(item.get("quantity"))?,
@@ -768,10 +768,14 @@ fn stored_quote_line_signatures(value: &Value) -> Option<(Vec<String>, bool)> {
 }
 
 fn quote_lines_match_persisted(value: &Value, persisted: &[QuoteLineItem]) -> bool {
-    let Some((stored, has_tax_profile)) = stored_quote_line_signatures(value) else {
+    let Some((stored, compare_tax_profiles)) = stored_quote_line_signatures(value) else {
         return false;
     };
-    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted, has_tax_profile)
+    // A quote stored before its lines named the tax profile states none: it
+    // is compared without it, like a request that names none. Else every such
+    // quote would read as outdated, since each order service has a profile.
+    !stored.is_empty()
+        && stored == normalized_quote_line_signatures(persisted, compare_tax_profiles)
 }
 
 /// The quote lines with what invoices bill of them and what a final invoice
@@ -7069,7 +7073,6 @@ mod tests {
             !quote_lines_match_persisted(&stored_a, &items_b),
             "changing between 0% tax profiles must mark the quote line as changed"
         );
-
         // Legacy / seeded stored JSON without the `tax_profile_id` key still
         // matches persisted order lines that carry a tax profile.
         let mut legacy = stored_a.clone();
@@ -7078,5 +7081,12 @@ mod tests {
         });
         assert!(quote_lines_match_persisted(&legacy, &items_a));
         assert!(quote_lines_match_persisted(&legacy, &items_b));
+
+        // A quote stored without tax profiles still matches the same services.
+        let items_plain =
+            normalize_custom_line_items(&[quote_line(1.0, 200.0, 0.0)]).expect("valid");
+        let stored_plain = serde_json::to_value(&items_plain).expect("json");
+        assert!(quote_lines_match_persisted(&stored_plain, &items_a));
+        assert!(quote_lines_match_persisted(&stored_plain, &items_b));
     }
 }

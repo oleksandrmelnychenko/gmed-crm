@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CheckCircle2, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { Navigate, useLocation } from "react-router-dom";
 
 import { GmedWordmark } from "@/components/gmed-wordmark";
 import { Button } from "@/components/ui/button";
 import { ComboboxTextContext, comboboxTextFor } from "@/components/ui/combobox-text";
-import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { payerSignaturePackageOf } from "@/pages/patient-lead/lead-request-payer-questionnaire-model";
@@ -50,54 +49,6 @@ import { payerLinkText } from "./payer-link-text";
 
 const PAYER_PATH = "/payer";
 const COMPLETED_PATH = "/payer/completed";
-/** Non-secret completion receipt for this tab after the verified bearer session is cleared (CAB-09). */
-const SUBMITTED_STORAGE_KEY = "gmed-payer-submitted";
-
-type SubmittedMarker = {
-  linkKey: string;
-  submittedAt: string | null;
-};
-
-/** Non-reversible tab-local fingerprint so the completion marker never stores the link token or bearer secret. */
-function linkTokenFingerprint(token: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
-  for (let i = 0; i < token.length; i += 1) {
-    const c = token.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + i), 0x01000193);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
-}
-
-function readSubmittedMarker(secrets: PayerSecrets, linkToken: string): SubmittedMarker | null {
-  const raw = secrets.get(SUBMITTED_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<SubmittedMarker> | null;
-    if (!parsed || typeof parsed !== "object" || parsed.linkKey !== linkTokenFingerprint(linkToken)) {
-      return null;
-    }
-    return {
-      linkKey: parsed.linkKey,
-      submittedAt: typeof parsed.submittedAt === "string" ? parsed.submittedAt : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function storeSubmittedMarker(secrets: PayerSecrets, linkToken: string, submittedAt: string | null): void {
-  const marker: SubmittedMarker = {
-    linkKey: linkTokenFingerprint(linkToken),
-    submittedAt,
-  };
-  secrets.set(SUBMITTED_STORAGE_KEY, JSON.stringify(marker));
-}
-
-function clearSubmittedMarker(secrets: PayerSecrets): void {
-  secrets.set(SUBMITTED_STORAGE_KEY, null);
-}
 
 let secretsOfTab: PayerSecrets | null = null;
 
@@ -114,10 +65,8 @@ function tabSecrets(): PayerSecrets {
  */
 function takeLinkFromAddress(secrets: PayerSecrets): string | null {
   if (typeof window === "undefined") return secrets.get(LINK_STORAGE_KEY);
-  const before = secrets.get(LINK_STORAGE_KEY);
   const { hash, search, pathname } = window.location;
   const token = captureLinkToken(hash, secrets);
-  if (!token || token !== before) clearSubmittedMarker(secrets);
   const path = pathname === COMPLETED_PATH ? COMPLETED_PATH : PAYER_PATH;
   if (hash || search || pathname !== path) {
     try {
@@ -146,7 +95,6 @@ type View =
   | { kind: "fatal"; reason: FatalKind }
   | { kind: "failed"; reason: PayerErrorKind }
   | { kind: "code"; info: PayerLinkInfo; notice: CodeNotice | null }
-  | { kind: "submitted"; info: PayerLinkInfo; submittedAt: string | null }
   | { kind: "form"; info: PayerLinkInfo; questionnaire: PayerQuestionnaire };
 
 /** The link this page works with; `generation` counts the links opened in this tab. */
@@ -161,7 +109,7 @@ export function PayerLinkPage() {
   const [view, setView] = useState<View>(() =>
     link.token ? { kind: "loading" } : { kind: "fatal", reason: "link_incomplete" },
   );
-  const completed = (view.kind === "form" && view.questionnaire.state === "submitted") || view.kind === "submitted";
+  const completed = view.kind === "form" && view.questionnaire.state === "submitted";
   const draftLoaded = view.kind === "form" && view.questionnaire.state !== "submitted";
   const destination = completed ? COMPLETED_PATH : draftLoaded ? PAYER_PATH : null;
   useEffect(() => {
@@ -205,7 +153,6 @@ export function PayerLinkPage() {
       const kind = error ? payerErrorKind(error.status, error.code) : "other";
       if (isFatalKind(kind)) {
         secrets.set(SESSION_STORAGE_KEY, null);
-        clearSubmittedMarker(secrets);
         setView({ kind: "fatal", reason: kind });
         return;
       }
@@ -242,14 +189,7 @@ export function PayerLinkPage() {
         setView({ kind: "form", info, questionnaire });
       } else {
         secrets.set(SESSION_STORAGE_KEY, null);
-        const activeLink = secrets.get(LINK_STORAGE_KEY);
-        const submittedMarker = activeLink ? readSubmittedMarker(secrets, activeLink) : null;
-        if (info.state === "submitted" && submittedMarker) {
-          setView({ kind: "submitted", info, submittedAt: submittedMarker.submittedAt });
-        } else {
-          if (submittedMarker) clearSubmittedMarker(secrets);
-          setView({ kind: "code", info, notice: null });
-        }
+        setView({ kind: "code", info, notice: null });
       }
     } catch (cause) {
       if (current()) fail(cause, info);
@@ -273,7 +213,6 @@ export function PayerLinkPage() {
       const before = secrets.get(LINK_STORAGE_KEY);
       const token = takeLinkFromAddress(secrets);
       if (token && token === before) return;
-      clearSubmittedMarker(secrets);
       if (!token) {
         // A cut-off link: the one opened before is not used any more either.
         secrets.set(LINK_STORAGE_KEY, null);
@@ -299,7 +238,6 @@ export function PayerLinkPage() {
     (result: PayerVerified) => {
       if (stale()) return;
       secrets.set(SESSION_STORAGE_KEY, result.session);
-      if (result.questionnaire.state !== "submitted") clearSubmittedMarker(secrets);
       setView((current) =>
         current.kind === "code" ? { kind: "form", info: current.info, questionnaire: result.questionnaire } : current,
       );
@@ -323,7 +261,6 @@ export function PayerLinkPage() {
     (reason: FatalKind) => {
       if (stale()) return;
       secrets.set(SESSION_STORAGE_KEY, null);
-      clearSubmittedMarker(secrets);
       setView({ kind: "fatal", reason });
     },
     [secrets, stale],
@@ -336,8 +273,6 @@ export function PayerLinkPage() {
         // Clear the verified bearer session immediately on submission so it
         // does not linger in sessionStorage on shared browsers (CAB-09).
         secrets.set(SESSION_STORAGE_KEY, null);
-        const activeLink = secrets.get(LINK_STORAGE_KEY);
-        if (activeLink) storeSubmittedMarker(secrets, activeLink, questionnaire.submitted_at);
       }
       setView((current) => (current.kind === "form" ? { ...current, questionnaire } : current));
     },
@@ -361,7 +296,6 @@ export function PayerLinkPage() {
         );
         return;
       }
-      clearSubmittedMarker(secrets);
       setView({ kind: "fatal", reason: problem });
     },
     [secrets, stale],
@@ -425,37 +359,6 @@ export function PayerLinkPage() {
         />
       );
       break;
-    case "submitted": {
-      const signature = view.info.signature_package ?? null;
-      const signed = signature?.status === "signed";
-      body = (
-        <div className="space-y-5" data-testid="payer-link-thanks">
-          <div className="flex flex-col items-center gap-4 py-3 text-center sm:py-5">
-            <span className="flex size-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-400">
-              <CheckCircle2 aria-hidden="true" className="size-7" />
-            </span>
-            <div className="min-w-0 space-y-2">
-              <h1 tabIndex={-1} className="text-xl font-semibold leading-snug outline-none sm:text-2xl">
-                {text.thanksTitle} <span className="block">{text.thanksBody}</span>
-              </h1>
-              {view.submittedAt ? (
-                <p className="font-mono text-xs text-muted-foreground">{text.submittedAt(formatAppDateTime(view.submittedAt))}</p>
-              ) : null}
-            </div>
-          </div>
-          {signature ? (
-            <div data-testid="payer-link-signature" data-status={signature.status}>
-              <Notice tone={signed ? "success" : "neutral"} role="status">
-                <span className={signed ? undefined : "text-foreground"}>
-                  {signed ? text.signatureSigned(formatAppDate(signature.signed_at)) : text.signatureSent(formatAppDate(signature.sent_at))}
-                </span>
-              </Notice>
-            </div>
-          ) : null}
-        </div>
-      );
-      break;
-    }
     case "form":
       body = (
         <div className="space-y-5">

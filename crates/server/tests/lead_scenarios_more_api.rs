@@ -2151,35 +2151,52 @@ async fn assert_custody_ended_access(
 }
 
 // ---------------------------------------------------------------------------
-// Scenario 4b: the mother changes the custody in the cabinet herself.
+// Scenario 4b: the mother states sole custody in the cabinet herself.
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn scenario_cabinet_sole_custody_ends_the_other_parents_access() {
+async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_has_access() {
     let Some(app) = Scn::new().await else { return };
     let request = fill_joint_custody_request(&app).await;
     let (lead, mother, father) = (request.lead, request.mother, request.father);
     let (father_login, ben) = app.guardian_access(lead, father).await;
     assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
-    let view = app
-        .ok(
-            StatusCode::OK,
+    // While the other parent holds an access, her answer alone does not end
+    // it (CAB-08): GMED changes the custody on proof.
+    let (code, refused) = app
+        .call(
             "POST",
             &format!("{}/representation", request.base()),
             &request.anna,
             Some(json!({ "custody": "sole_parent" })),
         )
         .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "custody_other_parent_active", "{refused}");
+    assert_eq!(refused["field"], "custody", "{refused}");
+    let view = app.cabinet(lead, &request.anna).await;
+    assert_eq!(view["representation"]["custody"], "joint", "{view}");
+    assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
+    // Staff state it with the proof at hand: the father's access ends.
+    app.ok(
+        StatusCode::OK,
+        "POST",
+        &format!("/leads/{lead}/representation"),
+        &app.pm(),
+        Some(json!({ "custody": "sole_parent" })),
+    )
+    .await;
+    let view = app.cabinet(lead, &request.anna).await;
     assert_eq!(view["representation"]["custody"], "sole_parent", "{view}");
     assert_eq!(representative(&view, mother)["slot"], "rep1", "{view}");
-    assert_custody_ended_access(&app, lead, father_login, &ben, request.mother_login).await;
+    assert_custody_ended_access(&app, lead, father_login, &ben, app.pm_id).await;
     // Joint custody again does not bring the access back by itself: staff
     // issue it again, to the same login.
     app.ok(
         StatusCode::OK,
         "POST",
-        &format!("{}/representation", request.base()),
-        &request.anna,
+        &format!("/leads/{lead}/representation"),
+        &app.pm(),
         Some(json!({ "custody": "joint" })),
     )
     .await;
