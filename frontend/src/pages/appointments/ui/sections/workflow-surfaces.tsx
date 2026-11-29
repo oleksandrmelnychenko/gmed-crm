@@ -280,6 +280,8 @@ type AppointmentWorkflowTabProps = {
   onNotice: (message: string) => void;
   /** The status buttons stand in the page header: the tab does not repeat them. */
   statusInHeader?: boolean;
+  /** The response card already stands at the top of the overview tab for an assigned interpreter. */
+  interpreterInOverview?: boolean;
 };
 
 type AppointmentWorkflowOverviewSectionProps = {
@@ -334,6 +336,7 @@ function AppointmentWorkflowTab({
   onError,
   onNotice,
   statusInHeader = false,
+  interpreterInOverview = false,
 }: AppointmentWorkflowTabProps) {
   const { appointmentText, reportApprovalLabel } = useAppointmentLabels();
   const showCompletionSection = permissions.canManageStatus;
@@ -341,7 +344,9 @@ function AppointmentWorkflowTab({
   const showScheduleSection = permissions.canEditSchedule;
   const showInterpreterSection =
     permissions.canAssignInterpreter ||
-    (permissions.canRespondToAssignment && detail.interpreter_id === currentUserId);
+    (!interpreterInOverview &&
+      permissions.canRespondToAssignment &&
+      detail.interpreter_id === currentUserId);
   const showChecklistSection = permissions.canViewChecklist;
   const showReminderSection = permissions.canViewReminders;
   const showTaskSection = permissions.canViewTasks;

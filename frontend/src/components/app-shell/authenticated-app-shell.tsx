@@ -1,7 +1,8 @@
 import { AppearanceProvider } from "@/lib/use-appearance-theme";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { LoaderCircle } from "lucide-react";
 
 import { useAuth } from "@/lib/auth";
 import { loginRedirectState } from "@/lib/login-redirect";
@@ -14,6 +15,7 @@ import {
   isKnownAppPath,
   isLeadPortalUser,
 } from "@/lib/staff-route-access";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
 import { AppShellFrame } from "./app-shell-frame";
 import { resolveWorkspaceRailKind } from "./workspace-rail-resolver";
@@ -77,10 +79,12 @@ export function AuthenticatedAppShell() {
 
 function AuthenticatedAppShellContent() {
   const { user, refreshUser } = useAuth();
-  const { lang } = useLang();
+  const { lang, t } = useLang();
   const location = useLocation();
+  const { staffGo } = useStaffNavigate();
   const patientId = usePortalPatientId(user?.id);
   const [refreshingPick, setRefreshingPick] = useState(false);
+  const pickRefreshRef = useRef(0);
   const patients = user?.role === "patient" ? user.patients ?? [] : [];
   const accountPage = ["/account", "/request", "/trusted-persons", "/legal", "/security"].some(
     (path) => location.pathname === path || location.pathname.startsWith(`${path}/`),
@@ -110,7 +114,7 @@ function AuthenticatedAppShellContent() {
   });
 
   return (
-    <AppShellFrame key={accountPage ? "account" : patientId ?? "account"} workspaceRailKind={workspaceRailKind}>
+    <AppShellFrame workspaceRailKind={workspaceRailKind}>
       <TwoFactorReminder />
       {!accountPage && patients.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2">
@@ -125,10 +129,16 @@ function AuthenticatedAppShellContent() {
               if (!user || !patients.some((patient) => patient.id === event.target.value)) return;
               clearApiCache();
               selectPortalPatient(user.id, event.target.value);
+              staffGo(location.pathname, { replace: true });
               // The login's data may be older than the child's subscription: a hidden
               // tab reads /me not at all, and the lock showed until a reload (QA 2026-11-01).
+              const token = ++pickRefreshRef.current;
               setRefreshingPick(true);
-              void refreshUser().catch(() => null).finally(() => setRefreshingPick(false));
+              void refreshUser()
+                .catch(() => null)
+                .finally(() => {
+                  if (pickRefreshRef.current === token) setRefreshingPick(false);
+                });
             }}
           >
             <option value="" disabled>{lang === "de" ? "Bitte auswählen" : "Выберите пациента"}</option>
@@ -142,7 +152,21 @@ function AuthenticatedAppShellContent() {
         <p className="p-6 text-muted-foreground">
           {lang === "de" ? "Wählen Sie, für wen Sie das Portal öffnen möchten." : "Выберите, для кого открыть кабинет."}
         </p>
-      ) : subscriptionLocked ? (refreshingPick ? null : <PortalSubscriptionLock paused={subscriptionPaused} />) : <Outlet />}
+      ) : refreshingPick ? (
+        <div
+          role="status"
+          className="flex min-h-[240px] items-center justify-center gap-2 text-sm text-muted-foreground"
+        >
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          <span>{t.common_loading}</span>
+        </div>
+      ) : subscriptionLocked ? (
+        <PortalSubscriptionLock paused={subscriptionPaused} />
+      ) : (
+        <Fragment key={patientId ?? "none"}>
+          <Outlet />
+        </Fragment>
+      )}
     </AppShellFrame>
   );
 }

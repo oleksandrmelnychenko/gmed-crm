@@ -1225,6 +1225,11 @@ test.describe("patient portal smoke flows", () => {
         name: /Anfrage stornieren|Отменить запрос|Cancel request/i,
       })
       .click();
+    await createdCard
+      .getByRole("button", {
+        name: /Wirklich stornieren\?|Точно отменить\?|Confirm/i,
+      })
+      .click();
 
     await expect(
       page.getByText(

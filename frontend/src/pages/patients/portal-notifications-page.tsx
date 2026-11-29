@@ -186,8 +186,8 @@ export function PatientNotificationsPage() {
 
   async function openNotification(item: Notification) {
     const href = notificationHrefForRole(item, "patient");
-    const marked = await markOneRead(item);
-    if (marked && href) staffGo(href);
+    await markOneRead(item);
+    if (href) staffGo(href);
   }
 
   async function markAllRead() {
@@ -217,7 +217,7 @@ export function PatientNotificationsPage() {
             <CountBadge>{copy.unread}: {unreadCount}</CountBadge>
             <Button
               type="button"
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
               disabled={refreshing}
               onClick={() => setVersion((current) => current + 1)}
@@ -227,7 +227,7 @@ export function PatientNotificationsPage() {
             </Button>
             <Button
               type="button"
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
               disabled={unreadCount === 0 || busyId === "all"}
               onClick={() => void markAllRead()}
@@ -268,7 +268,7 @@ export function PatientNotificationsPage() {
                   key={item.id}
                   className={cn(
                     "min-w-0 rounded-xl border p-3 [overflow-wrap:anywhere]",
-                    item.is_read ? "border-border/60 bg-card" : "border-amber-200 bg-card",
+                    item.is_read ? "border-border/60 bg-card" : "border-amber-200 bg-card dark:border-amber-900/50",
                   )}
                 >
                   <div className="flex items-start gap-3">
@@ -291,7 +291,7 @@ export function PatientNotificationsPage() {
                       <Button
                         type="button"
                         size="sm"
-                        variant="default"
+                        variant="outline"
                         disabled={busyId === item.id}
                         onClick={() => void markOneRead(item)}
                       >
@@ -303,7 +303,7 @@ export function PatientNotificationsPage() {
                       <Button
                         type="button"
                         size="sm"
-                        variant="default"
+                        variant="outline"
                         disabled={busyId === item.id}
                         onClick={() => void openNotification(item)}
                       >

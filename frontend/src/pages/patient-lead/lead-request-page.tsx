@@ -32,6 +32,7 @@ import { publishLeadCabinetLang, readStoredLeadCabinetLang, storeLeadCabinetLang
 import { setLeadPortalClosed } from "./lead-portal-closed";
 import { LEAD_PORTAL_ACCESS_ENDED_EVENT } from "@/pages/leads/model/lead-time-events";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
 import { ServicesStep } from "./lead-request-services-step";
 
@@ -130,6 +131,7 @@ export function LeadRequestPage({
 } = {}) {
   const staffMode = Boolean(staffLeadId);
   const [, setSearchParams] = useSearchParams();
+  const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
   const { user, refreshUser, logout } = useAuth();
   const accountLang = user?.preferred_language ?? null;
@@ -406,7 +408,7 @@ export function LeadRequestPage({
           <div className="space-y-3" data-testid="lead-request-patient-portal">
             {/* Not "your request moved there": this access ended, nothing moved. */}
             {guardianAccessEnded ? null : <p className="text-sm">{text.noRequestPortal}</p>}
-            <Button type="button" onClick={() => window.location.assign("/")}>
+            <Button type="button" onClick={() => staffGo("/", { replace: true })}>
               {text.openPatientPortal}
             </Button>
           </div>
@@ -429,7 +431,7 @@ export function LeadRequestPage({
           <span className="min-w-0 flex-1">{cabinetStaffText(lang).banner}</span>
           {/* In the wizard's dialog, closing the dialog is the way back. */}
           {embedded ? null : (
-            <Button type="button" variant="outline" size="sm" onClick={() => window.location.assign(`/leads?lead=${encodeURIComponent(request.lead_id)}&view=wizard`)}>
+            <Button type="button" variant="outline" size="sm" onClick={() => staffGo(`/leads?lead=${encodeURIComponent(request.lead_id)}&view=wizard`)}>
               {cabinetStaffText(lang).back}
             </Button>
           )}

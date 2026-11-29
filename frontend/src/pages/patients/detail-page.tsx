@@ -27,7 +27,7 @@ import { toast } from "@/components/ui/toast";
 import {
   localizeWorkflowGroupLabel,
 } from "@/lib/workflow-labels";
-import { clearApiCache, downloadBlob } from "@/lib/api";
+import { apiFetch, clearApiCache, downloadBlob } from "@/lib/api";
 import {
   addDaysToDateKey,
   appDateKey,
@@ -95,6 +95,7 @@ import {
   patientPermissions,
   type PatientAssignment,
   type PatientDetail,
+  type StaffOption,
 } from "./model/list-model";
 import { patientWorkspaceNavigation } from "./model/patient-navigation";
 import { usePatientDetailCoreData } from "./data/use-patient-detail-core-data";
@@ -1215,7 +1216,43 @@ function usePatientDetailPageContent() {
     id,
     version,
   });
-  const assignableStaff = useMemo(() => staff.filter((s) => canAssignTarget(user?.role, s.role)), [staff, user?.role]);
+  // `teamlead_interpreter` lacks `users.view` so `/users` is skipped; load eligible
+  // interpreters from `/appointments/meta/interpreters` for the Curators picker.
+  const needsInterpreterAssignFallback =
+    canManage && !canLoadAssignableStaff && user?.role === "teamlead_interpreter";
+  const [fallbackInterpreters, setFallbackInterpreters] = useState<StaffOption[]>([]);
+
+  useEffect(() => {
+    if (!needsInterpreterAssignFallback) {
+      setFallbackInterpreters([]);
+      return;
+    }
+    const controller = new AbortController();
+    apiFetch<Array<StaffOption & { assignable?: boolean }>>(
+      "/appointments/meta/interpreters",
+      { signal: controller.signal },
+    )
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        setFallbackInterpreters(
+          rows
+            .filter((item) => item.assignable !== false)
+            .map(({ id: memberId, name, role }) => ({ id: memberId, name, role })),
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFallbackInterpreters([]);
+      });
+    return () => controller.abort();
+  }, [needsInterpreterAssignFallback, version]);
+
+  const assignableStaff = useMemo(
+    () =>
+      (needsInterpreterAssignFallback ? fallbackInterpreters : staff).filter((s) =>
+        canAssignTarget(user?.role, s.role),
+      ),
+    [fallbackInterpreters, needsInterpreterAssignFallback, staff, user?.role],
+  );
   const {
     appointments,
     contracts,
@@ -2258,6 +2295,7 @@ function usePatientDetailPageContent() {
         relationTypeLabel={relationTypeLabel}
         relations={relations}
         reload={reload}
+        reloadVersion={version}
         roleColors={ROLE_COLORS}
         roleLabel={roleLbl}
         selectedAssignee={selectedAssignee}

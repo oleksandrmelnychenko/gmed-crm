@@ -211,6 +211,19 @@ function useAppointmentMobileDetailSheetContentContent({
     canShowConciergeSection,
     canShowBillingHandoffSection,
   } = detailDisplay;
+  const isInterpreterRole =
+    currentUserRole === "interpreter" || currentUserRole === "teamlead_interpreter";
+  const canShowInterpreterSection = Boolean(
+    detail &&
+      (permissions.canAssignInterpreter ||
+        (permissions.canRespondToAssignment &&
+          detail.interpreter_id === currentUserId)),
+  );
+  const hoistInterpreterSection = isInterpreterRole && canShowInterpreterSection;
+  const hoistReportSection =
+    isInterpreterRole &&
+    permissions.canViewReport &&
+    (canSubmitInterpreterReport || showReportReviewActions || Boolean(detailReport));
 
   return (
     <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-[860px]">
@@ -260,6 +273,33 @@ function useAppointmentMobileDetailSheetContentContent({
                   open={overviewEditOpen}
                   onOpenChange={handleOverviewEditOpenChange}
                   onSaved={onEditSaved}
+                />
+              ) : null}
+              {hoistInterpreterSection ? (
+                <MemoizedAppointmentInterpreterSection
+                  detail={detail}
+                  interpreters={interpreters}
+                  currentUserId={currentUserId}
+                  canAssign={permissions.canAssignInterpreter}
+                  canRespond={permissions.canRespondToAssignment}
+                  onRefresh={onRefresh}
+                  onError={onError}
+                />
+              ) : null}
+              {hoistReportSection ? (
+                <MemoizedAppointmentReportSection
+                  detail={detail}
+                  detailReport={detailReport}
+                  reportReviewMeta={reportReviewMeta}
+                  reportActions={{
+                    canSubmitInterpreterReport,
+                    canResubmitRejectedReport,
+                    showReportReviewActions,
+                    canApproveReport: permissions.canApproveReport,
+                    canRejectReport: permissions.canRejectReport,
+                  }}
+                  onRefresh={onRefresh}
+                  onError={onError}
                 />
               ) : null}
               <MemoizedAppointmentSnapshotSection detail={detail} />
@@ -416,9 +456,7 @@ function useAppointmentMobileDetailSheetContentContent({
                       onError={onError}
                     />
                   ) : null}
-                  {permissions.canAssignInterpreter ||
-                  (permissions.canRespondToAssignment &&
-                    detail.interpreter_id === currentUserId) ? (
+                  {!hoistInterpreterSection && canShowInterpreterSection ? (
                     <MemoizedAppointmentInterpreterSection
                       detail={detail}
                       interpreters={interpreters}
@@ -452,7 +490,7 @@ function useAppointmentMobileDetailSheetContentContent({
                 </>
               ) : null}
 
-              {permissions.canViewReport ? (
+              {permissions.canViewReport && !hoistReportSection ? (
                 <MemoizedAppointmentReportSection
                   detail={detail}
                   detailReport={detailReport}

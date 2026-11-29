@@ -394,7 +394,7 @@ export function FollowUpStep({
         <div className={cn("flex flex-wrap gap-2", !beforeSubmit && "contents sm:flex")}>
           <Button
             type="button"
-            variant="default"
+            variant={beforeSubmit ? "default" : "outline"}
             className={cn("h-9", !beforeSubmit && "flex-1 sm:flex-none")}
             // The page saves the entry still in its autosave delay first and judges the fresh
             // response (like the base steps): the first press with something missing shows it.

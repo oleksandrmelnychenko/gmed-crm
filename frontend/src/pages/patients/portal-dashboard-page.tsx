@@ -16,7 +16,8 @@ import {
   Sparkles,
 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { StaffLink } from "@/components/staff-link";
 import { StatusChip } from "@/components/ui/status-chip";
 import {
   Banner,
@@ -172,6 +173,9 @@ interface PatientDashboardState {
   requests: PortalPrivacyRequest[];
   feedback: PortalFeedbackItem[];
   error: string;
+  loadFailed: boolean;
+  failedCount: number;
+  nextActionsFailed: boolean;
   version: number;
   exportBusy: boolean;
 }
@@ -193,6 +197,9 @@ const INITIAL_PATIENT_DASHBOARD_STATE: PatientDashboardState = {
   requests: [],
   feedback: [],
   error: "",
+  loadFailed: false,
+  failedCount: 0,
+  nextActionsFailed: false,
   version: 0,
   exportBusy: false,
 };
@@ -229,10 +236,13 @@ function usePatientDashboardPageContent() {
     documentAlerts,
     error,
     exportBusy,
+    failedCount,
     feedback,
     invoices,
+    loadFailed,
     loading,
     nextActions,
+    nextActionsFailed,
     recommendations,
     refreshing,
     requests,
@@ -250,7 +260,7 @@ function usePatientDashboardPageContent() {
   }, [version]);
   const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
 
-  useRealtimeSubscription(PATIENT_DASHBOARD_REALTIME_EVENTS, () => {
+  const refreshWorkspace = useCallback(() => {
     clearApiCache("/me/appointments");
     clearApiCache("/me/appointment-requests");
     clearApiCache("/me/concierge-services");
@@ -263,8 +273,11 @@ function usePatientDashboardPageContent() {
     clearApiCache("/me/privacy-requests");
     clearApiCache("/me/feedback");
     clearApiCache("/me/followup-milestones");
+    clearApiCache("/me/clinical");
     dispatchDashboardState((current) => ({ version: current.version + 1 }));
-  });
+  }, []);
+
+  useRealtimeSubscription(PATIENT_DASHBOARD_REALTIME_EVENTS, refreshWorkspace);
 
   useEffect(() => {
     let cancelled = false;
@@ -291,6 +304,9 @@ function usePatientDashboardPageContent() {
             requests: workspace.privacyRequests,
             feedback: workspace.feedback,
             error: "",
+            loadFailed: false,
+            failedCount: workspace.failedCount,
+            nextActionsFailed: workspace.nextActionsFailed,
             loading: false,
             refreshing: false,
           }),
@@ -299,6 +315,9 @@ function usePatientDashboardPageContent() {
         if (cancelled) return;
         dispatchDashboardState({
           error: err instanceof Error ? err.message : t.portal_dashboard_failed_to_load_portal_workspace,
+          loadFailed: true,
+          failedCount: 0,
+          nextActionsFailed: true,
           loading: false,
           refreshing: false,
         });
@@ -454,7 +473,7 @@ function usePatientDashboardPageContent() {
           <>
             <ScreenTranslateButton translation={translation} lang={lang} />
             <Button
-              variant="default"
+              variant="outline"
               // On a phone the label is wider than its half of the row: it wraps instead of being cut off.
               className={cn(tokens.control.primaryButton, "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal max-sm:py-1.5 max-sm:leading-4")}
               onClick={() => void handleExportData()}
@@ -464,9 +483,9 @@ function usePatientDashboardPageContent() {
               {t.portal_dashboard_export_my_data}
             </Button>
             <Button
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
-              onClick={() => dispatchDashboardState((current) => ({ version: current.version + 1 }))}
+              onClick={refreshWorkspace}
             >
               {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {t.portal_dashboard_refresh}
@@ -475,7 +494,47 @@ function usePatientDashboardPageContent() {
         }
       />
 
-      {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
+      {error ? (
+        <Banner tone="error" withIcon>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            {loadFailed ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                onClick={refreshWorkspace}
+              >
+                <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+                {lang === "de" ? "Erneut versuchen" : "Повторить"}
+              </Button>
+            ) : null}
+          </div>
+        </Banner>
+      ) : null}
+
+      {!loadFailed && failedCount > 0 ? (
+        <Banner tone="warning" withIcon>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {lang === "de"
+                ? "Einige Bereiche konnten nicht geladen werden."
+                : "Часть разделов не удалось загрузить."}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+              onClick={refreshWorkspace}
+            >
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              {lang === "de" ? "Erneut versuchen" : "Повторить"}
+            </Button>
+          </div>
+        </Banner>
+      ) : null}
 
       {/* Medicine first: what the doctors advise and the visits ahead (owner 2026-11-28). */}
       <section className="grid items-start gap-3 lg:grid-cols-2">
@@ -483,9 +542,9 @@ function usePatientDashboardPageContent() {
           icon={FileText}
           title={t.portal_dashboard_recommendations}
           accessory={
-            <a href="/recommendations" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/recommendations" className="text-sm font-medium text-primary hover:underline">
               {t.portal_dashboard_open_all}
-            </a>
+            </StaffLink>
           }
         >
           <div className="space-y-2">
@@ -534,13 +593,13 @@ function usePatientDashboardPageContent() {
             ) : (
               upcomingEvents.map((item) => (
                 <ListItem key={item.key}>
-                  <a href={item.href} className="flex flex-wrap items-start justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <StaffLink to={item.href} className="flex flex-wrap items-start justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
                     </div>
                     <StatusChip>{item.kindLabel}</StatusChip>
-                  </a>
+                  </StaffLink>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <PortalDateChip>
                       {item.span
@@ -566,9 +625,9 @@ function usePatientDashboardPageContent() {
           icon={ReceiptText}
           title={lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета"}
           accessory={
-            <a href="/invoices" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/invoices" className="text-sm font-medium text-primary hover:underline">
               {t.portal_dashboard_open_all}
-            </a>
+            </StaffLink>
           }
         >
           <div className="space-y-2">
@@ -629,9 +688,26 @@ function usePatientDashboardPageContent() {
         >
           <div className="portal-action-list">
             {topNextActions.length === 0 ? (
-              <div className="py-3"><PortalComplete>{t.portal_dashboard_no_open_portal_actions_right_now}</PortalComplete></div>
+              loadFailed || nextActionsFailed ? (
+                <EmptyCell>{t.portal_dashboard_failed_to_load_portal_workspace}</EmptyCell>
+              ) : (
+                <div className="py-3"><PortalComplete>{t.portal_dashboard_no_open_portal_actions_right_now}</PortalComplete></div>
+              )
             ) : (
-              topNextActions.map((item, index) => (
+              topNextActions.map((item, index) => {
+                const actionLinkClass = cn(
+                  "portal-action-link inline-flex min-h-8 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  index === 0
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                    : "border border-border bg-card text-foreground hover:border-ring hover:bg-muted",
+                );
+                const actionLinkContent = (
+                  <>
+                    {nextActionButtonLabel(item, t)}
+                    <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
+                  </>
+                );
+                return (
                 <ListItem key={item.id} className={cn("portal-action-row flex flex-col gap-3 sm:flex-row sm:items-center", index === 0 && "portal-action-featured")}>
                   <div className="portal-action-content min-w-0 flex-1">
                     <div className="portal-action-badges flex flex-wrap items-center gap-2">
@@ -656,13 +732,19 @@ function usePatientDashboardPageContent() {
                     ) : null}
                   </div>
                   <div className="flex shrink-0 sm:justify-end">
-                    <a href={item.action_url} className="portal-action-link inline-flex min-h-8 items-center gap-2 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      {nextActionButtonLabel(item, t)}
-                      <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
-                    </a>
+                    {/^https?:\/\//i.test(item.action_url) ? (
+                      <a href={item.action_url} className={actionLinkClass}>
+                        {actionLinkContent}
+                      </a>
+                    ) : (
+                      <StaffLink to={item.action_url} className={actionLinkClass}>
+                        {actionLinkContent}
+                      </StaffLink>
+                    )}
                   </div>
                 </ListItem>
-              ))
+                );
+              })
             )}
           </div>
         </Section>
@@ -690,7 +772,7 @@ function usePatientDashboardPageContent() {
                 ))}
               </div>
             </div>
-            <a href="/documents" className="text-sm font-medium text-primary hover:underline">{t.portal_dashboard_open_documents}</a>
+            <StaffLink to="/documents" className="text-sm font-medium text-primary hover:underline">{t.portal_dashboard_open_documents}</StaffLink>
           </div>
         ) : requiredDocuments ? (
           <Banner tone="warning" withIcon>
@@ -736,11 +818,14 @@ function usePatientDashboardPageContent() {
                 <CountBadge>
                   {t.portal_dashboard_fulfilled}: {requiredDocuments.ownFulfilled}/{requiredDocuments.ownTotal}
                 </CountBadge>
-                <a href="/documents">
-                  <Button variant="default" className={tokens.control.primaryButton}>
-                    {t.portal_dashboard_open_documents}
-                  </Button>
-                </a>
+                <StaffLink
+                  to="/documents"
+                  data-slot="button"
+                  data-variant="outline"
+                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton)}
+                >
+                  {t.portal_dashboard_open_documents}
+                </StaffLink>
               </div>
             </div>
           </Banner>
@@ -753,9 +838,9 @@ function usePatientDashboardPageContent() {
           icon={Sparkles}
           title={t.portal_dashboard_my_services}
           accessory={
-            <a href="/services" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/services" className="text-sm font-medium text-primary hover:underline">
               {t.portal_dashboard_open_all}
-            </a>
+            </StaffLink>
           }
         >
           <div className="space-y-2">
@@ -791,9 +876,9 @@ function usePatientDashboardPageContent() {
           icon={ShieldCheck}
           title={t.portal_dashboard_privacy_request_history}
           accessory={
-            <a href="/privacy" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/privacy" className="text-sm font-medium text-primary hover:underline">
               {t.portal_dashboard_open_all}
-            </a>
+            </StaffLink>
           }
         >
           <div className="space-y-2">
@@ -832,9 +917,9 @@ function usePatientDashboardPageContent() {
           icon={MessageSquare}
           title={t.portal_dashboard_recent_feedback}
           accessory={
-            <a href="/feedback" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/feedback" className="text-sm font-medium text-primary hover:underline">
               {t.portal_dashboard_open_all}
-            </a>
+            </StaffLink>
           }
         >
           <div className="space-y-2">

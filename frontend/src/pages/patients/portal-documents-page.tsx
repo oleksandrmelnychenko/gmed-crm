@@ -215,11 +215,20 @@ function usePatientDocumentsPageContent() {
   // decision 2026-11-10): the dialog starts with it.
   const ownTranslationLanguage = portalTranslationDefaultLanguage(user?.preferred_language, lang);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
+  const renameTimersRef = useRef<number[]>([]);
   // Every read of the documents workspace takes a number; only the newest
   // answer is shown. A list request that started before an upload and answers
   // after it no longer replaces the list with the new file by the old one
   // (QA B-10 d: "Meine hochgeladenen Dateien" stayed empty after sending).
   const workspaceRequestRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      for (const timerId of renameTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      renameTimersRef.current = [];
+    };
+  }, []);
   const [documentsState, dispatchDocumentsState] = useReducer(
     patientDocumentsReducer,
     INITIAL_PATIENT_DOCUMENTS_STATE,
@@ -385,14 +394,17 @@ function usePatientDocumentsPageContent() {
         }
       }
       // The automatic file name arrives a little later.
-      window.setTimeout(
-        () => dispatchDocumentsState((current) => ({ version: current.version + 1 })),
-        3_500,
-      );
-      window.setTimeout(
-        () => dispatchDocumentsState((current) => ({ version: current.version + 1 })),
-        10_000,
-      );
+      const scheduleRenameRefresh = (delayMs: number) => {
+        const timerId = window.setTimeout(() => {
+          renameTimersRef.current = renameTimersRef.current.filter((id) => id !== timerId);
+          clearApiCache("/me/documents");
+          clearApiCache("/me/uploads");
+          dispatchDocumentsState((current) => ({ version: current.version + 1 }));
+        }, delayMs);
+        renameTimersRef.current.push(timerId);
+      };
+      scheduleRenameRefresh(3_500);
+      scheduleRenameRefresh(10_000);
     } catch (err) {
       dispatchDocumentsState({
         uploadError: err instanceof Error ? err.message : t.portal_documents_failed_to_upload_document,
@@ -417,6 +429,8 @@ function usePatientDocumentsPageContent() {
 
     try {
       await confirmPortalDocument(documentId);
+      clearApiCache("/me/documents");
+      clearApiCache("/me/document-alerts");
       dispatchDocumentsState((current) => ({
         busyId: null,
         notice: t.portal_documents_document_receipt_confirmed,
@@ -512,11 +526,12 @@ function usePatientDocumentsPageContent() {
               {t.portal_documents_my_uploads}: {uploads.length}
             </CountBadge> : null}
             <Button
-              variant="default"
+              variant="outline"
               className="h-9 rounded-lg"
               onClick={() => {
                 // "Aktualisieren" asks the server again, not the 15-second client cache.
                 clearApiCache("/me/documents");
+                clearApiCache("/me/uploads");
                 clearApiCache("/me/document-alerts");
                 clearApiCache("/me/translation-requests");
                 dispatchDocumentsState((current) => ({ version: current.version + 1 }));
@@ -587,6 +602,7 @@ function usePatientDocumentsPageContent() {
                   {requiredProgress.ownMissing.some((item) => isIdentityRuleKey(item.key)) ? (
                     <Button
                       type="button"
+                      variant="outline"
                       className="h-8 rounded-lg"
                       onClick={startIdentityUpload}
                     >
@@ -698,13 +714,16 @@ function usePatientDocumentsPageContent() {
                             <span>{portalDocumentTypeLabels(item.art, item.category).join(" · ")}</span>
                             <span><span className="font-mono">{t.portal_documents_source}: </span>{portalDocumentSourceLabel(item.ursprung, item.klinik)}</span>
                           </div>
-                          <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
-                            <FileText aria-hidden="true" className="mt-0.5" />
-                            <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename || item.auto_name}</span>
-                          </StatusChip>
+                          {item.original_filename && item.original_filename !== item.auto_name ? (
+                            <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
+                              <FileText aria-hidden="true" className="mt-0.5" />
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
+                            </StatusChip>
+                          ) : null}
                         </div>
                       <div className="flex shrink-0 flex-wrap gap-1.5 lg:max-w-64 lg:justify-end">
                         <Button
+                          variant="outline"
                           className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
                           disabled={busy}
                           onClick={() => void handleDownload(item)}
@@ -714,6 +733,7 @@ function usePatientDocumentsPageContent() {
                         </Button>
                         {item.requires_confirmation && !item.confirmed ? (
                           <Button
+                            variant="default"
                             className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
                             disabled={busy}
                             onClick={() => void handleConfirm(item.id)}
@@ -723,6 +743,7 @@ function usePatientDocumentsPageContent() {
                           </Button>
                         ) : null}
                         <Button
+                          variant="outline"
                           className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
                           disabled={busy}
                           onClick={() => openTranslationDialog(item)}
@@ -861,6 +882,14 @@ function usePatientDocumentsPageContent() {
               <div className="space-y-2">
                 {uploads.map((item) => {
                   const busy = busyId === item.id;
+                  const uploadMeta = [
+                    // The badge above names the type; the category only when it says more.
+                    portalDocumentTypeLabels(item.art, item.category)[1] ?? null,
+                    item.order_number,
+                    item.appointment_title,
+                  ]
+                    .filter(Boolean)
+                    .join(" / ");
 
                   return (
                     <ListItem key={item.id} className="min-w-0 space-y-2 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2 shadow-none last:border-b-0">
@@ -875,20 +904,20 @@ function usePatientDocumentsPageContent() {
                             <PortalDateChip title={t.portal_documents_uploaded} timestamp={item.created_at} />
                             <span className="text-xs text-muted-foreground">{formatPortalFileSize(item.file_size)}</span>
                           </div>
-                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                            {[
-                              // The badge above names the type; the category only when it says more.
-                              portalDocumentTypeLabels(item.art, item.category)[1] ?? null,
-                              item.order_number,
-                              item.appointment_title,
-                            ].filter(Boolean).join(" / ")}
-                          </p>
-                          <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
-                            <FileText aria-hidden="true" className="mt-0.5" />
-                            <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename || item.auto_name}</span>
-                          </StatusChip>
+                          {uploadMeta ? (
+                            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                              {uploadMeta}
+                            </p>
+                          ) : null}
+                          {item.original_filename && item.original_filename !== item.auto_name ? (
+                            <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
+                              <FileText aria-hidden="true" className="mt-0.5" />
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
+                            </StatusChip>
+                          ) : null}
                         </div>
                         <Button
+                          variant="outline"
                           className="h-8 w-fit shrink-0 rounded-lg text-xs"
                           disabled={busy}
                           onClick={() => void handleUploadDownload(item)}

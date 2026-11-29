@@ -29,6 +29,7 @@ import {
 import { clearApiCache } from "@/lib/api";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/lib/auth";
+import { hasCapability } from "@/lib/permissions";
 import { AppointmentBillingReversalDialog } from "@/pages/appointments/ui/shared/appointment-billing-reversal-dialog";
 import { ReadOnlyScope } from "@/components/read-only-scope";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
@@ -330,6 +331,11 @@ function useStaffAppointmentsPageContent() {
   // opened from the order, or appointments were planned in a row.
   const leaveCreateSheetToOrderRef = useRef(false);
   const permissions = appointmentPermissions(user);
+  const canSubmitOwnReports = hasCapability(user, "interpreters.hours.submit");
+  const reportsFocusActive =
+    canSubmitOwnReports && searchParams.get("focus") === "reports";
+  const canOpenServicesTab =
+    permissions.canViewConciergeServices || permissions.canManageConciergeBilling;
   const patientSheetPermissions = linkedPatientPermissions(user);
   const canReviewAppointmentRequests = permissions.canManageStatus;
   const isMobile = useIsMobile();
@@ -1187,9 +1193,11 @@ function useStaffAppointmentsPageContent() {
   const defaultDetailTabForAppointment = useCallback(
     (appointmentId: string): AppointmentWorkspaceTab => {
       const appointment = appointmentsIndex.get(appointmentId);
-      return appointment?.type === "non_medical" ? "services" : "overview";
+      return appointment?.type === "non_medical" && canOpenServicesTab
+        ? "services"
+        : "overview";
     },
-    [appointmentsIndex],
+    [appointmentsIndex, canOpenServicesTab],
   );
 
   useEffect(() => {
@@ -1731,7 +1739,9 @@ function useStaffAppointmentsPageContent() {
     const props = info.event.extendedProps as CalendarEventExtendedProps;
     openDetailSheet(
       info.event.id,
-      props.appointmentType === "non_medical" ? "services" : undefined,
+      props.appointmentType === "non_medical" && canOpenServicesTab
+        ? "services"
+        : undefined,
     );
   }
 
@@ -1849,6 +1859,23 @@ function useStaffAppointmentsPageContent() {
           createLabel={t.appointments_new}
           refreshTitle={appointmentText("appointments_refresh")}
           canCreate={permissions.canCreate}
+          reportsToggleLabel={
+            canSubmitOwnReports
+              ? reportsFocusActive
+                ? lang === "de"
+                  ? "Zum Kalender"
+                  : "К календарю"
+                : lang === "de"
+                  ? "Meine Berichte"
+                  : "Мои отчёты"
+              : undefined
+          }
+          reportsToggleActive={reportsFocusActive}
+          onToggleReports={
+            canSubmitOwnReports
+              ? () => syncQuery({ focus: reportsFocusActive ? null : "reports" })
+              : undefined
+          }
           backTo={returnToOrder}
           backLabel={t.appointments_back_to_order}
           onCreate={() => openCreateSheetFromDate()}
@@ -1892,15 +1919,20 @@ function useStaffAppointmentsPageContent() {
 
         {/* "Hours and reports" (cabinet link `?focus=reports`): the interpreter's
             own reports, also those on visits it was taken off (read-only). */}
-        {user?.role === "interpreter" && searchParams.get("focus") === "reports" ? (
-          <OwnInterpreterReportsPanel onOpenAppointment={openDetailSheet} />
+        {reportsFocusActive ? (
+          <OwnInterpreterReportsPanel
+            reloadToken={`${appointmentsVersion}:${detailVersion}`}
+            onOpenAppointment={(appointmentId) =>
+              openDetailSheet(appointmentId, "clinical")
+            }
+          />
         ) : null}
 
         <AppointmentsSchedulerSurface
           useMobileAgenda={useMobileAgenda}
           mobileAgenda={{
-            todayLabel: t.dash_patients_today,
-            pendingLabel: t.mfa_pending,
+            todayLabel: lang === "de" ? "Termine heute" : "Приёмы сегодня",
+            pendingLabel: lang === "de" ? "Antwort offen" : "Ждут ответа",
             weekLabel: t.dash_this_week,
             searchLabel: t.common_search,
             searchPlaceholder: tr.common_search,
@@ -1908,6 +1940,7 @@ function useStaffAppointmentsPageContent() {
             todayScopeLabel: t.appointments_today,
             weekScopeLabel: t.dash_this_week,
             mineScopeLabel: t.uiText.appointments_scope_mine,
+            showMineScope: user?.role !== "interpreter",
             todayAppointments,
             mobileAgendaPendingCount,
             mobileAgendaWeekCount,

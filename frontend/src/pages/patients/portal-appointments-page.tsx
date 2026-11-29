@@ -186,9 +186,17 @@ function WithdrawRequestButton({
   onWithdrawn: () => void;
   onError: (message: string) => void;
 }) {
-  const { lang } = useLang();
+  const { lang, t } = useLang();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setConfirming(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, confirming]);
   async function withdraw() {
     setBusy(true);
     try {
@@ -202,7 +210,19 @@ function WithdrawRequestButton({
     }
   }
   return (
-    <div className="flex justify-end">
+    <div className="flex flex-wrap justify-end gap-2">
+      {confirming ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-8 rounded-lg"
+          disabled={busy}
+          onClick={() => setConfirming(false)}
+        >
+          {t.common_cancel}
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -402,6 +422,7 @@ function usePatientAppointmentsPageContent() {
         reason: requestForm.reason || undefined,
         notes: requestForm.notes || undefined,
       });
+      clearApiCache("/me/appointment-requests");
       dispatchPageState((current) => ({
         notice: t.portal_appointments_appointment_request_sent_to_the_care_team,
         requestForm: blankRequestForm(),
@@ -438,9 +459,14 @@ function usePatientAppointmentsPageContent() {
           <>
 
             <Button
-              variant="default"
+              variant="outline"
               className="h-9 rounded-lg"
-              onClick={() => setVersion((value) => value + 1)}
+              onClick={() => {
+                clearApiCache("/me/appointments");
+                clearApiCache("/me/appointment-requests");
+                clearApiCache("/me/followup-milestones");
+                setVersion((value) => value + 1);
+              }}
             >
               {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {t.portal_appointments_refresh}
@@ -671,24 +697,30 @@ function usePatientAppointmentsPageContent() {
                           </StatusBadge>
                         )}
                       </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <InfoRow
-                          className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
-                          label={
-                            preferredDates.kind === "period"
-                              ? t.portal_appointments_preferred_period
-                              : preferredDates.kind === "to"
-                                ? t.portal_appointments_preferred_to
-                                : t.portal_appointments_preferred_from
-                          }
-                          value={preferredDates.value ? <PortalDateChip>{preferredDates.value}</PortalDateChip> : t.common_not_set}
-                        />
-                        <InfoRow
-                          className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
-                          label={t.portal_appointments_time_window}
-                          value={appointmentTimeOfDayLabel(item.preferred_time_of_day)}
-                        />
-                      </div>
+                      {preferredDates.value || item.preferred_time_of_day ? (
+                        <div className={cn("grid gap-2", preferredDates.value && item.preferred_time_of_day && "sm:grid-cols-2")}>
+                          {preferredDates.value ? (
+                            <InfoRow
+                              className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
+                              label={
+                                preferredDates.kind === "period"
+                                  ? t.portal_appointments_preferred_period
+                                  : preferredDates.kind === "to"
+                                    ? t.portal_appointments_preferred_to
+                                    : t.portal_appointments_preferred_from
+                              }
+                              value={<PortalDateChip>{preferredDates.value}</PortalDateChip>}
+                            />
+                          ) : null}
+                          {item.preferred_time_of_day ? (
+                            <InfoRow
+                              className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
+                              label={t.portal_appointments_time_window}
+                              value={appointmentTimeOfDayLabel(item.preferred_time_of_day)}
+                            />
+                          ) : null}
+                        </div>
+                      ) : null}
                       {writtenDetails.length > 0 ? (
                         <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2" data-testid="portal-request-written-details">
                           {writtenDetails.map((detail) => (
@@ -733,9 +765,13 @@ function usePatientAppointmentsPageContent() {
                           })}
                         </div>
                       ) : item.converted_appointment_id ? (
-                        <SuccessBanner>
-                          {t.portal_appointments_scheduled_as} {item.converted_appointment_title || t.portal_appointments_appointment} {t.portal_appointments_on} {formatPortalDate(item.converted_appointment_date)}
-                        </SuccessBanner>
+                        <p className="text-xs text-muted-foreground">
+                          {t.portal_appointments_scheduled_as}{" "}
+                          <span className="font-medium text-foreground">
+                            {item.converted_appointment_title || t.portal_appointments_appointment}
+                          </span>{" "}
+                          {t.portal_appointments_on} {formatPortalDate(item.converted_appointment_date)}
+                        </p>
                       ) : null}
                     </ListItem>
                   );

@@ -86,16 +86,23 @@ export function PatientAppointmentsTab({
     }
     return [...map.entries()].sort((a, b) => b[1].localeCompare(a[1]));
   }, [appointments]);
+  const effectiveOrderFilter = useMemo(
+    () =>
+      orderFilter && orderOptions.some(([oid]) => oid === orderFilter)
+        ? orderFilter
+        : "",
+    [orderFilter, orderOptions],
+  );
   const visibleAppointments = useMemo(
     () =>
-      orderFilter
-        ? appointments.filter((item) => item.order_id === orderFilter)
+      effectiveOrderFilter
+        ? appointments.filter((item) => item.order_id === effectiveOrderFilter)
         : appointments,
-    [appointments, orderFilter],
+    [appointments, effectiveOrderFilter],
   );
   const appointmentPagination = useDataTablePagination(
     visibleAppointments,
-    `${patientId ?? ""}:${orderFilter}`,
+    `${patientId ?? ""}:${effectiveOrderFilter}`,
   );
   const handleAppointmentSheetOpenChange = (open: boolean) => {
     if (open) {
@@ -260,8 +267,6 @@ export function PatientAppointmentsTab({
     <TabsContent value="appointments" className="space-y-4 mt-4 min-h-[400px]">
         {tabLoading ? (
           <TabLoader />
-        ) : appointments.length === 0 ? (
-          <EmptyCell>{emptyLabel}</EmptyCell>
         ) : (
           <DataTableSurface
             rows={appointmentPagination.pagedRows}
@@ -285,9 +290,10 @@ export function PatientAppointmentsTab({
                 ) : null}
                 {orderOptions.length > 0 ? (
                   <NativeComboboxSelect
+                    data-readonly="exempt"
                     aria-label={de ? "Nach Auftrag filtern" : "Фильтр по заказу"}
                     data-testid="patient-appointments-order-filter"
-                    value={orderFilter}
+                    value={effectiveOrderFilter}
                     onChange={(event) => setOrderFilter(event.target.value)}
                     className="h-8 w-auto min-w-40 rounded-lg bg-field text-xs"
                   >

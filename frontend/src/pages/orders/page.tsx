@@ -52,7 +52,6 @@ import {
   ListPlus,
   ListTodo,
   LoaderCircle,
-  Milestone,
   NotebookPen,
   NotebookText,
   Paperclip,
@@ -62,7 +61,6 @@ import {
   RotateCcw,
   Route,
   Search,
-  Settings2,
   ShieldAlert,
   SlidersHorizontal,
   Split,
@@ -86,7 +84,7 @@ import {
 } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToolbarField } from "@/components/data-table/toolbar-field";
 import {
@@ -498,28 +496,6 @@ function OrderSheetSection({
       <h2 className={tokens.text.sectionTitle}><SectionHeading icon={icon}>{title}</SectionHeading></h2>
       <div className="mt-5 space-y-4">{children}</div>
     </section>
-  );
-}
-
-function OrderSummaryLine({
-  label,
-  value,
-  className,
-}: {
-  label: string;
-  value: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex items-center gap-3 rounded-lg py-2", className)}>
-      <span className="min-w-0 text-sm text-muted-foreground">{label}</span>
-      <span className="h-px min-w-4 flex-1 bg-border/70" />
-      {/* The value keeps its width (dates must not break mid-number); a long
-          label wraps instead. */}
-      <span className="max-w-[50%] shrink-0 break-words text-right text-sm font-semibold leading-tight text-foreground">
-        {value}
-      </span>
-    </div>
   );
 }
 
@@ -3169,6 +3145,10 @@ function useOrdersPageContent() {
 
   async function handleSavePackageCoverage() {
     if (!selectedOrderId || processGateBusy || !packageCoverageDirty) return;
+    if (orderStepsLocked) {
+      setProcessGateError(l("orders_steps_locked"));
+      return;
+    }
 
     setProcessGateBusy(true);
     setProcessGateError(null);
@@ -4638,7 +4618,7 @@ function useOrdersPageContent() {
                         detailRequiresPatient={detailRequiresPatient}
                         detailDocumentsHref={detailDocumentsHref}
                         canManageDebt={canManageDebt}
-                        canManagePhase={permissions.canManagePhase}
+                        canManagePhase={permissions.canManagePhase && !orderStepsLocked}
                         processGateForm={processGateForm}
                         processGateBusy={processGateBusy}
                         packageCoverageDirty={packageCoverageDirty}
@@ -4935,7 +4915,7 @@ function useOrdersPageContent() {
                     executionReadinessApplicable={executionReadinessApplicable}
                     canManagePhase={permissions.canManagePhase}
                     canEditAfterVisits={canReleaseOrderPlan}
-                    canCompleteVisits={hasCapability(user, "appointments.edit")}
+                    canCompleteVisits={hasCapability(user, "appointments.status")}
                     orderStepsLocked={orderStepsLocked}
                     detailPatientId={detailPatientId}
                     detailAppointmentsHref={detailAppointmentsHref}
@@ -4977,132 +4957,145 @@ function useOrdersPageContent() {
                 orderDetail.followup_flow ? (
                   <section className="rounded-lg border border-border/70 bg-card p-6">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className={tokens.text.sectionTitle}>
                           <SectionHeading icon={Route}>{l("orders_nachsorge_ablauf")}</SectionHeading>
                         </h2>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full",
+                            !followupReadinessApplicable
+                              ? "border-border bg-muted/50 text-muted-foreground"
+                              : orderDetail.followup_flow.followup_ready
+                                ? "border-border bg-muted/40 text-muted-foreground"
+                                : "border-amber-200 bg-amber-50 text-amber-700",
+                          )}
+                        >
+                          {followupReadinessApplicable && orderDetail.followup_flow.followup_ready ? (
+                            <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
+                          ) : null}
+                          {!followupReadinessApplicable
+                            ? l("orders_nicht_verfugbar")
+                            : orderDetail.followup_flow.followup_ready
+                              ? l("orders_bereit")
+                              : l("orders_blockiert")}
+                        </Badge>
                       </div>
-                    </div>
-                    <div className="mt-5 space-y-4">
-                      <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
-                        <OrderSummaryLine
-                          label={l("orders_nachsorge_freigabe")}
-                          value={
-                            <Badge
-                              variant="outline"
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: l("orders_termine"), href: detailAppointmentsHref },
+                          { label: l("orders_dokumente"), href: detailDocumentsHref },
+                          {
+                            label: detailPatientId ? l("orders_patientenprofil") : detailLeadLabel,
+                            href: detailSubjectHref,
+                          },
+                        ]
+                          .filter((link) => Boolean(link.href))
+                          .map((link) => (
+                            <StaffLink
+                              key={link.label}
+                              to={link.href}
                               className={cn(
-                                "rounded-full",
-                                !followupReadinessApplicable
-                                  ? "border-border bg-muted/50 text-muted-foreground"
-                                  : orderDetail.followup_flow.followup_ready
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-amber-200 bg-amber-50 text-amber-700",
+                                buttonVariants({ variant: "outline", size: "sm" }),
+                                "h-7 gap-1 rounded-md px-2.5 text-xs",
                               )}
                             >
-                              {!followupReadinessApplicable
-                                ? l("orders_nicht_verfugbar")
-                                : orderDetail.followup_flow.followup_ready
-                                  ? l("orders_bereit")
-                                  : l("orders_blockiert")}
-                            </Badge>
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_ergebnisubergabe")}
-                          value={resultsHandoffStatusLabel(
-                            orderDetail.followup_flow.results_handoff_status,
-                          )}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_nachsorge_aktivitat")}
-                          className="md:col-span-2"
-                          value={l("orders_followup_activity_summary", {
-                            appointments:
-                              orderDetail.followup_flow
-                                .followup_appointments_total,
-                            reminders:
-                              orderDetail.followup_flow.followup_1w_reminders +
-                              orderDetail.followup_flow.followup_1m_reminders +
-                              orderDetail.followup_flow.followup_6m_reminders +
-                              orderDetail.followup_flow.package_end_reminders,
-                          })}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_portal_freigaben")}
-                          value={String(
-                            orderDetail.followup_flow.results_portal_shares,
-                          )}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_arztgesteuert")}
-                          value={
-                            followupStatusLabel(
-                              orderDetail.followup_flow.doctor_followup_status,
-                            )
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_followup_interval_summary_label")}
-                          className="md:col-span-2"
-                          value={`${followupStatusLabel(orderDetail.followup_flow.followup_1w_status)} / ${followupStatusLabel(orderDetail.followup_flow.followup_1m_status)} / ${followupStatusLabel(orderDetail.followup_flow.followup_6m_status)}`}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_paketende")}
-                          value={
-                            orderDetail.followup_flow.package_end_required
-                              ? `${followupStatusLabel(orderDetail.followup_flow.package_end_status)} · ${formatDateOnlyLabel(
-                                  orderDetail.followup_flow.package_end_date ??
-                                    orderDetail.followup_flow
-                                      .suggested_package_end_date,
-                                )}`
-                              : l("orders_nicht_erforderlich")
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_abschlussanker")}
-                          value={formatDateTimeLabel(
-                            orderDetail.followup_flow.closure_anchor_at,
-                          )}
-                        />
+                              <span>{link.label}</span>
+                              <ArrowUpRight aria-hidden className="size-3" />
+                            </StaffLink>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 space-y-3">
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                        <span>
+                          {l("orders_nachsorge_aktivitat")}:{" "}
+                          <span className="font-medium tabular-nums text-foreground">
+                            {l("orders_followup_activity_summary", {
+                              appointments:
+                                orderDetail.followup_flow.followup_appointments_total,
+                              reminders:
+                                orderDetail.followup_flow.followup_1w_reminders +
+                                orderDetail.followup_flow.followup_1m_reminders +
+                                orderDetail.followup_flow.followup_6m_reminders +
+                                orderDetail.followup_flow.package_end_reminders,
+                            })}
+                          </span>
+                        </span>
+                        <span>
+                          {l("orders_portal_freigaben")}:{" "}
+                          <span className="font-medium tabular-nums text-foreground">
+                            {orderDetail.followup_flow.results_portal_shares}
+                          </span>
+                        </span>
+                        {orderDetail.followup_flow.closure_anchor_at ? (
+                          <span>
+                            {lang === "de" ? "Basisdatum" : "Базовая дата"}:{" "}
+                            <span className="font-mono font-medium text-foreground">
+                              {formatDateTimeLabel(orderDetail.followup_flow.closure_anchor_at)}
+                            </span>
+                          </span>
+                        ) : null}
+                        {!followupReadinessApplicable ? (
+                          <span className="ml-auto text-[11px] text-muted-foreground">
+                            {lang === "de"
+                              ? "Aktiv ab Phase „Abschluss“"
+                              : "Проверка включается на этапе «Закрытие»"}
+                          </span>
+                        ) : null}
                       </div>
 
-                      {followupReadinessApplicable ? (
-                        orderDetail.followup_flow.blocking_reasons.length > 0 ? (
-                        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                          <div className="font-medium">
+                      {followupReadinessApplicable &&
+                      orderDetail.followup_flow.blocking_reasons.length > 0 ? (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-900">
+                          <div className="font-semibold text-foreground">
                             {l("orders_blocker_fur_den_start_der_nachsorge")}
                           </div>
-                          <ul className="mt-2 space-y-1">
-                            {orderDetail.followup_flow.blocking_reasons.map(
-                              (reason) => (
-                                <li key={reason}>• {localizedBlockingReason(reason)}</li>
-                              ),
-                            )}
+                          <ul className="mt-1 space-y-0.5">
+                            {orderDetail.followup_flow.blocking_reasons.map((reason) => (
+                              <li key={reason}>• {localizedBlockingReason(reason)}</li>
+                            ))}
                           </ul>
                         </div>
-                      ) : (
-                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                          {l("orders_nachsorge_meilensteine_und_ubergabe_sind_fur_die_post_ca")}
-                        </div>
-                        )
                       ) : null}
 
                       {followupError ? (
-                        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                           {followupError}
                         </div>
                       ) : null}
 
-                      <div className="grid gap-4">
-                        <div className="rounded-2xl border border-border p-4">
-                          <div className="text-sm font-semibold text-foreground">
-                            <SectionHeading icon={Settings2}>{l("orders_steuerung_der_nachsorge")}</SectionHeading>
-                          </div>
-                          <fieldset
-                            disabled={!permissions.canManagePhase}
-                            className="mt-4 space-y-3"
-                          >
-                            <Field label={l("orders_arztgesteuert")}>
+                      <fieldset
+                        disabled={!permissions.canManagePhase}
+                        className="space-y-3"
+                      >
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <Field label={l("orders_ergebnisubergabe")}>
+                            <NativeComboboxSelect
+                              aria-label={l("orders_ergebnisubergabe")}
+                              value={followupForm.resultsHandoffStatus}
+                              onChange={(event) =>
+                                setFollowupForm((current) => ({
+                                  ...current,
+                                  resultsHandoffStatus: event.target.value as OrderFollowupFormState["resultsHandoffStatus"],
+                                }))
+                              }
+                              className={cn(selectClassName, "h-8 min-h-8 py-0 text-xs")}
+                            >
+                              <option value="pending">
+                                {resultsHandoffStatusLabel("pending")}
+                              </option>
+                              <option value="completed">
+                                {resultsHandoffStatusLabel("completed")}
+                              </option>
+                              <option value="not_required">
+                                {resultsHandoffStatusLabel("not_required")}
+                              </option>
+                            </NativeComboboxSelect>
+                          </Field>
+                          <Field label={l("orders_arztgesteuert")}>
                             <NativeComboboxSelect
                               aria-label={l("orders_arztgesteuert")}
                               value={followupForm.doctorFollowupStatus}
@@ -5112,7 +5105,7 @@ function useOrdersPageContent() {
                                   doctorFollowupStatus: event.target.value as OrderFollowupFormState["doctorFollowupStatus"],
                                 }))
                               }
-                              className={selectClassName}
+                              className={cn(selectClassName, "h-8 min-h-8 py-0 text-xs")}
                             >
                               <option value="not_required">
                                 {followupStatusLabel("not_required")}
@@ -5127,189 +5120,94 @@ function useOrdersPageContent() {
                                 {followupStatusLabel("completed")}
                               </option>
                             </NativeComboboxSelect>
-                            </Field>
-                            <OrderFollowupMilestones
-                              orderId={orderDetail.id}
-                              patientId={detailPatientId || null}
-                              flow={orderDetail.followup_flow}
-                              form={followupForm}
-                              onFormChange={setFollowupForm}
-                              canManage={permissions.canManagePhase}
-                              currentUserId={user?.id ?? null}
-                              lang={lang}
-                              statusLabel={followupStatusLabel}
-                              onCreated={triggerReload}
-                            />
-                            <div className="grid gap-3 md:grid-cols-2">
-                              <Field label={l("orders_paketende")}>
-                                <Input
-                                  type="date"
-                                  value={followupForm.packageEndDate}
-                                  onChange={(event) =>
-                                    setFollowupForm((current) => ({
-                                      ...current,
-                                      packageEndDate: event.target.value,
-                                    }))
-                                  }
-                                  className={inputClassName}
-                                />
-                              </Field>
-                              <Field label={l("orders_paketende_status")}>
-                                <NativeComboboxSelect
-                                  value={followupForm.packageEndStatus}
-                                  onChange={(event) =>
-                                    setFollowupForm((current) => ({
-                                      ...current,
-                                      packageEndStatus: event.target.value as OrderFollowupFormState["packageEndStatus"],
-                                    }))
-                                  }
-                                  className={selectClassName}
-                                >
-                                  <option value="not_required">
-                                    {l("orders_paketende_nicht_erforderlich")}
-                                  </option>
-                                  <option value="pending">
-                                    {l("orders_paketende_ausstehend")}
-                                  </option>
-                                  <option value="scheduled">
-                                    {l("orders_paketende_geplant")}
-                                  </option>
-                                  <option value="completed">
-                                    {l("orders_paketende_abgeschlossen")}
-                                  </option>
-                                </NativeComboboxSelect>
-                              </Field>
-                            </div>
-                            <Field label={l("orders_ergebnisubergabe")}>
+                          </Field>
+                          <Field label={l("orders_paketende_status")}>
                             <NativeComboboxSelect
-                              aria-label={l("orders_ergebnisubergabe")}
-                              value={followupForm.resultsHandoffStatus}
+                              value={followupForm.packageEndStatus}
                               onChange={(event) =>
                                 setFollowupForm((current) => ({
                                   ...current,
-                                  resultsHandoffStatus: event.target.value as OrderFollowupFormState["resultsHandoffStatus"],
+                                  packageEndStatus: event.target.value as OrderFollowupFormState["packageEndStatus"],
                                 }))
                               }
-                              className={selectClassName}
+                              className={cn(selectClassName, "h-8 min-h-8 py-0 text-xs")}
                             >
+                              <option value="not_required">
+                                {l("orders_paketende_nicht_erforderlich")}
+                              </option>
                               <option value="pending">
-                                {resultsHandoffStatusLabel("pending")}
+                                {l("orders_paketende_ausstehend")}
+                              </option>
+                              <option value="scheduled">
+                                {l("orders_paketende_geplant")}
                               </option>
                               <option value="completed">
-                                {resultsHandoffStatusLabel("completed")}
-                              </option>
-                              <option value="not_required">
-                                {resultsHandoffStatusLabel("not_required")}
+                                {l("orders_paketende_abgeschlossen")}
                               </option>
                             </NativeComboboxSelect>
-                            </Field>
-                            <textarea
-                              value={followupForm.followupSummary}
+                          </Field>
+                          <Field
+                            label={
+                              orderDetail.followup_flow.recommended_package_end_followup_at
+                                ? `${l("orders_paketende")} (${formatDateOnlyLabel(orderDetail.followup_flow.recommended_package_end_followup_at)})`
+                                : l("orders_paketende")
+                            }
+                          >
+                            <Input
+                              type="date"
+                              value={followupForm.packageEndDate}
                               onChange={(event) =>
                                 setFollowupForm((current) => ({
                                   ...current,
-                                  followupSummary: event.target.value,
+                                  packageEndDate: event.target.value,
                                 }))
                               }
-                              className={textareaClassName}
-                              placeholder={l("orders_patientenkommunikation_arztbrief_ubergabe_outreach_plan")}
+                              className={cn(inputClassName, "h-8 text-xs")}
                             />
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                onClick={() => void handleSaveFollowupFlow()}
-                                disabled={followupBusy || !followupDirty || orderStepsLocked}
-                              >
-                                  {followupBusy ? (
-                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                  ) : null}
-                                {l("orders_nachsorge_stand_speichern")}
-                              </Button>
-                            </div>
-                          </fieldset>
+                          </Field>
                         </div>
 
-                        <div className="rounded-2xl border border-border p-4">
-                          <div className="text-sm font-semibold text-foreground">
-                            <SectionHeading icon={Milestone}>{l("orders_empfohlene_meilenstein_anker")}</SectionHeading>
-                          </div>
-                          <div className="mt-4 space-y-3">
-                            <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
-                              <OrderSummaryLine
-                                label={l("orders_1_wochen_ziel")}
-                                value={formatDateTimeLabel(
-                                  orderDetail.followup_flow
-                                    .recommended_followup_1w_at,
-                                )}
-                              />
-                              <OrderSummaryLine
-                                label={l("orders_1_monats_ziel")}
-                                value={formatDateTimeLabel(
-                                  orderDetail.followup_flow
-                                    .recommended_followup_1m_at,
-                                )}
-                              />
-                              <OrderSummaryLine
-                                label={l("orders_6_monats_ziel")}
-                                value={formatDateTimeLabel(
-                                  orderDetail.followup_flow
-                                    .recommended_followup_6m_at,
-                                )}
-                              />
-                              <OrderSummaryLine
-                                label={l("orders_paketende_outreach")}
-                                value={formatDateOnlyLabel(
-                                  orderDetail.followup_flow
-                                    .recommended_package_end_followup_at,
-                                )}
-                              />
-                            </div>
-                            <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2 pt-2">
-                              {[
-                                {
-                                  label: l("orders_termine"),
-                                  description: l("orders_follow_up_termine_und_erinnerungen_prufen"),
-                                  href: detailAppointmentsHref,
-                                },
-                                {
-                                  label: l("orders_dokumente"),
-                                  description: l("orders_ergebnisse_und_ubergabedokumente_offnen"),
-                                  href: detailDocumentsHref,
-                                },
-                                {
-                                  label: detailPatientId
-                                    ? l("orders_patientenprofil")
-                                    : detailLeadLabel,
-                                  description: detailPatientId
-                                    ? l("orders_patientenprofil_im_neuen_tab_offnen")
-                                    : lang === "de"
-                                      ? "Ursprünglichen Lead öffnen"
-                                      : "Открыть исходный лид",
-                                  href: detailSubjectHref,
-                                },
-                              ].filter((link) => Boolean(link.href)).map((link) => (
-                                <StaffLink
-                                  key={link.label}
-                                  to={link.href}
-                                  className="group flex min-w-0 items-center gap-3 rounded-lg border border-border/70 bg-card px-3 py-2.5 text-left transition-colors hover:border-orange-300 hover:bg-orange-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <span className="flex size-8 shrink-0 items-center justify-center text-foreground">
-                                    <ArrowUpRight aria-hidden className="size-4" />
-                                  </span>
-                                  <span className="min-w-0">
-                                    <span className="block text-xs font-semibold text-foreground">
-                                      {link.label}
-                                    </span>
-                                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-                                      {link.description}
-                                    </span>
-                                  </span>
-                                </StaffLink>
-                              ))}
-                            </div>
-                          </div>
+                        <OrderFollowupMilestones
+                          orderId={orderDetail.id}
+                          patientId={detailPatientId || null}
+                          flow={orderDetail.followup_flow}
+                          form={followupForm}
+                          onFormChange={setFollowupForm}
+                          canManage={permissions.canManagePhase}
+                          currentUserId={user?.id ?? null}
+                          lang={lang}
+                          statusLabel={followupStatusLabel}
+                          onCreated={triggerReload}
+                        />
+
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                          <textarea
+                            rows={2}
+                            value={followupForm.followupSummary}
+                            onChange={(event) =>
+                              setFollowupForm((current) => ({
+                                ...current,
+                                followupSummary: event.target.value,
+                              }))
+                            }
+                            className={cn(textareaClassName, "min-h-[58px] flex-1 py-2 text-xs")}
+                            placeholder={l("orders_patientenkommunikation_arztbrief_ubergabe_outreach_plan")}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={followupDirty ? "default" : "outline"}
+                            className="h-8 shrink-0 rounded-md px-3 text-xs"
+                            onClick={() => void handleSaveFollowupFlow()}
+                            disabled={followupBusy || !followupDirty || orderStepsLocked}
+                          >
+                            {followupBusy ? (
+                              <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
+                            ) : null}
+                            {l("orders_nachsorge_stand_speichern")}
+                          </Button>
                         </div>
-                      </div>
+                      </fieldset>
                     </div>
                   </section>
                 ) : null}
@@ -5942,6 +5840,7 @@ function useOrdersPageContent() {
                               (leistung.status === "delivered" || leistung.status === "approved") &&
                               !leistung.source_interpreter_report_id &&
                               !leistung.source_medical_appointment_id &&
+                              !leistung.source_service_group_id &&
                               invoiceReferences.length === 0;
                             const deliveredDisplay = leistung.service_date
                               ? formatAppDate(leistung.service_date) || leistung.service_date

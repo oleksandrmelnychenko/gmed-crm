@@ -1,3 +1,4 @@
+import { STATUS_TONE } from "@/components/record-workspace/primitives/status-tones";
 import { apiFetchFile } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { formatMoneyAmount } from "@/lib/money";
@@ -399,15 +400,17 @@ export function portalInvoiceHasStornoDocument(
 }
 
 /**
- * A paid, cancelled, fully credited, or zero-due / advance-covered invoice asks
- * for no payment proof: the portal shows none instead of «Не загружено» (QA 2026-11-15, A-7).
+ * A paid, cancelled, fully credited, third-party, or zero-due / advance-covered
+ * invoice asks for no payment proof: the portal shows none instead of «Не загружено»
+ * (QA 2026-11-15, A-7).
  */
 export function portalInvoiceNeedsNoPaymentProof(
   invoice: Pick<PortalInvoiceItem, "status" | "display_status">
-    & Partial<Pick<PortalInvoiceItem, "amount_to_pay" | "balance_due">>,
+    & Partial<Pick<PortalInvoiceItem, "amount_to_pay" | "balance_due" | "third_party_payer">>,
 ): boolean {
   return ["paid", "cancelled", "credited"].includes(invoice.display_status ?? invoice.status)
     || ["paid", "cancelled"].includes(invoice.status)
+    || portalInvoiceIsThirdParty(invoice)
     || portalInvoiceNothingToPay(invoice);
 }
 
@@ -1327,15 +1330,11 @@ export function privacyRequestLabel(value: string) {
 }
 
 export function privacyStatusTone(status: string) {
-  if (status === "executed" || status === "completed") {
-    return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  }
-  if (status === "approved") return "border-sky-200 bg-sky-50 text-sky-700";
-  if (status === "rejected") return "border-rose-200 bg-rose-50 text-rose-700";
-  if (status === "retention_hold") {
-    return "border-amber-200 bg-amber-50 text-amber-700";
-  }
-  return "border-slate-200 bg-slate-100 text-slate-700";
+  if (status === "executed" || status === "completed") return STATUS_TONE.success;
+  if (status === "approved") return STATUS_TONE.info;
+  if (status === "rejected") return STATUS_TONE.error;
+  if (status === "retention_hold") return STATUS_TONE.warning;
+  return STATUS_TONE.neutral;
 }
 
 // Feedback has its own states (patient_feedback_forms.status).
@@ -1384,9 +1383,9 @@ export function portalAppointmentPlaceLabel(
 }
 
 export function feedbackStatusTone(status: string) {
-  if (status === "reviewed") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "archived") return "border-slate-300 bg-slate-100 text-slate-700";
-  return "border-amber-200 bg-amber-50 text-amber-700";
+  if (status === "reviewed") return STATUS_TONE.success;
+  if (status === "archived") return STATUS_TONE.neutral;
+  return STATUS_TONE.warning;
 }
 
 /** One decimal with a decimal comma ("4,5"), as on the staff feedback page. */
@@ -1403,40 +1402,30 @@ export function npsBandLabel(value: number) {
 }
 
 export function documentTone(item: PortalDocumentItem) {
-  if (item.confirmed) return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (item.requires_confirmation) {
-    return "border-amber-200 bg-amber-50 text-amber-700";
-  }
-  return "border-sky-200 bg-sky-50 text-sky-700";
+  if (item.confirmed) return STATUS_TONE.success;
+  if (item.requires_confirmation) return STATUS_TONE.warning;
+  return STATUS_TONE.info;
 }
 
 export function uploadedDocumentTone(item: PortalUploadedDocumentItem) {
-  if (item.art === "payment_proof") {
-    return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  }
-  if (item.is_medical) {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  return "border-slate-200 bg-slate-100 text-slate-700";
+  if (item.art === "payment_proof") return STATUS_TONE.success;
+  if (item.is_medical) return STATUS_TONE.error;
+  return STATUS_TONE.neutral;
 }
 
 export function invoiceStatusTone(status: string) {
-  if (status === "paid") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "partially_paid") return "border-amber-200 bg-amber-50 text-amber-700";
-  if (status === "sent") return "border-sky-200 bg-sky-50 text-sky-700";
-  if (status === "overdue" || status === "cancelled") {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  return "border-slate-200 bg-slate-100 text-slate-700";
+  if (status === "paid") return STATUS_TONE.success;
+  if (status === "partially_paid") return STATUS_TONE.warning;
+  if (status === "sent") return STATUS_TONE.info;
+  if (status === "overdue" || status === "cancelled") return STATUS_TONE.error;
+  return STATUS_TONE.neutral;
 }
 
 export function recommendationStatusTone(status: string) {
-  if (status === "completed") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "declined" || status === "cancelled") {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  if (status === "superseded") return "border-slate-300 bg-slate-100 text-slate-700";
-  return "border-sky-200 bg-sky-50 text-sky-700";
+  if (status === "completed") return STATUS_TONE.success;
+  if (status === "declined" || status === "cancelled") return STATUS_TONE.error;
+  if (status === "superseded") return STATUS_TONE.neutral;
+  return STATUS_TONE.info;
 }
 
 export function recommendationTypeLabel(value?: string | null) {
@@ -1452,50 +1441,38 @@ export function recommendationDecisionLabel(value?: string | null) {
 }
 
 export function nextActionTone(kind: string, priority?: string | null) {
-  if (priority === "urgent" || priority === "high") {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  if (kind === "invoice_payment" || kind === "package_approval") {
-    return "border-amber-200 bg-amber-50 text-amber-700";
-  }
-  if (kind === "document_confirmation") return "border-sky-200 bg-sky-50 text-sky-700";
-  return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (priority === "urgent" || priority === "high") return STATUS_TONE.error;
+  if (kind === "invoice_payment" || kind === "package_approval") return STATUS_TONE.warning;
+  if (kind === "document_confirmation") return STATUS_TONE.info;
+  return STATUS_TONE.success;
 }
 
 export function translationRequestTone(status: string) {
-  if (status === "completed") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "cancelled") return "border-rose-200 bg-rose-50 text-rose-700";
-  if (status === "in_progress") return "border-sky-200 bg-sky-50 text-sky-700";
-  return "border-amber-200 bg-amber-50 text-amber-700";
+  if (status === "completed") return STATUS_TONE.success;
+  if (status === "cancelled") return STATUS_TONE.error;
+  if (status === "in_progress") return STATUS_TONE.info;
+  return STATUS_TONE.warning;
 }
 
 export function appointmentStatusTone(status: string) {
-  if (status === "confirmed" || status === "completed") {
-    return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  }
-  if (status === "planned" || status === "in_progress") {
-    return "border-sky-200 bg-sky-50 text-sky-700";
-  }
-  if (status === "cancelled") {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  return "border-slate-200 bg-slate-100 text-slate-700";
+  if (status === "confirmed" || status === "completed") return STATUS_TONE.success;
+  if (status === "planned" || status === "in_progress") return STATUS_TONE.info;
+  if (status === "cancelled") return STATUS_TONE.error;
+  return STATUS_TONE.neutral;
 }
 
 export function appointmentRequestStatusTone(status: string) {
-  if (status === "converted") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "approved") return "border-sky-200 bg-sky-50 text-sky-700";
-  if (status === "rejected" || status === "cancelled") {
-    return "border-rose-200 bg-rose-50 text-rose-700";
-  }
-  return "border-amber-200 bg-amber-50 text-amber-700";
+  if (status === "converted") return STATUS_TONE.success;
+  if (status === "approved") return STATUS_TONE.info;
+  if (status === "rejected" || status === "cancelled") return STATUS_TONE.error;
+  return STATUS_TONE.warning;
 }
 
 export function followupStatusTone(status: string) {
-  if (status === "completed") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "scheduled") return "border-sky-200 bg-sky-50 text-sky-700";
-  if (status === "pending") return "border-amber-200 bg-amber-50 text-amber-700";
-  return "border-slate-200 bg-slate-100 text-slate-700";
+  if (status === "completed") return STATUS_TONE.success;
+  if (status === "scheduled") return STATUS_TONE.info;
+  if (status === "pending") return STATUS_TONE.warning;
+  return STATUS_TONE.neutral;
 }
 
 export function appointmentTypeLabel(value?: string | null) {
@@ -1515,12 +1492,12 @@ export function conciergeServiceKindLabel(value?: string | null) {
 }
 
 export function conciergeServiceStatusTone(status: string) {
-  if (status === "completed") return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status === "completed") return STATUS_TONE.success;
   if (status === "booked" || status === "confirmed" || status === "in_service") {
-    return "border-sky-200 bg-sky-50 text-sky-700";
+    return STATUS_TONE.info;
   }
-  if (status === "cancelled") return "border-rose-200 bg-rose-50 text-rose-700";
-  return "border-amber-200 bg-amber-50 text-amber-700";
+  if (status === "cancelled") return STATUS_TONE.error;
+  return STATUS_TONE.warning;
 }
 
 export function conciergeServiceSourceLabel(value?: string | null) {

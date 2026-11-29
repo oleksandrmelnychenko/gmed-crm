@@ -110,8 +110,10 @@ export function OwnInterpreterReportsList({
 /** Loads the interpreter's own reports for the "Hours and reports" view. */
 export function OwnInterpreterReportsPanel({
   onOpenAppointment,
+  reloadToken,
 }: {
   onOpenAppointment: (appointmentId: string) => void;
+  reloadToken?: unknown;
 }) {
   const { t } = useLang();
   const [reports, setReports] = useState<OwnInterpreterReport[] | null>(null);
@@ -119,6 +121,7 @@ export function OwnInterpreterReportsPanel({
 
   useEffect(() => {
     let cancelled = false;
+    setLoadError(false);
     apiFetch<OwnInterpreterReport[]>("/appointments/my-reports", { forceFresh: true })
       .then((items) => {
         if (!cancelled) setReports(items);
@@ -129,7 +132,7 @@ export function OwnInterpreterReportsPanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadToken]);
 
   return (
     <section className={appointmentSectionCardClassName("p-4")}>
@@ -143,6 +146,7 @@ export function OwnInterpreterReportsPanel({
         ) : reports === null ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <LoaderCircle className="size-4 animate-spin" />
+            <span>{t.common_loading}</span>
           </div>
         ) : (
           <OwnInterpreterReportsList reports={reports} onOpenAppointment={onOpenAppointment} />

@@ -1,9 +1,10 @@
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2, Info, KeyRound, LogOut, Monitor, Save, ShieldCheck, Smartphone, UserRound, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Info, KeyRound, Languages, LogOut, Monitor, Save, ShieldCheck, Smartphone, UserRound, type LucideIcon } from "lucide-react";
 
 import { AccountSectionHeading } from "@/components/account-section-heading";
 import { AppearanceSettings } from "@/components/appearance-settings";
+import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
@@ -84,6 +85,9 @@ export function AccountPage() {
           )}
         </div>
         {/* Leads pick their theme and colours too (owner 2026-11-03). */}
+        {user?.role === "interpreter" || user?.role === "teamlead_interpreter" ? (
+          <InterpreterSelfProfileSection userId={user.id} />
+        ) : null}
         <AppearanceSettings />
         {leadCabinet ? null : (
           <>
@@ -99,10 +103,9 @@ export function AccountPage() {
           <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
             {/* The patient portal has no menu entries for these two (owner 2026-11-28). */}
             {user?.role === "patient" ? (
-              <a href="/privacy" data-testid="account-privacy-link" className="underline underline-offset-2 hover:text-foreground">{t.nav_my_privacy}</a>
+              <StaffLink to="/privacy" data-testid="account-privacy-link" className="underline underline-offset-2 hover:text-foreground">{t.nav_my_privacy}</StaffLink>
             ) : null}
-            {/* A plain link: /legal is open to everybody and is not a staff route StaffLink knows. */}
-            <a href="/legal" className="underline underline-offset-2 hover:text-foreground">{t.nav_legal_notice}</a>
+            <StaffLink to="/legal" className="underline underline-offset-2 hover:text-foreground">{t.nav_legal_notice}</StaffLink>
           </p>
         )}
       </div>
@@ -117,6 +120,152 @@ const LEAD_CABINET_LANGUAGE_OPTIONS: readonly { value: ProfileLanguage; label: s
   { value: "uk", label: "Українська" },
   { value: "ru", label: "Русский" },
 ];
+
+type InterpreterSelfProfilePayload = {
+  profile?: {
+    status?: string | null;
+    contractType?: string | null;
+    employmentKind?: string | null;
+    workCountries?: string[] | null;
+    workLocations?: string[] | null;
+    workPermitValidUntil?: string | null;
+    availability?: {
+      weeklyHours?: number | string | null;
+    } | null;
+    compliance?: {
+      confidentialityStatus?: string | null;
+      gdprTrainingAt?: string | null;
+      workPermitValidUntil?: string | null;
+    } | null;
+  } | null;
+};
+
+type InterpreterSelfLanguage = {
+  id: string;
+  language_code: string;
+  proficiency_level?: string | null;
+  is_primary?: boolean | null;
+};
+
+function InterpreterSelfProfileSection({ userId }: { userId: string }) {
+  const { lang } = useLang();
+  const de = lang === "de";
+  const tx = (ru: string, german: string) => (de ? german : ru);
+  const [data, setData] = useState<{
+    profile: NonNullable<InterpreterSelfProfilePayload["profile"]>;
+    languages: InterpreterSelfLanguage[];
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      apiFetch<InterpreterSelfProfilePayload>(`/interpreters/${encodeURIComponent(userId)}/profile`, {
+        cache: "no-store",
+      }),
+      apiFetch<InterpreterSelfLanguage[]>(`/interpreters/${encodeURIComponent(userId)}/languages`, {
+        cache: "no-store",
+      }).catch(() => [] as InterpreterSelfLanguage[]),
+    ])
+      .then(([profilePayload, languages]) => {
+        if (cancelled || !profilePayload?.profile) return;
+        setData({
+          profile: profilePayload.profile,
+          languages: Array.isArray(languages) ? languages : [],
+        });
+      })
+      .catch(() => {
+        // Silently omit when no interpreter profile exists or access is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  if (!data) return null;
+
+  const { profile, languages } = data;
+  const statusMap: Record<string, string> = {
+    active: tx("Активен", "Aktiv"),
+    vacation: tx("В отпуске", "Im Urlaub"),
+    sick: tx("На больничном", "Krankgemeldet"),
+    inactive: tx("Неактивен", "Inaktiv"),
+  };
+  const statusLabel = (profile.status && statusMap[profile.status]) || profile.status || "—";
+  const locations = [...(profile.workLocations ?? []), ...(profile.workCountries ?? [])].filter(Boolean);
+  const workPermit = profile.compliance?.workPermitValidUntil || profile.workPermitValidUntil || null;
+  const gdprTraining = profile.compliance?.gdprTrainingAt || null;
+  const confidentiality = profile.compliance?.confidentialityStatus || null;
+  const weeklyHours = profile.availability?.weeklyHours;
+
+  return (
+    <AccountSection
+      title={tx("Профиль переводчика", "Dolmetscherprofil")}
+      icon={Languages}
+      accessory={
+        <StatusChip tone={profile.status === "active" ? "success" : "neutral"}>
+          {statusLabel}
+        </StatusChip>
+      }
+    >
+      <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4" data-testid="interpreter-self-profile">
+        <div>
+          <div className="text-muted-foreground">{tx("Языки", "Sprachen")}</div>
+          <div className="mt-0.5 flex flex-wrap gap-1 font-medium text-foreground">
+            {languages.length > 0 ? (
+              languages.map((item) => (
+                <span
+                  key={item.id}
+                  className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[11px]"
+                >
+                  {item.language_code.toUpperCase()}
+                  {item.proficiency_level ? ` · ${item.proficiency_level}` : ""}
+                </span>
+              ))
+            ) : (
+              <span>—</span>
+            )}
+          </div>
+        </div>
+        <div>
+          <div className="text-muted-foreground">{tx("Регионы и локации", "Einsatzorte")}</div>
+          <div className="mt-0.5 font-medium text-foreground">
+            {locations.length > 0 ? locations.join(", ") : "—"}
+          </div>
+        </div>
+        {weeklyHours != null && String(weeklyHours).trim() !== "" ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Часов в неделю", "Wochenkapazität")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{weeklyHours} h</div>
+          </div>
+        ) : null}
+        {workPermit ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Разрешение на работу до", "Arbeitserlaubnis bis")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{workPermit}</div>
+          </div>
+        ) : null}
+        {gdprTraining ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Обучение DSGVO", "DSGVO-Schulung")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{gdprTraining}</div>
+          </div>
+        ) : null}
+        {confidentiality ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Конфиденциальность", "Vertraulichkeit")}</div>
+            <div className="mt-0.5 font-medium text-foreground">{confidentiality}</div>
+          </div>
+        ) : null}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {tx(
+          "Данные профиля переводчика обновляются менеджером или тимлидом переводчиков.",
+          "Profildaten für Dolmetscher werden von der Einsatzleitung gepflegt.",
+        )}
+      </p>
+    </AccountSection>
+  );
+}
 
 function ProfileSection() {
   const { l, lang, setLangFromProfile } = useProfileLanguage();

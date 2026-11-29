@@ -23,10 +23,10 @@ export async function fetchPatientFeedbackWorkspace() {
   const [feedback, appointments] = await Promise.all([
     apiFetch<PortalFeedbackItem[]>("/me/feedback", {
       cacheTtlMs: FEEDBACK_PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalAppointmentItem[]>("/me/appointments", {
       cacheTtlMs: FEEDBACK_PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
   ]);
   return { feedback, appointments };
 }

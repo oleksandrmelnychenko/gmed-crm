@@ -15,7 +15,7 @@ import type {
 } from "./types";
 import { appDateKey, appWallClock } from "@/lib/app-time-zone";
 import { formatUnknownValue, type Lang, type Translations } from "@/lib/i18n";
-import { hasCapability, type Actor } from "@/lib/permissions";
+import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
 import {
   DOCUMENT_BINDING_FIELDS,
   buildBindingsPayload,
@@ -155,6 +155,19 @@ export function canManageDocumentIntake(actor?: Actor) {
   return hasCapability(actor, "documents.intake");
 }
 
+/**
+ * Intake queue & review of draft interpreter uploads: roles with `documents.intake`
+ * plus `teamlead_interpreter`, matching backend `list_document_intake_queue` and
+ * `update_document` draft review in `documents.rs`.
+ */
+export function canAccessDocumentIntakeQueue(actor?: Actor) {
+  return (
+    canManageDocumentIntake(actor) ||
+    (hasCapability(actor, "documents.view") &&
+      actorRole(actor) === "teamlead_interpreter")
+  );
+}
+
 export function canViewDocuments(actor?: Actor) {
   return hasCapability(actor, "documents.view");
 }
@@ -255,6 +268,16 @@ export function canShareDocumentWithRole(
  */
 export function formatDocumentUploadError(error: unknown, lang: Lang, fallback: string) {
   const message = error instanceof Error ? error.message : "";
+  if (message.includes("Interpreter document upload requires patient-linked context")) {
+    return lang === "de"
+      ? "Bitte wählen Sie zuerst einen zugewiesenen Patienten aus, bevor Sie das Dokument hochladen."
+      : "Выберите привязанного пациента перед загрузкой документа.";
+  }
+  if (message.includes("Interpreter document upload is limited to assigned patients")) {
+    return lang === "de"
+      ? "Dokumente können nur für zugewiesene Patienten hochgeladen werden."
+      : "Загружать документы можно только для привязанных пациентов.";
+  }
   if (message.includes("Concierge cannot upload medical documents")) {
     return lang === "de"
       ? "Der Concierge lädt keine medizinischen Dokumente hoch. Bitte eine nicht medizinische Kategorie wählen."

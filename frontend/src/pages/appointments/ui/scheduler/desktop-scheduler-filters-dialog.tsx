@@ -1,4 +1,5 @@
 import { SlidersHorizontal } from "lucide-react";
+import { WritableScope } from "@/components/read-only-scope";
 import { SectionHeading } from "@/components/ui/section-heading";
 import {
   Dialog,
@@ -59,50 +60,54 @@ export function DesktopSchedulerFiltersDialog({
               <SectionHeading icon={SlidersHorizontal}>{title}</SectionHeading>
             </DialogTitle>
           </DialogHeader>
-          <div className="grid gap-3 pt-1">
-            <Field compact label={operationalScopeLabel}>
-              <NativeComboboxSelect
-                value={activeOperationalScope}
-                onChange={(event) =>
-                  onApplyOperationalScope(
-                    (event.target.value as OperationalScope) || "all",
-                  )
-                }
-                title={selectedOperationalScopeLabel}
-                className={cn("w-full", controlClassName)}
-              >
-                {scopeOptions.map((option) => (
-                  <option
-                    key={`scheduler-sheet-${option.id}`}
-                    value={option.id}
-                  >
-                    {option.label}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </Field>
-            <Field compact label={quickScopeLabel}>
-              <NativeComboboxSelect
-                value={schedulerQuickScopeValue}
-                onChange={(event) =>
-                  onApplySchedulerQuickScope(
-                    (event.target.value as SchedulerQuickScope) || "all",
-                  )
-                }
-                title={selectedSchedulerQuickScopeLabel}
-                className={cn("w-full", controlClassName)}
-              >
-                {schedulerQuickScopeOptions.map((option) => (
-                  <option
-                    key={`scheduler-quick-${option.id}`}
-                    value={option.id}
-                  >
-                    {option.label}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </Field>
-          </div>
+          <WritableScope>
+            <div className="grid gap-3 pt-1">
+              <Field compact label={operationalScopeLabel}>
+                <NativeComboboxSelect
+                  data-readonly="exempt"
+                  value={activeOperationalScope}
+                  onChange={(event) =>
+                    onApplyOperationalScope(
+                      (event.target.value as OperationalScope) || "all",
+                    )
+                  }
+                  title={selectedOperationalScopeLabel}
+                  className={cn("w-full", controlClassName)}
+                >
+                  {scopeOptions.map((option) => (
+                    <option
+                      key={`scheduler-sheet-${option.id}`}
+                      value={option.id}
+                    >
+                      {option.label}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
+              <Field compact label={quickScopeLabel}>
+                <NativeComboboxSelect
+                  data-readonly="exempt"
+                  value={schedulerQuickScopeValue}
+                  onChange={(event) =>
+                    onApplySchedulerQuickScope(
+                      (event.target.value as SchedulerQuickScope) || "all",
+                    )
+                  }
+                  title={selectedSchedulerQuickScopeLabel}
+                  className={cn("w-full", controlClassName)}
+                >
+                  {schedulerQuickScopeOptions.map((option) => (
+                    <option
+                      key={`scheduler-quick-${option.id}`}
+                      value={option.id}
+                    >
+                      {option.label}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
+            </div>
+          </WritableScope>
         </DialogContent>
       ) : null}
     </Dialog>

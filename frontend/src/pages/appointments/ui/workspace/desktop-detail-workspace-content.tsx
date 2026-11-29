@@ -285,10 +285,15 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
   const showWorkflowCompletionSection = permissions.canManageStatus;
   const showWorkflowStatusSection = permissions.canManageStatus;
   const showWorkflowScheduleSection = permissions.canEditSchedule;
+  const interpreterInOverviewOnly =
+    permissions.canRespondToAssignment &&
+    detail.interpreter_id === currentUserId &&
+    !permissions.canAssignInterpreter;
   const showWorkflowInterpreterSection =
     permissions.canAssignInterpreter ||
     (permissions.canRespondToAssignment &&
-      detail.interpreter_id === currentUserId);
+      detail.interpreter_id === currentUserId &&
+      !interpreterInOverviewOnly);
   const showWorkflowChecklistSection = permissions.canManageChecklist;
   const showWorkflowRemindersSection = permissions.canViewReminders;
   const showWorkflowTasksSection = permissions.canViewTasks;
@@ -486,6 +491,7 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
                 interpreterReportReady={interpreterReportReady}
                 completionWarnings={completionWarnings}
                 statusInHeader
+                interpreterInOverview={interpreterInOverviewOnly}
                 checklistItems={detailChecklist}
                 reminders={detailReminders}
                 tasks={detailTasks}

@@ -255,20 +255,22 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   const tr = t as unknown as Record<string, string>;
   const definition = useMemo(() => roleDashboardDefinition(role, lang), [lang, role]);
   const hasScorecard = definition.metrics.length > 0;
+  const canUseTaskManager = Boolean(
+    user?.id && TASK_MANAGER_ROLES.includes(role as (typeof TASK_MANAGER_ROLES)[number]),
+  );
+  const loadsBookings = Boolean(user?.id && user.role === role && roleHasDashboardBookings(role));
   const [kpi, setKpi] = useState<Record<string, unknown> | null>(
     preview ? definition.preview : null,
   );
   const [loading, setLoading] = useState(!preview && hasScorecard);
   const [failed, setFailed] = useState(false);
   const [tasks, setTasks] = useState<ConciergeTask[]>([]);
-  const [tasksLoading, setTasksLoading] = useState(!preview);
+  const [tasksLoading, setTasksLoading] = useState(!preview && canUseTaskManager);
   // Bookings that wait for the interpreter's answer or for another
   // interpreter (QA 2026-11-10, D-16; owner decision on D-14).
   const [bookingRows, setBookingRows] = useState<DashboardAppointmentRow[]>([]);
-  const canUseTaskManager = Boolean(
-    user?.id && TASK_MANAGER_ROLES.includes(role as (typeof TASK_MANAGER_ROLES)[number]),
-  );
-  const loadsBookings = Boolean(user?.id && user.role === role && roleHasDashboardBookings(role));
+  const [bookingsLoading, setBookingsLoading] = useState(!preview && loadsBookings);
+  const [bookingsError, setBookingsError] = useState(false);
   // The concierge's open portal requests (no task yet) join the focus (QA D-2).
   const [serviceRequestRows, setServiceRequestRows] = useState<DashboardServiceRequest[]>([]);
   const loadsServiceRequests = Boolean(user?.id && user.role === role && role === "concierge");
@@ -281,6 +283,8 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
       setTasks([]);
       setTasksLoading(false);
       setBookingRows([]);
+      setBookingsLoading(false);
+      setBookingsError(false);
       return () => undefined;
     }
 
@@ -288,6 +292,10 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
     setLoading(hasScorecard);
     setFailed(false);
     if (canUseTaskManager) setTasksLoading(true);
+    if (loadsBookings) {
+      setBookingsLoading(true);
+      setBookingsError(false);
+    }
 
     // A neutral cabinet (role without a preset) has no scorecard to fetch.
     const kpiRequest = hasScorecard
@@ -330,13 +338,26 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
     const bookingRequest = loadsBookings
       ? apiFetch<DashboardAppointmentRow[]>(dashboardBookingsPath(), { forceFresh: true })
           .then((rows) => {
-            if (!cancelled) setBookingRows(rows);
+            if (!cancelled) {
+              setBookingRows(rows);
+              setBookingsError(false);
+            }
           })
           .catch(() => {
-            if (!cancelled) setBookingRows([]);
+            if (!cancelled) {
+              setBookingRows([]);
+              setBookingsError(true);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setBookingsLoading(false);
           })
       : Promise.resolve().then(() => {
-          if (!cancelled) setBookingRows([]);
+          if (!cancelled) {
+            setBookingRows([]);
+            setBookingsLoading(false);
+            setBookingsError(false);
+          }
         });
 
     const serviceRequest = loadsServiceRequests
@@ -401,7 +422,16 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
     [serviceRequestRows],
   );
   const showLiveFocus = (canUseTaskManager || loadsBookings) && !preview;
+  const focusLoading =
+    (canUseTaskManager && tasksLoading) || (loadsBookings && bookingsLoading);
+  const focusHeaderHref =
+    bookingItems.length > 0 && focusTasks.length === 0 && serviceRequestItems.length === 0
+      ? "/appointments"
+      : "/task-manager";
   const secondaryMetrics = definition.metrics.slice(4);
+  const displayedSecondaryMetrics =
+    secondaryMetrics.length > 0 ? secondaryMetrics : definition.metrics.slice(0, 2);
+  const isThreeColumnSecondary = displayedSecondaryMetrics.length === 3;
   // A focus item tied to a counter shows while the counter is above 0 and
   // opens its list (QA 2026-11-12, B S3-4).
   const staticFocus = definition.focus.flatMap((label, index) => {
@@ -417,6 +447,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
         details: "Weitere Kennzahlen",
         quick: "Schnellzugriff",
         unavailable: "Aktuelle Kennzahlen konnten nicht geladen werden.",
+        bookingsUnavailable: "Einsätze konnten nicht geladen werden.",
         live: "Live priorisiert",
         allClear: "Keine dringenden Aufgaben in Ihrer persönlichen Queue.",
         nothingOpen: "Derzeit ist nichts offen.",
@@ -438,6 +469,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
         details: "Дополнительные показатели",
         quick: "Быстрый доступ",
         unavailable: "Актуальные показатели пока не удалось загрузить.",
+        bookingsUnavailable: "Не удалось загрузить ближайшие назначения.",
         live: "Приоритеты в реальном времени",
         allClear: "В вашей очереди сейчас нет срочных задач.",
         nothingOpen: "Сейчас открытых пунктов нет.",
@@ -474,7 +506,10 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <OpenTaskQueueLink />
+          <OpenTaskQueueLink
+            count={preview ? 0 : activeTasks.length}
+            loading={!preview && tasksLoading}
+          />
           {preview && <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-card px-3 py-2 text-[12px] text-muted-foreground">
             <ShieldCheck className="size-4 text-[var(--brand)]" />
             {roleTitle}
@@ -520,33 +555,40 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
           <div className="border-b border-border px-4 py-3">
             <h2><SectionHeading icon={Activity}>{copy.details}</SectionHeading></h2>
           </div>
-          <div className="grid md:grid-cols-2">
-            {(secondaryMetrics.length > 0 ? secondaryMetrics : definition.metrics.slice(0, 2)).map(
-              (metricItem, index) => {
-                const Icon = KPI_ICONS[metricItem.key] ?? Gauge;
-                return (
-                  <div
-                    key={metricItem.key}
-                    className={cn(
-                      "flex items-center gap-3 px-4 py-4",
-                      index > 0 && "border-t border-border",
-                      index === 1 && "md:border-l md:border-t-0",
-                      index > 1 && index % 2 === 1 && "md:border-l",
-                    )}
-                  >
-                    <div className="flex size-6 shrink-0 items-center justify-center text-foreground [&>svg]:size-[22px]">
-                      <Icon className="size-4 text-muted-foreground" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11.5px] text-muted-foreground">{metricItem.label}</p>
-                      <p className="mt-0.5 truncate text-[17px] font-semibold text-foreground">
-                        {loading ? "—" : formatMetric(metricItem, kpi?.[metricItem.key], lang)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              },
+          <div
+            className={cn(
+              "grid",
+              isThreeColumnSecondary ? "md:grid-cols-3" : "md:grid-cols-2",
             )}
+          >
+            {displayedSecondaryMetrics.map((metricItem, index) => {
+              const Icon = KPI_ICONS[metricItem.key] ?? Gauge;
+              return (
+                <div
+                  key={metricItem.key}
+                  className={cn(
+                    "flex items-center gap-3 px-4 py-4",
+                    isThreeColumnSecondary
+                      ? index > 0 && "border-t border-border md:border-l md:border-t-0"
+                      : [
+                          index > 0 && "border-t border-border",
+                          index === 1 && "md:border-l md:border-t-0",
+                          index > 1 && index % 2 === 1 && "md:border-l",
+                        ],
+                  )}
+                >
+                  <div className="flex size-6 shrink-0 items-center justify-center text-foreground [&>svg]:size-[22px]">
+                    <Icon className="size-4 text-muted-foreground" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11.5px] text-muted-foreground">{metricItem.label}</p>
+                    <p className="mt-0.5 truncate text-[17px] font-semibold text-foreground">
+                      {loading ? "—" : formatMetric(metricItem, kpi?.[metricItem.key], lang)}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </article>
         ) : null}
@@ -557,7 +599,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
             {showLiveFocus ? (
               <button
                 type="button"
-                onClick={() => staffGo("/task-manager")}
+                onClick={() => staffGo(focusHeaderHref)}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2 py-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 {copy.live}
@@ -566,7 +608,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
             ) : null}
           </div>
           <div className="divide-y divide-border">
-            {tasksLoading && showLiveFocus ? (
+            {focusLoading && showLiveFocus ? (
               Array.from({ length: 3 }, (_, index) => (
                 <div key={index} className="space-y-2 px-4 py-3.5">
                   <div className="h-3 w-20 animate-pulse rounded bg-muted" />
@@ -725,6 +767,11 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
                 );
               })}
               </>
+            ) : showLiveFocus && bookingsError ? (
+              <div className="flex items-center gap-3 px-4 py-5">
+                <ShieldAlert className="size-4 shrink-0 text-amber-600" />
+                <p className="text-[12.5px] leading-5 text-amber-800">{copy.bookingsUnavailable}</p>
+              </div>
             ) : showLiveFocus ? (
               <div className="flex items-center gap-3 px-4 py-5">
                 <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />

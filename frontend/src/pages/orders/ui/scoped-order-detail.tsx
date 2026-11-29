@@ -1,9 +1,11 @@
-import { BriefcaseMedical, CheckCircle2, LoaderCircle } from "lucide-react";
+import { BriefcaseMedical, CalendarDays, CheckCircle2, LoaderCircle } from "lucide-react";
 
+import { StaffLink } from "@/components/staff-link";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui-shell";
 import { t as translationsFor, type Lang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 import { orderPhaseTone, orderStatusTone } from "../appearance/status-appearance";
 import {
@@ -40,6 +42,7 @@ const copy = {
     status: "Status",
     delivered: "Erbracht",
     markDelivered: "Als erbracht markieren",
+    openAppointments: "Termine zum Auftrag öffnen",
     empty: "In diesem Auftrag gibt es keine Leistungen aus Ihrem Bereich.",
   },
   ru: {
@@ -52,6 +55,7 @@ const copy = {
     status: "Статус",
     delivered: "Оказано",
     markDelivered: "Отметить как оказанную",
+    openAppointments: "Открыть приёмы заказа",
     empty: "В этом заказе нет услуг из вашей зоны ответственности.",
   },
 } as const;
@@ -81,12 +85,24 @@ export function ScopedOrderDetail({
   return (
     <div className="min-w-0 space-y-4 rounded-xl" data-testid="scoped-order-detail">
       <section className="rounded-xl border border-border/70 bg-card p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-muted-foreground">
-            {labels.order}
-          </span>
-          <span className="font-mono text-xs font-medium text-foreground">{detail.order_number}</span>
-          <StatusBadge tone={orderStatusTone(detail.status)}>{statusLabel(detail.status)}</StatusBadge>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-muted-foreground">
+              {labels.order}
+            </span>
+            <span className="font-mono text-xs font-medium text-foreground">{detail.order_number}</span>
+            <StatusBadge tone={orderStatusTone(detail.status)}>{statusLabel(detail.status)}</StatusBadge>
+          </div>
+          <StaffLink
+            to={`/appointments?order=${encodeURIComponent(detail.id)}`}
+            className={cn(
+              buttonVariants({ variant: "outline", size: "sm" }),
+              "h-8 gap-1.5 rounded-lg text-xs",
+            )}
+          >
+            <CalendarDays aria-hidden="true" className="size-3.5" />
+            {labels.openAppointments}
+          </StaffLink>
         </div>
         <h1 className="mt-2 break-words text-2xl font-semibold leading-tight tracking-tight text-foreground">
           {subjectName}
@@ -113,55 +129,57 @@ export function ScopedOrderDetail({
         {detail.leistungen.length === 0 ? (
           <p className="p-5 text-center text-xs text-muted-foreground">{labels.empty}</p>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-left text-[11px] text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2 font-medium">{labels.services}</th>
-                <th className="px-4 py-2 font-medium">{labels.provider}</th>
-                <th className="px-4 py-2 font-medium">{labels.quantity}</th>
-                <th className="px-4 py-2 font-medium">{labels.status}</th>
-                <th className="px-4 py-2 font-medium">{labels.delivered}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {detail.leistungen.map((line) => {
-                const deliverable =
-                  Boolean(onDeliverLine) && canDeliverScopedLine(detail, line, viewerRole);
-                const delivering = deliveringLineId === line.id;
-                return (
-                  <tr key={line.id}>
-                    <td className="px-4 py-2">{scopedLineName(line, translations)}</td>
-                    <td className="px-4 py-2 text-muted-foreground">{line.provider_name ?? "—"}</td>
-                    <td className="px-4 py-2 font-mono text-xs tabular-nums">
-                      {scopedLineQuantity(line, translations, lang)}
-                    </td>
-                    <td className="px-4 py-2">{lineStatusLabel(line.status)}</td>
-                    <td className="px-4 py-2 text-xs text-muted-foreground">
-                      {deliverable ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-auto min-h-7 whitespace-normal rounded-md px-2 py-1 text-left text-xs"
-                          disabled={Boolean(deliveringLineId)}
-                          onClick={() => onDeliverLine?.(line.id)}
-                        >
-                          {delivering ? (
-                            <LoaderCircle className="size-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="size-3.5" />
-                          )}
-                          {labels.markDelivered}
-                        </Button>
-                      ) : (
-                        formatDate(line.delivered_at)
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-[11px] text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-2 font-medium">{labels.services}</th>
+                  <th className="px-4 py-2 font-medium">{labels.provider}</th>
+                  <th className="px-4 py-2 font-medium">{labels.quantity}</th>
+                  <th className="px-4 py-2 font-medium">{labels.status}</th>
+                  <th className="px-4 py-2 font-medium">{labels.delivered}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {detail.leistungen.map((line) => {
+                  const deliverable =
+                    Boolean(onDeliverLine) && canDeliverScopedLine(detail, line, viewerRole);
+                  const delivering = deliveringLineId === line.id;
+                  return (
+                    <tr key={line.id}>
+                      <td className="px-4 py-2">{scopedLineName(line, translations)}</td>
+                      <td className="px-4 py-2 text-muted-foreground">{line.provider_name ?? "—"}</td>
+                      <td className="px-4 py-2 font-mono text-xs tabular-nums">
+                        {scopedLineQuantity(line, translations, lang)}
+                      </td>
+                      <td className="px-4 py-2">{lineStatusLabel(line.status)}</td>
+                      <td className="px-4 py-2 text-xs text-muted-foreground">
+                        {deliverable ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-auto min-h-7 whitespace-normal rounded-md px-2 py-1 text-left text-xs"
+                            disabled={Boolean(deliveringLineId)}
+                            onClick={() => onDeliverLine?.(line.id)}
+                          >
+                            {delivering ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="size-3.5" />
+                            )}
+                            {labels.markDelivered}
+                          </Button>
+                        ) : (
+                          formatDate(line.delivered_at)
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
       {error ? (

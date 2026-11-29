@@ -183,7 +183,9 @@ describe("patient detail model", () => {
       );
       expect(isPatientDetailTabReadOnly(actor, "orders")).toBe(!has("orders.edit"));
       expect(isPatientDetailTabReadOnly(actor, "appointments")).toBe(!has("appointments.edit"));
-      expect(isPatientDetailTabReadOnly(actor, "curators")).toBe(!has("patients.assign"));
+      expect(isPatientDetailTabReadOnly(actor, "curators")).toBe(
+        !(has("patients.assign") || actorRole === "teamlead_interpreter"),
+      );
     });
   });
 });

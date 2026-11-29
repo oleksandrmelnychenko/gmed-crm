@@ -77,10 +77,10 @@ function replaceCount(template: string, count: number) {
   return template.replace("{count}", String(count));
 }
 
-function quantity(value: string) {
+function quantity(value: string, lang: Lang) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return value;
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(parsed);
+  return new Intl.NumberFormat(lang === "de" ? "de-DE" : "ru-RU", { maximumFractionDigits: 2 }).format(parsed);
 }
 
 export function PatientSubscriptionsPage() {
@@ -166,7 +166,7 @@ export function PatientSubscriptionsPage() {
 
             <Button
               type="button"
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
               onClick={() => staffGo("/invoices")}
             >
@@ -175,7 +175,7 @@ export function PatientSubscriptionsPage() {
             </Button>
             <Button
               type="button"
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
               disabled={refreshing}
               onClick={() => {
@@ -299,11 +299,13 @@ function SubscriptionCard({ subscription }: { subscription: PortalSubscriptionIt
           label={t.portal_subscriptions_period}
           value={<PortalDateChip>{period}</PortalDateChip>}
         />
-        <InfoRow
-          className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-          label={t.portal_subscriptions_order}
-          value={subscription.order_number || t.common_not_set}
-        />
+        {subscription.order_number ? (
+          <InfoRow
+            className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
+            label={t.portal_subscriptions_order}
+            value={subscription.order_number}
+          />
+        ) : null}
         <InfoRow
           className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
           label={t.portal_subscriptions_financial_status}
@@ -365,7 +367,7 @@ function ServiceUsage({ service }: { service: PortalSubscriptionService }) {
           ) : null}
         </div>
         <div className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-          {quantity(service.used_quantity)} / {quantity(service.included_quantity)} {unit(service.included_quantity)}
+          {quantity(service.used_quantity, lang)} / {quantity(service.included_quantity, lang)} {unit(service.included_quantity)}
         </div>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -374,50 +376,33 @@ function ServiceUsage({ service }: { service: PortalSubscriptionService }) {
           style={{ width: `${progress}%` }}
         />
       </div>
-      <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-        <UsageMetric
-          label={t.portal_subscriptions_included}
-          value={`${quantity(service.included_quantity)} ${unit(service.included_quantity)}`}
-        />
-        <UsageMetric
-          label={t.portal_subscriptions_used}
-          value={`${quantity(service.used_quantity)} ${unit(service.used_quantity)}`}
-        />
-        <UsageMetric
-          label={t.portal_subscriptions_remaining}
-          value={`${quantity(service.remaining_quantity)} ${unit(service.remaining_quantity)}`}
-        />
-      </div>
+      <p className="mt-1.5 text-xs tabular-nums text-muted-foreground">
+        {t.portal_subscriptions_included}: {quantity(service.included_quantity, lang)} · {t.portal_subscriptions_used}: {quantity(service.used_quantity, lang)} · {t.portal_subscriptions_remaining}:{" "}
+        <span className="font-medium text-foreground">
+          {quantity(service.remaining_quantity, lang)} {unit(service.remaining_quantity)}
+        </span>
+      </p>
       {Number(service.overage_quantity) > 0 ||
       Number(service.pending_overage_quantity) > 0 ||
       Number(service.declined_overage_quantity ?? 0) > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {Number(service.overage_quantity) > 0 ? (
             <StatusBadge tone="warning">
-              {t.portal_subscriptions_overage}: {quantity(service.overage_quantity)} {unit(service.overage_quantity)}
+              {t.portal_subscriptions_overage}: {quantity(service.overage_quantity, lang)} {unit(service.overage_quantity)}
             </StatusBadge>
           ) : null}
           {Number(service.pending_overage_quantity) > 0 ? (
             <StatusBadge tone="info">
-              {t.portal_subscriptions_pending_approval}: {quantity(service.pending_overage_quantity)} {unit(service.pending_overage_quantity)}
+              {t.portal_subscriptions_pending_approval}: {quantity(service.pending_overage_quantity, lang)} {unit(service.pending_overage_quantity)}
             </StatusBadge>
           ) : null}
           {Number(service.declined_overage_quantity ?? 0) > 0 ? (
             <StatusBadge tone="neutral">
-              {t.portal_subscriptions_declined}: {quantity(service.declined_overage_quantity ?? "0")} {unit(service.declined_overage_quantity ?? "0")}
+              {t.portal_subscriptions_declined}: {quantity(service.declined_overage_quantity ?? "0", lang)} {unit(service.declined_overage_quantity ?? "0")}
             </StatusBadge>
           ) : null}
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function UsageMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-      <div className="text-muted-foreground">{label}</div>
-      <div className="font-mono font-semibold tabular-nums text-foreground">{value}</div>
     </div>
   );
 }

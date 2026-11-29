@@ -85,7 +85,7 @@ export function GoToSectionButton({
       type="button"
       variant="outline"
       size="sm"
-      className="mt-2 h-auto min-h-9 max-w-full gap-1.5 whitespace-normal border-primary bg-primary py-1.5 text-left text-primary-foreground hover:bg-primary/90"
+      className="mt-2 h-auto min-h-9 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
       data-testid={testId}
       data-target-step={step}
       data-target-anchor={anchor}

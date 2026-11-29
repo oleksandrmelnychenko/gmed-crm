@@ -1,5 +1,6 @@
 import { LoaderCircle, UserX } from "lucide-react";
 
+import { WritableScope } from "@/components/read-only-scope";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -141,39 +142,41 @@ export function PatientCuratorsTab({
         )}
 
         {canManage ? (
-          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="space-y-1.5">
-              <Label
-                htmlFor="patient-curator-assign"
-                className="text-[11.5px] font-medium text-muted-foreground leading-tight"
-              >
-                {l("patients_assigned_staff_member")}
-              </Label>
-              <NativeComboboxSelect
-                value={selectedAssignee}
-                hidePlaceholderOption
-                onChange={(event) => onSelectedAssigneeChange(event.target.value ?? "")} id="patient-curator-assign" className={cn("w-full", formInputClassName)}>
-                  {/* An empty picker says "not selected", not "value unavailable" (QA C-14). */}
-                  <option value="">{l("patients_curator_not_selected")}</option>
-                  {assignableStaff.map((staff) => (
-                    <option key={staff.id} value={staff.id}>
-                      {staff.name} · {roleLabel(staff.role, tr)}
-                    </option>
-                  ))}
-                </NativeComboboxSelect>
+          <WritableScope>
+            <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="patient-curator-assign"
+                  className="text-[11.5px] font-medium text-muted-foreground leading-tight"
+                >
+                  {l("patients_assigned_staff_member")}
+                </Label>
+                <NativeComboboxSelect
+                  value={selectedAssignee}
+                  hidePlaceholderOption
+                  onChange={(event) => onSelectedAssigneeChange(event.target.value ?? "")} id="patient-curator-assign" className={cn("w-full", formInputClassName)}>
+                    {/* An empty picker says "not selected", not "value unavailable" (QA C-14). */}
+                    <option value="">{l("patients_curator_not_selected")}</option>
+                    {assignableStaff.map((staff) => (
+                      <option key={staff.id} value={staff.id}>
+                        {staff.name} · {roleLabel(staff.role, tr)}
+                      </option>
+                    ))}
+                  </NativeComboboxSelect>
+              </div>
+              <div className="flex items-end">
+                <Button
+                  size="sm"
+                  className="h-9 rounded-lg gap-1.5"
+                  disabled={assignBusy || !selectedAssignee}
+                  onClick={onAssign}
+                >
+                  {assignBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                  {l("patients_assign_action")}
+                </Button>
+              </div>
             </div>
-            <div className="flex items-end">
-              <Button
-                size="sm"
-                className="h-9 rounded-lg gap-1.5"
-                disabled={assignBusy || !selectedAssignee}
-                onClick={onAssign}
-              >
-                {assignBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                {l("patients_assign_action")}
-              </Button>
-            </div>
-          </div>
+          </WritableScope>
         ) : null}
       </div>
     </TabsContent>

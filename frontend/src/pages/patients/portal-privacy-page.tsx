@@ -205,6 +205,7 @@ export function PatientPrivacyPage() {
         request_type: requestType,
         reason: reason.trim() || null,
       });
+      clearApiCache("/me/privacy-requests");
       dispatchPrivacyState((current) => ({
         reason: "",
         requestType: "",
@@ -252,9 +253,12 @@ export function PatientPrivacyPage() {
               {t.portal_privacy_open_requests}: {openRequests.length}
             </CountBadge>
             <Button
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
-              onClick={() => dispatchPrivacyState((current) => ({ version: current.version + 1 }))}
+              onClick={() => {
+                clearApiCache("/me/privacy-requests");
+                dispatchPrivacyState((current) => ({ version: current.version + 1 }));
+              }}
             >
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
               {t.portal_privacy_refresh}
@@ -346,8 +350,12 @@ export function PatientPrivacyPage() {
 
                   <div className="grid gap-2 md:grid-cols-2">
                     <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_due} value={<PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip>} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_reviewed} value={<PortalDateChip timestamp={item.reviewed_at} />} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_executed} value={<PortalDateChip timestamp={item.executed_at} />} />
+                    {item.reviewed_at ? (
+                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_reviewed} value={<PortalDateChip timestamp={item.reviewed_at} />} />
+                    ) : null}
+                    {item.executed_at ? (
+                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_executed} value={<PortalDateChip timestamp={item.executed_at} />} />
+                    ) : null}
                     <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_privacy_source} value={privacyRequestSourceLabel(item.source)} />
                   </div>
 
@@ -361,6 +369,7 @@ export function PatientPrivacyPage() {
                       <p className="min-w-0 flex-1 basis-56">{uiText("portal_privacy_data_copy_hint", lang)}</p>
                       <Button
                         type="button"
+                        variant="outline"
                         className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg"
                         disabled={exportBusy}
                         onClick={() => void handleExport()}

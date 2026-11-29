@@ -184,15 +184,6 @@
   padding: 5px 10px;
   min-height: 32px;
 }
-.patient-portal-theme .portal-action-row:not(.portal-action-featured) .portal-action-link {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border: 1px solid var(--primary);
-}
-.patient-portal-theme .portal-action-row:not(.portal-action-featured) .portal-action-link:hover {
-  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-  border-color: var(--primary);
-}
 
 .patient-portal-theme .portal-feedback :is(label, select, [role="combobox"]) {
   font-family: var(--font-sans);
@@ -256,11 +247,11 @@
 .patient-portal-theme [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
-.patient-portal-theme [data-slot="button"][data-size^="icon"]:is([data-variant="outline"], [data-variant="secondary"], [data-variant="ghost"]) {
+.patient-portal-theme [data-slot="button"][data-size^="icon"][data-variant="ghost"] {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
-.patient-portal-theme [data-slot="button"][data-size^="icon"]:is([data-variant="outline"], [data-variant="secondary"], [data-variant="ghost"]):hover:not(:disabled) {
+.patient-portal-theme [data-slot="button"][data-size^="icon"][data-variant="ghost"]:hover:not(:disabled) {
   background: var(--muted);
 }

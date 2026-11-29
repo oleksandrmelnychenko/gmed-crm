@@ -131,10 +131,11 @@ describe("portal services (concierge QA 2026-11-12 D-8, D-9)", () => {
 });
 
 describe("payment proof of a settled invoice (QA 2026-11-15, A-7)", () => {
-  it("asks for none on paid, cancelled, fully credited, or zero-due / advance-covered invoices", () => {
+  it("asks for none on paid, cancelled, fully credited, third-party, or zero-due / advance-covered invoices", () => {
     expect(portalInvoiceNeedsNoPaymentProof({ status: "paid" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "cancelled" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", display_status: "credited" })).toBe(true);
+    expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", third_party_payer: true })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", balance_due: "500.00", amount_to_pay: "0.00" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "overdue", balance_due: "0.00" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", display_status: "sent" })).toBe(false);

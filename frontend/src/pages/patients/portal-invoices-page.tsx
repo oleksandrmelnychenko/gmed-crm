@@ -4,6 +4,7 @@ import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalStatCard as
 import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
 import {
   Bell,
+  ChevronDown,
   CreditCard,
   Download,
   FileCheck,
@@ -21,7 +22,8 @@ import {
 
 import { AdminSheetScaffold } from "@/components/admin-page-patterns";
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
-import { Button } from "@/components/ui/button";
+import { StaffLink } from "@/components/staff-link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { FilePicker } from "@/components/ui/file-picker";
 import { Dialog } from "@/components/ui/dialog";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -89,6 +91,11 @@ import type {
   PortalMollieStatus,
 } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
+import {
+  PORTAL_UPLOAD_ACCEPT,
+  PORTAL_UPLOAD_PROBLEM_KEYS,
+  portalUploadProblem,
+} from "./model/portal-upload-types";
 
 function invoiceAmountsVisible(invoice: PortalInvoiceItem) {
   return invoice.portal_visibility?.amounts_visible_to_patient ?? true;
@@ -548,6 +555,12 @@ function usePatientInvoicesPageContent() {
       dispatchInvoicesState({ uploadError: t.portal_invoices_choose_a_file_first });
       return;
     }
+    const problem = portalUploadProblem(uploadFile);
+    if (problem) {
+      const problemKey = PORTAL_UPLOAD_PROBLEM_KEYS[problem];
+      dispatchInvoicesState({ uploadError: t.uiText[problemKey] ?? problemKey });
+      return;
+    }
 
     dispatchInvoicesState({ uploadBusy: true, uploadError: "", notice: "" });
 
@@ -618,16 +631,19 @@ function usePatientInvoicesPageContent() {
   };
   // A third party's invoice asks no payment proof of the patient (QA F-x6),
   // nor the other parent's of a parent who does not pay it (2026-11-13).
+  const isSettledInvoiceStatus = (invoice: PortalInvoiceItem) =>
+    ["paid", "cancelled", "credited"].includes(invoice.display_status ?? invoice.status) ||
+    ["paid", "cancelled"].includes(invoice.status);
   const paymentProofText = (invoice: PortalInvoiceItem) =>
     invoice.last_payment_proof_at
       ? <PortalDateChip title={t.portal_invoices_uploaded} timestamp={invoice.last_payment_proof_at} />
-      : portalInvoiceNeedsNoPaymentProof(invoice)
-        ? "—"
-      : portalInvoicePaidByRepresentative(invoice)
+      : !isSettledInvoiceStatus(invoice) && portalInvoicePaidByRepresentative(invoice)
         ? representativeProofText(invoice.third_party_payer_name)
-        : portalInvoiceIsThirdParty(invoice)
+        : !isSettledInvoiceStatus(invoice) && portalInvoiceIsThirdParty(invoice)
           ? lang === "de" ? "Nicht nötig – der Zahler zahlt" : "Не нужно – оплачивает плательщик"
-          : t.portal_invoices_not_uploaded;
+          : portalInvoiceNeedsNoPaymentProof(invoice)
+            ? "—"
+            : t.portal_invoices_not_uploaded;
   const representativeProofText = (payer: string | null | undefined) => {
     const name = payer?.trim();
     return lang === "de"
@@ -653,14 +669,17 @@ function usePatientInvoicesPageContent() {
         actions={
           <>
 
-            <a href="/documents">
-              <Button variant="default" className={tokens.control.primaryButton}>
-                <Upload className="size-4" />
-                {t.portal_invoices_open_documents}
-              </Button>
-            </a>
+            <StaffLink
+              to="/documents"
+              data-slot="button"
+              data-variant="outline"
+              className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton)}
+            >
+              <Upload className="size-4" />
+              {t.portal_invoices_open_documents}
+            </StaffLink>
             <Button
-              variant="default"
+              variant="outline"
               className={tokens.control.primaryButton}
               onClick={() => {
                 setMollieReturnBanner(null);
@@ -753,16 +772,18 @@ function usePatientInvoicesPageContent() {
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {[
-              [lang === "de" ? "Rechnungen gesamt" : "Всего по счетам", accountStatement.summary.invoiced_gross],
-              [lang === "de" ? "Bezahlt" : "Оплачено", accountStatement.summary.cash_paid],
-              [lang === "de" ? "Vorauszahlung verrechnet" : "Зачтено предоплат", accountStatement.summary.prepayment_applied],
+              { label: lang === "de" ? "Rechnungen gesamt" : "Всего по счетам", value: accountStatement.summary.invoiced_gross, hideWhenZero: false },
+              { label: lang === "de" ? "Bezahlt" : "Оплачено", value: accountStatement.summary.cash_paid, hideWhenZero: false },
+              { label: lang === "de" ? "Vorauszahlung verrechnet" : "Зачтено предоплат", value: accountStatement.summary.prepayment_applied, hideWhenZero: true },
               // One open total (QA 2026-11-11 L4): what the invoices ask for,
               // the same figure as «Offener Saldo» above. Credit Billing has
               // not applied yet is shown as available, not taken off.
-              [lang === "de" ? "Offen laut Rechnungen" : "Открыто по счетам", accountStatement.summary.invoice_due],
-              [lang === "de" ? "Vorauszahlung verfügbar (noch nicht verrechnet)" : "Доступно предоплаты (ещё не зачтено)", accountStatement.summary.available_prepayment],
-              [lang === "de" ? "Guthaben verfügbar (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", accountStatement.summary.credit_balance ?? "0"],
-            ].map(([label, value]) => (
+              { label: lang === "de" ? "Offen laut Rechnungen" : "Открыто по счетам", value: accountStatement.summary.invoice_due, hideWhenZero: false },
+              { label: lang === "de" ? "Vorauszahlung verfügbar (noch nicht verrechnet)" : "Доступно предоплаты (ещё не зачтено)", value: accountStatement.summary.available_prepayment, hideWhenZero: true },
+              { label: lang === "de" ? "Guthaben verfügbar (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", value: accountStatement.summary.credit_balance ?? "0", hideWhenZero: true },
+            ]
+              .filter((entry) => !entry.hideWhenZero || (entry.value != null && Number(entry.value) > 0.004))
+              .map(({ label, value }) => (
               <InfoRow
                 key={label}
                 className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
@@ -816,7 +837,19 @@ function usePatientInvoicesPageContent() {
                 ))}
             </div>
           ) : null}
-          <div className="mt-4 hidden overflow-x-auto rounded-xl border border-border/70 md:block">
+          {statementSplit.own.length > 0 || statementSplit.thirdParty.length > 0 ? (
+            <details className="group mt-3 rounded-xl border border-border/70 bg-card">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-foreground select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                  {lang === "de" ? "Einzelposten der Kontoübersicht" : "Детализация по счёту"}
+                </span>
+                <CountBadge>
+                  {statementSplit.own.length + statementSplit.thirdParty.reduce((sum, group) => sum + group.items.length, 0)}
+                </CountBadge>
+              </summary>
+              <div className="border-t border-border/60 p-3">
+          <div className="hidden overflow-x-auto rounded-xl border border-border/70 md:block">
             <table className="w-full min-w-[860px] border-collapse text-left text-sm">
               <thead className="bg-muted/45 text-[11px] font-semibold text-muted-foreground">
                 <tr>
@@ -873,7 +906,7 @@ function usePatientInvoicesPageContent() {
               </tbody>
             </table>
           </div>
-          <div className="mt-4 space-y-2 md:hidden">
+          <div className="space-y-2 md:hidden">
             {statementSplit.own.map((item) => {
               const isCreditAdjustment = item.kind === "credit_note" || item.kind === "credit_note_reversal";
               const openAmount = portalStatementOpenAmount(item);
@@ -981,6 +1014,9 @@ function usePatientInvoicesPageContent() {
             </div>
             );
           })}
+              </div>
+            </details>
+          ) : null}
         </Section>
       ) : null}
 
@@ -1060,13 +1096,23 @@ function usePatientInvoicesPageContent() {
           <div className="grid gap-3 md:hidden">
             {invoices.map((invoice) => {
               const amountsVisible = invoiceAmountsVisible(invoice);
+              const openInvoice = () => dispatchInvoicesState({ selectedInvoiceId: invoice.id });
 
               return (
-                <ListItem
+                <article
                   key={invoice.id}
-                  onClick={() => dispatchInvoicesState({ selectedInvoiceId: invoice.id })}
+                  role="button"
+                  tabIndex={0}
+                  onClick={openInvoice}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openInvoice();
+                    }
+                  }}
                   className={cn(
-                    "space-y-3",
+                    "portal-list-item min-w-0 cursor-pointer space-y-3 rounded-xl border border-border/60 bg-card p-3 shadow-none outline-none transition-colors hover:border-border hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-primary/40 [overflow-wrap:anywhere]",
                     selectedInvoiceId === invoice.id && "border-primary/60 bg-primary/5 ring-2 ring-primary/15",
                   )}
                 >
@@ -1108,7 +1154,7 @@ function usePatientInvoicesPageContent() {
                     />
                   </div>
                   {payOnlineButton(invoice)}
-                </ListItem>
+                </article>
               );
             })}
           </div>
@@ -1167,7 +1213,7 @@ function usePatientInvoicesPageContent() {
                       {payOnlineButton(detail)}
                       <Button
                         type="button"
-                        variant="default"
+                        variant="outline"
                         size="sm"
                         className={cn(!invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
@@ -1183,7 +1229,7 @@ function usePatientInvoicesPageContent() {
                       </Button>
                       <Button
                         type="button"
-                        variant="default"
+                        variant="outline"
                         size="sm"
                         className={cn(!invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
@@ -1204,7 +1250,7 @@ function usePatientInvoicesPageContent() {
                       {portalInvoiceHasStornoDocument(detail) && invoicePdfVisible(detail) ? (
                         <Button
                           type="button"
-                          variant="default"
+                          variant="outline"
                           className={tokens.control.primaryButton}
                           data-testid="portal-storno-download"
                           onClick={() => {
@@ -1290,7 +1336,7 @@ function usePatientInvoicesPageContent() {
                               ))}
                             </div>
                             <div className="text-right">
-                              <div className="font-mono font-semibold tabular-nums text-emerald-700">
+                              <div className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                                 {credit.amounts_visible ? `${isReversal ? "+" : "−"}${formatPortalCurrency(credit.amount_gross, detail.currency)}` : t.portal_invoices_hidden}
                               </div>
                               {credit.pdf_available ? (
@@ -1365,7 +1411,7 @@ function usePatientInvoicesPageContent() {
                               <div
                                 className={cn(
                                   "font-mono font-semibold tabular-nums",
-                                  isReversal ? "text-rose-700" : "text-emerald-700",
+                                  isReversal ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400",
                                 )}
                               >
                                 {isReversal ? "−" : "+"}
@@ -1428,7 +1474,7 @@ function usePatientInvoicesPageContent() {
                             <div
                               className={cn(
                                 "font-mono font-semibold tabular-nums",
-                                isReversal ? "text-foreground" : "text-rose-700",
+                                isReversal ? "text-foreground" : "text-rose-700 dark:text-rose-400",
                               )}
                             >
                               {isReversal ? "+" : "−"}
@@ -1467,7 +1513,7 @@ function usePatientInvoicesPageContent() {
                           </div>
                           <Button
                             type="button"
-                            variant="default"
+                            variant="outline"
                             size="sm"
                             className="h-8 gap-1.5 rounded-lg"
                             onClick={() => {
@@ -1515,6 +1561,7 @@ function usePatientInvoicesPageContent() {
                     {detailIsThirdParty || portalInvoiceNothingToPay(detail) ? null : (
                       <Button
                         type="button"
+                        variant={detail.online_payment_available ? "outline" : "default"}
                         className={tokens.control.primaryButton}
                         disabled={uploadBusy || ["paid", "cancelled"].includes(detail.status)}
                         onClick={() => {
@@ -1526,13 +1573,15 @@ function usePatientInvoicesPageContent() {
                       </Button>
                     )}
                   </div>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_uploaded_proofs} value={String(detail.payment_proof_count ?? 0)} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                      label={t.portal_invoices_latest_upload}
-                      value={detail.last_payment_proof_at ? <PortalDateChip timestamp={detail.last_payment_proof_at} /> : portalInvoiceNeedsNoPaymentProof(detail) ? "—" : t.portal_invoices_not_uploaded}
-                    />
-                  </div>
+                  {detailIsThirdParty && !(Number(detail.payment_proof_count ?? 0) > 0) ? null : (
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_uploaded_proofs} value={String(detail.payment_proof_count ?? 0)} />
+                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
+                        label={t.portal_invoices_latest_upload}
+                        value={detail.last_payment_proof_at ? <PortalDateChip timestamp={detail.last_payment_proof_at} /> : (detailIsThirdParty || portalInvoiceNeedsNoPaymentProof(detail)) ? "—" : t.portal_invoices_not_uploaded}
+                      />
+                    </div>
+                  )}
                 </section>
                 )}
 
@@ -1546,15 +1595,15 @@ function usePatientInvoicesPageContent() {
                         {t.portal_invoices_no_line_items_available}
                       </div>
                     ) : (
-                      detail.line_items.map((line) => (
+                      detail.line_items.map((line, index) => (
                         <InvoiceLineCard
-                          key={[
+                          key={`${[
                             detail.id,
                             line.description,
                             line.quantity,
                             line.unit_price,
                             line.line_gross,
-                          ].join("|")}
+                          ].join("|")}-${index}`}
                           line={line}
                           currency={detail.currency}
                         />
@@ -1572,11 +1621,12 @@ function usePatientInvoicesPageContent() {
       <Dialog
         open={uploadOpen}
         onOpenChange={(open) => {
-          dispatchInvoicesState({
-            uploadOpen: open,
-            uploadBusy: open ? uploadBusy : false,
-            uploadError: open ? uploadError : "",
-          });
+          if (uploadBusy) return;
+          dispatchInvoicesState(
+            open
+              ? { uploadOpen: true }
+              : { uploadOpen: false, uploadFile: null, uploadNote: "", uploadError: "" },
+          );
         }}
       >
         <AdminDialogScaffold
@@ -1586,7 +1636,13 @@ function usePatientInvoicesPageContent() {
           onSubmit={(event) => void handlePaymentProofUpload(event)}
           footer={
             <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
-              <Button type="button" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal" onClick={() => dispatchInvoicesState({ uploadOpen: false })}>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-9 max-w-full whitespace-normal"
+                disabled={uploadBusy}
+                onClick={() => dispatchInvoicesState({ uploadOpen: false, uploadFile: null, uploadNote: "", uploadError: "" })}
+              >
                 {t.portal_invoices_cancel}
               </Button>
               <Button type="submit" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={uploadBusy}>
@@ -1600,7 +1656,16 @@ function usePatientInvoicesPageContent() {
               <FilePicker
                 id="invoice-payment-proof"
                 selected={uploadFile}
-                onChange={(event) => dispatchInvoicesState({ uploadFile: event.target.files?.[0] ?? null })}
+                accept={PORTAL_UPLOAD_ACCEPT}
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null;
+                  const problem = file ? portalUploadProblem(file) : null;
+                  const problemKey = problem ? PORTAL_UPLOAD_PROBLEM_KEYS[problem] : "";
+                  dispatchInvoicesState({
+                    uploadFile: file,
+                    uploadError: problemKey ? (t.uiText[problemKey] ?? problemKey) : "",
+                  });
+                }}
               />
             </Field>
             <Field label={t.portal_invoices_note} htmlFor="invoice-payment-proof-note">

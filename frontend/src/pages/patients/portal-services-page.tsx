@@ -14,6 +14,7 @@ import { Building2, ConciergeBell, LoaderCircle, LockKeyhole, Plus, RefreshCw, S
 
 import { Dialog } from "@/components/ui/dialog";
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
+import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
@@ -364,6 +365,66 @@ function PatientServicesRequestSection({
   );
 }
 
+function CancelServiceButton({
+  busy,
+  onConfirm,
+}: {
+  busy: boolean;
+  onConfirm: () => Promise<void>;
+}) {
+  const { lang, t } = useLang();
+  const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setConfirming(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, confirming]);
+
+  async function confirmCancel() {
+    try {
+      await onConfirm();
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap justify-end gap-2">
+      {confirming ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className={tokens.control.accessoryButton}
+          disabled={busy}
+          onClick={() => setConfirming(false)}
+        >
+          {t.common_cancel}
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="sm"
+        variant={confirming ? "destructive" : "outline"}
+        className={tokens.control.accessoryButton}
+        disabled={busy}
+        onClick={() => (confirming ? void confirmCancel() : setConfirming(true))}
+      >
+        {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+        {confirming
+          ? lang === "de"
+            ? "Wirklich stornieren?"
+            : "Точно отменить?"
+          : t.services_cancel_request}
+      </Button>
+    </div>
+  );
+}
+
 export function PatientServicesPage() {
   const [requestOpen, setRequestOpen] = useState(false);
   const {
@@ -517,6 +578,7 @@ export function PatientServicesPage() {
         // The optional own fields of a restaurant, transfer or tickets request.
         details: serviceDetailsPayload(detailsKind, form.details),
       });
+      clearApiCache("/me/concierge-services");
       setRequestOpen(false);
       dispatchPageState((current) => ({
         notice: t.services_notice_created,
@@ -541,6 +603,7 @@ export function PatientServicesPage() {
 
     try {
       await cancelPortalService(serviceId);
+      clearApiCache("/me/concierge-services");
       dispatchPageState((current) => ({
         notice: t.services_notice_cancelled,
         version: current.version + 1,
@@ -573,13 +636,16 @@ export function PatientServicesPage() {
         title={t.services_title}
         actions={<>
           {/* Subscriptions have no menu entry of their own (owner 2026-11-28). */}
-          <a href="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex h-9 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted">
+          <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted">
             {t.nav_my_subscriptions}
-          </a>
+          </StaffLink>
           <Button
-            variant="default"
+            variant="outline"
             className={tokens.control.primaryButton}
-            onClick={() => setVersion((value) => value + 1)}
+            onClick={() => {
+              clearApiCache("/me/concierge-services");
+              setVersion((value) => value + 1);
+            }}
           >
             {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
             {t.common_refresh}
@@ -684,18 +750,10 @@ export function PatientServicesPage() {
                     ))}
 
                     {item.can_cancel ? (
-                      <div className="flex justify-end">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className={tokens.control.accessoryButton}
-                          disabled={cancelBusyId === item.id}
-                          onClick={() => void handleCancel(item.id)}
-                        >
-                          {cancelBusyId === item.id ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                          {t.services_cancel_request}
-                        </Button>
-                      </div>
+                      <CancelServiceButton
+                        busy={cancelBusyId === item.id}
+                        onConfirm={() => handleCancel(item.id)}
+                      />
                     ) : null}
                   </ListItem>
                 );

@@ -181,11 +181,17 @@ export function OrderFollowupMilestones({
   return (
     <div
       id={ORDER_FOLLOWUP_MILESTONES_ANCHOR}
-      className="scroll-mt-4 rounded-2xl border border-border p-4"
+      className="scroll-mt-4 space-y-2"
       data-testid="order-followup-milestones"
     >
-      <h3><SectionHeading icon={PhoneCall}>{tx("Контрольные контакты после лечения", "Nachsorgekontakte nach der Behandlung")}</SectionHeading></h3>
-      <div className="mt-4 divide-y divide-border/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-foreground">
+          <SectionHeading icon={PhoneCall}>
+            {tx("Контрольные контакты после лечения", "Nachsorgekontakte nach der Behandlung")}
+          </SectionHeading>
+        </h3>
+      </div>
+      <div className="grid gap-2.5 xl:grid-cols-3">
         {FOLLOWUP_MILESTONES.map((milestone) => {
           const keys = followupMilestoneKeys(milestone);
           const ready = Boolean(flow[keys.ready]);
@@ -200,165 +206,188 @@ export function OrderFollowupMilestones({
             "de-DE",
             flow[keys.openVisitDate] ?? "",
           );
+          const recommendedDate = recommendedFollowupDate(flow, milestone);
+          const recommendedLabel = recommendedDate
+            ? formatDateOnly(recommendedDate, "de-DE", recommendedDate)
+            : "";
           return (
-            <div key={milestone} className="grid gap-2 py-3" data-testid={`followup-milestone-${milestone}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-medium text-foreground">{label}</span>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "rounded-full",
-                    ready
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-amber-200 bg-amber-50 text-amber-700",
-                  )}
-                >
-                  {ready
-                    ? tx("Учтено", "Berücksichtigt")
-                    : tx("Не запланировано", "Nicht geplant")}
-                </Badge>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem]">
-                <NativeComboboxSelect
-                  aria-label={`${label}: ${tx("статус", "Status")}`}
-                  disabled={!canManage}
-                  value={form[keys.statusField]}
-                  onChange={(event) =>
-                    onFormChange((current) =>
-                      withFollowupMilestoneStatus(
-                        current,
-                        milestone,
-                        event.target.value as FollowupStatus,
-                        flow,
-                      ),
-                    )
-                  }
-                  className="h-9 w-full rounded-lg bg-field text-sm"
-                >
-                  {(["pending", "scheduled", "completed", "not_required"] as const).map((option) => (
-                    <option
-                      key={option}
-                      value={option}
-                      disabled={option === "completed" && completionBlock !== null && status !== "completed"}
-                    >
-                      {statusLabel(option)}
-                    </option>
-                  ))}
-                </NativeComboboxSelect>
-                <Input
-                  type="date"
-                  aria-label={`${label}: ${tx("дата", "Datum")}`}
-                  disabled={!canManage}
-                  value={form[keys.dateField]}
-                  aria-invalid={needsDate || undefined}
-                  onChange={(event) =>
-                    onFormChange((current) => ({ ...current, [keys.dateField]: event.target.value }))
-                  }
-                  className="h-9"
-                />
-              </div>
-              {needsDate ? (
-                <p className="text-xs text-amber-700">
-                  {tx(
-                    "Укажите дату — без неё запланированный контакт не засчитывается.",
-                    "Datum angeben – ohne Datum zählt der geplante Kontakt nicht.",
-                  )}
-                </p>
-              ) : null}
-              {completionBlock && status !== "not_required" ? (
-                <p
-                  className={cn(
-                    "text-xs",
-                    status === "completed" ? "text-amber-700" : "text-muted-foreground",
-                  )}
-                  data-testid={`followup-milestone-${milestone}-completion-block`}
-                >
-                  {completionBlock.kind === "open_visit"
-                    ? tx(
-                        `«${statusLabel("completed")}» — после визита ${openVisitLabel}: сначала отметьте визит проведённым или отмените его.`,
-                        `„${statusLabel("completed")}“ erst nach dem Termin am ${openVisitLabel}: den Termin zuerst als durchgeführt markieren oder absagen.`,
-                      )
-                    : tx(
-                        `«${statusLabel("completed")}» можно отметить не раньше ${formatDateOnly(completionBlock.date, "de-DE", completionBlock.date)}.`,
-                        `„${statusLabel("completed")}“ ist frühestens am ${formatDateOnly(completionBlock.date, "de-DE", completionBlock.date)} möglich.`,
-                      )}
-                </p>
-              ) : null}
-              {status === "not_required" && openVisits > 0 ? (
-                <div
-                  className="flex flex-wrap items-center gap-2 text-xs text-amber-700"
-                  data-testid={`followup-milestone-${milestone}-open-visit`}
-                >
-                  <span>
-                    {tx(
-                      `Визит ${openVisitLabel} по этому контакту ещё запланирован — пока он не отменён, заказ нельзя завершить.`,
-                      `Der Termin am ${openVisitLabel} für diesen Kontakt ist noch geplant – solange er nicht abgesagt ist, kann der Auftrag nicht abgeschlossen werden.`,
+            <div
+              key={milestone}
+              className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/80 bg-muted/15 p-3"
+              data-testid={`followup-milestone-${milestone}`}
+            >
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[13px] font-semibold text-foreground">{label}</span>
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "rounded-full px-2 py-0 text-[11px] leading-5",
+                      ready
+                        ? "border-border bg-background text-muted-foreground"
+                        : "border-amber-200 bg-amber-50 text-amber-700",
                     )}
-                  </span>
-                  {canManage && confirmCancel !== milestone ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 rounded-lg"
-                      disabled={busy !== null}
-                      onClick={() => setConfirmCancel(milestone)}
-                    >
-                      <CalendarX2 className="size-3.5" />
-                      {openVisits > 1
-                        ? tx(`Отменить визиты (${openVisits})`, `Termine absagen (${openVisits})`)
-                        : tx("Отменить визит", "Termin absagen")}
-                    </Button>
-                  ) : null}
-                  {canManage && confirmCancel === milestone ? (
-                    <>
-                      <span className="font-medium">
-                        {tx(
-                          "Отменённый визит нельзя вернуть. Отменить?",
-                          "Ein abgesagter Termin lässt sich nicht wiederherstellen. Absagen?",
-                        )}
+                  >
+                    {ready ? (
+                      <span className="inline-flex items-center gap-1">
+                        <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
+                        {tx("Учтено", "Berücksichtigt")}
                       </span>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        className="h-8 rounded-lg"
-                        disabled={busy !== null}
-                        onClick={() => void cancelOpenVisits(milestone)}
-                      >
-                        {busy === `${milestone}:cancel` ? (
-                          <LoaderCircle className="size-3.5 animate-spin" />
-                        ) : (
-                          <CalendarX2 className="size-3.5" />
-                        )}
-                        {tx("Да, отменить", "Ja, absagen")}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 rounded-lg"
-                        disabled={busy !== null}
-                        onClick={() => setConfirmCancel(null)}
-                      >
-                        {tx("Нет", "Nein")}
-                      </Button>
-                    </>
-                  ) : null}
+                    ) : (
+                      tx("Не запланировано", "Nicht geplant")
+                    )}
+                  </Badge>
                 </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                  {tx("Визиты", "Termine")}: {flow[keys.visits]} · {tx("Напоминания", "Erinnerungen")}:{" "}
-                  {flow[keys.reminders]}
-                </span>
+                {recommendedLabel ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {tx("Ориентир", "Ziel")}:{" "}
+                    <span className="font-mono text-foreground">{recommendedLabel}</span>
+                  </p>
+                ) : null}
+                <div className="grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_9.25rem] xl:grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_9.25rem]">
+                  <NativeComboboxSelect
+                    aria-label={`${label}: ${tx("статус", "Status")}`}
+                    disabled={!canManage}
+                    value={form[keys.statusField]}
+                    onChange={(event) =>
+                      onFormChange((current) =>
+                        withFollowupMilestoneStatus(
+                          current,
+                          milestone,
+                          event.target.value as FollowupStatus,
+                          flow,
+                        ),
+                      )
+                    }
+                    className="h-8 w-full rounded-md bg-background text-xs"
+                  >
+                    {(["pending", "scheduled", "completed", "not_required"] as const).map((option) => (
+                      <option
+                        key={option}
+                        value={option}
+                        disabled={option === "completed" && completionBlock !== null && status !== "completed"}
+                      >
+                        {statusLabel(option)}
+                      </option>
+                    ))}
+                  </NativeComboboxSelect>
+                  <Input
+                    type="date"
+                    aria-label={`${label}: ${tx("дата", "Datum")}`}
+                    disabled={!canManage}
+                    value={form[keys.dateField]}
+                    aria-invalid={needsDate || undefined}
+                    onChange={(event) =>
+                      onFormChange((current) => ({ ...current, [keys.dateField]: event.target.value }))
+                    }
+                    className="h-8 bg-background text-xs"
+                  />
+                </div>
+                {needsDate ? (
+                  <p className="text-[11px] text-amber-700">
+                    {tx(
+                      "Укажите дату — без неё запланированный контакт не засчитывается.",
+                      "Datum angeben – ohne Datum zählt der geplante Kontakt nicht.",
+                    )}
+                  </p>
+                ) : null}
+                {completionBlock && status !== "not_required" ? (
+                  <p
+                    className={cn(
+                      "text-[11px] leading-4",
+                      status === "completed" ? "text-amber-700" : "text-muted-foreground",
+                    )}
+                    data-testid={`followup-milestone-${milestone}-completion-block`}
+                  >
+                    {completionBlock.kind === "open_visit"
+                      ? tx(
+                          `«${statusLabel("completed")}» — после визита ${openVisitLabel}: сначала отметьте визит проведённым или отмените его.`,
+                          `„${statusLabel("completed")}“ erst nach dem Termin am ${openVisitLabel}: den Termin zuerst als durchgeführt markieren oder absagen.`,
+                        )
+                      : tx(
+                          `«${statusLabel("completed")}» можно отметить не раньше ${formatDateOnly(completionBlock.date, "de-DE", completionBlock.date)}.`,
+                          `„${statusLabel("completed")}“ ist frühestens am ${formatDateOnly(completionBlock.date, "de-DE", completionBlock.date)} möglich.`,
+                        )}
+                  </p>
+                ) : null}
+                {status === "not_required" && openVisits > 0 ? (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 text-[11px] text-amber-700"
+                    data-testid={`followup-milestone-${milestone}-open-visit`}
+                  >
+                    <span>
+                      {tx(
+                        `Визит ${openVisitLabel} по этому контакту ещё запланирован — пока он не отменён, заказ нельзя завершить.`,
+                        `Der Termin am ${openVisitLabel} für diesen Kontakt ist noch geplant – solange er nicht abgesagt ist, kann der Auftrag nicht abgeschlossen werden.`,
+                      )}
+                    </span>
+                    {canManage && confirmCancel !== milestone ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 rounded-md px-2 text-xs"
+                        disabled={busy !== null}
+                        onClick={() => setConfirmCancel(milestone)}
+                      >
+                        <CalendarX2 className="size-3.5" />
+                        {openVisits > 1
+                          ? tx(`Отменить визиты (${openVisits})`, `Termine absagen (${openVisits})`)
+                          : tx("Отменить визит", "Termin absagen")}
+                      </Button>
+                    ) : null}
+                    {canManage && confirmCancel === milestone ? (
+                      <>
+                        <span className="font-medium">
+                          {tx(
+                            "Отменённый визит нельзя вернуть. Отменить?",
+                            "Ein abgesagter Termin lässt sich nicht wiederherstellen. Absagen?",
+                          )}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          className="h-7 rounded-md px-2 text-xs"
+                          disabled={busy !== null}
+                          onClick={() => void cancelOpenVisits(milestone)}
+                        >
+                          {busy === `${milestone}:cancel` ? (
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                          ) : (
+                            <CalendarX2 className="size-3.5" />
+                          )}
+                          {tx("Да, отменить", "Ja, absagen")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 rounded-md px-2 text-xs"
+                          disabled={busy !== null}
+                          onClick={() => setConfirmCancel(null)}
+                        >
+                          {tx("Нет", "Nein")}
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5 border-t border-border/60 pt-2">
+                <div className="text-[11px] tabular-nums text-muted-foreground">
+                  {tx("Визиты", "Termine")}: <span className="font-medium text-foreground">{flow[keys.visits]}</span>
+                  {" · "}
+                  {tx("Напоминания", "Erinnerungen")}: <span className="font-medium text-foreground">{flow[keys.reminders]}</span>
+                </div>
                 {canManage ? (
-                  <>
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-lg"
+                      className="h-7 rounded-md bg-background px-2 text-xs"
                       disabled={busy !== null || !flow.reminder_anchor_appointment_id}
                       title={
                         flow.reminder_anchor_appointment_id
@@ -381,7 +410,7 @@ export function OrderFollowupMilestones({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-lg"
+                      className="h-7 rounded-md bg-background px-2 text-xs"
                       disabled={busy !== null || !patientId}
                       onClick={() => void create(milestone, "visit")}
                     >
@@ -392,21 +421,21 @@ export function OrderFollowupMilestones({
                       )}
                       {tx("Запланировать визит", "Termin planen")}
                     </Button>
-                  </>
+                  </div>
+                ) : null}
+                {rowNotice ? (
+                  <p
+                    role={rowNotice.tone === "error" ? "alert" : "status"}
+                    className={cn(
+                      "flex items-center gap-1.5 text-xs",
+                      rowNotice.tone === "error" ? "text-destructive" : "text-emerald-700",
+                    )}
+                  >
+                    {rowNotice.tone === "success" ? <CheckCircle2 className="size-3.5" /> : null}
+                    {rowNotice.text}
+                  </p>
                 ) : null}
               </div>
-              {rowNotice ? (
-                <p
-                  role={rowNotice.tone === "error" ? "alert" : "status"}
-                  className={cn(
-                    "flex items-center gap-1.5 text-xs",
-                    rowNotice.tone === "error" ? "text-destructive" : "text-emerald-700",
-                  )}
-                >
-                  {rowNotice.tone === "success" ? <CheckCircle2 className="size-3.5" /> : null}
-                  {rowNotice.text}
-                </p>
-              ) : null}
             </div>
           );
         })}

@@ -195,7 +195,7 @@ export function SendStep({
                 <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span>{text.followUpOpen}</span>
               </span>
-              <Button type="button" size="sm" className="gap-1.5" onClick={() => onEdit("follow_up")}>
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => onEdit("follow_up")}>
                 {text.followUpGo}
                 <ArrowRight aria-hidden="true" className="size-3.5" />
               </Button>
@@ -268,6 +268,7 @@ export function SendStep({
             </div> : null}
             <Button
               type="button"
+              variant="outline"
               size="sm"
               className="h-auto min-h-9 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
               // To the first field that is still missing, in whichever step it is.
@@ -365,7 +366,7 @@ export function SendStep({
       >
         {request.submitted_at ? (
           // Sent already: documents can still be added; the form itself is read-only.
-          <Button type="button" className="h-9 gap-1.5" onClick={() => onEdit("documents")} data-testid="lead-request-go-add-documents">
+          <Button type="button" variant="outline" className="h-9 gap-1.5" onClick={() => onEdit("documents")} data-testid="lead-request-go-add-documents">
             <Upload aria-hidden="true" className="size-3.5" />
             {text.addDocumentsAfterSend}
           </Button>

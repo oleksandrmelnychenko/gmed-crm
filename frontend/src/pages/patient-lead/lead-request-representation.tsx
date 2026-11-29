@@ -829,7 +829,7 @@ function RepresentativeBlock({
           {(["first_name", "last_name"] as const).map((field) => {
             const suggestion = suggestPassportSpelling(form.draft[field], lang);
             return nameNeedsLatinSpelling(form.draft[field]) ? (
-              <div key={field} className="mt-2 text-xs text-amber-900">
+              <div key={field} className="mt-2 text-xs text-amber-900 dark:text-amber-200">
                 {text.namePassportCorrection}
                 {suggestion && !control(field).disabled ? <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => form.set(field, suggestion)}>{suggestion}</Button> : null}
               </div>

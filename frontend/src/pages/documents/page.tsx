@@ -213,7 +213,7 @@ import {
   isFreeTextDocumentTemplate,
   buildGenerateDocumentPayload,
   buildDocumentsPath,
-  canManageDocumentIntake,
+  canAccessDocumentIntakeQueue,
   canManageDocuments,
   canRequestTranslations,
   canShareDocumentWithRole,
@@ -1173,7 +1173,8 @@ function StaffDocumentsPage({
   // Importing templates: the CEO only (owner decision 2026-11-10); the
   // server checks the same (`document_template_imports.rs`).
   const canImportTemplates = user?.role === "ceo";
-  const canManageIntake = canManageDocumentIntake(user);
+  const canManageIntake = canAccessDocumentIntakeQueue(user);
+  const canViewProviders = hasCapability(user, "providers.view");
   const canRequestTranslation = canRequestTranslations(user);
   const canUpdateTranslation = canUpdateTranslations(user);
   const canViewQueue = canViewTranslationQueue(user);
@@ -1888,7 +1889,7 @@ function StaffDocumentsPage({
     if (!canView) return;
     let active = true;
     async function loadLookups() {
-      const lookups = await fetchDocumentLookups(canManage);
+      const lookups = await fetchDocumentLookups(canManage, canViewProviders);
       if (!active) return;
       startTransition(() => {
         setPatients(lookups.patients);
@@ -1904,13 +1905,13 @@ function StaffDocumentsPage({
     return () => {
       active = false;
     };
-  }, [canManage, canView]);
+  }, [canManage, canView, canViewProviders]);
 
   // An imported template was activated or disabled: "generate from template"
   // offers the new list at once.
   function reloadTemplateCatalog() {
     clearApiCache("/documents/templates");
-    void fetchDocumentLookups(canManage)
+    void fetchDocumentLookups(canManage, canViewProviders)
       .then((lookups) => setTemplates(lookups.templates))
       .catch(() => undefined);
   }
@@ -2481,6 +2482,17 @@ function StaffDocumentsPage({
       setUploadError(t.documents_file_required);
       return;
     }
+    const constrainedUpload = !canManage;
+    const isInterpreterRole =
+      user?.role === "interpreter" || user?.role === "teamlead_interpreter";
+    if (constrainedUpload && isInterpreterRole && !uploadForm.patientId) {
+      setUploadError(
+        lang === "de"
+          ? "Bitte wählen Sie zuerst einen zugewiesenen Patienten aus, bevor Sie das Dokument hochladen."
+          : "Выберите привязанного пациента перед загрузкой документа.",
+      );
+      return;
+    }
     if (
       !uploadForm.patientId &&
       !uploadForm.orderId &&
@@ -2492,7 +2504,6 @@ function StaffDocumentsPage({
     setUploadBusy(true);
     setUploadError("");
     try {
-      const constrainedUpload = !canManage;
       const formData = new FormData();
       formData.append("file", uploadForm.file);
       if (uploadForm.patientId)
@@ -2558,13 +2569,13 @@ function StaffDocumentsPage({
           "addressee_institution",
           uploadForm.addresseeInstitution.trim(),
         );
-      if (uploadForm.financialStatus)
+      if (!constrainedUpload && uploadForm.financialStatus)
         formData.append("financial_status", uploadForm.financialStatus);
-      if (uploadForm.paymentDueDate)
+      if (!constrainedUpload && uploadForm.paymentDueDate)
         formData.append("payment_due_date", uploadForm.paymentDueDate);
-      if (uploadForm.paymentDate)
+      if (!constrainedUpload && uploadForm.paymentDate)
         formData.append("payment_date", uploadForm.paymentDate);
-      if (uploadForm.paymentMethod)
+      if (!constrainedUpload && uploadForm.paymentMethod)
         formData.append("payment_method", uploadForm.paymentMethod);
       if (uploadForm.notes.trim())
         formData.append("notes", uploadForm.notes.trim());
@@ -2573,12 +2584,18 @@ function StaffDocumentsPage({
       if (uploadForm.replacesDocumentId)
         formData.append("replaces_document_id", uploadForm.replacesDocumentId);
       const response = await uploadDocument(formData);
+      const constrainedMedicalUpload =
+        constrainedUpload && (uploadForm.isMedical || uploadMedicalLocked);
       setNotice(
-        constrainedUpload
-          ? t.documents_uploaded_internal_review
-          : response.needs_categorization
-            ? t.documents_uploaded_to_intake
-            : t.documents_uploaded,
+        constrainedMedicalUpload
+          ? lang === "de"
+            ? "Das Dokument wurde als Entwurf zur Prüfung an Teamlead / Manager hochgeladen."
+            : "Документ загружен в черновик на проверку тимлиду / менеджеру."
+          : constrainedUpload
+            ? t.documents_uploaded_internal_review
+            : response.needs_categorization
+              ? t.documents_uploaded_to_intake
+              : t.documents_uploaded,
       );
       setUploadOpen(false);
       refresh();
@@ -2586,7 +2603,7 @@ function StaffDocumentsPage({
         window.setTimeout(refresh, 3_500);
         window.setTimeout(refresh, 10_000);
       }
-      if (response.id) openDocument(response.id);
+      if (response.id && !constrainedMedicalUpload) openDocument(response.id);
     } catch (nextError) {
       setUploadError(formatDocumentUploadError(nextError, lang, t.documents_failed_upload));
     } finally {
@@ -3317,9 +3334,6 @@ function StaffDocumentsPage({
             notes: editForm.notes.trim() || null,
           };
       await updateDocument(detail.id, payload);
-      const fresh = await fetchDocument(detail.id);
-      setDetail(fresh);
-      setEditForm(detailToEditForm(fresh));
       setNotice(
         canManage
           ? t.documents_metadata_updated_notice
@@ -3327,6 +3341,21 @@ function StaffDocumentsPage({
       );
       if (canManage) setMetadataEditOpen(false);
       refresh();
+      try {
+        const fresh = await fetchDocument(detail.id);
+        setDetail(fresh);
+        setEditForm(detailToEditForm(fresh));
+      } catch (refetchError) {
+        if (
+          !canManage &&
+          refetchError instanceof ApiRequestError &&
+          refetchError.status === 403
+        ) {
+          staffGo("/documents/intake");
+        } else {
+          throw refetchError;
+        }
+      }
     } catch (nextError) {
       setSaveError(
         nextError instanceof Error ? nextError.message : t.documents_failed_save,
@@ -5221,7 +5250,14 @@ function StaffDocumentsPage({
 
                 <DocumentSheetSection icon={ContactRound} title={t.documents_section_context}>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <Field label={t.orders_patient}>
+                    <Field
+                      label={t.orders_patient}
+                      required={
+                        !canManage &&
+                        (user?.role === "interpreter" ||
+                          user?.role === "teamlead_interpreter")
+                      }
+                    >
                       <NativeComboboxSelect
                         value={uploadForm.patientId}
                         onChange={(event) =>
@@ -5450,24 +5486,26 @@ function StaffDocumentsPage({
                         ))}
                       </NativeComboboxSelect>
                     </Field>
-                    <Field label={metaText.accessCategory}>
-                      <NativeComboboxSelect
-                        value={uploadForm.accessCategory}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            accessCategory: event.target.value as DocumentAccessCategory,
-                          }))
-                        }
-                        className={selectClassName}
-                      >
-                        {DOCUMENT_ACCESS_CATEGORY_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {optionLabel(option, lang)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </Field>
+                    {canManage ? (
+                      <Field label={metaText.accessCategory}>
+                        <NativeComboboxSelect
+                          value={uploadForm.accessCategory}
+                          onChange={(event) =>
+                            setUploadForm((current) => ({
+                              ...current,
+                              accessCategory: event.target.value as DocumentAccessCategory,
+                            }))
+                          }
+                          className={selectClassName}
+                        >
+                          {DOCUMENT_ACCESS_CATEGORY_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {optionLabel(option, lang)}
+                            </option>
+                          ))}
+                        </NativeComboboxSelect>
+                      </Field>
+                    ) : null}
                     <Field label={metaText.documentDate}>
                       <Input
                         type="date"
@@ -5543,70 +5581,74 @@ function StaffDocumentsPage({
                         className={shellInputClassName}
                       />
                     </Field>
-                    <Field label={metaText.financialStatus}>
-                      <NativeComboboxSelect
-                        value={uploadForm.financialStatus}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            financialStatus: event.target.value as DocumentFinancialStatus | "",
-                          }))
-                        }
-                        className={selectClassName}
-                      >
-                        <option value="">{metaText.notFinancial}</option>
-                        {DOCUMENT_FINANCIAL_STATUS_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {optionLabel(option, lang)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </Field>
-                    <Field label={metaText.paymentDueDate}>
-                      <Input
-                        type="date"
-                        value={uploadForm.paymentDueDate}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            paymentDueDate: event.target.value,
-                          }))
-                        }
-                        className={shellInputClassName}
-                      />
-                    </Field>
-                    <Field label={metaText.paymentDate}>
-                      <Input
-                        type="date"
-                        value={uploadForm.paymentDate}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            paymentDate: event.target.value,
-                          }))
-                        }
-                        className={shellInputClassName}
-                      />
-                    </Field>
-                    <Field label={metaText.paymentMethod}>
-                      <NativeComboboxSelect
-                        value={uploadForm.paymentMethod}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            paymentMethod: event.target.value as DocumentPaymentMethod | "",
-                          }))
-                        }
-                        className={selectClassName}
-                      >
-                        <option value="">{metaText.noPaymentMethod}</option>
-                        {DOCUMENT_PAYMENT_METHOD_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {optionLabel(option, lang)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </Field>
+                    {canManage ? (
+                      <>
+                        <Field label={metaText.financialStatus}>
+                          <NativeComboboxSelect
+                            value={uploadForm.financialStatus}
+                            onChange={(event) =>
+                              setUploadForm((current) => ({
+                                ...current,
+                                financialStatus: event.target.value as DocumentFinancialStatus | "",
+                              }))
+                            }
+                            className={selectClassName}
+                          >
+                            <option value="">{metaText.notFinancial}</option>
+                            {DOCUMENT_FINANCIAL_STATUS_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {optionLabel(option, lang)}
+                              </option>
+                            ))}
+                          </NativeComboboxSelect>
+                        </Field>
+                        <Field label={metaText.paymentDueDate}>
+                          <Input
+                            type="date"
+                            value={uploadForm.paymentDueDate}
+                            onChange={(event) =>
+                              setUploadForm((current) => ({
+                                ...current,
+                                paymentDueDate: event.target.value,
+                              }))
+                            }
+                            className={shellInputClassName}
+                          />
+                        </Field>
+                        <Field label={metaText.paymentDate}>
+                          <Input
+                            type="date"
+                            value={uploadForm.paymentDate}
+                            onChange={(event) =>
+                              setUploadForm((current) => ({
+                                ...current,
+                                paymentDate: event.target.value,
+                              }))
+                            }
+                            className={shellInputClassName}
+                          />
+                        </Field>
+                        <Field label={metaText.paymentMethod}>
+                          <NativeComboboxSelect
+                            value={uploadForm.paymentMethod}
+                            onChange={(event) =>
+                              setUploadForm((current) => ({
+                                ...current,
+                                paymentMethod: event.target.value as DocumentPaymentMethod | "",
+                              }))
+                            }
+                            className={selectClassName}
+                          >
+                            <option value="">{metaText.noPaymentMethod}</option>
+                            {DOCUMENT_PAYMENT_METHOD_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {optionLabel(option, lang)}
+                              </option>
+                            ))}
+                          </NativeComboboxSelect>
+                        </Field>
+                      </>
+                    ) : null}
                   </div>
                   <label className="flex items-center gap-3 rounded-lg border border-border/60 bg-muted/25 px-4 py-3 text-sm text-foreground">
                     <input

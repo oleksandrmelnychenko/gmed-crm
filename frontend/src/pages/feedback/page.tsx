@@ -993,7 +993,15 @@ function PatientFeedbackContent({
         title={t.feedback_patient_page_title}
         description={t.feedback_patient_page_description}
         actions={
-          <Button variant="default" className="h-9 rounded-lg" onClick={() => setVersion((value) => value + 1)}>
+          <Button
+            variant="outline"
+            className="h-9 rounded-lg"
+            onClick={() => {
+              clearApiCache("/me/feedback");
+              clearApiCache("/me/appointments");
+              setVersion((value) => value + 1);
+            }}
+          >
             {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
             {t.common_refresh}
           </Button>
@@ -1003,16 +1011,18 @@ function PatientFeedbackContent({
       {notice ? <Banner tone="success">{notice}</Banner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
 
-      <div className="grid overflow-hidden rounded-xl border border-border bg-card px-3 py-3 sm:grid-cols-3 [&>article:not(:last-child)_.admin-inline-metric-separator]:sm:block">
-        <AdminInlineMetric icon={MessageSquare} label={t.feedback_submitted_feedback_metric} value={feedback.length} tone="sky" />
-        <AdminInlineMetric
-          icon={Star}
-          label={t.feedback_average_overall_metric}
-          value={averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall)}
-          tone="amber"
-        />
-        <AdminInlineMetric icon={Users} label={t.feedback_available_visits_metric} value={availableAppointments.length} tone="slate" />
-      </div>
+      {feedback.length > 0 ? (
+        <div className="grid overflow-hidden rounded-xl border border-border bg-card px-3 py-3 sm:grid-cols-3 [&>article:not(:last-child)_.admin-inline-metric-separator]:sm:block">
+          <AdminInlineMetric icon={MessageSquare} label={t.feedback_submitted_feedback_metric} value={feedback.length} tone="sky" />
+          <AdminInlineMetric
+            icon={Star}
+            label={t.feedback_average_overall_metric}
+            value={averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall)}
+            tone="amber"
+          />
+          <AdminInlineMetric icon={Users} label={t.feedback_available_visits_metric} value={availableAppointments.length} tone="slate" />
+        </div>
+      ) : null}
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
         <PortalSection icon={ClipboardPen} title={t.feedback_new_survey_title}>
@@ -1364,6 +1374,8 @@ function PatientFeedbackWorkspace() {
         comments: form.comments.trim() || null,
         improvement_notes: form.improvementNotes.trim() || null,
       });
+      clearApiCache("/me/feedback");
+      clearApiCache("/me/appointments");
       const emptyForm = blankFeedbackForm();
       dispatchPatientState((current) => ({
         form: emptyForm,

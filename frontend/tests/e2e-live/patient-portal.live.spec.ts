@@ -99,7 +99,7 @@ test.describe("patient portal live workflows", () => {
     await expect(page.getByText("Reisepass")).toBeVisible();
     await expect(page.getByText("Einverständniserklärung")).toBeVisible();
 
-    await page.getByRole("button", { name: /Dokumente öffnen|Open documents/i }).click();
+    await page.getByRole("link", { name: /Dokumente öffnen|Open documents/i }).click();
     await expect(page).toHaveURL(/\/documents$/);
   });
 
@@ -565,6 +565,7 @@ test.describe("patient portal live workflows", () => {
     await expect(page.getByText(/Serviceanfrage wurde an das Betreuungsteam gesendet|Additional service request sent to the care team/i)).toBeVisible();
     await expect(createdCard).toBeVisible();
     await createdCard.getByRole("button", { name: /Anfrage stornieren|Cancel request/i }).click();
+    await createdCard.getByRole("button", { name: /Wirklich stornieren\?|Точно отменить\?|Confirm/i }).click();
     await expect(page.getByText(/Serviceanfrage wurde storniert|Service request cancelled/i)).toBeVisible();
     await expect(createdCard.getByText(/storniert|cancelled/i)).toBeVisible();
 

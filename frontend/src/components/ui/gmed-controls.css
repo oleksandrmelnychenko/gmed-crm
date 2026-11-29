@@ -69,21 +69,21 @@
 .staff-portal-theme [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
-.staff-portal-theme [data-slot="button"][data-variant="outline"] {
+:is(.staff-portal-theme, .patient-portal-theme) [data-slot="button"][data-variant="outline"] {
   background: var(--card);
   border-color: var(--border);
   color: var(--foreground);
 }
-.staff-portal-theme [data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
+:is(.staff-portal-theme, .patient-portal-theme) [data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
   background: var(--muted);
   border-color: var(--ring);
 }
-.staff-portal-theme [data-slot="button"]:focus-visible {
+:is(.staff-portal-theme, .patient-portal-theme) [data-slot="button"]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.staff-portal-theme [data-slot="button"]:disabled { opacity: .45; }
-.staff-portal-theme [data-slot="button"][data-variant="default"]:disabled {
+:is(.staff-portal-theme, .patient-portal-theme) [data-slot="button"]:disabled { opacity: .45; }
+:is(.staff-portal-theme, .patient-portal-theme) [data-slot="button"][data-variant="default"]:disabled {
   background: var(--muted);
   border-color: var(--border);
   color: var(--muted-foreground);

@@ -1009,6 +1009,15 @@ export function notificationHrefForRole(item: Notification, role: string) {
         return patientEventHref(item);
     }
   }
+  if (item.kind.startsWith("interpreter_report_")) {
+    if (
+      item.kind === "interpreter_report_auto_rejected" ||
+      !item.entity_id
+    ) {
+      return "/appointments?focus=reports";
+    }
+    return `/appointments?appointment=${item.entity_id}&detailTab=clinical`;
+  }
   if (!item.entity_type) return null;
 
   // The daily deadline digest opens the DSGVO register (requests, consents,

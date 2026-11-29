@@ -92,11 +92,11 @@ export function PageHeader({ title, actions, pageAction }: PageHeaderProps) {
           "flex flex-col items-stretch gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between",
           !portal && topbarSlot && (actionsInTopbar || !hasActions) && "lg:hidden",
           !portal && topbarSlot && hasActions && !actionsFitTopbar && "lg:justify-end",
-          portal && !inPageActions && !pageAction && "sr-only",
+          portal && !inPageActions && !pageAction && "lg:sr-only",
         )}
       >
         <div className={cn("min-w-0", pageAction && "flex w-full flex-wrap items-center justify-between gap-2", !portal && topbarSlot && "lg:hidden")}>
-          <InPageTitle className={cn("min-w-0 truncate text-lg font-semibold tracking-tight text-foreground", portal && "sr-only")} title={titleText}>{title}</InPageTitle>
+          <InPageTitle className={cn("min-w-0 truncate text-lg font-semibold tracking-tight text-foreground", portal && "lg:sr-only")} title={titleText}>{title}</InPageTitle>
           {pageAction}
         </div>
         {inPageActions ? (

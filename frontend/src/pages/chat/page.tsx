@@ -356,17 +356,17 @@ function useChatPageContent() {
     composer.style.height = `${Math.min(composer.scrollHeight, 112)}px`;
   }, [input]);
 
-  // On a phone the notices and the page title above the chat pushed the
-  // composer below the screen: with a conversation open the workspace fills
-  // exactly the rest of the visible page, so the input stays at the bottom
-  // (QA 2026-11-12 system-A S3-5).
+  // Fit the chat workspace cleanly into the remaining visible height of <main>
+  // on both desktop (when guardian switcher or topbar banners sit above it) and
+  // mobile (when a conversation is open), so the composer never overflows below
+  // the viewport (QA 2026-11-12 system-A S3-5).
   useLayoutEffect(() => {
     const node = workspaceRef.current;
     const main = node?.closest("main");
     if (!node || !main || typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(max-width: 767px)");
     const fit = () => {
-      if (!media.matches || !activePeer) {
+      if (media.matches && !activePeer) {
         setPhoneWorkspaceHeight(null);
         return;
       }

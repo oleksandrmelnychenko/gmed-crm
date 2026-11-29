@@ -111,6 +111,15 @@ export function appointmentActionErrorMessage(
     ) {
       return error.message;
     }
+    if (
+      error.message.includes(
+        "The booking cannot be declined after a report was submitted",
+      )
+    ) {
+      return getLang() === "de"
+        ? "Der Einsatz kann nicht mehr abgelehnt werden, nachdem bereits ein Bericht eingereicht wurde."
+        : "Нельзя отклонить назначение после отправки отчёта.";
+    }
     const bodyCode = error.body?.code;
     if (bodyCode === APPOINTMENT_CANCEL_BILLED_REPORT_CODE && error.body) {
       return billedReportCancelMessage(error.body as Record<string, unknown>);

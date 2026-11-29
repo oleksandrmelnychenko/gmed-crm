@@ -15,7 +15,10 @@ import { StaffLink } from "@/components/staff-link";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { normalizeAppointmentWorkspaceTab } from "@/pages/appointments/model/selectors";
+import {
+  appointmentPermissions,
+  normalizeAppointmentWorkspaceTab,
+} from "@/pages/appointments/model/selectors";
 
 type WorkspaceItem = {
   key: string;
@@ -29,6 +32,9 @@ export function AppointmentWorkspaceNav() {
   const { user } = useAuth();
   const l = (key: string) => t.uiText[key] ?? key;
   const isInterpreter = user?.role === "interpreter";
+  const perms = appointmentPermissions(user);
+  const showServicesTab =
+    perms.canViewConciergeServices || perms.canManageConciergeBilling;
 
   const appointmentId = searchParams.get("appointment");
   const currentTab = normalizeAppointmentWorkspaceTab(
@@ -65,11 +71,15 @@ export function AppointmentWorkspaceNav() {
       label: l("appointments_workflow_2"),
       icon: ClipboardList,
     },
-    {
-      key: "services",
-      label: l("appointments_services"),
-      icon: ReceiptText,
-    },
+    ...(showServicesTab
+      ? [
+          {
+            key: "services",
+            label: l("appointments_services"),
+            icon: ReceiptText,
+          },
+        ]
+      : []),
     {
       key: "notes",
       label: l("appointments_notes"),

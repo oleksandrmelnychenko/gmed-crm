@@ -337,6 +337,12 @@ describe("patient surface access helpers", () => {
     }
   });
 
+  it("keeps the curators tab writable for teamlead_interpreter while keeping profile read-only", () => {
+    expect(isPatientDetailTabReadOnly("teamlead_interpreter", "curators")).toBe(false);
+    expect(isPatientDetailTabReadOnly("teamlead_interpreter", "profile")).toBe(true);
+    expect(isPatientDetailTabReadOnly("teamlead_interpreter", "appointments")).toBe(false);
+  });
+
   it("hides the curators tab from Billing (no access to patient assignments)", () => {
     expect(canViewPatientAssignmentsSurface("billing")).toBe(false);
     expect(

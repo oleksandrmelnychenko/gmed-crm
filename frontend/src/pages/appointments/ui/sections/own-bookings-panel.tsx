@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { ArrowUpRight, CalendarCheck, Check, Clock3, LoaderCircle, X } from "lucide-react";
+import { ArrowUpRight, CalendarCheck, Check, ChevronDown, ChevronUp, Clock3, LoaderCircle, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Banner, CountBadge, Section } from "@/components/ui-shell";
@@ -37,6 +38,7 @@ const BOOKING_EVENTS = [
 ] as const;
 
 const BOOKING_ROLES = new Set(["interpreter", "teamlead_interpreter"]);
+const DEFAULT_VISIBLE_BOOKINGS = 3;
 
 /**
  * The interpreter's own bookings of the next weeks with the answer to each,
@@ -63,37 +65,63 @@ export function OwnInterpreterBookingsPanel({
   const [rows, setRows] = useState<OwnBookingRow[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [confirmDeclineId, setConfirmDeclineId] = useState<string | null>(null);
+  const [declineNote, setDeclineNote] = useState("");
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    setLoadError("");
     apiFetch<OwnBookingRow[]>(ownBookingsPath(new Date(), user?.id), { forceFresh: true })
       .then((items) => {
-        if (!cancelled) setRows(Array.isArray(items) ? items : []);
+        if (!cancelled) {
+          setRows(Array.isArray(items) ? items : []);
+          setLoadError("");
+        }
       })
       .catch(() => {
-        // The calendar below still lists the visits.
+        if (!cancelled) {
+          setLoadError(
+            de
+              ? "Einsätze konnten nicht geladen werden."
+              : "Не удалось загрузить список назначений.",
+          );
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [enabled, nonce, reloadToken, user?.id]);
+  }, [de, enabled, nonce, reloadToken, user?.id]);
 
   const refresh = useCallback(() => setNonce((current) => current + 1), []);
   useTaskRealtimeRefresh(refresh, { enabled, busy: Boolean(busy), eventTypes: BOOKING_EVENTS });
 
   const bookings = useMemo(() => ownInterpreterBookings(rows, user?.id), [rows, user?.id]);
   const waiting = ownBookingsWaiting(bookings);
+  const hiddenCount = Math.max(bookings.length - DEFAULT_VISIBLE_BOOKINGS, 0);
+  const visibleBookings = expanded ? bookings : bookings.slice(0, DEFAULT_VISIBLE_BOOKINGS);
 
-  async function answer(appointmentId: string, response: "accepted" | "declined") {
+  async function answer(
+    appointmentId: string,
+    response: "accepted" | "declined",
+    comment?: string,
+  ) {
     setBusy(`${appointmentId}:${response}`);
     setError("");
     try {
+      const trimmedComment = comment?.trim();
       await apiFetch<{ ok: boolean }>(`/appointments/${appointmentId}/interpreter-response`, {
         method: "POST",
-        body: JSON.stringify({ response }),
+        body: JSON.stringify({
+          response,
+          ...(response === "declined" && trimmedComment ? { comment: trimmedComment } : {}),
+        }),
       });
+      setConfirmDeclineId(null);
+      setDeclineNote("");
       refresh();
       onChanged?.();
     } catch (reason) {
@@ -108,7 +136,7 @@ export function OwnInterpreterBookingsPanel({
     }
   }
 
-  if (!enabled || bookings.length === 0) return null;
+  if (!enabled || (bookings.length === 0 && !loadError)) return null;
 
   return (
     <section className={appointmentSectionCardClassName("p-4")} data-testid="own-bookings-panel">
@@ -120,101 +148,180 @@ export function OwnInterpreterBookingsPanel({
             <StatusChip tone="warning" data-testid="own-bookings-waiting">
               {de ? `Antwort offen: ${waiting}` : `Ждут ответа: ${waiting}`}
             </StatusChip>
-          ) : (
+          ) : bookings.length > 0 ? (
             <CountBadge>{bookings.length}</CountBadge>
-          )
+          ) : null
         }
       >
+        {loadError ? <Banner tone="error">{loadError}</Banner> : null}
         {error ? <Banner tone="error">{error}</Banner> : null}
-        <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
-          {bookings.map((booking) => {
-            // A visit over several days names both days in one chip.
-            const span = {
-              date: booking.date,
-              end_date: booking.endDate,
-              time_start: booking.timeStart,
-              time_end: booking.timeEnd,
-            };
-            const multiDay = isMultiDayAppointment(span);
-            const time = multiDay
-              ? ""
-              : [booking.timeStart, booking.timeEnd].filter(Boolean).join("–");
-            const open = booking.response === "pending" || booking.response === "discussion_requested";
-            return (
-              <li
-                key={booking.id}
-                data-testid="own-booking-row"
-                data-response={booking.response}
-                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-sm"
-              >
-                <div className="flex min-w-[12rem] flex-1 flex-wrap items-center gap-x-2 gap-y-1 break-words">
-                  <PortalDateChip>
-                    {multiDay
-                      ? multiDayAppointmentLabel(span, (day) => formatAppDate(day) || day)
-                      : formatAppDate(booking.date) || booking.date}
-                  </PortalDateChip>
-                  {time ? <PortalDateChip icon={Clock3}>{time}</PortalDateChip> : null}
-                  <span className="font-medium text-foreground">{booking.title}</span>
-                  {booking.patientName ? (
-                    <span className="text-xs text-muted-foreground">{booking.patientName}</span>
-                  ) : null}
-                </div>
-                <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  <StatusChip tone={ownBookingTone(booking.response)}>
-                    {ownBookingLabel(booking.response, de)}
-                  </StatusChip>
-                  {open ? (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30"
-                        data-testid="own-booking-accept"
-                        disabled={Boolean(busy)}
-                        onClick={() => void answer(booking.id, "accepted")}
-                      >
-                        {busy === `${booking.id}:accepted` ? (
-                          <LoaderCircle className="size-4 animate-spin" />
-                        ) : (
-                          <Check aria-hidden="true" className="size-4" />
-                        )}
-                        {de ? "Annehmen" : "Принять"}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        className="h-8 rounded-lg"
-                        data-testid="own-booking-decline"
-                        disabled={Boolean(busy)}
-                        onClick={() => void answer(booking.id, "declined")}
-                      >
-                        {busy === `${booking.id}:declined` ? (
-                          <LoaderCircle className="size-4 animate-spin" />
-                        ) : (
-                          <X aria-hidden="true" className="size-4" />
-                        )}
-                        {de ? "Ablehnen" : "Отклонить"}
-                      </Button>
-                    </>
-                  ) : null}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 rounded-lg"
-                    data-testid="own-booking-open"
-                    onClick={() => onOpenAppointment(booking.id)}
+        {bookings.length > 0 ? (
+          <>
+            <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
+              {visibleBookings.map((booking) => {
+                // A visit over several days names both days in one chip.
+                const span = {
+                  date: booking.date,
+                  end_date: booking.endDate,
+                  time_start: booking.timeStart,
+                  time_end: booking.timeEnd,
+                };
+                const multiDay = isMultiDayAppointment(span);
+                const time = multiDay
+                  ? ""
+                  : [booking.timeStart, booking.timeEnd].filter(Boolean).join("–");
+                const open = booking.response === "pending" || booking.response === "discussion_requested";
+                const confirmingDecline = confirmDeclineId === booking.id;
+                return (
+                  <li
+                    key={booking.id}
+                    data-testid="own-booking-row"
+                    data-response={booking.response}
+                    className="px-3 py-2.5 text-sm"
                   >
-                    <ArrowUpRight aria-hidden="true" className="size-4" />
-                    {de ? "Öffnen" : "Открыть"}
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                      <button
+                        type="button"
+                        data-testid="own-booking-open"
+                        onClick={() => onOpenAppointment(booking.id)}
+                        className="group flex min-w-[12rem] flex-1 flex-wrap items-center gap-x-2 gap-y-1 break-words rounded-md text-left transition-colors hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <PortalDateChip>
+                          {multiDay
+                            ? multiDayAppointmentLabel(span, (day) => formatAppDate(day) || day)
+                            : formatAppDate(booking.date) || booking.date}
+                        </PortalDateChip>
+                        {time ? <PortalDateChip icon={Clock3}>{time}</PortalDateChip> : null}
+                        <span className="font-medium text-foreground group-hover:text-[var(--brand)]">
+                          {booking.title}
+                        </span>
+                        {booking.patientName ? (
+                          <span className="text-xs text-muted-foreground">{booking.patientName}</span>
+                        ) : null}
+                        <ArrowUpRight
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-[var(--brand)]"
+                        />
+                      </button>
+                      <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                        <StatusChip tone={ownBookingTone(booking.response)}>
+                          {ownBookingLabel(booking.response, de)}
+                        </StatusChip>
+                        {open && !confirmingDecline ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="default"
+                              className="h-8 rounded-lg"
+                              data-testid="own-booking-accept"
+                              disabled={Boolean(busy)}
+                              onClick={() => void answer(booking.id, "accepted")}
+                            >
+                              {busy === `${booking.id}:accepted` ? (
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                              ) : (
+                                <Check aria-hidden="true" className="size-3.5" />
+                              )}
+                              {de ? "Annehmen" : "Принять"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 rounded-lg text-muted-foreground hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                              data-testid="own-booking-decline"
+                              disabled={Boolean(busy)}
+                              onClick={() => {
+                                setConfirmDeclineId(booking.id);
+                                setDeclineNote("");
+                                setError("");
+                              }}
+                            >
+                              <X aria-hidden="true" className="size-3.5" />
+                              {de ? "Ablehnen" : "Отклонить"}
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {open && confirmingDecline ? (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-rose-200/70 bg-rose-50/40 px-3 py-2">
+                        <Input
+                          data-readonly="exempt"
+                          value={declineNote}
+                          onChange={(event) => setDeclineNote(event.target.value)}
+                          placeholder={
+                            de
+                              ? "Grund / Hinweis (optional)…"
+                              : "Причина / комментарий (необязательно)…"
+                          }
+                          className="h-8 min-w-[12rem] flex-1 bg-background text-xs"
+                          disabled={Boolean(busy)}
+                        />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-100"
+                            data-testid="own-booking-decline-confirm"
+                            disabled={Boolean(busy)}
+                            onClick={() => void answer(booking.id, "declined", declineNote)}
+                          >
+                            {busy === `${booking.id}:declined` ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <X aria-hidden="true" className="size-3.5" />
+                            )}
+                            {de ? "Ablehnung bestätigen" : "Подтвердить отказ"}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 rounded-lg"
+                            disabled={Boolean(busy)}
+                            onClick={() => {
+                              setConfirmDeclineId(null);
+                              setDeclineNote("");
+                            }}
+                          >
+                            {de ? "Abbrechen" : "Отмена"}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+            {hiddenCount > 0 ? (
+              <div className="flex justify-center pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 gap-1 rounded-lg text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => setExpanded((current) => !current)}
+                >
+                  {expanded ? (
+                    <>
+                      <ChevronUp aria-hidden="true" className="size-3.5" />
+                      {de ? "Weniger anzeigen" : "Свернуть"}
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown aria-hidden="true" className="size-3.5" />
+                      {de ? `Mehr anzeigen (${hiddenCount})` : `Показать ещё (${hiddenCount})`}
+                    </>
+                  )}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </Section>
     </section>
   );

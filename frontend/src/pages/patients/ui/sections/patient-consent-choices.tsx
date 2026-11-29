@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock3, FilePlus2, LoaderCircle, MessageSquare, PencilLine, ShieldCheck, Users } from "lucide-react";
+import { Clock3, FilePlus2, LoaderCircle, MessageSquare, PencilLine, RefreshCw, ShieldCheck, Users } from "lucide-react";
 
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
 import { checkboxClass } from "@/components/record-workspace/primitives/design-tokens";
+import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { StatusChip } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
+import { Banner } from "@/components/ui-shell";
+import { PortalSection } from "../portal-page-layout";
 import { ApiRequestError } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { formatPortalTimestamp } from "@/lib/portal-datetime";
@@ -44,6 +47,7 @@ const TEXT: Record<Lang, {
   title: string; change: string; channels: string; persons: string; none: string; waiting: string;
   history: string; signed: string; save: string; consent: string; newVersion: string;
   sources: Record<string, string>; staff: string; nothingChanged: string; failed: string;
+  loadFailed: string; retry: string;
   coreRequired: string; consentRequired: string; byGuardian: string; outdated: string; howLabel: string; saved: string;
   openDocuments: string; renewed: string;
 }> = {
@@ -53,6 +57,7 @@ const TEXT: Record<Lang, {
     consent: "Я подтверждаю согласие", newVersion: "Создать новую версию",
     sources: { lead_portal: "Заявка", staff_recorded: "Заявка, сотрудник", staff_correction: "Исправление", patient_staff: "Сотрудник", patient_portal: "Портал" },
     staff: "GMED", nothingChanged: "Нет изменений", failed: "Не удалось сохранить.",
+    loadFailed: "Не удалось загрузить согласия.", retry: "Повторить",
     coreRequired: "Согласия на обработку данных GMED здесь не отзываются: запрос «Отзыв согласия».",
     consentRequired: "Подтвердите согласие на передачу данных названным лицам.",
     byGuardian: "Для несовершеннолетнего выбирает родитель или опекун.",
@@ -65,6 +70,7 @@ const TEXT: Record<Lang, {
     consent: "Ich bestätige die Einwilligung", newVersion: "Neue Version erstellen",
     sources: { lead_portal: "Anfrage", staff_recorded: "Anfrage, Mitarbeiter", staff_correction: "Korrektur", patient_staff: "Mitarbeiter", patient_portal: "Portal" },
     staff: "GMED", nothingChanged: "Keine Änderungen", failed: "Speichern fehlgeschlagen.",
+    loadFailed: "Einwilligungen konnten nicht geladen werden.", retry: "Erneut versuchen",
     coreRequired: "Die Einwilligungen in die Verarbeitung durch GMED werden hier nicht widerrufen: Antrag «Widerruf der Einwilligung».",
     consentRequired: "Bestätigen Sie die Einwilligung zur Weitergabe an die genannten Personen.",
     byGuardian: "Für Minderjährige wählt ein Elternteil oder der Vormund.",
@@ -77,6 +83,7 @@ const TEXT: Record<Lang, {
     consent: "Я підтверджую згоду", newVersion: "Створити нову версію",
     sources: { lead_portal: "Заявка", staff_recorded: "Заявка, співробітник", staff_correction: "Виправлення", patient_staff: "Співробітник", patient_portal: "Портал" },
     staff: "GMED", nothingChanged: "Немає змін", failed: "Не вдалося зберегти.",
+    loadFailed: "Не вдалося завантажити згоди.", retry: "Повторити",
     coreRequired: "Згоди на обробку даних GMED тут не відкликаються: запит «Відкликання згоди».",
     consentRequired: "Підтвердьте згоду на передачу даних названим особам.",
     byGuardian: "За неповнолітнього обирає батько, мати або опікун.",
@@ -89,6 +96,7 @@ const TEXT: Record<Lang, {
     consent: "I confirm the consent", newVersion: "Create new version",
     sources: { lead_portal: "Request", staff_recorded: "Request, staff", staff_correction: "Correction", patient_staff: "Staff", patient_portal: "Portal" },
     staff: "GMED", nothingChanged: "No changes", failed: "Could not save.",
+    loadFailed: "Could not load consents.", retry: "Retry",
     coreRequired: "The consents to processing by GMED are not withdrawn here: use the request «Withdraw consent».",
     consentRequired: "Confirm the consent to share data with the named persons.",
     byGuardian: "For a minor, a parent or the guardian chooses.",
@@ -323,7 +331,7 @@ export function PatientConsentChoicesView({
               ? <StatusChip tone="success">{text.signed}</StatusChip>
               : <StatusChip tone="warning"><Clock3 aria-hidden="true" />{text.waiting}</StatusChip>}
           </span>
-          <a href="/documents" className="text-xs font-medium text-primary hover:underline" data-testid="portal-consent-document-open">{text.openDocuments}</a>
+          <StaffLink to="/documents" className="text-xs font-medium text-primary hover:underline" data-testid="portal-consent-document-open">{text.openDocuments}</StaffLink>
         </div>
       )) : null}
       {state.history.length > 0 ? (
@@ -356,13 +364,16 @@ export function usePatientConsentChoices(patientId: string | null, onChanged?: (
   const { lang } = useLang();
   const [state, setState] = useState<PatientConsentState | null>(null);
   const [failed, setFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let active = true;
+    setReloading(true);
     fetchPatientConsentState(patientId, lang)
       .then((loaded) => { if (active) { setState(loaded); setFailed(false); } })
-      .catch(() => { if (active) setFailed(true); });
+      .catch(() => { if (active) setFailed(true); })
+      .finally(() => { if (active) setReloading(false); });
     return () => { active = false; };
   }, [patientId, lang, reload]);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
@@ -378,7 +389,7 @@ export function usePatientConsentChoices(patientId: string | null, onChanged?: (
     if (first) void renew(first, "consent_changed");
     else onChanged?.();
   }, [lang, patientId, renew, onChanged]);
-  return { state, failed, editing, setEditing, onSaved, renewal, refresh };
+  return { state, failed, reloading, editing, setEditing, onSaved, renewal, refresh };
 }
 
 /** Roles offered «Изменить согласия»; the server still checks the Patient Manager's assignment. */
@@ -482,8 +493,32 @@ export function PatientConsentChoicesCard({ patientId }: { patientId: string }) 
 export function PortalConsentChoicesSection() {
   const { lang } = useLang();
   const text = consentText(lang);
-  const { state, failed, editing, setEditing, onSaved } = usePatientConsentChoices(null);
-  if (failed || !state || !state.requested) return null;
+  const { state, failed, reloading, editing, setEditing, onSaved, refresh } = usePatientConsentChoices(null);
+  if (failed) {
+    return (
+      <div data-testid="portal-consent-card">
+        <PortalSection icon={ShieldCheck} title={text.title}>
+          <Banner tone="error" withIcon>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{text.loadFailed}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                disabled={reloading}
+                onClick={refresh}
+              >
+                <RefreshCw className={cn("size-3.5", reloading && "animate-spin")} aria-hidden="true" />
+                {text.retry}
+              </Button>
+            </div>
+          </Banner>
+        </PortalSection>
+      </div>
+    );
+  }
+  if (!state || !state.requested) return null;
   return (
     <section className="space-y-3 rounded-xl border border-border/70 bg-card p-4" data-testid="portal-consent-card">
       <h2 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck aria-hidden="true" className="size-4" />{text.title}</h2>

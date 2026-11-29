@@ -1,4 +1,4 @@
-import { ArrowLeft, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, CalendarDays, ClipboardPenLine, Plus, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { StaffLink } from "@/components/staff-link";
@@ -9,6 +9,9 @@ type AppointmentsPageChromeProps = {
   createLabel: string;
   refreshTitle: string;
   canCreate: boolean;
+  reportsToggleLabel?: string;
+  reportsToggleActive?: boolean;
+  onToggleReports?: () => void;
   /** The order the calendar was opened from. */
   backTo?: string;
   backLabel?: string;
@@ -25,6 +28,9 @@ export function AppointmentsPageChrome({
   createLabel,
   refreshTitle,
   canCreate,
+  reportsToggleLabel,
+  reportsToggleActive = false,
+  onToggleReports,
   backTo,
   backLabel,
   onCreate,
@@ -49,6 +55,24 @@ export function AppointmentsPageChrome({
         title={title}
         actions={
           <>
+            {reportsToggleLabel && onToggleReports ? (
+              <Button
+                type="button"
+                variant={reportsToggleActive ? "secondary" : "outline"}
+                size="sm"
+                className="h-9 gap-1.5 rounded-lg px-3.5"
+                aria-pressed={reportsToggleActive}
+                data-testid="appointments-reports-toggle"
+                onClick={onToggleReports}
+              >
+                {reportsToggleActive ? (
+                  <CalendarDays className="size-3.5" />
+                ) : (
+                  <ClipboardPenLine className="size-3.5" />
+                )}
+                {reportsToggleLabel}
+              </Button>
+            ) : null}
             {canCreate ? (
               <Button
                 type="button"

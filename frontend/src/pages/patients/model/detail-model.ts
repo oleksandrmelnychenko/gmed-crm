@@ -433,7 +433,15 @@ const PATIENT_TAB_WRITE_CAPABILITIES: Readonly<Record<string, readonly string[]>
 };
 
 export function isPatientDetailTabReadOnly(actor: Actor, tab: string | null | undefined) {
-  const wanted = PATIENT_TAB_WRITE_CAPABILITIES[(tab ?? "profile").trim() || "profile"] ?? [
+  const normalizedTab = (tab ?? "profile").trim() || "profile";
+  if (
+    normalizedTab === "curators" &&
+    hasCapability(actor, "patients.view") &&
+    actorRole(actor) === "teamlead_interpreter"
+  ) {
+    return false;
+  }
+  const wanted = PATIENT_TAB_WRITE_CAPABILITIES[normalizedTab] ?? [
     "patients.edit",
   ];
   return !hasAnyCapability(actor, wanted);

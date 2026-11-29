@@ -21,35 +21,63 @@ const TASK_EVENTS = [
 ] as const;
 
 export function openAssignedTaskCount(tasks: ConciergeTask[]) {
-  return tasks.filter(isConciergeTaskActive).length;
+  return tasks.filter((task) => !task.archived_at && isConciergeTaskActive(task)).length;
 }
 
-export function OpenTaskQueueLink() {
+export function OpenTaskQueueLink({
+  count: providedCount,
+  loading: providedLoading,
+}: {
+  /** Pre-computed active task count from the parent dashboard (avoids duplicate fetch). */
+  count?: number | null;
+  loading?: boolean;
+} = {}) {
   const { user } = useAuth();
   const { lang } = useLang();
   const { staffGo } = useStaffNavigate();
-  const [count, setCount] = useState<number | null>(null);
+  const usesExternalCount = providedCount !== undefined;
+  const [fetchedCount, setFetchedCount] = useState<number | null>(null);
+  const [fetchLoading, setFetchLoading] = useState(!usesExternalCount);
+  const [fetchFailed, setFetchFailed] = useState(false);
   const canUseTaskManager = Boolean(
     user?.id && TASK_MANAGER_ROLES.includes(user.role as (typeof TASK_MANAGER_ROLES)[number]),
   );
 
   const refresh = useCallback(() => {
-    if (!user?.id || !canUseTaskManager) {
-      setCount(null);
+    if (usesExternalCount || !user?.id || !canUseTaskManager) {
+      setFetchLoading(false);
       return;
     }
+    setFetchLoading(true);
+    setFetchFailed(false);
     void apiFetch<ConciergeTask[]>(
       `/concierge-operational-items?assigned_to=${encodeURIComponent(user.id)}`,
       { forceFresh: true },
     )
-      .then((tasks) => setCount(openAssignedTaskCount(tasks)))
-      .catch(() => setCount(null));
-  }, [canUseTaskManager, user?.id]);
+      .then((tasks) => {
+        setFetchedCount(openAssignedTaskCount(tasks));
+        setFetchFailed(false);
+      })
+      .catch(() => {
+        setFetchedCount(null);
+        setFetchFailed(true);
+      })
+      .finally(() => {
+        setFetchLoading(false);
+      });
+  }, [canUseTaskManager, user?.id, usesExternalCount]);
 
   useEffect(refresh, [refresh]);
   useDebouncedRealtimeSubscription(TASK_EVENTS, refresh, 250);
 
   if (!canUseTaskManager) return null;
+
+  const isLoading = usesExternalCount ? Boolean(providedLoading) : fetchLoading;
+  const displayCount = usesExternalCount
+    ? (providedCount ?? "—")
+    : fetchFailed || fetchedCount === null
+      ? "—"
+      : fetchedCount;
 
   const label = lang === "de" ? "Offene Aufgaben" : "Открытых задач";
   return (
@@ -62,7 +90,7 @@ export function OpenTaskQueueLink() {
       <ListChecks className="size-4 text-[var(--brand)]" />
       {label}
       <Badge variant="secondary" className="min-w-6 justify-center rounded-full px-1.5">
-        {count === null ? <LoaderCircle className="size-3 animate-spin" /> : count}
+        {isLoading ? <LoaderCircle className="size-3 animate-spin" /> : displayCount}
       </Badge>
     </Button>
   );

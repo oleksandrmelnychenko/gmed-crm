@@ -264,6 +264,7 @@ export function revokeDocumentPreviewObjectUrl(url: string) {
 
 export async function fetchDocumentLookups(
   canManage: boolean,
+  canViewProviders: boolean = canManage,
 ): Promise<DocumentLookups> {
   const [
     patients,
@@ -275,7 +276,7 @@ export async function fetchDocumentLookups(
     apiFetch<PatientOption[]>("/patients?active_only=true", {
       cacheTtlMs: DOCUMENT_LOOKUPS_CACHE_TTL_MS,
     }).catch(() => []),
-    canManage
+    canViewProviders
       ? apiFetch<ProviderOption[]>("/providers?active_only=true", {
           cacheTtlMs: DOCUMENT_LOOKUPS_CACHE_TTL_MS,
         }).catch(() => [])

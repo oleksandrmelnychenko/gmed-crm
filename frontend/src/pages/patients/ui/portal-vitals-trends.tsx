@@ -1,6 +1,7 @@
 import { Activity } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { PortalSection as Section } from "./portal-page-layout";
 
@@ -20,7 +21,8 @@ type Series = { key: string; label: string; dashed?: boolean };
 type Metric = { id: string; title: string; unit: string; series: Series[] };
 
 function day(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  const key = appDateKeyOf(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
 }
 
@@ -52,14 +54,27 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
     { id: "pulse", title: de ? "Puls" : "Пульс", unit: de ? "/min" : "уд/мин", series: [{ key: "heart_rate", label: de ? "Puls" : "Пульс" }] },
     { id: "bmi", title: de ? "BMI" : "ИМТ", unit: "", series: [{ key: "bmi", label: de ? "BMI" : "ИМТ" }] },
   ];
-  const rows = points.map((point) => ({
-    date: day(point.measured_at),
-    weight_kg: num(point.weight_kg),
-    bmi: num(point.bmi),
-    bp_systolic: num(point.bp_systolic),
-    bp_diastolic: num(point.bp_diastolic),
-    heart_rate: num(point.heart_rate),
-  }));
+  const dayCounts = new Map<string, number>();
+  for (const point of points) {
+    const label = day(point.measured_at);
+    dayCounts.set(label, (dayCounts.get(label) ?? 0) + 1);
+  }
+  const rows = points.map((point, index) => {
+    const date = day(point.measured_at);
+    const hasDuplicateDay = (dayCounts.get(date) ?? 0) > 1;
+    const tooltipLabel = hasDuplicateDay ? formatAppDateTime(point.measured_at) || date : date;
+    return {
+      xKey: `${point.measured_at}-${index}`,
+      date,
+      tooltipLabel,
+      weight_kg: num(point.weight_kg),
+      bmi: num(point.bmi),
+      bp_systolic: num(point.bp_systolic),
+      bp_diastolic: num(point.bp_diastolic),
+      heart_rate: num(point.heart_rate),
+    };
+  });
+  const rowByKey = new Map(rows.map((row) => [row.xKey, row]));
   const charts = metrics
     .map((metric) => ({
       metric,
@@ -93,9 +108,17 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>
                       <CartesianGrid stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
-                      <XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} minTickGap={32} />
+                      <XAxis
+                        dataKey="xKey"
+                        tickFormatter={(key: string) => rowByKey.get(key)?.date ?? key}
+                        tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                        tickLine={false}
+                        axisLine={false}
+                        minTickGap={32}
+                      />
                       <YAxis width={34} domain={["auto", "auto"]} tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickFormatter={(value: number) => format(value)} />
                       <Tooltip
+                        labelFormatter={(key) => rowByKey.get(String(key))?.tooltipLabel ?? String(key)}
                         formatter={(value, name) => [`${format(Number(value))}${metric.unit ? ` ${metric.unit}` : ""}`, name]}
                         contentStyle={{ fontSize: 12, borderRadius: 8, background: "var(--card)", borderColor: "var(--border)", color: "var(--foreground)" }}
                       />

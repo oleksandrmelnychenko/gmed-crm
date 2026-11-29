@@ -150,7 +150,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
           </div> : <StatusChip tone="warning" className="max-w-full gap-1.5 px-2.5 text-xs" data-testid="lead-portal-plan-request-name"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{choices[0].name}</span></StatusChip>}
         </AdminFormSection> : null}
         {loading ? <p role="status" className="flex items-center gap-2 p-2 text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{text.loading}</p> : null}
-        {error ? <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800">
+        {error ? <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
           <p>{error === "load" ? text.error : text.submitError}</p>
           {error === "load" ? <Button type="button" variant="outline" onClick={() => {
             setCatalogue(null); setPackageId(""); setResult(null); setRetryVersion((value) => value + 1);
@@ -161,13 +161,13 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
           {catalogue.packages.length ? <fieldset aria-label={text.packages} className="grid min-w-0 gap-2 sm:grid-cols-2">
             {catalogue.packages.map((plan) => <label key={plan.id} className={cn(
               "relative flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs leading-5 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
-              packageId === plan.id ? "border-[var(--brand)] bg-[var(--brand)] text-white shadow-sm" : "border-border bg-card hover:border-[var(--brand)] hover:bg-muted/40",
+              packageId === plan.id ? "border-primary/40 bg-primary/10 text-foreground shadow-sm" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
               saving && "pointer-events-none",
             )}>
               <input type="radio" name="lead-portal-plan" value={plan.id} aria-label={plan.name} checked={packageId === plan.id}
                 disabled={saving} className="peer sr-only"
                 onChange={() => { setPackageId(plan.id); setResult(null); setError(null); }} />
-              <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", packageId === plan.id ? "border-white bg-white text-[var(--brand)]" : "border-muted-foreground/50 bg-background")}>
+              <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", packageId === plan.id ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-background")}>
                 {packageId === plan.id ? <Check className="size-3" strokeWidth={3} /> : null}
               </span>
               <span className="min-w-0 break-words font-medium">{plan.name}</span>

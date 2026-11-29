@@ -103,7 +103,7 @@ export function PortalSubscriptionLock({
 
   const content = (
     <div
-      className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900"
+      className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200"
       role="status"
       data-testid={paused ? "portal-subscription-paused" : "portal-subscription-lock"}
     >

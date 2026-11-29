@@ -99,7 +99,7 @@ export function LegalNoticePage() {
     <>
       <section className={cardClass} data-testid="legal-imprint">
         <h2 className={headingClass}><SectionHeading icon={Scale}>{l("legal_imprint_title")}</SectionHeading></h2>
-        {failed ? <p className="text-red-700">{l("legal_load_error")}</p> : null}
+        {failed ? <p className="text-red-700 dark:text-red-400">{l("legal_load_error")}</p> : null}
         <address className="break-words not-italic leading-6">
           <strong>{name}</strong>
           {notice?.agency_care_of ? <><br />{notice.agency_care_of}</> : null}
@@ -127,7 +127,7 @@ export function LegalNoticePage() {
         {notice?.agency_data_processor_notice ? <p>{notice.agency_data_processor_notice}</p> : null}
         <h3 className="pt-1 font-semibold">{l("legal_rights_title")}</h3>
         <p>{l("legal_rights_body")}</p>
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900">
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
           {l("legal_objection_notice")}
         </p>
         <p>{l("legal_complaint_body")}</p>

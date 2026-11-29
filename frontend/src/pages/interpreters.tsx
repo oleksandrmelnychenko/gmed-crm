@@ -262,6 +262,22 @@ function billingLineStatusLabel(value: unknown, lang: string): string {
   }
 }
 
+function taskPriorityLabel(value: unknown, lang: string): string {
+  const de = lang === "de";
+  switch (value) {
+    case "urgent":
+      return de ? "Dringend" : "Срочно";
+    case "high":
+      return de ? "Hoch" : "Высокий";
+    case "normal":
+      return de ? "Normal" : "Обычный";
+    case "low":
+      return de ? "Niedrig" : "Низкий";
+    default:
+      return displayValue(value);
+  }
+}
+
 function displayNumber(value: unknown, suffix = "") {
   // "1.25" from the server reads "1,25" in both interface languages.
   const rawValue = displayValue(value, "0");
@@ -292,12 +308,22 @@ function staffPageCopy(lang: "de" | "ru") {
       title: "Mitarbeitende",
       subtitle: "Verträge, Compliance, Verfügbarkeit und interne Mitarbeiterdaten.",
       newInternalEmployee: "Neue Mitarbeitende",
+      newExternalInterpreter: "Neuer externer Dolmetscher",
       refresh: "Aktualisieren",
       createAccountTitle: "Mitarbeiterkonto erstellen",
+      createExternalProfileTitle: "Externes Dolmetscherprofil erstellen",
       createAccountDescription:
         "Interne Mitarbeitende können ein Benutzerkonto erhalten. Externe Auftragnehmer bleiben außerhalb der Benutzerverwaltung.",
+      createExternalProfileDescription:
+        "Erstellen Sie ein externes Dolmetscherprofil ohne Benutzerkonto.",
       createAccountInUsers: "Konto in Benutzer erstellen",
       externalAccountBlocked: "Externe Auftragnehmer können nicht als Benutzerkonto erstellt werden.",
+      userAccountPermissionRequired:
+        "Benutzerkonten werden von der Benutzerverwaltung (CEO / IT-Admin) erstellt.",
+      selfPayEditHint:
+        "Vergütungs- und Finanzdaten des eigenen Profils können nur von einer anderen Führungskraft geändert werden.",
+      financeEditForbiddenHint:
+        "Finanzdaten von Dolmetschern dürfen nur vom Teamlead Dolmetscher oder vom CEO geändert werden.",
       createAccount: "Konto erstellen",
       createStaffProfile: "Profil erstellen",
       creating: "Wird erstellt...",
@@ -473,12 +499,22 @@ function staffPageCopy(lang: "de" | "ru") {
     title: "Сотрудники",
     subtitle: "Договоры, комплаенс, доступность и данные внутренних сотрудников.",
     newInternalEmployee: "Новый сотрудник",
+    newExternalInterpreter: "Новый внешний переводчик",
     refresh: "Обновить",
     createAccountTitle: "Создать аккаунт сотрудника",
+    createExternalProfileTitle: "Создать профиль внешнего переводчика",
     createAccountDescription:
       "Внутренним сотрудникам можно создать аккаунт пользователя. Внешние подрядчики остаются вне Users.",
+    createExternalProfileDescription:
+      "Создайте профиль внешнего переводчика без аккаунта пользователя.",
     createAccountInUsers: "Создать аккаунт в Users",
     externalAccountBlocked: "Внешних подрядчиков нельзя создавать как аккаунты пользователей.",
+    userAccountPermissionRequired:
+      "Аккаунты пользователей создаются в управлении пользователями (CEO / IT-администратор).",
+    selfPayEditHint:
+      "Финансовые данные собственного профиля может изменять только другой руководитель (CEO или другой тимлид).",
+    financeEditForbiddenHint:
+      "Изменять финансовые данные переводчиков может только тимлид переводчиков или CEO.",
     createAccount: "Создать аккаунт",
     createStaffProfile: "Создать профиль",
     creating: "Создаётся...",
@@ -917,6 +953,17 @@ function Metric({
   );
 }
 
+function translateInterpreterSaveError(error: unknown, copy: StaffPageCopy) {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("Pay data of your own profile is changed by another manager")) {
+    return copy.selfPayEditHint;
+  }
+  if (message.includes("Only the interpreter team lead or the CEO can change pay data")) {
+    return copy.financeEditForbiddenHint;
+  }
+  return message || copy.saveFailed;
+}
+
 function OperationsList({
   icon,
   title,
@@ -930,19 +977,28 @@ function OperationsList({
   empty: string;
   renderItem: (item: Record<string, unknown>) => ReactNode;
 }) {
+  const visibleItems = items.slice(0, 4);
+  const hiddenCount = Math.max(items.length - visibleItems.length, 0);
   return (
     <div className="rounded-lg border border-border bg-background p-3">
       <h3><SectionHeading icon={icon}>{title}</SectionHeading></h3>
       <div className="mt-2 space-y-2">
-        {items.length > 0 ? (
-          items.slice(0, 4).map((item, index) => (
-            <div
-              key={text(item.id) || `${title}-${index}`}
-              className="rounded-md bg-muted/35 px-3 py-2 text-xs text-foreground"
-            >
-              {renderItem(item)}
-            </div>
-          ))
+        {visibleItems.length > 0 ? (
+          <>
+            {visibleItems.map((item, index) => (
+              <div
+                key={text(item.id) || `${title}-${index}`}
+                className="rounded-md bg-muted/35 px-3 py-2 text-xs text-foreground"
+              >
+                {renderItem(item)}
+              </div>
+            ))}
+            {hiddenCount > 0 ? (
+              <p className="pt-0.5 text-[11px] font-medium text-muted-foreground">
+                +{hiddenCount}
+              </p>
+            ) : null}
+          </>
         ) : (
           <p className="text-xs text-muted-foreground">{empty}</p>
         )}
@@ -963,6 +1019,8 @@ export function InterpretersPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [sheetError, setSheetError] = useState("");
+  const [sheetNotice, setSheetNotice] = useState("");
   const [operations, setOperations] = useState<InterpreterOperations | null>(
     null,
   );
@@ -975,23 +1033,41 @@ export function InterpretersPage() {
   const [contractFilter, setContractFilter] = useState("");
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const { user } = useAuth();
-  const canCreateAccounts = hasCapability(user, "users.manage");
+  const canCreateUserAccounts = hasCapability(user, "users.manage");
+  const canCreateProfiles =
+    canCreateUserAccounts || hasCapability(user, "interpreters.manage");
+  const canManageFinance =
+    user?.role === "ceo" || hasCapability(user, "interpreters.manage");
   const [createAccountSaving, setCreateAccountSaving] = useState(false);
   const [createAccountError, setCreateAccountError] = useState("");
+  const buildEmptyCreateForm = useCallback(
+    (): CreateInterpreterAccountForm =>
+      canCreateUserAccounts
+        ? emptyCreateInterpreterAccountForm()
+        : {
+            ...emptyCreateInterpreterAccountForm(),
+            employmentKind: "external",
+            createUserAccount: false,
+          },
+    [canCreateUserAccounts],
+  );
   const [createAccountForm, setCreateAccountForm] =
-    useState<CreateInterpreterAccountForm>(() =>
-      emptyCreateInterpreterAccountForm(),
-    );
+    useState<CreateInterpreterAccountForm>(() => buildEmptyCreateForm());
   const deferredSearch = useDeferredValue(search);
   const filtersActive =
     search.trim() !== "" || statusFilter !== "" || contractFilter !== "";
   const createUserAccountAllowed =
-    canCreateInterpreterUserAccount(createAccountForm);
+    canCreateUserAccounts && canCreateInterpreterUserAccount(createAccountForm);
 
   const selected = useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+  const selectedRecordId = selected?.id ?? "";
+  const isEditingOwnProfile = Boolean(
+    selected && user?.id && selected.id === user.id,
+  );
+  const financeFieldsDisabled = !canManageFinance || isEditingOwnProfile;
   const employeesPagination = useDataTablePagination(
     items,
     `${deferredSearch}\u0000${statusFilter}\u0000${contractFilter}`,
@@ -1037,7 +1113,7 @@ export function InterpretersPage() {
       );
       setOperations(data);
     } catch (loadError) {
-      setError(translatedLoadError(loadError, copy.loadFailed));
+      setSheetError(translatedLoadError(loadError, copy.loadFailed));
     } finally {
       setOperationsLoading(false);
     }
@@ -1055,7 +1131,7 @@ export function InterpretersPage() {
           .map(interpreterLanguageRecordToForm),
       );
     } catch (loadError) {
-      setError(translatedLoadError(loadError, copy.loadFailed));
+      setSheetError(translatedLoadError(loadError, copy.loadFailed));
       setLanguages([]);
     } finally {
       setLanguagesLoading(false);
@@ -1067,31 +1143,43 @@ export function InterpretersPage() {
   }, [loadItems]);
 
   useEffect(() => {
-    if (selected) {
+    if (selectedRecordId && selected) {
       setForm(profileToForm(selected.profile));
-      setNotice("");
-      void loadOperations(selected.id);
-      void loadLanguages(selected.id);
+      setSheetError("");
+      setSheetNotice("");
+      void loadOperations(selectedRecordId);
+      void loadLanguages(selectedRecordId);
     } else {
       setOperations(null);
       setLanguages([]);
+      setSheetError("");
+      setSheetNotice("");
     }
-  }, [loadLanguages, loadOperations, selected]);
+  }, [loadLanguages, loadOperations, selectedRecordId]);
 
   function patchForm(patch: Partial<InterpreterProfileForm>) {
     setForm((current) => ({ ...current, ...patch }));
   }
 
   function patchCreateAccountForm(patch: Partial<CreateInterpreterAccountForm>) {
-    setCreateAccountForm((current) =>
-      normalizeInterpreterAccountDraft({ ...current, ...patch }),
-    );
+    setCreateAccountForm((current) => {
+      const normalized = normalizeInterpreterAccountDraft({ ...current, ...patch });
+      return canCreateUserAccounts
+        ? normalized
+        : { ...normalized, createUserAccount: false };
+    });
+  }
+
+  function openCreateAccountForm() {
+    setCreateAccountError("");
+    setCreateAccountForm(buildEmptyCreateForm());
+    setCreateAccountOpen(true);
   }
 
   function closeCreateAccountForm() {
     setCreateAccountOpen(false);
     setCreateAccountError("");
-    setCreateAccountForm(emptyCreateInterpreterAccountForm());
+    setCreateAccountForm(buildEmptyCreateForm());
   }
 
   function patchCredential(index: number, patch: Partial<CredentialForm>) {
@@ -1143,8 +1231,8 @@ export function InterpretersPage() {
   ) {
     if (!selected || !file) return;
     setUploadingDocumentKey(uploadKey);
-    setError("");
-    setNotice("");
+    setSheetError("");
+    setSheetNotice("");
     try {
       const formData = new FormData();
       formData.append("documentKind", documentKind);
@@ -1158,9 +1246,9 @@ export function InterpretersPage() {
         },
       );
       onUploaded(document);
-      setNotice(copy.uploadSavedNotice);
+      setSheetNotice(copy.uploadSavedNotice);
     } catch (uploadError) {
-      setError(
+      setSheetError(
         uploadError instanceof Error ? uploadError.message : copy.uploadFailed,
       );
     } finally {
@@ -1170,7 +1258,7 @@ export function InterpretersPage() {
 
   async function downloadProfileDocument(documentId: string, fallbackName: string) {
     if (!selected || !documentId) return;
-    setError("");
+    setSheetError("");
     try {
       await downloadApiFile(
         buildInterpreterProfileDocumentDownloadPath(selected.id, documentId),
@@ -1178,7 +1266,7 @@ export function InterpretersPage() {
         { timeoutMs: 60_000 },
       );
     } catch (downloadError) {
-      setError(
+      setSheetError(
         downloadError instanceof Error ? downloadError.message : copy.downloadFailed,
       );
     }
@@ -1188,8 +1276,8 @@ export function InterpretersPage() {
     event.preventDefault();
     if (!selected) return;
     setSaving(true);
-    setError("");
-    setNotice("");
+    setSheetError("");
+    setSheetNotice("");
     try {
       const result = await apiFetch<{ profile: InterpreterProfile }>(
         `/interpreters/${selected.id}/profile`,
@@ -1198,22 +1286,22 @@ export function InterpretersPage() {
           body: JSON.stringify(formToProfile(form)),
         },
       );
-      setItems((current) =>
-        current.map((item) =>
-          item.id === selected.id ? { ...item, profile: result.profile } : item,
-        ),
-      );
       await apiFetch(buildInterpreterLanguagesPath(selected.id), {
         method: "POST",
         body: JSON.stringify({
           languages: interpreterLanguagesToPayload(languages),
         }),
       });
-      await loadLanguages(selected.id);
-      await loadOperations(selected.id);
-      setNotice(copy.profileSaved);
+      setItems((current) =>
+        current.map((item) =>
+          item.id === selected.id ? { ...item, profile: result.profile } : item,
+        ),
+      );
+      setForm(profileToForm(result.profile));
+      await Promise.all([loadLanguages(selected.id), loadOperations(selected.id)]);
+      setSheetNotice(copy.profileSaved);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : copy.saveFailed);
+      setSheetError(translateInterpreterSaveError(saveError, copy));
     } finally {
       setSaving(false);
     }
@@ -1223,7 +1311,9 @@ export function InterpretersPage() {
     event.preventDefault();
     const accountDraft = normalizeInterpreterAccountDraft(createAccountForm);
     const shouldCreateUserAccount =
-      accountDraft.createUserAccount && canCreateInterpreterUserAccount(accountDraft);
+      canCreateUserAccounts &&
+      accountDraft.createUserAccount &&
+      canCreateInterpreterUserAccount(accountDraft);
     if (!accountDraft.name.trim()) {
       setCreateAccountError(copy.nameRequired);
       return;
@@ -1440,16 +1530,18 @@ export function InterpretersPage() {
           description={copy.subtitle}
           actions={
             <>
-              {/* A new account goes through `POST /users`: the page itself is
-                  also open to roles that manage interpreters, not accounts. */}
-              {canCreateAccounts ? (
+              {/* `POST /users` needs `users.manage`, while `POST /interpreters`
+                  lets `interpreters.manage` create external interpreter profiles. */}
+              {canCreateProfiles ? (
                 <Button
                   type="button"
                   className="h-9 rounded-lg gap-1.5 px-3.5"
-                  onClick={() => setCreateAccountOpen(true)}
+                  onClick={openCreateAccountForm}
                 >
                   <Plus className="size-4" />
-                  {copy.newInternalEmployee}
+                  {canCreateUserAccounts
+                    ? copy.newInternalEmployee
+                    : copy.newExternalInterpreter}
                 </Button>
               ) : null}
               <Button
@@ -1480,7 +1572,7 @@ export function InterpretersPage() {
         <Sheet
           open={createAccountOpen}
           onOpenChange={(open) => {
-            if (open) setCreateAccountOpen(true);
+            if (open) openCreateAccountForm();
             else closeCreateAccountForm();
           }}
         >
@@ -1495,13 +1587,21 @@ export function InterpretersPage() {
               >
                 <AdminSheetScaffold
                   icon={UserRoundPlus}
-                  title={copy.createAccountTitle}
-                  description={copy.createAccountDescription}
+                  title={
+                    canCreateUserAccounts
+                      ? copy.createAccountTitle
+                      : copy.createExternalProfileTitle
+                  }
+                  description={
+                    canCreateUserAccounts
+                      ? copy.createAccountDescription
+                      : copy.createExternalProfileDescription
+                  }
                   footer={(
                     <SheetFormFooter
                       cancelLabel={t.common_cancel}
                       submitLabel={
-                        createAccountForm.createUserAccount
+                        canCreateUserAccounts && createAccountForm.createUserAccount
                           ? copy.createAccount
                           : copy.createStaffProfile
                       }
@@ -1536,9 +1636,11 @@ export function InterpretersPage() {
                   onChange={(event) =>
                     patchCreateAccountForm({ email: event.target.value })
                   }
-                  required={createAccountForm.createUserAccount}
+                  required={canCreateUserAccounts && createAccountForm.createUserAccount}
                 />
               </Field>
+              {canCreateUserAccounts ? (
+                <>
 	              <Field label={copy.temporaryPassword}>
                 <Input
                   type="password"
@@ -1566,6 +1668,8 @@ export function InterpretersPage() {
 	                  <option value="teamlead_interpreter">{copy.roles.teamlead_interpreter}</option>
 	                </NativeComboboxSelect>
 	              </Field>
+                </>
+              ) : null}
 	              <Field label={copy.contractType}>
                 <NativeComboboxSelect
                   className={selectClass}
@@ -1599,7 +1703,7 @@ export function InterpretersPage() {
                 <input
                   type="checkbox"
                   className={checkboxClass}
-                  checked={createAccountForm.createUserAccount}
+                  checked={canCreateUserAccounts && createAccountForm.createUserAccount}
                   disabled={!createUserAccountAllowed}
                   onChange={(event) =>
                     patchCreateAccountForm({
@@ -1609,7 +1713,11 @@ export function InterpretersPage() {
                 />
 	                {copy.createAccountInUsers}
 	              </label>
-	              {!createUserAccountAllowed ? (
+	              {!canCreateUserAccounts ? (
+	                <p className="text-xs text-muted-foreground">
+	                  {copy.userAccountPermissionRequired}
+	                </p>
+	              ) : !createUserAccountAllowed ? (
 	                <p className="text-xs text-amber-700">
 	                  {copy.externalAccountBlocked}
 	                </p>
@@ -1735,7 +1843,7 @@ export function InterpretersPage() {
                 <AdminSheetScaffold
                   icon={Languages}
                   title={selected.name}
-                  description={`${selected.email || copy.notSet} · ${selected.id}`}
+                  description={`${selected.email || copy.notSet} · ${staffRoleLabel(selected.role, copy)}`}
                   footer={(
                     <SheetFormFooter
                       cancelLabel={t.common_cancel}
@@ -1746,14 +1854,14 @@ export function InterpretersPage() {
                     />
                   )}
                 >
-                  {error ? (
+                  {sheetError ? (
                     <Banner tone="error" withIcon>
-                      {error}
+                      {sheetError}
                     </Banner>
                   ) : null}
-                  {notice ? (
+                  {sheetNotice ? (
                     <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                      {notice}
+                      {sheetNotice}
                     </div>
                   ) : null}
                   <div className="space-y-6">
@@ -1960,6 +2068,7 @@ export function InterpretersPage() {
                           <Input
                             className={inputClass}
                             value={language.languageCode}
+                            placeholder="de, ru, en, uk..."
                             onChange={(event) =>
                               patchLanguage(index, {
                                 languageCode: event.target.value,
@@ -2385,10 +2494,18 @@ export function InterpretersPage() {
               </Section>
 
               <Section icon={Wallet} title={profileCopy.financeAccess}>
+                {financeFieldsDisabled ? (
+                  <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                    {isEditingOwnProfile
+                      ? copy.selfPayEditHint
+                      : copy.financeEditForbiddenHint}
+                  </p>
+                ) : null}
                 <div className="grid gap-3 md:grid-cols-3">
                   <Field label={profileCopy.hourlyRate}>
                     <MoneyInput
                       allowZero
+                      disabled={financeFieldsDisabled}
                       className={inputClass}
                       value={form.hourlyRate}
                       onChange={(event) =>
@@ -2398,6 +2515,7 @@ export function InterpretersPage() {
                   </Field>
                   <Field label={profileCopy.salaryClass}>
                     <Input
+                      disabled={financeFieldsDisabled}
                       className={inputClass}
                       value={form.salaryClass}
                       onChange={(event) =>
@@ -2407,6 +2525,7 @@ export function InterpretersPage() {
                   </Field>
                   <Field label={profileCopy.billingStatus}>
                     <NativeComboboxSelect
+                      disabled={financeFieldsDisabled}
                       className={selectClass}
                       value={form.billingStatus}
                       onChange={(event) =>
@@ -2421,6 +2540,7 @@ export function InterpretersPage() {
                   </Field>
                   <Field label={profileCopy.bankDetails}>
                     <Input
+                      disabled={financeFieldsDisabled}
                       className={inputClass}
                       value={form.bankDetails}
                       onChange={(event) =>
@@ -2430,6 +2550,7 @@ export function InterpretersPage() {
                   </Field>
                   <Field label={profileCopy.taxNumber}>
                     <Input
+                      disabled={financeFieldsDisabled}
                       className={inputClass}
                       value={form.taxNumber}
                       onChange={(event) =>
@@ -2439,6 +2560,7 @@ export function InterpretersPage() {
                   </Field>
                   <Field label={profileCopy.ustIdnr}>
                     <Input
+                      disabled={financeFieldsDisabled}
                       className={inputClass}
                       value={form.ustIdnr}
                       onChange={(event) => patchForm({ ustIdnr: event.target.value })}
@@ -2509,9 +2631,11 @@ export function InterpretersPage() {
                   />
                   <Metric
                     label={profileCopy.averageScore}
-                    value={`${displayNumber(
-                      operations?.summary.average_feedback_score,
-                    )}/5`}
+                    value={
+                      operations?.summary.average_feedback_score == null
+                        ? "—"
+                        : `${displayNumber(operations.summary.average_feedback_score)}/5`
+                    }
                   />
                   <Metric
                     label={profileCopy.feedback}
@@ -2591,7 +2715,7 @@ export function InterpretersPage() {
                       renderItem={(item) => (
                         <div>
                           <span className="font-medium">
-                            {displayValue(item.priority)} ·{" "}
+                            {taskPriorityLabel(item.priority, lang)} ·{" "}
                             {displayValue(item.title)}
                           </span>
                           <span className="mt-1 block text-muted-foreground">

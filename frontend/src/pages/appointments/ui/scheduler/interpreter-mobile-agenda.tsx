@@ -67,6 +67,7 @@ type InterpreterMobileAgendaProps = {
   todayScopeActive: boolean;
   weekScopeActive: boolean;
   mineScopeActive: boolean;
+  showMineScope?: boolean;
   onApplyTodayScope: () => void;
   onApplyWeekScope: () => void;
   onApplyMineScope: () => void;
@@ -101,7 +102,7 @@ function withEllipsis(value: string | null | undefined) {
   return normalized.endsWith("...") ? normalized : `${normalized}...`;
 }
 
-function StatsCard({
+function StatsCell({
   icon: Icon,
   label,
   value,
@@ -113,21 +114,23 @@ function StatsCard({
   tone: "sky" | "amber" | "slate";
 }) {
   return (
-    <div className="relative flex h-full min-w-0 flex-col rounded-lg border border-border/70 bg-card p-3 pr-10">
-      <span className="block w-full whitespace-normal break-words text-left text-[11px] font-semibold leading-tight text-muted-foreground">
-        {label}
-      </span>
-      <p className="mt-auto pt-2 text-[2rem] leading-none font-semibold tracking-tight text-foreground">
+    <div className="flex min-w-0 flex-col justify-between gap-1 px-3 py-2.5">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span
+          className={cn(
+            "inline-flex shrink-0 rounded p-1",
+            appointmentMobileAgendaStatToneClassName(tone),
+          )}
+        >
+          <Icon className="size-3" />
+        </span>
+        <span className="truncate text-[11px] font-medium leading-tight text-muted-foreground">
+          {label}
+        </span>
+      </div>
+      <p className="text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground">
         {value}
       </p>
-      <span
-        className={cn(
-          "absolute right-2 bottom-2 shrink-0 rounded-md p-1.5",
-          appointmentMobileAgendaStatToneClassName(tone),
-        )}
-      >
-        <Icon className="size-3.5" />
-      </span>
     </div>
   );
 }
@@ -181,23 +184,26 @@ function MobileAgendaCard({
   );
 
   return (
-    <div className={appointmentMobileAgendaCardClassName}>
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(
+        appointmentMobileAgendaCardClassName,
+        "group block w-full cursor-pointer text-left transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      )}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <button
-            type="button"
-            onClick={onOpen}
-            className="min-w-0 max-w-full break-words text-left text-sm font-semibold text-foreground hover:text-[var(--brand)]"
-          >
+          <span className="block min-w-0 max-w-full break-words text-left text-sm font-semibold text-foreground transition-colors group-hover:text-[var(--brand)]">
             {item.title}
-          </button>
+          </span>
           <p className="mt-1 break-words text-xs text-muted-foreground">
             {item.patient_pid} - {item.patient_name}
           </p>
         </div>
         <span
           className={cn(
-            "rounded-full border px-2 py-1 text-[10px] font-semibold",
+            "shrink-0 rounded-full border px-2 py-1 text-[10px] font-semibold",
             appointmentStatusBadgeClassName(item.status),
           )}
         >
@@ -220,36 +226,26 @@ function MobileAgendaCard({
 
       <p className="mt-2.5 text-xs font-medium text-muted-foreground">{summary}</p>
 
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {interpreterResponse ? (
-          <span className={appointmentMobileAgendaInfoBadgeClassName}>
-            {appointmentText("appointments_interpreter")} {responseLabel(interpreterResponse)}
-          </span>
-        ) : null}
-        {item.recurrence_frequency ? (
-          <span className={appointmentMobileAgendaNeutralBadgeClassName}>
-            {recurrenceCadenceLabel(item)}
-          </span>
-        ) : null}
-        {item.is_blocked ? (
-          <span className={appointmentMobileAgendaWarningBadgeClassName}>
-            {appointmentText("appointments_blocked_visibility")}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="mt-4 flex justify-end">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="rounded-lg"
-          onClick={onOpen}
-        >
-          {appointmentText("appointments_open")}
-        </Button>
-      </div>
-    </div>
+      {interpreterResponse || item.recurrence_frequency || item.is_blocked ? (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {interpreterResponse ? (
+            <span className={appointmentMobileAgendaInfoBadgeClassName}>
+              {appointmentText("appointments_interpreter")} {responseLabel(interpreterResponse)}
+            </span>
+          ) : null}
+          {item.recurrence_frequency ? (
+            <span className={appointmentMobileAgendaNeutralBadgeClassName}>
+              {recurrenceCadenceLabel(item)}
+            </span>
+          ) : null}
+          {item.is_blocked ? (
+            <span className={appointmentMobileAgendaWarningBadgeClassName}>
+              {appointmentText("appointments_blocked_visibility")}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </button>
   );
 }
 
@@ -271,6 +267,7 @@ export function InterpreterMobileAgenda({
   todayScopeActive,
   weekScopeActive,
   mineScopeActive,
+  showMineScope = true,
   onApplyTodayScope,
   onApplyWeekScope,
   onApplyMineScope,
@@ -296,21 +293,21 @@ export function InterpreterMobileAgenda({
   const hiddenDayCount = sections.length - visibleSections.length;
   return (
     <div className="space-y-4">
-      <section className={appointmentSectionCardClassName("p-4")}>
-        <div className="grid gap-2.5 sm:grid-cols-3">
-          <StatsCard
+      <section className={appointmentSectionCardClassName("overflow-hidden p-0")}>
+        <div className="grid grid-cols-3 divide-x divide-border/60">
+          <StatsCell
             icon={CalendarDays}
             label={todayLabel}
             value={String(todayAppointments)}
             tone="sky"
           />
-          <StatsCard
+          <StatsCell
             icon={UsersRound}
             label={pendingLabel}
             value={String(mobileAgendaPendingCount)}
             tone="amber"
           />
-          <StatsCard
+          <StatsCell
             icon={CalendarClock}
             label={weekLabel}
             value={String(mobileAgendaWeekCount)}
@@ -340,9 +337,11 @@ export function InterpreterMobileAgenda({
             <QuickScopeButton active={weekScopeActive} onClick={onApplyWeekScope}>
               {weekScopeLabel}
             </QuickScopeButton>
-            <QuickScopeButton active={mineScopeActive} onClick={onApplyMineScope}>
-              {mineScopeLabel}
-            </QuickScopeButton>
+            {showMineScope ? (
+              <QuickScopeButton active={mineScopeActive} onClick={onApplyMineScope}>
+                {mineScopeLabel}
+              </QuickScopeButton>
+            ) : null}
             {scopeOptions.length > 1
               ? scopeOptions.map((option) => (
                   <QuickScopeButton

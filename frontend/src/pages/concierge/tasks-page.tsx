@@ -564,7 +564,11 @@ export function ConciergeTaskManagerPage() {
         item={editingTask}
         parentTask={parentTask}
         initialKind={initialKind}
-        initialAssigneeId={user?.role === "concierge" ? user.id : parentTask?.assigned_to ?? null}
+        initialAssigneeId={
+          user?.role === "concierge" || user?.role === "interpreter"
+            ? user.id
+            : parentTask?.assigned_to ?? null
+        }
         services={services}
         assignees={assignees}
         currentUserId={user?.id ?? null}

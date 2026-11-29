@@ -42,60 +42,75 @@ function postJson<T = unknown>(path: string, payload?: JsonPayload) {
 }
 
 export async function fetchPatientPortalWorkspace() {
-  const [
-    appointments,
-    services,
-    documents,
-    invoices,
-    recommendations,
-    nextActions,
-    privacyRequests,
-    feedback,
-    documentAlerts,
-  ] = await Promise.all([
+  const settled = await Promise.allSettled([
     apiFetch<PortalAppointmentItem[]>("/me/appointments", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalConciergeServiceItem[]>("/me/concierge-services", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(
-      () => [],
-    ),
+    }),
     apiFetch<PortalDocumentItem[]>("/me/documents", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalInvoiceItem[]>("/me/invoices", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalRecommendationItem[]>("/me/recommendations", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalNextActionsResponse>("/me/next-actions", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => ({ items: [], total: 0 })),
+    }),
     apiFetch<PortalPrivacyRequest[]>("/me/privacy-requests", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalFeedbackItem[]>("/me/feedback", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(() => []),
+    }),
     apiFetch<PortalDocumentAlertsSummary>("/me/document-alerts", {
       cacheTtlMs: PORTAL_CACHE_TTL_MS,
-    }).catch(
-      () => null,
-    ),
+    }),
   ]);
 
+  const [
+    appointmentsRes,
+    servicesRes,
+    documentsRes,
+    invoicesRes,
+    recommendationsRes,
+    nextActionsRes,
+    privacyRequestsRes,
+    feedbackRes,
+    documentAlertsRes,
+  ] = settled;
+
+  const coreResults = settled.slice(0, 8);
+  const failedCore = coreResults.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (failedCore.length === coreResults.length) {
+    const reason = failedCore[0]?.reason;
+    throw reason instanceof Error
+      ? reason
+      : new Error(String(reason ?? "Failed to load portal workspace"));
+  }
+
+  const failedCount = settled.filter((result) => result.status === "rejected").length;
+
   return {
-    appointments,
-    services,
-    documents,
-    invoices,
-    recommendations,
-    nextActions: normalizeNextActions(nextActions),
-    privacyRequests,
-    feedback,
-    documentAlerts,
+    appointments: appointmentsRes.status === "fulfilled" ? appointmentsRes.value : [],
+    services: servicesRes.status === "fulfilled" ? servicesRes.value : [],
+    documents: documentsRes.status === "fulfilled" ? documentsRes.value : [],
+    invoices: invoicesRes.status === "fulfilled" ? invoicesRes.value : [],
+    recommendations: recommendationsRes.status === "fulfilled" ? recommendationsRes.value : [],
+    nextActions: normalizeNextActions(
+      nextActionsRes.status === "fulfilled" ? nextActionsRes.value : null,
+    ),
+    privacyRequests: privacyRequestsRes.status === "fulfilled" ? privacyRequestsRes.value : [],
+    feedback: feedbackRes.status === "fulfilled" ? feedbackRes.value : [],
+    documentAlerts: documentAlertsRes.status === "fulfilled" ? documentAlertsRes.value : null,
+    failedCount,
+    nextActionsFailed: nextActionsRes.status === "rejected",
   };
 }
 

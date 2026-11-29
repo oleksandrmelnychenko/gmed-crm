@@ -1,7 +1,6 @@
 import {
   memo,
   useEffect,
-  useMemo,
   useReducer,
   type FormEvent,
   type ReactNode,
@@ -12,8 +11,6 @@ import { FilePenLine, Languages, LoaderCircle } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { WritableScope } from "@/components/read-only-scope";
 import { Button } from "@/components/ui/button";
-import { DataTableSurface } from "@/components/data-table/data-table-surface";
-import type { ColumnDef } from "@/components/data-table/types";
 import { Input } from "@/components/ui/input";
 import {
   Banner,
@@ -101,6 +98,7 @@ type AppointmentReportSectionProps = {
 };
 
 type ReportSectionState = {
+  syncedAppointmentId: string;
   form: ReportFormState;
   rejectReason: string;
   busyAction: string;
@@ -116,6 +114,7 @@ type ReportSectionPatch =
 function createReportSectionState(
   detailReport: ReportSummary | null,
   assignedInterpreterId?: string | null,
+  appointmentId = "",
 ): ReportSectionState {
   const isOwnRejectedReport =
     detailReport !== null &&
@@ -124,6 +123,7 @@ function createReportSectionState(
       !assignedInterpreterId ||
       detailReport.interpreter_id === assignedInterpreterId);
   return {
+    syncedAppointmentId: appointmentId,
     form: isOwnRejectedReport
       ? {
           hours: detailReport.hours,
@@ -153,17 +153,16 @@ function useAppointmentReportSectionContent({
   reportReviewMeta,
   reportActions,
   onRefresh,
-  onError,
 }: AppointmentReportSectionProps) {
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { appointmentText, reportApprovalLabel, reportHoursText } = useAppointmentLabels();
   const { formatAppointmentDateTimeLabel: formatDateTimeLabel } = useAppointmentFormatters();
-  const { t } = useLang();
-  const tr = t as unknown as Record<string, string>;
+  const { t, lang } = useLang();
+  const de = lang === "de";
   const [reportState, dispatchReportState] = useReducer(
     reportSectionReducer,
-    { detailReport, interpreterId: detail.interpreter_id },
-    (init) => createReportSectionState(init.detailReport, init.interpreterId),
+    { detailReport, interpreterId: detail.interpreter_id, appointmentId: detail.id },
+    (init) => createReportSectionState(init.detailReport, init.interpreterId, init.appointmentId),
   );
   const { form, rejectReason, busyAction, editorOpen, formError } = reportState;
   const {
@@ -174,9 +173,17 @@ function useAppointmentReportSectionContent({
     canRejectReport,
   } = reportActions;
 
+  const detailReportId = detailReport?.id ?? null;
+  const detailReportStatus = detailReport?.approval_status ?? null;
+
   useEffect(() => {
-    dispatchReportState(createReportSectionState(detailReport, detail.interpreter_id));
-  }, [detail.id, detail.interpreter_id, detailReport]);
+    dispatchReportState((current) => {
+      if (current.editorOpen && current.syncedAppointmentId === detail.id) {
+        return {};
+      }
+      return createReportSectionState(detailReport, detail.interpreter_id, detail.id);
+    });
+  }, [detail.id, detail.interpreter_id, detailReportId, detailReportStatus]);
 
   async function handleReportSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -186,7 +193,7 @@ function useAppointmentReportSectionContent({
       return;
     }
 
-    dispatchReportState({ busyAction: "report-submit" });
+    dispatchReportState({ busyAction: "report-submit", formError: "" });
     try {
       await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
         method: "POST",
@@ -202,34 +209,34 @@ function useAppointmentReportSectionContent({
       });
       onRefresh();
     } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
+      dispatchReportState({
+        formError: appointmentActionErrorMessage(
           error,
           appointmentText("appointments_failed_to_submit_report"),
         ),
-      );
+      });
     } finally {
       dispatchReportState({ busyAction: "" });
     }
   }
 
   async function handleApproveReport() {
-    dispatchReportState({ busyAction: "report-approve" });
+    dispatchReportState({ busyAction: "report-approve", formError: "" });
     try {
       // The review note belongs to the decision either way: an approval keeps it too.
       await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
         method: "POST",
         body: JSON.stringify(reportReviewBody(rejectReason)),
       });
-      dispatchReportState({ rejectReason: "", editorOpen: false });
+      dispatchReportState({ rejectReason: "", editorOpen: false, formError: "" });
       onRefresh();
     } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
+      dispatchReportState({
+        formError: appointmentActionErrorMessage(
           error,
           appointmentText("appointments_failed_to_approve_report"),
         ),
-      );
+      });
     } finally {
       dispatchReportState({ busyAction: "" });
     }
@@ -253,15 +260,16 @@ function useAppointmentReportSectionContent({
       dispatchReportState({
         rejectReason: "",
         editorOpen: false,
+        formError: "",
       });
       onRefresh();
     } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
+      dispatchReportState({
+        formError: appointmentActionErrorMessage(
           error,
           appointmentText("appointments_failed_to_reject_report"),
         ),
-      );
+      });
     } finally {
       dispatchReportState({ busyAction: "" });
     }
@@ -274,90 +282,6 @@ function useAppointmentReportSectionContent({
         ? "error"
         : "warning";
 
-  const reportColumns = useMemo<ColumnDef<ReportSummary>[]>(
-    () => [
-      {
-        id: "interpreter",
-        label: appointmentText("appointments_interpreter"),
-        accessor: (report) => report.interpreter_name,
-        required: true,
-        width: 220,
-        render: (report) => (
-          <span className="block truncate font-mono text-xs text-foreground">
-            {report.interpreter_name || appointmentText("appointments_not_set")}
-          </span>
-        ),
-      },
-      {
-        id: "hours",
-        label: t.appointments_time,
-        accessor: (report) => Number(report.hours) || 0,
-        width: 110,
-        render: (report) => (
-          <span className="block text-right font-mono text-xs tabular-nums text-foreground">
-            {reportHoursText(report.hours)}
-          </span>
-        ),
-      },
-      {
-        id: "status",
-        label: tr.users_status,
-        accessor: (report) => reportApprovalLabel(report.approval_status),
-        width: 170,
-        render: (report) => (
-          <span
-            className={cn(
-              "inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
-              report.approval_status === "approved"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : report.approval_status === "rejected"
-                  ? "border-rose-200 bg-rose-50 text-rose-700"
-                  : "border-amber-200 bg-amber-50 text-amber-700",
-            )}
-          >
-            {reportApprovalLabel(report.approval_status)}
-          </span>
-        ),
-      },
-      {
-        id: "submitted_at",
-        label: t.appointments_report_submitted_prefix,
-        accessor: (report) => report.created_at,
-        width: 170,
-        render: (report) => (
-          <span className="font-mono text-xs tabular-nums text-foreground">
-            {formatDateTimeLabel(report.created_at)}
-          </span>
-        ),
-      },
-      {
-        id: "reviewer",
-        label: tr.patients_notes,
-        accessor: (report) =>
-          report.approved_by_name ??
-          (report.approval_status === "pending"
-            ? t.common_pending
-            : t.appointments_report_no_reviewer_recorded),
-        width: 260,
-        render: (report) => {
-          const value =
-            report.approved_by_name ??
-            (report.approval_status === "pending"
-              ? t.common_pending
-              : t.appointments_report_no_reviewer_recorded);
-          const meta =
-            reportReviewMeta ||
-            appointmentText("appointments_no_review_metadata_recorded_yet");
-          return (
-            <span className="block truncate text-xs text-foreground" title={`${value} · ${meta}`}>
-              {value} · {meta}
-            </span>
-          );
-        },
-      },
-    ],
-    [reportReviewMeta, t, tr],
-  );
   const canOpenReportEditor = canSubmitInterpreterReport || showReportReviewActions;
   // Approval bills the reported hours, so submitting and approving a report
   // open on the appointment date (Europe/Berlin); returning it stays possible.
@@ -372,6 +296,8 @@ function useAppointmentReportSectionContent({
   const showReportDateHint =
     reportTooEarly &&
     (canSubmitInterpreterReport || (showReportReviewActions && canApproveReport));
+  const disableOpenNewReportEditor =
+    !detailReport && canSubmitInterpreterReport && !showReportReviewActions && reportStatusClosed;
   const reportEditorTitle = showReportReviewActions
     ? appointmentText("appointments_review_decision")
     : canResubmitRejectedReport
@@ -380,38 +306,92 @@ function useAppointmentReportSectionContent({
   const reportOpenButtonLabel = showReportReviewActions
     ? appointmentText("appointments_open_review")
     : appointmentText("appointments_open_report");
+  const reportTextLabel = de ? "Berichtstext" : "Текст отчёта";
+  const reportTextPlaceholder = withEllipsis(
+    de ? "Kurze Beschreibung des Einsatzes" : "Краткое описание приёма и сопровождения",
+  );
+  const reviewCommentLabel = de
+    ? "Prüfkommentar / Rückgabegrund"
+    : "Комментарий проверяющего / причина возврата";
+  const reviewCommentPlaceholder = withEllipsis(
+    de
+      ? "Kommentar zur Prüfung oder Grund für die Rückgabe"
+      : "Комментарий к проверке или причина возврата на доработку",
+  );
+  const reviewCommentHint = de
+    ? "Bei einer Rückgabe zur Überarbeitung ist eine Begründung erforderlich."
+    : "При возврате отчёта на доработку указание причины обязательно.";
+
+  const reviewerDisplayValue = detailReport
+    ? detailReport.approved_by_name ??
+      (detailReport.approval_status === "pending"
+        ? t.common_pending
+        : t.appointments_report_no_reviewer_recorded)
+    : "";
+  const reviewerMetaDisplay =
+    reportReviewMeta || appointmentText("appointments_no_review_metadata_recorded_yet");
 
   return (
     <div className="space-y-4">
         {detailReport ? (
           <>
-            <DataTableSurface
-              rows={[detailReport]}
-              columns={reportColumns}
-              rowId={() => detailReport.id ?? "report"}
-              dictionary={tr}
-              toolbarStart={
-                <>
-                  <span className="flex shrink-0 items-center gap-2 self-center text-[13px] font-semibold tracking-tight text-foreground">
-                    <SectionHeading icon={Languages}>{t.appointments_interpreter_report_title}</SectionHeading>
-                  </span>
-                  <StatusBadge tone={reportStatusTone}>
-                    {reportApprovalLabel(detailReport.approval_status)}
-                  </StatusBadge>
-                  {canOpenReportEditor ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="h-8 shrink-0 gap-1.5 rounded-lg"
-                      onClick={() => dispatchReportState({ editorOpen: true })}
-                    >
-                      {reportOpenButtonLabel}
-                    </Button>
-                  ) : null}
-                  <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
-                </>
-              }
-            />
+            <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+              <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-card px-4 py-2.5">
+                <span className="flex shrink-0 items-center gap-2 text-[13px] font-semibold tracking-tight text-foreground">
+                  <SectionHeading icon={Languages}>{t.appointments_interpreter_report_title}</SectionHeading>
+                </span>
+                <StatusBadge tone={reportStatusTone}>
+                  {reportApprovalLabel(detailReport.approval_status)}
+                </StatusBadge>
+                {canOpenReportEditor ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="ml-auto h-8 shrink-0 gap-1.5 rounded-lg"
+                    onClick={() => dispatchReportState({ editorOpen: true, formError: "" })}
+                  >
+                    {reportOpenButtonLabel}
+                  </Button>
+                ) : null}
+              </div>
+              <dl className="grid gap-3 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-muted-foreground">
+                    {appointmentText("appointments_interpreter")}
+                  </dt>
+                  <dd className="mt-1 truncate text-xs font-medium text-foreground">
+                    {detailReport.interpreter_name || appointmentText("appointments_not_set")}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-muted-foreground">
+                    {appointmentText("appointments_report_hours")}
+                  </dt>
+                  <dd className="mt-1 font-mono text-xs font-semibold tabular-nums text-foreground">
+                    {reportHoursText(detailReport.hours)}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-muted-foreground">
+                    {t.appointments_report_submitted_prefix}
+                  </dt>
+                  <dd className="mt-1 font-mono text-xs tabular-nums text-foreground">
+                    {formatDateTimeLabel(detailReport.created_at)}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-muted-foreground">
+                    {de ? "Prüfung" : "Проверка"}
+                  </dt>
+                  <dd
+                    className="mt-1 truncate text-xs text-foreground"
+                    title={`${reviewerDisplayValue} · ${reviewerMetaDisplay}`}
+                  >
+                    {reviewerDisplayValue} · {reviewerMetaDisplay}
+                  </dd>
+                </div>
+              </dl>
+            </div>
 
             {detailReport.notes ? (
               <Banner
@@ -458,7 +438,7 @@ function useAppointmentReportSectionContent({
 
             <div className={cn("py-4", appointmentPreviewInfoCardClassName)}>
               <p className={tokens.text.label}>
-                {appointmentText("appointments_report_text")}
+                {reportTextLabel}
               </p>
               {detailReport.report_text ? (
                 <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground">
@@ -485,17 +465,24 @@ function useAppointmentReportSectionContent({
                     type="button"
                     size="sm"
                     className="h-8 shrink-0 gap-1.5 rounded-lg"
-                    onClick={() => dispatchReportState({ editorOpen: true })}
+                    disabled={disableOpenNewReportEditor}
+                    title={disableOpenNewReportEditor ? reportTooEarlyHint : undefined}
+                    onClick={() => dispatchReportState({ editorOpen: true, formError: "" })}
                   >
                     {reportOpenButtonLabel}
                   </Button>
                 </>
               ) : null}
             </div>
-            <div className="px-4 py-6">
+            <div className="space-y-3 px-4 py-5">
               <EmptyCell>
                 {appointmentText("appointments_no_interpreter_report_has_been_submitted_for_this_appoin")}
               </EmptyCell>
+              {disableOpenNewReportEditor ? (
+                <Banner tone="warning" withIcon>
+                  {reportTooEarlyHint}
+                </Banner>
+              ) : null}
             </div>
           </div>
         )}
@@ -505,7 +492,9 @@ function useAppointmentReportSectionContent({
           <AppointmentEditorSheet
             icon={FilePenLine}
             open={editorOpen}
-            onOpenChange={(open) => dispatchReportState({ editorOpen: open })}
+            onOpenChange={(open) =>
+              dispatchReportState({ editorOpen: open, ...(open ? {} : { formError: "" }) })
+            }
             title={reportEditorTitle}
             description={
               showReportReviewActions
@@ -523,7 +512,7 @@ function useAppointmentReportSectionContent({
                   variant="outline"
                   size="sm"
                   className="h-8 rounded-lg"
-                  onClick={() => dispatchReportState({ editorOpen: false })}
+                  onClick={() => dispatchReportState({ editorOpen: false, formError: "" })}
                 >
                   {t.common_cancel}
                 </Button>
@@ -622,7 +611,7 @@ function useAppointmentReportSectionContent({
                     className={appointmentFilterControlClassName}
                   />
                 </Field>
-                <Field label={tr.patients_notes}>
+                <Field label={reportTextLabel}>
                   <textarea
                     value={form.reportText}
                     onChange={(event) =>
@@ -635,7 +624,7 @@ function useAppointmentReportSectionContent({
                     }
                     className={appointmentTextareaControlClassName}
                     rows={5}
-                    placeholder={withEllipsis(tr.patients_notes)}
+                    placeholder={reportTextPlaceholder}
                   />
                 </Field>
               </div>
@@ -654,14 +643,14 @@ function useAppointmentReportSectionContent({
                     {reportHoursText(detailReport.hours)}
                   </p>
                   <p className={cn(tokens.text.label, "mt-4")}>
-                    {appointmentText("appointments_report")}
+                    {reportTextLabel}
                   </p>
                   <p className="mt-2 whitespace-pre-wrap text-sm text-foreground">
                     {detailReport.report_text ||
                       appointmentText("appointments_no_free_text_report_submitted")}
                   </p>
                 </div>
-                <Field label={tr.patients_notes}>
+                <Field label={reviewCommentLabel}>
                   <textarea
                     value={rejectReason}
                     onChange={(event) =>
@@ -669,9 +658,12 @@ function useAppointmentReportSectionContent({
                     }
                     className={appointmentTextareaControlClassName}
                     rows={4}
-                    placeholder={withEllipsis(tr.patients_notes)}
+                    placeholder={reviewCommentPlaceholder}
                     data-testid="report-review-note"
                   />
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    {reviewCommentHint}
+                  </p>
                 </Field>
               </>
             ) : null}

@@ -258,10 +258,10 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
           <div className="grid gap-2 xl:grid-cols-2">
             {[false, true].map((allow) => <label key={String(allow)} className={cn(
               "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm leading-6 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
-              draft.allowDisclosure === allow ? "border-primary bg-primary font-medium text-primary-foreground" : "border-border bg-card hover:border-primary hover:bg-muted/40",
+              draft.allowDisclosure === allow ? "border-primary/40 bg-primary/10 font-medium text-foreground" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
               busy && "cursor-wait",
             )}>
-              <input type="radio" name={`disclosure-${request.lead_id}`} aria-label={allow ? text.yes : wording.no} className="mt-1 size-4 shrink-0 accent-current" checked={draft.allowDisclosure === allow} data-testid={allow ? "disclosure-yes" : "disclosure-no"} onChange={() => { setConsentReset(false); update({ allowDisclosure: allow, consentGiven: false, answered: true }); }}
+              <input type="radio" name={`disclosure-${request.lead_id}`} aria-label={allow ? text.yes : wording.no} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" checked={draft.allowDisclosure === allow} data-testid={allow ? "disclosure-yes" : "disclosure-no"} onChange={() => { setConsentReset(false); update({ allowDisclosure: allow, consentGiven: false, answered: true }); }}
                 // The default "no" is shown as chosen already: a click on it changes nothing, yet
                 // it is the person's own answer and is saved as such (QA 2026-10-25, E-13).
                 onClick={() => { if (draftRef.current.allowDisclosure === allow && !draftRef.current.answered) update({ answered: true }); }} />
