@@ -148,6 +148,23 @@ async fn seed_document(
     .unwrap()
 }
 
+/// Gives a metadata-only document row a stored synthetic file.
+async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
+    let storage_key = format!("{document_id}_synthetic.pdf");
+    std::fs::create_dir_all("uploads/documents").unwrap();
+    std::fs::write(
+        std::path::Path::new("uploads/documents").join(&storage_key),
+        b"%PDF-1.4 synthetic",
+    )
+    .unwrap();
+    sqlx::query("UPDATE documents SET storage_key = $2, file_size = 18 WHERE id = $1")
+        .bind(document_id)
+        .bind(&storage_key)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 async fn share_document_with_user(
     pool: &PgPool,
     document_id: Uuid,
@@ -531,6 +548,8 @@ async fn portal_document_leaves_out_processing_notes_and_releasing_staff() {
         .execute(&pool)
         .await
         .unwrap();
+    // Only a document with a stored file is released to the portal.
+    store_synthetic_file(&pool, document_id).await;
 
     let pm_auth = auth_header_for(pm_id, "patient_manager");
     let (status, released) = json_request(

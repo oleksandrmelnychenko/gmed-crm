@@ -10245,20 +10245,33 @@ async fn confirmed_appointment_auto_sends_only_flagged_provider_template_once_to
             Some(json!({ "status": "confirmed" })),
         ),
     );
+    // The row lock serialises the two confirms: one changes the status and
+    // delivers the template, the other finds the appointment confirmed
+    // already and changes nothing.
+    let mut delivering_confirms = 0;
     for (status, body) in [
         (first_status, first_body.clone()),
         (second_status, second_body.clone()),
     ] {
         assert_eq!(status, StatusCode::OK, "status body: {body}");
         assert_eq!(
-            body["auto_preparation_documents"]["templates_matched"], 1,
-            "status body: {body}"
-        );
-        assert_eq!(
             body["auto_preparation_documents"]["error_count"], 0,
             "status body: {body}"
         );
+        if body["affected_count"] == 1 {
+            assert_eq!(
+                body["auto_preparation_documents"]["templates_matched"], 1,
+                "status body: {body}"
+            );
+            delivering_confirms += 1;
+        } else {
+            assert_eq!(body["affected_count"], 0, "status body: {body}");
+        }
     }
+    assert_eq!(
+        delivering_confirms, 1,
+        "status bodies: {first_body} / {second_body}"
+    );
 
     let auto_documents = sqlx::query(
         r#"SELECT id, visibility, ursprung
@@ -10375,6 +10388,9 @@ async fn document_json_reports_no_active_patient_portal_user_and_release_conflic
         &tag,
     )
     .await;
+    // With a stored file the release is refused for the missing portal
+    // login, not for a missing file.
+    store_synthetic_file(&pool, document_id).await;
     let document_id = document_id.to_string();
 
     let (status, list_body) = json_request(
@@ -10664,11 +10680,13 @@ async fn a_new_version_of_a_released_document_is_released_automatically() {
         let app = app.clone();
         let admin_bearer = admin_bearer.clone();
         async move {
+            // Active: a draft is not released to the portal.
             let mut body = json!({
                 "template_id": "treatment_plan",
                 "patient_id": patient_id,
                 "appointment_id": appointment_id,
-                "language": "de"
+                "language": "de",
+                "status": "active"
             });
             if let Some(replace) = replace {
                 body["replace_document_id"] = json!(replace);
@@ -11326,6 +11344,23 @@ async fn upload_stored_pdf(
     let stored_path = FsPath::new("uploads/documents").join(&storage_key);
     assert!(stored_path.exists());
     (document_id, stored_path)
+}
+
+/// Gives a metadata-only document row a stored synthetic file.
+async fn store_synthetic_file(pool: &PgPool, document_id: Uuid) {
+    let storage_key = format!("{document_id}_synthetic.pdf");
+    std::fs::create_dir_all("uploads/documents").unwrap();
+    std::fs::write(
+        FsPath::new("uploads/documents").join(&storage_key),
+        b"%PDF-1.4 synthetic",
+    )
+    .unwrap();
+    sqlx::query("UPDATE documents SET storage_key = $2, file_size = 18 WHERE id = $1")
+        .bind(document_id)
+        .bind(&storage_key)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// A translation generated as a document of its own (and its second version)

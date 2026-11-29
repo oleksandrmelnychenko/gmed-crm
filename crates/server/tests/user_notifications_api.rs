@@ -54,16 +54,25 @@ async fn seed_user(pool: &PgPool, role: &str) -> Uuid {
     .unwrap()
 }
 
-async fn seed_notification(pool: &PgPool, user_id: Uuid, title: &str) -> Uuid {
+/// A document notice as the release writes it: stamped with the patient it is
+/// about (`patient_id`). The document itself is not seeded, so without the
+/// stamp the notice belongs to no patient and a portal login does not see it.
+async fn seed_notification(
+    pool: &PgPool,
+    user_id: Uuid,
+    title: &str,
+    patient_id: Option<Uuid>,
+) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO user_notifications (
-                user_id, kind, title, body, entity_type, entity_id
-           ) VALUES ($1, 'document_release', $2, 'Portal-safe update', 'document', $3)
+                user_id, kind, title, body, entity_type, entity_id, patient_id
+           ) VALUES ($1, 'document_release', $2, 'Portal-safe update', 'document', $3, $4)
            RETURNING id"#,
     )
     .bind(user_id)
     .bind(title)
     .bind(Uuid::new_v4())
+    .bind(patient_id)
     .fetch_one(pool)
     .await
     .unwrap()
@@ -76,9 +85,17 @@ async fn patient_notifications_are_self_scoped_and_presence_is_staff_only() {
     };
     let patient_id = seed_user(&ctx.pool, "patient").await;
     support::seed_subscribed_patient_for_user(&ctx.pool, patient_id, ctx.admin_id).await;
+    let own_record_id: Uuid =
+        sqlx::query_scalar("SELECT patient_id FROM patient_assignments WHERE user_id = $1")
+            .bind(patient_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
     let other_patient_id = seed_user(&ctx.pool, "patient").await;
-    let own_notification = seed_notification(&ctx.pool, patient_id, "Own update").await;
-    let other_notification = seed_notification(&ctx.pool, other_patient_id, "Other update").await;
+    let own_notification =
+        seed_notification(&ctx.pool, patient_id, "Own update", Some(own_record_id)).await;
+    let other_notification =
+        seed_notification(&ctx.pool, other_patient_id, "Other update", None).await;
     let patient_auth = auth_header_for(patient_id, "patient");
 
     let (status, payload) =
@@ -255,7 +272,7 @@ async fn notifications_carry_their_code_and_facts_for_the_ui_language() {
     assert_eq!(row["body"], "manual");
 
     // Rows written before `params` existed come back with `params: null`.
-    let own = seed_notification(&ctx.pool, manager_id, "Legacy update").await;
+    let own = seed_notification(&ctx.pool, manager_id, "Legacy update", None).await;
     let (_, payload) = request_json(
         &ctx.app,
         "GET",

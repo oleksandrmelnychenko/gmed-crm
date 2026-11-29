@@ -27,6 +27,15 @@ impl Drop for TestServer {
     }
 }
 
+/// A replay needs a cursor a client could really hold: `last_seq` counts only
+/// when positive, and a connection without one starts at the live head and
+/// replays nothing. A fresh test database has no event yet, so one is written
+/// before any test reads its cursor (`MAX(seq)`); it lies before every cursor
+/// and is never replayed itself.
+async fn seed_replay_cursor(state: &gmed_server::state::AppState, user_id: Uuid) {
+    gmed_server::realtime::publish_user_profile_event(state, None, user_id, json!({})).await;
+}
+
 impl TestServer {
     async fn start() -> Option<Self> {
         let suite = support::suite_context(SECRET).await?;
@@ -39,6 +48,7 @@ impl TestServer {
         .await
         .unwrap();
         let token = jwt::issue_access_token(SECRET, user_id, "ceo", Uuid::new_v4()).unwrap();
+        seed_replay_cursor(&suite.state, user_id).await;
         // Exercise the real handlers without unrelated per-IP HTTP rate limits.
         let app = axum::Router::new()
             .merge(routes::messages::public_router())

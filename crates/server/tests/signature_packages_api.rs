@@ -593,6 +593,19 @@ async fn notified(env: &Env, kind: &str, entity: Uuid) -> i64 {
     .unwrap()
 }
 
+/// [`notified`] after a poll the server started in the background (withdraw,
+/// refresh): the notice is written after the status commit, so the status can
+/// be visible a moment before the notice is.
+async fn notified_after_background_poll(env: &Env, kind: &str, entity: Uuid) -> i64 {
+    for _ in 0..100 {
+        if notified(env, kind, entity).await > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    notified(env, kind, entity).await
+}
+
 async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
     sqlx::query_scalar(sql)
         .bind(id)
@@ -1187,7 +1200,10 @@ async fn withdrawal_creates_no_consent_and_staff_are_notified() {
     );
     assert_eq!(count(&env.pool, "SELECT count(*) FROM audit_log WHERE action='document_signature_withdrawn' AND context->>'request_id'=$1::text", id).await, 2);
     assert_eq!(count(&env.pool, "SELECT count(*) FROM audit_log WHERE action='document_signature_status_changed' AND context->>'request_id'=$1::text", id).await, 2);
-    assert_eq!(notified(&env, "signature_request_closed", release).await, 1);
+    assert_eq!(
+        notified_after_background_poll(&env, "signature_request_closed", release).await,
+        1
+    );
 
     // Abandoning a request the provider knows withdraws it there first.
     let id = send_package(&env, json!({"document_ids":[release, consents],"attachment_ids":[information],"signers":[signer("Erika", "erika@example.org", "client")]})).await;

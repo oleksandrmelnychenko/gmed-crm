@@ -46,6 +46,8 @@ CREATE TRIGGER appointments_order_change_guards_external_invoices_trigger
 
 -- 3. C4: Propagate cases.patient_id to legacy case-owned tables when a lead case
 --    gains a patient_id on conversion, and backfill any existing converted rows.
+--    case_versions is append-only (case_versions_immutable) and keeps its rows
+--    as written; they are reached through case_id.
 CREATE OR REPLACE FUNCTION propagate_case_patient_id_to_children()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -58,7 +60,7 @@ BEGIN
     END IF;
 
     FOREACH tbl IN ARRAY ARRAY[
-        'pain_records', 'symptome', 'case_versions',
+        'pain_records', 'symptome',
         'case_cardiology_assessments', 'case_gastroenterology_assessments',
         'case_orthopedics_assessments', 'case_neurology_assessments',
         'case_pulmonology_assessments', 'case_urology_assessments'
@@ -85,7 +87,7 @@ DECLARE
     tbl TEXT;
 BEGIN
     FOREACH tbl IN ARRAY ARRAY[
-        'pain_records', 'symptome', 'case_versions',
+        'pain_records', 'symptome',
         'case_cardiology_assessments', 'case_gastroenterology_assessments',
         'case_orthopedics_assessments', 'case_neurology_assessments',
         'case_pulmonology_assessments', 'case_urology_assessments'

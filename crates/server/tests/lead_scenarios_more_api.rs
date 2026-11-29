@@ -1867,8 +1867,36 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     .await;
     let staff = app.staff_lead(lead).await;
     assert_eq!(staff["qualification_status"], "archived", "{staff}");
-    // The mother still reads her request; what she sends after the archive
-    // reaches staff as a change.
+    // The cabinet no longer serves an archived request (audit 2026-11-29):
+    // the mother neither reads it nor sends anything to it.
+    app.ok(
+        StatusCode::NOT_FOUND,
+        "GET",
+        &request.base(),
+        &request.anna,
+        None,
+    )
+    .await;
+    app.ok(
+        StatusCode::NOT_FOUND,
+        "POST",
+        &format!("{}/personal-data", request.base()),
+        &request.anna,
+        Some(json!({ "city": "Potsdam" })),
+    )
+    .await;
+
+    // Staff reopen the request and convert it.
+    app.ok(
+        StatusCode::OK,
+        "POST",
+        &format!("/leads/{lead}/qualify"),
+        &app.pm(),
+        Some(json!({ "status": "in_progress" })),
+    )
+    .await;
+    // The mother reads her request again; what she sends now reaches staff
+    // as a change.
     let view = app.cabinet(lead, &request.anna).await;
     assert!(view["submitted_at"].is_string(), "{view}");
     let (code, body) = app
@@ -1893,16 +1921,6 @@ async fn scenario_archived_request_is_reopened_and_converted() {
     } else {
         assert_eq!(code, StatusCode::CONFLICT, "{body}");
     }
-
-    // Staff reopen the request and convert it.
-    app.ok(
-        StatusCode::OK,
-        "POST",
-        &format!("/leads/{lead}/qualify"),
-        &app.pm(),
-        Some(json!({ "status": "in_progress" })),
-    )
-    .await;
     if app.cabinet(lead, &request.anna).await["changed_since_submit"] == true {
         submit(&app, lead, &request.anna).await;
     }

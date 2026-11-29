@@ -2786,17 +2786,28 @@ async fn lead_can_convert_with_the_newest_accepted_quote_while_awaiting_prepayme
         &app,
         "POST",
         &format!("/api/v1/quotes/{newest_quote_id}/status"),
-        &billing,
+        &pm,
         Some(json!({"status":"accepted", "paid_amount":50})),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{manual_payment}");
     support::seed_signed_order_estimate(&app.suite.pool, artifacts.order_id).await;
-    let (status, accepted) = json_request(
+    // The quote of a lead that is no patient yet is changed only by a role
+    // that edits leads (audit 2026-11-29): billing has no lead access.
+    let (status, refused) = json_request(
         &app,
         "POST",
         &format!("/api/v1/quotes/{newest_quote_id}/status"),
         &billing,
+        Some(json!({"status":"accepted"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, accepted) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{newest_quote_id}/status"),
+        &pm,
         Some(json!({"status":"accepted"})),
     )
     .await;

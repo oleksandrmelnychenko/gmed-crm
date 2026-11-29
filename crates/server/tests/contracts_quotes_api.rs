@@ -1499,23 +1499,53 @@ async fn a_new_quote_neither_replaces_a_signed_estimate_nor_rides_on_its_signatu
     .unwrap();
     assert_eq!(open, 1);
 
-    // Replaced on purpose: staff reject it, then make a new quote. The new
-    // one is not accepted on the signature given for the rejected one …
+    // An accepted quote is binding (audit 2026-11-29): staff cannot reject it
+    // to make room for another one.
     let (status, body) = set_status(first.clone(), "rejected").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "quote_accepted_locked", "{body}");
+    assert_eq!(status_of(first.clone()).await, "accepted");
+
+    // It is replaced only by a new quote of the changed order. The new one
+    // is not accepted on the signature given for the replaced one …
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen"),
+        &pm_bearer,
+        Some(json!({
+            "description": "Added service",
+            "quantity": 1.0,
+            "unit_price": 50.0,
+            "provider_id": provider_id,
+            "doctor_id": doctor_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     let second = new_quote("third").await;
     assert_ne!(second, first);
     for requested in ["sent", "accepted"] {
         let (status, body) = set_status(second.clone(), requested).await;
         if requested == "accepted" {
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
-            assert_eq!(body["error"], "estimate_signature_required", "{body}");
+            // The signed estimate predates the added service
+            // (`estimate_document_outdated`); should the test database clock
+            // step back, it still names the replaced quote
+            // (`estimate_signature_required`).
+            assert!(
+                matches!(
+                    body["error"].as_str(),
+                    Some("estimate_document_outdated" | "estimate_signature_required")
+                ),
+                "{body}"
+            );
         } else {
             assert_eq!(status, StatusCode::OK, "{body}");
         }
     }
     assert_eq!(status_of(second.clone()).await, "sent");
-    assert_eq!(status_of(first.clone()).await, "rejected");
+    assert_eq!(status_of(first.clone()).await, "superseded");
 
     // … only on the estimate signed for it.
     support::seed_signed_order_estimate(&pool, order_uuid).await;
@@ -4015,6 +4045,7 @@ async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retir
         )
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], "framework_contract_signed_locked", "{body}");
     }
     let (status, body) = json_request(
         &app,
@@ -4041,35 +4072,69 @@ async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retir
             .await;
     assert!(direct.is_err(), "the database no longer accepts expired");
 
-    // Once no order runs under it, a mistaken signature can be withdrawn.
+    // A signed contract stays signed also once no order runs under it (audit
+    // 2026-11-29): a signature is not withdrawn by a status change.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
         .await
         .unwrap();
-    let (status, body) = json_request(
-        &app,
-        "POST",
-        &status_path,
-        &pm,
-        Some(json!({ "status": "sent" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let audit_context: Value = sqlx::query_scalar(
-        r#"SELECT context FROM audit_log
+    for target in ["draft", "sent"] {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &status_path,
+            &pm,
+            Some(json!({ "status": target })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], "framework_contract_signed_locked", "{body}");
+    }
+    let stored: String =
+        sqlx::query_scalar("SELECT status FROM framework_contracts WHERE id = $1::uuid")
+            .bind(&contract_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "signed");
+    let withdrawals: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM audit_log
            WHERE action = 'update_framework_contract_status' AND entity_id = $1::uuid
-             -- The withdrawal itself, not the newest row by time: the test
-             -- database clock can step back between two requests.
              AND context ->> 'previous_status' = 'signed'
-           ORDER BY created_at DESC LIMIT 1"#,
+             AND context ->> 'status' IN ('draft', 'sent')"#,
     )
     .bind(&contract_id)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(audit_context["previous_status"], "signed");
-    assert_eq!(audit_context["status"], "sent");
+    assert_eq!(withdrawals, 0);
+
+    // It ends by termination; a new contract is created after it.
+    let (status, terminated) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/framework-contracts/{contract_id}/terminate"),
+        &pm,
+        Some(json!({ "reason": "Signed by mistake" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{terminated}");
+    assert_eq!(terminated["status"], "terminated", "{terminated}");
+    assert_eq!(
+        terminated["termination_reason"], "Signed by mistake",
+        "{terminated}"
+    );
+    let (status, replacement) = json_request(
+        &app,
+        "POST",
+        "/api/v1/framework-contracts",
+        &pm,
+        Some(json!({ "patient_id": patient_id, "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{replacement}");
+    assert_ne!(replacement["id"], json!(contract_id), "{replacement}");
 }
 
 #[tokio::test]

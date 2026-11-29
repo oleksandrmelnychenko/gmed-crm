@@ -41226,7 +41226,7 @@ async fn release_document_to_patient_portal_as(
     requires_confirmation: bool,
 ) -> Result<PortalReleaseResult, axum::response::Response> {
     let row = match sqlx::query(
-        r#"SELECT id, patient_id, visibility, status, auto_name
+        r#"SELECT id, patient_id, visibility, status, auto_name, storage_key, file_deleted_at
            FROM documents
            WHERE id = $1"#,
     )

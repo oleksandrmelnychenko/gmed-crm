@@ -6233,10 +6233,20 @@ async fn delete_appointment(
                      ol.status NOT IN ('planned', 'cancelled')
                      OR EXISTS (
                          SELECT 1
-                         FROM invoice_items ii
-                         JOIN invoices i ON i.id = ii.invoice_id
-                         WHERE ii.order_leistung_id = ol.id
+                         FROM invoice_order_line_allocations allocation
+                         JOIN invoices i ON i.id = allocation.invoice_id
+                         WHERE allocation.order_leistung_id = ol.id
                            AND i.status <> 'cancelled'
+                     )
+                     -- A line billed outside the estimate is linked only in
+                     -- the invoice's own lines.
+                     OR EXISTS (
+                         SELECT 1
+                         FROM invoices i
+                         WHERE i.status <> 'cancelled'
+                           AND i.line_items @> jsonb_build_array(
+                               jsonb_build_object('source_order_leistung_id', ol.id::text)
+                           )
                      )
                  )
            )"#,
@@ -8558,11 +8568,11 @@ async fn update_status(
             "affected_count": 0,
             "billing_reversals": Vec::<serde_json::Value>::new(),
             "auto_preparation_documents": {
-                "matched_templates": 0,
-                "created_documents": 0,
-                "reused_documents": 0,
+                "templates_matched": 0,
+                "documents_created": 0,
+                "documents_reused": 0,
                 "portal_shares_created": 0,
-                "marked_sent_count": 0,
+                "orders_marked_sent": 0,
                 "error_count": 0,
             },
         }))
