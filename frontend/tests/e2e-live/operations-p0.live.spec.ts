@@ -293,6 +293,8 @@ test.describe("P0 operations modules", () => {
     );
 
     await page.goto(`/patients/${scenario.patient.id}?tab=invoices`);
+    // The account movements open on request.
+    await page.getByText(/Kontobewegungen & Belege/).first().click();
     await expect(page.getByText(vendor).first()).toBeVisible();
     await expect(page.getByText(/119,00\s*€/).first()).toBeVisible();
   });
