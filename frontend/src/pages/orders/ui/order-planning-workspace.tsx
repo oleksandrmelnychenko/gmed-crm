@@ -247,15 +247,18 @@ export function OrderPlanningWorkspace({
       planningForm.interpreterBriefingStatus !==
         (planning.interpreter_briefing_status ?? "pending"));
 
-  // Compute step badges
+  // Compute step badges using the backend's exact readiness flags
   const step1Ready =
     (!medicalRequired ||
       (planning.medical_total > 0 &&
         planning.medical_confirmed === planning.medical_total)) &&
     (!planning.non_medical_required || planning.non_medical_confirmed > 0);
-  const step1Badge = medicalRequired
-    ? `${planning.medical_confirmed}/${planning.medical_total} ${tx("подтв.", "best.")}`
+  const step1MedicalPart = medicalRequired
+    ? `${planning.medical_confirmed}/${planning.medical_total} ${planning.non_medical_required ? tx("мед.", "med.") : tx("подтв.", "best.")}`
     : tx("не треб.", "n. erf.");
+  const step1Badge = planning.non_medical_required
+    ? `${step1MedicalPart} · ${tx("немед.", "n.-med.")} ${planning.non_medical_confirmed}`
+    : step1MedicalPart;
 
   const planDone =
     planning.treatment_plan_status === "finalized" ||
@@ -266,22 +269,38 @@ export function OrderPlanningWorkspace({
       ? `${treatmentPlanStatusLabel(planning.treatment_plan_status)} · ${tx(`скрыто ${portalState.unreleased}`, `${portalState.unreleased} verb.`)}`
       : treatmentPlanStatusLabel(planning.treatment_plan_status);
 
-  const interpreterReady =
+  const interpretersBookingsReady =
     !planning.interpreter_required ||
-    (planning.interpreter_confirmed > 0 &&
-      planning.interpreter_briefing_status === "completed");
-  const prepDocsReady = planning.preparation_documents_status !== "pending";
-  const step3Ready = interpreterReady && prepDocsReady;
+    (planning.interpreter_assignment_ready &&
+      planning.interpreter_confirmation_ready);
+  const briefingReady =
+    !planning.interpreter_required || planning.interpreter_briefing_ready;
+  const prepDocsReady =
+    planning.preparation_documents_ready ??
+    planning.preparation_documents_status !== "pending";
+  const step3Ready = interpretersBookingsReady && briefingReady && prepDocsReady;
   const step3Badge = step3Ready
     ? tx("Готово", "Bereit")
-    : tx("Требует действий", "Offen");
+    : !interpretersBookingsReady
+      ? tx("Переводчики не подтв.", "Dolmetscher offen")
+      : !prepDocsReady && !briefingReady
+        ? tx("Документы и брифинг", "Unterlagen & Briefing")
+        : !prepDocsReady
+          ? tx("Подг. документы не отправлены", "Unterlagen offen")
+          : tx("Нужен брифинг", "Briefing offen");
 
   const showBlockers =
     (planningReadinessApplicable || orderDetail.phase === "discovery") &&
     planning.blocking_reasons.length > 0;
 
+  const nonMedicalAppointmentHref = detailNewAppointmentHref
+    ? `${detailNewAppointmentHref}&type=non_medical`
+    : "";
   const conciergeCreateHref = detailPatientId
     ? `/services?patient=${encodeURIComponent(detailPatientId)}&order=${encodeURIComponent(orderDetail.id)}`
+    : "";
+  const conciergeNewServiceHref = conciergeCreateHref
+    ? `${conciergeCreateHref}&create=1`
     : "";
 
   const handlePlanningBlockerClick = (reason: string) => {
@@ -596,6 +615,7 @@ export function OrderPlanningWorkspace({
               onAddToEstimate={onAddToEstimate}
               leadId={detailLeadId}
               patientId={detailPatientId}
+              nonMedicalAppointmentHref={nonMedicalAppointmentHref || undefined}
               onChanged={onReload}
             />
           </div>
@@ -623,21 +643,89 @@ export function OrderPlanningWorkspace({
 
           {detailPatientId &&
           (planning.non_medical_required || planning.non_medical_total > 0) ? (
-            <div className="rounded-lg border border-border bg-card p-3">
+            <div
+              id={PLANNING_ANCHOR_IDS.nonMedical}
+              data-testid="order-planning-non-medical-card"
+              className={cn(
+                "scroll-mt-4 rounded-lg border p-3",
+                planning.non_medical_required && planning.non_medical_confirmed === 0
+                  ? "border-amber-300 bg-amber-50/35 dark:border-amber-800/70 dark:bg-amber-950/20"
+                  : "border-border bg-card",
+              )}
+            >
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">
-                  {tx("Немедицинские услуги и консьерж", "Nicht-medizinische Services & Concierge")}
-                </span>
-                {conciergeCreateHref ? (
-                  <StaffLink
-                    to={conciergeCreateHref}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                  >
-                    {tx("Открыть консьерж-сервисы", "Concierge-Services öffnen")}
-                    <ArrowUpRight className="size-3.5" />
-                  </StaffLink>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    {tx("Немедицинские услуги и консьерж", "Nicht-medizinische Services & Concierge")}
+                  </span>
+                  {planning.non_medical_required ? (
+                    <StatusBadge
+                      tone={planning.non_medical_confirmed > 0 ? "success" : "warning"}
+                    >
+                      {planning.non_medical_confirmed > 0
+                        ? tx(
+                            `Подтверждено: ${planning.non_medical_confirmed}`,
+                            `Bestätigt: ${planning.non_medical_confirmed}`,
+                          )
+                        : tx(
+                            "Нужно подтверждённое бронирование",
+                            "Bestätigte Buchung erforderlich",
+                          )}
+                    </StatusBadge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {nonMedicalAppointmentHref ? (
+                    <StaffLink
+                      to={nonMedicalAppointmentHref}
+                      data-testid="order-planning-add-non-medical-appointment"
+                      data-slot="button"
+                      data-variant="outline"
+                      data-size="sm"
+                      className={cn(
+                        buttonVariants({ variant: "outline", size: "sm" }),
+                        "h-7 gap-1 bg-background text-xs",
+                      )}
+                    >
+                      <Plus className="size-3.5" />
+                      {tx("Немедицинский приём", "Nicht-med. Termin")}
+                    </StaffLink>
+                  ) : null}
+                  {conciergeNewServiceHref ? (
+                    <StaffLink
+                      to={conciergeNewServiceHref}
+                      data-testid="order-planning-add-concierge-service"
+                      data-slot="button"
+                      data-variant="outline"
+                      data-size="sm"
+                      className={cn(
+                        buttonVariants({ variant: "outline", size: "sm" }),
+                        "h-7 gap-1 bg-background text-xs",
+                      )}
+                    >
+                      <Plus className="size-3.5" />
+                      {tx("Консьерж-услуга", "Concierge-Service")}
+                    </StaffLink>
+                  ) : null}
+                  {conciergeCreateHref ? (
+                    <StaffLink
+                      to={conciergeCreateHref}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    >
+                      {tx("Все услуги", "Alle Services")}
+                      <ArrowUpRight className="size-3.5" />
+                    </StaffLink>
+                  ) : null}
+                </div>
               </div>
+              {planning.non_medical_required && planning.non_medical_confirmed === 0 ? (
+                <p className="mb-2 text-xs leading-5 text-amber-900 dark:text-amber-200">
+                  {tx(
+                    "Добавьте немедицинский приём (трансфер, отель, сопровождение) и подтвердите его, либо создайте и подтвердите консьерж-услугу для этого заказа. Если немедицинские услуги не нужны — снимите галочку «Немед. услуги» выше.",
+                    "Legen Sie einen nicht-medizinischen Termin (Transfer, Hotel, Begleitung) an und bestätigen Sie ihn, oder erstellen und bestätigen Sie einen Concierge-Service für diesen Auftrag. Werden keine benötigt, oben „Nicht-med. Services“ abwählen.",
+                  )}
+                </p>
+              ) : null}
               <OrderConciergeServicesList
                 orderId={orderDetail.id}
                 patientId={detailPatientId}
@@ -768,7 +856,12 @@ export function OrderPlanningWorkspace({
 
           <div
             id={PLANNING_ANCHOR_IDS.control}
-            className="scroll-mt-4 rounded-xl border border-border bg-card p-3.5"
+            className={cn(
+              "scroll-mt-4 rounded-xl border p-3.5",
+              !prepDocsReady || !briefingReady
+                ? "border-amber-300 bg-amber-50/35 dark:border-amber-800/70 dark:bg-amber-950/20"
+                : "border-border bg-card",
+            )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold text-foreground">
@@ -793,7 +886,14 @@ export function OrderPlanningWorkspace({
             {canManagePhase ? (
               <div className="mt-3 grid gap-3 @min-[32rem]:grid-cols-2">
                 <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                  <span>{l("orders_vorbereitungsunterlagen")}</span>
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span>{l("orders_vorbereitungsunterlagen")}</span>
+                    {!prepDocsReady ? (
+                      <StatusBadge tone="warning">
+                        {tx("Требует действия", "Offen")}
+                      </StatusBadge>
+                    ) : null}
+                  </span>
                   <NativeComboboxSelect
                     aria-label={l("orders_vorbereitungsunterlagen")}
                     value={planningForm.preparationDocumentsStatus}
@@ -805,7 +905,13 @@ export function OrderPlanningWorkspace({
                           event.target.value as OrderPlanningFormState["preparationDocumentsStatus"],
                       }))
                     }
-                    className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
+                    className={cn(
+                      selectClassName,
+                      "min-h-8 py-1 text-[13px]",
+                      !prepDocsReady &&
+                        planningForm.preparationDocumentsStatus === "pending" &&
+                        "border-amber-400 bg-background",
+                    )}
                   >
                     <option value="pending">
                       {preparationDocumentStatusLabel("pending")}
@@ -820,7 +926,14 @@ export function OrderPlanningWorkspace({
                 </label>
 
                 <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                  <span>{l("orders_dolmetscher_briefing")}</span>
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span>{l("orders_dolmetscher_briefing")}</span>
+                    {planning.interpreter_required && !briefingReady ? (
+                      <StatusBadge tone="warning">
+                        {tx("Требует действия", "Offen")}
+                      </StatusBadge>
+                    ) : null}
+                  </span>
                   <NativeComboboxSelect
                     aria-label={l("orders_dolmetscher_briefing")}
                     value={planningForm.interpreterBriefingStatus}
@@ -832,7 +945,14 @@ export function OrderPlanningWorkspace({
                           event.target.value as OrderPlanningFormState["interpreterBriefingStatus"],
                       }))
                     }
-                    className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
+                    className={cn(
+                      selectClassName,
+                      "min-h-8 py-1 text-[13px]",
+                      planning.interpreter_required &&
+                        !briefingReady &&
+                        planningForm.interpreterBriefingStatus !== "completed" &&
+                        "border-amber-400 bg-background",
+                    )}
                   >
                     <option value="not_needed">
                       {interpreterBriefingStatusLabel("not_needed")}
@@ -846,7 +966,22 @@ export function OrderPlanningWorkspace({
                   </NativeComboboxSelect>
                 </label>
 
-                <div className="flex justify-end @min-[32rem]:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 @min-[32rem]:col-span-2">
+                  {!prepDirty && (!prepDocsReady || !briefingReady) && !orderStepsLocked ? (
+                    <span className="text-xs text-amber-900 dark:text-amber-200">
+                      {!prepDocsReady
+                        ? tx(
+                            "Выберите «Отправлены» или «Не требуются» для подготовительных документов и нажмите «Сохранить подготовку».",
+                            "Wählen Sie bei Vorbereitungsunterlagen „Versendet“ oder „Nicht erforderlich“ und klicken Sie auf „Vorbereitung speichern“.",
+                          )
+                        : tx(
+                            "Отметьте брифинг переводчика как завершённый и нажмите «Сохранить подготовку».",
+                            "Markieren Sie das Dolmetscher-Briefing als abgeschlossen und klicken Sie auf „Vorbereitung speichern“.",
+                          )}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
                   <Button
                     type="button"
                     size="sm"

@@ -9,6 +9,7 @@ import {
 import type {
   AppointmentDetail,
   AppointmentFormState,
+  AppointmentKind,
   AppointmentRecurringActionScope,
   AppointmentStatus,
   BillingHandoffFormState,
@@ -86,19 +87,50 @@ export function blankAppointmentFormForCurrentUser(
 
 /**
  * Where a new appointment is started from: the calendar opened for a patient
- * (`?patient=`) or from an order workspace (`?order=&patient=`).
+ * (`?patient=`) or from an order workspace (`?order=&patient=`), optionally
+ * preselecting type (`?type=non_medical`) and slot (`?date=&time=`).
  */
 export type AppointmentCreateContext = {
   patientId?: string | null;
   orderId?: string | null;
+  appointmentType?: AppointmentKind | null;
+  date?: string | null;
+  timeStart?: string | null;
 };
+
+function parseAppointmentKindParam(raw: string | null): AppointmentKind | undefined {
+  const value = raw?.trim();
+  if (value === "medical" || value === "non_medical" || value === "internal") {
+    return value;
+  }
+  return undefined;
+}
+
+function parseIsoDateParam(raw: string | null): string | undefined {
+  const value = raw?.trim() ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+}
+
+function parseTimeParam(raw: string | null): string | undefined {
+  const value = raw?.trim() ?? "";
+  return /^\d{2}:\d{2}$/.test(value) ? value : undefined;
+}
 
 export function appointmentCreateContextFromSearch(
   searchParams: URLSearchParams,
-): { patientId: string; orderId: string } {
+): {
+  patientId: string;
+  orderId: string;
+  appointmentType?: AppointmentKind;
+  date?: string;
+  timeStart?: string;
+} {
   return {
     patientId: searchParams.get("patient")?.trim() ?? "",
     orderId: searchParams.get("order")?.trim() ?? "",
+    appointmentType: parseAppointmentKindParam(searchParams.get("type")),
+    date: parseIsoDateParam(searchParams.get("date")),
+    timeStart: parseTimeParam(searchParams.get("time")),
   };
 }
 
@@ -149,13 +181,41 @@ export function applyAppointmentCreateContext(
   context: AppointmentCreateContext,
 ): AppointmentFormState {
   const patientId = context.patientId?.trim() ?? "";
-  if (!patientId) return form;
   const orderId = context.orderId?.trim() ?? "";
-  return {
-    ...form,
-    patientId,
-    orderId: orderId || (form.patientId === patientId ? form.orderId : ""),
-  };
+  const appointmentType = context.appointmentType ?? undefined;
+  const date = context.date?.trim() ?? "";
+  const timeStart = context.timeStart?.trim() ?? "";
+  const timeEnd = timeStart
+    ? (addAppointmentDuration(timeStart, DEFAULT_APPOINTMENT_DURATION_MINUTES)?.timeEnd ?? "")
+    : "";
+
+  let next = form;
+  if (patientId) {
+    next = {
+      ...next,
+      patientId,
+      orderId: orderId || (next.patientId === patientId ? next.orderId : ""),
+    };
+  }
+  if (appointmentType && appointmentType !== next.appointmentType) {
+    next = {
+      ...next,
+      appointmentType,
+      carePathKind: "regular",
+      providerTaxonomyNodeId: "",
+      providerId: "",
+      doctorId: "",
+      skipMedicalProviderBinding: false,
+      interpreterNeeded: appointmentType === "medical" ? next.interpreterNeeded : false,
+    };
+  }
+  if (date) {
+    next = { ...next, date };
+  }
+  if (timeStart) {
+    next = { ...next, timeStart, timeEnd: timeEnd || next.timeEnd };
+  }
+  return next;
 }
 
 const APPOINTMENT_FORM_DIRTY_FIELDS: Array<keyof AppointmentFormState> = [

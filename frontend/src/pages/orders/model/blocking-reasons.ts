@@ -364,6 +364,7 @@ export const READINESS_GATES_ANCHOR_ID = "order-readiness-gates";
  */
 export const PLANNING_ANCHOR_IDS = {
   appointments: "order-planning-appointments",
+  nonMedical: "order-planning-non-medical",
   planAgreement: "order-planning-plan-agreement",
   interpreters: "order-planning-interpreters",
   control: "order-planning-control",
@@ -374,7 +375,7 @@ export const PLANNING_ANCHOR_IDS = {
 const PLANNING_REASON_ANCHORS: Record<string, string> = {
   "Treatment plan must be finalized before execution": PLANNING_ANCHOR_IDS.planAgreement,
   "At least one confirmed medical appointment is required": PLANNING_ANCHOR_IDS.appointments,
-  "Required non-medical services still need a confirmed booking": PLANNING_ANCHOR_IDS.appointments,
+  "Required non-medical services still need a confirmed booking": PLANNING_ANCHOR_IDS.nonMedical,
   "Interpreter is required but not assigned yet": PLANNING_ANCHOR_IDS.interpreters,
   "Assigned interpreter has not confirmed yet": PLANNING_ANCHOR_IDS.interpreters,
   "Interpreter briefing is still pending": PLANNING_ANCHOR_IDS.control,

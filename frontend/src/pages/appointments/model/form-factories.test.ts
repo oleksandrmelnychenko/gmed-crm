@@ -88,6 +88,38 @@ describe("appointment form factories", () => {
     ).toBe("");
   });
 
+  it("parses and applies non-medical type and slot from create search params", () => {
+    const context = appointmentCreateContextFromSearch(
+      new URLSearchParams({
+        patient: "patient-1",
+        order: "order-1",
+        type: "non_medical",
+        date: "2026-12-01",
+        time: "08:00",
+      }),
+    );
+    expect(context).toEqual({
+      patientId: "patient-1",
+      orderId: "order-1",
+      appointmentType: "non_medical",
+      date: "2026-12-01",
+      timeStart: "08:00",
+    });
+    const seeded = applyAppointmentCreateContext(
+      { ...blankAppointmentForm(), interpreterNeeded: true },
+      context,
+    );
+    expect(seeded).toMatchObject({
+      patientId: "patient-1",
+      orderId: "order-1",
+      appointmentType: "non_medical",
+      interpreterNeeded: false,
+      date: "2026-12-01",
+      timeStart: "08:00",
+      timeEnd: "09:00",
+    });
+  });
+
   it("hydrates edit forms with category, notes and recurrence values", () => {
     const detail = {
       id: "appointment-1",

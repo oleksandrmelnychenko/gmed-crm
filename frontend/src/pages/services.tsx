@@ -1405,8 +1405,14 @@ function useStaffServicesPageContent() {
 
   // `?service=<id>` (a bell notification about a service, e.g. a patient
   // request) opens that service once the list has it (concierge QA D-2).
+  // `?patient=<id>&order=<id>&create=1` (from an order's planning workspace)
+  // opens the create modal prefilled with that patient and order.
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkedServiceId = searchParams.get("service");
+  const deepLinkedCreate = searchParams.get("create") === "1";
+  const deepLinkedPatientId = searchParams.get("patient")?.trim() ?? "";
+  const deepLinkedOrderId = searchParams.get("order")?.trim() ?? "";
+  const deepLinkCreateHandledRef = useRef(false);
   useEffect(() => {
     if (!deepLinkedServiceId || loading) return;
     const target = items.find((item) => item.id === deepLinkedServiceId);
@@ -1420,6 +1426,39 @@ function useStaffServicesPageContent() {
       { replace: true },
     );
   }, [deepLinkedServiceId, items, loading, openServiceDetail, setSearchParams]);
+
+  useEffect(() => {
+    if (!deepLinkedCreate) {
+      deepLinkCreateHandledRef.current = false;
+      return;
+    }
+    if (!canCreateService || deepLinkCreateHandledRef.current) return;
+    deepLinkCreateHandledRef.current = true;
+    setCreateError("");
+    setCreateForm({
+      ...blankCreateServiceForm(defaultConciergeId),
+      patientId: deepLinkedPatientId,
+      orderId: deepLinkedPatientId ? deepLinkedOrderId : "",
+    });
+    lastAutoTitleRef.current = "";
+    lastAutoCostEstimateRef.current = "";
+    setCreateOpen(true);
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("create");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [
+    canCreateService,
+    deepLinkedCreate,
+    deepLinkedOrderId,
+    deepLinkedPatientId,
+    defaultConciergeId,
+    setSearchParams,
+  ]);
 
   const openEditService = useCallback(() => {
     if (!selectedService) return;

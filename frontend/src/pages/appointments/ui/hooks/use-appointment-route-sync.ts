@@ -6,7 +6,10 @@ import {
   type SetStateAction,
 } from "react";
 
-import type { AppointmentCreateContext } from "@/pages/appointments/model/form-factories";
+import {
+  appointmentCreateContextFromSearch,
+  type AppointmentCreateContext,
+} from "@/pages/appointments/model/form-factories";
 import type {
   FiltersState,
   OperationalScope,
@@ -169,7 +172,6 @@ export function useAppointmentRouteHydration({
   useEffect(() => {
     const appointmentParam = searchParams.get("appointment") ?? "";
     const createParam = searchParams.get("create") ?? "";
-    const orderParam = searchParams.get("order") ?? "";
 
     if (appointmentParam && appointmentParam !== selectedId) {
       openDetailWorkspace(appointmentParam);
@@ -183,9 +185,12 @@ export function useAppointmentRouteHydration({
       createHandledRef.current = false;
     } else if (canCreate && !createHandledRef.current) {
       createHandledRef.current = true;
-      onOpenCreateFromRoute({ patientId: patientParam, orderId: orderParam });
+      onOpenCreateFromRoute(appointmentCreateContextFromSearch(searchParams));
       const params = new URLSearchParams(searchParams);
       params.delete("create");
+      params.delete("type");
+      params.delete("date");
+      params.delete("time");
       setSearchParams(params, { replace: true });
     }
   }, [
@@ -194,7 +199,6 @@ export function useAppointmentRouteHydration({
     detailOpen,
     onOpenCreateFromRoute,
     openDetailWorkspace,
-    patientParam,
     searchParams,
     selectedId,
     setSearchParams,

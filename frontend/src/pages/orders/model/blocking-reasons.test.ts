@@ -272,12 +272,12 @@ describe("orderBlockingReasonSection", () => {
     expect(orderBlockingReasonAnchor("Treatment plan must be finalized before execution")).toBe(
       "order-planning-plan-agreement",
     );
-    for (const reason of [
-      "At least one confirmed medical appointment is required",
-      "Required non-medical services still need a confirmed booking",
-    ]) {
-      expect(orderBlockingReasonAnchor(reason), reason).toBe("order-planning-appointments");
-    }
+    expect(
+      orderBlockingReasonAnchor("At least one confirmed medical appointment is required"),
+    ).toBe("order-planning-appointments");
+    expect(
+      orderBlockingReasonAnchor("Required non-medical services still need a confirmed booking"),
+    ).toBe("order-planning-non-medical");
     for (const reason of [
       "Interpreter is required but not assigned yet",
       "Assigned interpreter has not confirmed yet",

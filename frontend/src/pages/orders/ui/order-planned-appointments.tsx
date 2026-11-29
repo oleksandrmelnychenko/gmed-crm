@@ -60,6 +60,8 @@ type OrderPlannedAppointmentsProps = {
   showReleaseButton?: boolean;
   /** Report portal-release counts upward so step 2 can show a live badge. */
   onPortalStateChange?: (state: { unreleased: number; pendingDrafts: number }) => void;
+  /** Base link for creating a non-medical appointment (`?create=1&type=non_medical`). */
+  nonMedicalAppointmentHref?: string;
 };
 
 type GroupBy = "grid" | "day" | "doctor";
@@ -212,6 +214,7 @@ export function OrderPlannedAppointments({
   onAddToEstimate,
   showReleaseButton = true,
   onPortalStateChange,
+  nonMedicalAppointmentHref,
 }: OrderPlannedAppointmentsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -565,6 +568,7 @@ export function OrderPlannedAppointments({
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}
+            nonMedicalAppointmentHref={nonMedicalAppointmentHref}
           />
         ) : null}
         {gridShown ? (

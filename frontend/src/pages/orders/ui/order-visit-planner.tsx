@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Check, ChevronLeft, ChevronRight, LoaderCircle, Trash2, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, Plus, Trash2, TriangleAlert } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { StaffLink } from "@/components/staff-link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui-shell";
@@ -124,6 +125,8 @@ type OrderVisitPlannerProps = {
   confirmingVisitIds?: readonly string[] | null;
   /** «Подтвердить» on a visit's card: the clinic confirmed the slot. */
   onConfirmVisit?: (appointmentId: string) => void;
+  /** Base link for creating a non-medical appointment (`?create=1&type=non_medical`). */
+  nonMedicalAppointmentHref?: string;
 };
 
 /** A work type of the order's estimate, as the pipeline names it. */
@@ -174,6 +177,7 @@ export function OrderVisitPlanner({
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
+  nonMedicalAppointmentHref,
 }: OrderVisitPlannerProps) {
   const draftMode = mode === "draft";
   const de = lang === "de";
@@ -674,6 +678,21 @@ export function OrderVisitPlanner({
               placeDraft(doctor, popover.date, popover.start);
             }}
           />
+          {!draftMode && nonMedicalAppointmentHref ? (
+            <div className="border-t border-border/60 pt-2">
+              <StaffLink
+                to={`${nonMedicalAppointmentHref}&date=${encodeURIComponent(popover.date)}&time=${encodeURIComponent(minutesToTime(popover.start))}`}
+                data-testid="order-visit-planner-non-medical"
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "h-7 w-full justify-center gap-1.5 text-xs",
+                )}
+              >
+                <Plus aria-hidden="true" className="size-3.5" />
+                {tx("Немедицинский приём", "Nicht-medizinischer Termin")}
+              </StaffLink>
+            </div>
+          ) : null}
           <Button type="button" variant="outline" size="sm" className="h-7 w-full" onClick={() => setPopover(null)}>
             {tx("Отмена", "Abbrechen")}
           </Button>
