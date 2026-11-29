@@ -388,6 +388,7 @@ type PatientDetailWorkspaceContentProps = {
   relationTypeLabel: (value: string) => string;
   relations: RelationItem[];
   reload: () => void;
+  reloadVersion?: number;
   roleColors: Record<string, string>;
   roleLabel: (value: string | null | undefined, tr: PatientsDictionary) => string;
   selectedAssignee: string;
@@ -560,6 +561,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     relationTypeLabel,
     relations,
     reload,
+    reloadVersion = 0,
     roleColors,
     roleLabel,
     selectedAssignee,
@@ -830,11 +832,13 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         <div className="flex flex-wrap items-center gap-2">
           {id ? (
             <PatientPortalHeaderActions
+              key={id}
               patientId={id}
               patientEmail={detail.email}
               assignments={assignments}
               servicePackages={servicePackages}
               lang={lang}
+              reloadKey={reloadVersion}
               onActivated={reload}
             />
           ) : null}
@@ -843,6 +847,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         {canPrintPatientLabel ? (
           <NativeComboboxSelect
             value=""
+            data-readonly="exempt"
             aria-label={l("patients_print_label")}
             title={l("patients_print_label")}
             hidePlaceholderOption
@@ -941,8 +946,10 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             <div className="space-y-4">
               {id ? (
                 <PatientOperationalSpotlight
+                  key={id}
                   patientId={id}
                   lang={lang}
+                  reloadKey={reloadVersion}
                   canViewOrders={canViewCareHistory}
                   canViewAppointments={canViewAppointments}
                   canCreateOrders={canCreateOrders}
@@ -1092,11 +1099,12 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
 
           {activeTab === "appointments" ? (
             <LazyPatientAppointmentsTab
+              key={detail.id}
               appointmentCarePathKindLabel={appointmentCarePathKindLabel}
               appointmentSheetOpen={appointmentSheetOpen}
               appointmentTypeLabel={appointmentTypeLabel}
               appointments={appointments}
-              canManage={canManage && !processingRestricted}
+              canManage={hasCapability(currentUser, "appointments.edit") && !processingRestricted}
               emptyLabel={emptyAppointmentsLabel}
               formatDate={formatDate}
               onAppointmentSheetOpenChange={onAppointmentSheetOpenChange}
@@ -1191,6 +1199,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
 
           {activeTab === "invoices" && canViewInvoices ? (
             <LazyPatientInvoicesTab
+              key={detail.id}
               l={l}
               commonNotSet={t.common_not_set}
               tabLoading={tabLoading}
@@ -1208,6 +1217,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               assignments={assignments}
               canManageInvoices={canManageInvoices}
               onBalanceChanged={refreshAccount}
+              onReload={reload}
               onOpenInvoice={onOpenInvoice}
               onManageInvoice={onManageInvoice}
               statusColors={statusColors}

@@ -17,6 +17,19 @@ export type OrderPipelineStage = {
   missing: string[];
 };
 
+export type OrderPipelineEstimateService = {
+  id: string;
+  description: string;
+  quantity: number;
+  status: string;
+  provider_id: string;
+  provider_name: string;
+  doctor_id: string | null;
+  doctor_name: string | null;
+  doctor_specialty?: string | null;
+  source_medical_appointment_id?: string | null;
+};
+
 export type OrderPipelineMedical =
   | { visible: false; required: boolean }
   | {
@@ -37,9 +50,12 @@ export type OrderPipelineMedical =
         status: string;
         name_de: string;
         name_ru: string;
+        duration_hours?: number | null;
+        specialization_code?: string | null;
         specialization_de: string;
         specialization_ru: string;
       }>;
+      estimate_services?: OrderPipelineEstimateService[];
     };
 
 export type OrderPipelineCareTeamMember = {

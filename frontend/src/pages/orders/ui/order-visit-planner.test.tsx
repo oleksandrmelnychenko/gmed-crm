@@ -72,4 +72,51 @@ describe("OrderVisitPlanner grid", () => {
     expect(thursday).toContain("bis 06:00");
     expect(dayColumn(html, "2026-12-04")).not.toContain("order-visit-planner-draft");
   });
+
+  it("renders the high-priority estimate queue above the grid with pending items first", () => {
+    stored.drafts = [];
+    const html = renderToStaticMarkup(
+      <OrderVisitPlanner
+        orderId="o-1"
+        lang="ru"
+        doctors={[mueller]}
+        onAddDoctor={() => {}}
+        onCreated={() => {}}
+        workTypes={[
+          {
+            id: "wt-1",
+            name_de: "Kardiologische Untersuchung",
+            name_ru: "Обследование кардиолога",
+            duration_hours: 2,
+            specialization_code: "cardiology",
+            specialization_de: "Kardiologie",
+            specialization_ru: "Кардиология",
+          },
+          {
+            id: "wt-2",
+            name_de: "MRT Kopf",
+            name_ru: "МРТ головы",
+            duration_hours: 1,
+            specialization_code: "radiology",
+            specialization_de: "Radiologie",
+            specialization_ru: "Радиология",
+          },
+        ]}
+        existingAppointments={[
+          {
+            id: "appt-1",
+            title: "Kardiologische Untersuchung",
+            appointment_type: "medical",
+            status: "confirmed",
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('data-testid="order-visit-planner-estimate"');
+    expect(html).toContain("осталось 1 из 2");
+    expect(html).toContain('data-estimate-state="pending"');
+    expect(html).toContain('data-estimate-state="scheduled"');
+    // Unscheduled high-priority item (МРТ головы) appears before the already-scheduled one.
+    expect(html.indexOf("МРТ головы")).toBeLessThan(html.indexOf("Обследование кардиолога"));
+  });
 });

@@ -5597,7 +5597,7 @@ async fn save_consent_choices(
     // After the send an option can only be withdrawn (owner 2026-10-26, a
     // DSGVO right); ticking more goes through the contact at GMED.
     // Staff record what the client says also after the send.
-    match if kind == AccessKind::Staff {
+    let already_sent = match if kind == AccessKind::Staff {
         Ok(false)
     } else {
         request_sent(&mut tx, lead_id).await
@@ -5609,9 +5609,9 @@ async fn save_consent_choices(
         {
             return request_already_sent();
         }
-        Ok(_) => {}
+        Ok(sent) => sent,
         Err(error) => return internal(error, "check the sent request"),
-    }
+    };
     let disclosure = current.as_ref().and_then(|c| c.disclosure.clone());
     if let Some(d) = &disclosure
         && body.choices.named_recipients != (d.allow_disclosure && d.consent_given)
@@ -5734,8 +5734,23 @@ async fn save_consent_choices(
     {
         return internal(error, "audit consent choices");
     }
-    if let Err(error) = sqlx::query("UPDATE leads SET portal_field_updates = portal_field_updates || jsonb_build_object('consent_form', jsonb_build_object('at', $2::timestamptz)), updated_at = now() WHERE id = $1")
-        .bind(lead_id).bind(chosen_at).execute(&mut *tx).await {
+    // Record both who saved (`kind`) and whether a post-submit DSGVO withdrawal
+    // took effect immediately (`sent_with_save`), so neither staff consent
+    // recording nor client channel withdrawal after submit permanently sets
+    // `changed_since_submit = true` (which blocks `lead_self_disclosure`).
+    let consent_update = json!({
+        "at": chosen_at,
+        "kind": kind.as_str(),
+        "sent_with_save": already_sent,
+    });
+    if let Err(error) = sqlx::query(
+        "UPDATE leads SET portal_field_updates = portal_field_updates || jsonb_build_object('consent_form', $2::jsonb), updated_at = now() WHERE id = $1",
+    )
+    .bind(lead_id)
+    .bind(&consent_update)
+    .execute(&mut *tx)
+    .await
+    {
         return internal(error, "mark consent choice update");
     }
     let (invalidated_count, invalidated) =

@@ -487,6 +487,8 @@ export function interpreterReportBillingSyncLabel(
       return t.appointments_billing_sync_missing_order;
     case "pending_sync":
       return t.appointments_billing_sync_pending;
+    case "reversed":
+      return t.invoices_cancelled;
     default:
       return t.appointments_billing_sync_none;
   }

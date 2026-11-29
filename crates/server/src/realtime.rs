@@ -776,14 +776,23 @@ pub async fn publish_concierge_operational_task_event(
         .into_iter()
         .flatten()
         .collect();
-    if let Ok(Some(row)) = sqlx::query("SELECT assigned_by, project_id FROM tasks WHERE id = $1")
-        .bind(task_id)
-        .fetch_optional(&state.db)
-        .await
+    let mut patient_id: Option<Uuid> = None;
+    if let Ok(Some(row)) = sqlx::query(
+        r#"SELECT t.assigned_by, t.project_id,
+                  COALESCE(t.patient_id, o.patient_id, a.patient_id) AS patient_id
+           FROM tasks t
+           LEFT JOIN orders o ON o.id = t.order_id
+           LEFT JOIN appointments a ON a.id = t.appointment_id
+           WHERE t.id = $1"#,
+    )
+    .bind(task_id)
+    .fetch_optional(&state.db)
+    .await
     {
         if let Ok(assigned_by) = row.try_get::<Uuid, _>("assigned_by") {
             target_user_ids.push(assigned_by);
         }
+        patient_id = row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten();
         if let Ok(Some(project_id)) = row.try_get::<Option<Uuid>, _>("project_id")
             && let Ok(project_users) = sqlx::query_scalar::<_, Uuid>(
                 r#"SELECT owner_id FROM crm_projects WHERE id = $1 AND archived_at IS NULL
@@ -797,17 +806,24 @@ pub async fn publish_concierge_operational_task_event(
             target_user_ids.extend(project_users);
         }
     }
+    if let Some(prev_assignee) = payload
+        .get("previous_assigned_to")
+        .and_then(|value| value.as_str())
+        .and_then(|value| Uuid::parse_str(value).ok())
+    {
+        target_user_ids.push(prev_assignee);
+    }
     target_user_ids.sort_unstable();
     target_user_ids.dedup();
-    publish_event(
-        state,
-        RealtimeEvent::new(event_type, "task", task_id)
-            .actor(actor_user_id)
-            .target_users(target_user_ids)
-            .roles(&["ceo"])
-            .payload(payload),
-    )
-    .await;
+    let mut event = RealtimeEvent::new(event_type, "task", task_id)
+        .actor(actor_user_id)
+        .target_users(target_user_ids)
+        .roles(&["ceo"])
+        .payload(payload);
+    if let Some(patient_id) = patient_id {
+        event = event.patient_id(patient_id);
+    }
+    publish_event(state, event).await;
 }
 
 pub async fn publish_workflow_checklist_event(

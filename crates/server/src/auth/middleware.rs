@@ -544,12 +544,10 @@ fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]
     }
     let module = event_type.split('.').next().unwrap_or_default();
     let required: &'static [Capability] = match module {
-        "concierge_operational_item" | "task" | "crm_project" | "concierge_expense" => {
-            &[C::TasksUse]
-        }
-        "case" => &[C::PatientsMedicalView],
+        "concierge_operational_item" | "task" | "crm_project" => &[C::TasksUse],
+        "concierge_expense" => &[C::ServicesView, C::InvoicesView, C::CompanyFinanceView],
+        "case" | "recommendation" => &[C::PatientsMedicalView],
         "patient"
-        | "recommendation"
         | "reminder"
         | "workflow_checklist_item"
         | "consent"

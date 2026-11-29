@@ -240,7 +240,7 @@ async fn create_task(
     };
     let due_date_payload = due_date.as_ref().map(|value| value.to_rfc3339());
 
-    let target_role = match load_active_assignable_role(&state, body.assigned_to).await {
+    let target_role = match load_active_assignable_role(&state, &auth, body.assigned_to).await {
         Ok(Some(role)) => role,
         Ok(None) => {
             return err(
@@ -434,6 +434,7 @@ fn is_valid_task_priority(value: &str) -> bool {
 
 async fn load_active_assignable_role(
     state: &AppState,
+    auth: &AuthUser,
     user_id: Uuid,
 ) -> Result<Option<String>, axum::response::Response> {
     let row = sqlx::query("SELECT role FROM users WHERE id = $1 AND is_active = true")
@@ -457,10 +458,12 @@ async fn load_active_assignable_role(
             "Failed to validate assignee",
         )
     })?;
-    if matches!(
-        role.as_str(),
-        "patient_manager" | "teamlead_interpreter" | "interpreter" | "concierge" | "billing"
-    ) {
+    if (role == "ceo" && auth.role == Role::Ceo)
+        || matches!(
+            role.as_str(),
+            "patient_manager" | "teamlead_interpreter" | "interpreter" | "concierge" | "billing"
+        )
+    {
         Ok(Some(role))
     } else {
         Ok(None)

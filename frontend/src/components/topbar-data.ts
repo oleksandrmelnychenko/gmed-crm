@@ -1053,6 +1053,14 @@ export function notificationHrefForRole(item: Notification, role: string) {
   if (item.entity_type === "order") return `/orders?order=${item.entity_id}`;
   if (item.entity_type === "appointment") return `/appointments?appointment=${item.entity_id}`;
   if (item.entity_type === "appointment_request") return "/appointments";
+  if (item.entity_type === "recommendation") {
+    const patientId =
+      typeof item.params?.patient_id === "string" && item.params.patient_id.trim()
+        ? item.params.patient_id.trim()
+        : null;
+    if (patientId) return `/patients/${patientId}?tab=clinical`;
+    return "/recommendations";
+  }
   // The service itself, for every staff role: the concierge's /concierge
   // redirects to the task board, where a patient request is not (QA D-2).
   if (item.entity_type === "concierge_service") return `/services?service=${item.entity_id}`;

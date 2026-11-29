@@ -505,6 +505,7 @@ async fn book_interpreter_in_tx(
         if let Err(e) = sqlx::query(
             "UPDATE appointments
                 SET interpreter_id = $2,
+                    interpreter_needed = true,
                     interpreter_response = CASE
                         WHEN interpreter_id IS DISTINCT FROM $2
                           OR interpreter_response IS NULL

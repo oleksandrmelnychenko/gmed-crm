@@ -27,6 +27,7 @@ import {
   type ConciergeProvider,
   type ConciergeService,
   type ConciergeTask,
+  type ConciergeTaskFilters,
   type ConciergeTaskStatus,
 } from "./model";
 import { ConciergeTaskDetailDialog } from "./task-detail-dialog";
@@ -53,7 +54,7 @@ import {
 import type { PatientSummary } from "@/pages/patients/model/list-model";
 import type { ConciergeTaskPatientOption } from "./task-event-dialog";
 
-type TaskProjectOption = { id: string; name: string; status: string };
+type TaskProjectOption = { id: string; name: string; status: string; created_by?: string };
 
 const copy = {
   de: {
@@ -133,6 +134,14 @@ export function ConciergeTaskManagerPage() {
   const hasLoadedRef = useRef(false);
   const createTaskRequestIdRef = useRef<string | null>(null);
   const taskParam = searchParams.get("task");
+  const timingParamRaw = searchParams.get("timing");
+  const timingParam: ConciergeTaskFilters["timing"] | undefined =
+    timingParamRaw === "overdue" ||
+    timingParamRaw === "today" ||
+    timingParamRaw === "upcoming" ||
+    timingParamRaw === "all"
+      ? timingParamRaw
+      : undefined;
   const now = useMemo(() => new Date(), [tasks, version]);
   const isPersonalConcierge = user?.role === "concierge" || user?.role === "interpreter";
   const taskListPath = useMemo(
@@ -311,7 +320,16 @@ export function ConciergeTaskManagerPage() {
       if (status === "completed" && updated.parent_task_id) void suggestParentCompletion(updated);
       return null;
     } catch (updateError) {
-      const conflict = updateError instanceof ApiRequestError && updateError.status === 409;
+      const errorCode =
+        updateError instanceof ApiRequestError &&
+        updateError.body &&
+        typeof updateError.body === "object" &&
+        "code" in updateError.body &&
+        typeof (updateError.body as { code?: unknown }).code === "string"
+          ? (updateError.body as { code: string }).code
+          : null;
+      const isSemanticConflict = Boolean(errorCode);
+      const conflict = updateError instanceof ApiRequestError && updateError.status === 409 && !isSemanticConflict;
       const message = conflict ? labels.statusConflict
         : !(updateError instanceof ApiRequestError) || (updateError.status ?? 500) >= 500 ? labels.updateFailed
           : conciergeTaskErrorMessage(updateError, lang, labels.updateFailed);
@@ -541,6 +559,7 @@ export function ConciergeTaskManagerPage() {
         assignees={assignees}
         lang={lang}
         now={now}
+        initialTiming={timingParam}
         canManageTeam={!isPersonalConcierge && assignees.some((assignee) => assignee.id !== user?.id)}
         updatingTaskId={updatingTaskId}
         deletingTaskId={deletingTaskId}
@@ -577,7 +596,14 @@ export function ConciergeTaskManagerPage() {
         showServiceLink={Boolean(editingTask?.concierge_service_id)}
         patients={patients}
         providers={providers}
-        projects={projects}
+        projects={
+          user?.role === "concierge"
+            ? projects.filter(
+                (project) =>
+                  project.created_by === user.id || project.id === editingTask?.project_id,
+              )
+            : projects
+        }
         initialPatientId={parentTask?.patient_id ?? searchParams.get("patient")}
         initialProviderId={parentTask?.provider_id ?? searchParams.get("provider")}
         initialProjectId={parentTask?.project_id ?? searchParams.get("project")}

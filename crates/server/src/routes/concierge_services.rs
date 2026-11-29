@@ -182,11 +182,11 @@ impl<'de> Deserialize<'de> for NullablePatchValue {
 #[serde(default)]
 struct UpdateConciergeServiceRequest {
     expected_updated_at: Option<String>,
-    provider_id: Option<Uuid>,
-    provider_service_id: Option<Uuid>,
-    assigned_concierge_id: Option<Uuid>,
+    provider_id: NullablePatchValue,
+    provider_service_id: NullablePatchValue,
+    assigned_concierge_id: NullablePatchValue,
     service_kind: Option<String>,
-    taxonomy_node_id: Option<Uuid>,
+    taxonomy_node_id: NullablePatchValue,
     title: Option<String>,
     status: Option<String>,
     billing_status: Option<String>,
@@ -199,7 +199,7 @@ struct UpdateConciergeServiceRequest {
     cost_estimate: NullablePatchValue,
     actual_cost: NullablePatchValue,
     quantity: Option<f64>,
-    unit_price: Option<f64>,
+    unit_price: NullablePatchValue,
     currency: Option<String>,
     service_notes: NullablePatchValue,
     patient_visible_note: NullablePatchValue,
@@ -831,13 +831,31 @@ async fn create_my_concierge_service(
     .to_string();
     if let Ok(notification_rows) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-           SELECT DISTINCT pa.user_id, 'concierge_service_request', $2, $3, 'concierge_service', $1
-           FROM patient_assignments pa
-           JOIN users u ON u.id = pa.user_id
-           WHERE pa.patient_id = $4
-             AND pa.revoked_at IS NULL
-             AND u.is_active = true
-             AND u.role IN ('patient_manager', 'concierge')
+           SELECT recipients.user_id, 'concierge_service_request', $2, $3, 'concierge_service', $1
+           FROM (
+               SELECT pa.user_id
+               FROM patient_assignments pa
+               JOIN users u ON u.id = pa.user_id
+               WHERE pa.patient_id = $4
+                 AND pa.revoked_at IS NULL
+                 AND u.is_active = true
+                 AND u.role IN ('patient_manager', 'concierge', 'ceo')
+               UNION
+               -- A patient with no assigned PM/concierge: every active CEO hears about it.
+               SELECT ceo.id AS user_id
+               FROM users ceo
+               WHERE ceo.is_active = true
+                 AND ceo.role = 'ceo'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM patient_assignments pa
+                     JOIN users staff ON staff.id = pa.user_id
+                     WHERE pa.patient_id = $4
+                       AND pa.revoked_at IS NULL
+                       AND staff.is_active = true
+                       AND staff.role IN ('patient_manager', 'concierge')
+                 )
+           ) AS recipients
            RETURNING id, user_id"#,
     )
     .bind(service_id)
@@ -1058,12 +1076,24 @@ async fn notify_staff_of_withdrawn_request(
              AND (
                  u.id = $5
                  OR (
-                     u.role IN ('patient_manager', 'concierge')
+                     u.role IN ('patient_manager', 'concierge', 'ceo')
                      AND EXISTS (
                          SELECT 1 FROM patient_assignments pa
                          WHERE pa.patient_id = $4
                            AND pa.user_id = u.id
                            AND pa.revoked_at IS NULL
+                     )
+                 )
+                 OR (
+                     u.role = 'ceo'
+                     AND NOT EXISTS (
+                         SELECT 1
+                         FROM patient_assignments pa
+                         JOIN users staff ON staff.id = pa.user_id
+                         WHERE pa.patient_id = $4
+                           AND pa.revoked_at IS NULL
+                           AND staff.is_active = true
+                           AND staff.role IN ('patient_manager', 'concierge')
                      )
                  )
              )
@@ -1138,6 +1168,17 @@ async fn list_concierge_services(
     };
 
     let redact_medical = !auth.role.can_see_medical_data();
+    let role_scope_mode: &str =
+        if auth.role.has_full_access() || matches!(auth.role, Role::CeoAssistant | Role::Billing) {
+            "all"
+        } else if auth.role == Role::Concierge {
+            "concierge"
+        } else if access::requires_patient_assignment(auth.role) {
+            "assigned"
+        } else {
+            "none"
+        };
+    let role_db_name = access::role_db_name(auth.role).unwrap_or_default();
 
     let sql = format!(
         r#"{SERVICE_ROW_SELECT}
@@ -1212,6 +1253,41 @@ async fn list_concierge_services(
                 )
              )
              AND ($10::uuid IS NULL OR COALESCE(cs.order_id, a.order_id) = $10)
+             -- Apply role scope BEFORE LIMIT 200 so assigned patients' services
+             -- are never truncated by newer services of other patients.
+             AND (
+                 $12::text = 'all'
+                 OR ($12::text = 'concierge' AND (
+                     cs.assigned_concierge_id = $13
+                     OR EXISTS (
+                         SELECT 1 FROM patient_assignments pa
+                         WHERE pa.patient_id = cs.patient_id
+                           AND pa.user_id = $13
+                           AND pa.revoked_at IS NULL
+                     )
+                 ))
+                 OR ($12::text = 'assigned' AND EXISTS (
+                     SELECT 1 FROM patient_assignments pa
+                     WHERE pa.patient_id = cs.patient_id
+                       AND pa.user_id = $13
+                       AND pa.revoked_at IS NULL
+                 ))
+             )
+             AND (
+                 $14::text = 'ceo'
+                 OR NOT EXISTS (
+                     SELECT 1 FROM staff_user_access_rules rar
+                     WHERE rar.user_id = $13
+                       AND rar.granted_for_role = $14
+                       AND rar.resource_type = 'patient'
+                       AND rar.capability = 'view'
+                       AND rar.effect = 'deny'
+                       AND rar.revoked_at IS NULL
+                       AND rar.valid_from <= now()
+                       AND (rar.valid_until IS NULL OR rar.valid_until > now())
+                       AND (rar.scope_type = 'all' OR (rar.scope_type = 'record' AND rar.resource_id = cs.patient_id))
+                 )
+             )
            ORDER BY COALESCE(cs.starts_at, cs.created_at) DESC, cs.created_at DESC
            LIMIT 200"#
     );
@@ -1227,6 +1303,9 @@ async fn list_concierge_services(
         .bind(query.taxonomy_node_id)
         .bind(query.order_id)
         .bind(redact_medical)
+        .bind(role_scope_mode)
+        .bind(auth.user_id)
+        .bind(role_db_name)
         .fetch_all(&state.db)
         .await
     {
@@ -1343,7 +1422,12 @@ async fn delete_concierge_service(
     }
 
     let has_expenses = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM concierge_expense_submissions WHERE concierge_service_id = $1)",
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM concierge_expense_submissions e
+               WHERE e.concierge_service_id = $1
+                  OR e.task_id IN (SELECT t.id FROM tasks t WHERE t.concierge_service_id = $1)
+           )"#,
     )
     .bind(service_id)
     .fetch_one(&state.db)
@@ -1364,10 +1448,15 @@ async fn delete_concierge_service(
     // Key custody and partner contacts are append-only history (who held the
     // key, what the partner confirmed); deleting the service would delete it.
     let has_history = match sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS (SELECT 1 FROM concierge_service_key_events WHERE concierge_service_id = $1)
+        r#"SELECT EXISTS (
+                   SELECT 1 FROM concierge_service_key_events ke
+                   WHERE ke.concierge_service_id = $1
+                      OR ke.task_id IN (SELECT t.id FROM tasks t WHERE t.concierge_service_id = $1)
+               )
                OR EXISTS (
-                   SELECT 1 FROM concierge_service_partner_interactions
-                   WHERE concierge_service_id = $1
+                   SELECT 1 FROM concierge_service_partner_interactions pi
+                   WHERE pi.concierge_service_id = $1
+                      OR pi.task_id IN (SELECT t.id FROM tasks t WHERE t.concierge_service_id = $1)
                )"#,
     )
     .bind(service_id)
@@ -1478,7 +1567,8 @@ async fn concierge_service_billing_reversal_options(
     Extension(auth): Extension<AuthUser>,
     Path(service_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing])
+    {
         return response;
     }
     let service = match load_service_row(&state, service_id).await {
@@ -1490,21 +1580,27 @@ async fn concierge_service_billing_reversal_options(
         return response;
     }
     let patient_id: Uuid = service.try_get("patient_id").unwrap_or_default();
-    let appointment_order_id = match service
-        .try_get::<Option<Uuid>, _>("appointment_id")
-        .unwrap_or_default()
-    {
-        Some(appointment_id) => {
-            sqlx::query_scalar::<_, Option<Uuid>>("SELECT order_id FROM appointments WHERE id = $1")
-                .bind(appointment_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten()
-                .flatten()
-        }
-        None => None,
-    };
+    let direct_order_id = service
+        .try_get::<Option<Uuid>, _>("direct_order_id")
+        .ok()
+        .flatten();
+    let appointment_order_id = direct_order_id.or(
+        match service
+            .try_get::<Option<Uuid>, _>("appointment_id")
+            .unwrap_or_default()
+        {
+            Some(appointment_id) => sqlx::query_scalar::<_, Option<Uuid>>(
+                "SELECT order_id FROM appointments WHERE id = $1",
+            )
+            .bind(appointment_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten(),
+            None => None,
+        },
+    );
     let mut conn = match state.db.acquire().await {
         Ok(conn) => conn,
         Err(error) => {
@@ -1582,7 +1678,8 @@ async fn cancel_concierge_service_with_billing_reversal(
     Path(service_id): Path<Uuid>,
     Json(body): Json<CancelWithBillingReversalRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing])
+    {
         return response;
     }
     let reason = body.reason.trim();
@@ -1715,6 +1812,35 @@ async fn cancel_concierge_service_with_billing_reversal(
         None => Vec::new(),
     };
 
+    // Refuse to mark a service `reversed` if it is billed directly on an open
+    // F-C8 invoice (`invoice_concierge_service_lines`) that has neither been
+    // cancelled nor 100% credited.
+    let live_fc8_invoice: Option<String> = match sqlx::query_scalar(
+        r#"SELECT COALESCE(invoice.invoice_number, invoice.id::text)
+           FROM invoice_concierge_service_lines link
+           JOIN invoices invoice ON invoice.id = link.invoice_id
+           WHERE link.concierge_service_id = $1
+             AND invoice.status <> 'cancelled'
+             AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
+           ORDER BY link.created_at DESC
+           LIMIT 1"#,
+    )
+    .bind(service_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return failed(error),
+    };
+    if let Some(invoice_label) = live_fc8_invoice {
+        return conflict_with_code(
+            "concierge_service_invoiced_directly",
+            &format!(
+                "This service is billed directly on invoice {invoice_label}; cancel or credit that invoice before reversing the service"
+            ),
+        );
+    }
+
     let mut reversal = None;
     if let Some(line_id) = body.order_leistung_id {
         match service_reversal::reverse_order_service_in_tx(
@@ -1755,6 +1881,17 @@ async fn cancel_concierge_service_with_billing_reversal(
     .bind(body.order_leistung_id)
     .execute(&mut *tx)
     .await
+    {
+        discard(reversal).await;
+        return failed(error);
+    }
+    if let Some((task_id, _)) = &task_row
+        && let Err(error) = sqlx::query(
+            "UPDATE tasks SET billing_status = 'reversed', updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await
     {
         discard(reversal).await;
         return failed(error);
@@ -1980,19 +2117,77 @@ async fn link_concierge_service_order(
     let previous_order_id = service
         .try_get::<Option<Uuid>, _>("direct_order_id")
         .unwrap_or_default();
+    let billing_status = service
+        .try_get::<String, _>("billing_status")
+        .unwrap_or_else(|_| "draft".to_string());
+    if service_tasks::is_financially_locked(&billing_status) {
+        return conflict_with_code(
+            service_tasks::AMOUNTS_LOCKED_CODE,
+            "Cannot change the linked order of a billed or settled concierge service",
+        );
+    }
+    let has_live_invoice = match sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM invoice_concierge_service_lines link
+               JOIN invoices invoice ON invoice.id = link.invoice_id
+               WHERE link.concierge_service_id = $1
+                 AND invoice.status <> 'cancelled'
+                 AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
+           )"#,
+    )
+    .bind(service_id)
+    .fetch_one(&state.db)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, service_id = %service_id, "check live invoices before linking concierge service order");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if has_live_invoice {
+        return conflict_with_code(
+            service_tasks::AMOUNTS_LOCKED_CODE,
+            "Cannot change the linked order while this concierge service is on an open invoice or draft",
+        );
+    }
     if let Some(order_id) = body.order_id
         && let Err(response) = validate_service_order(&state, patient_id, order_id).await
     {
         return response;
     }
+    let mut tx = match state.db.begin().await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, service_id = %service_id, "begin concierge service order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
     if let Err(error) =
         sqlx::query("UPDATE concierge_services SET order_id = $2, updated_at = now() WHERE id = $1")
             .bind(service_id)
             .bind(body.order_id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await
     {
         tracing::error!(error = %error, service_id = %service_id, "link concierge service to order");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(error) = sqlx::query(
+        "UPDATE tasks SET order_id = $2, updated_at = now()
+         WHERE concierge_service_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(service_id)
+    .bind(body.order_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %error, service_id = %service_id, "sync task order_id for concierge service");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, service_id = %service_id, "commit concierge service order link");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     state.audit_sender.try_send(audit::domain_event(
@@ -3496,11 +3691,15 @@ async fn book_task_provider(
         }
     };
     let task_row = match sqlx::query(
-        r#"SELECT id, assigned_to, assigned_by, provider_id, concierge_service_id,
-                  status, service_status, billing_status, currency
-           FROM tasks
-           WHERE id = $1 AND deleted_at IS NULL
-           FOR UPDATE"#,
+        r#"SELECT t.id, t.assigned_to, t.assigned_by, t.provider_id, t.concierge_service_id,
+                  t.status, t.service_status,
+                  COALESCE(cs.billing_status, t.billing_status) AS billing_status,
+                  t.currency,
+                  t.archived_at IS NOT NULL AS archived
+           FROM tasks t
+           LEFT JOIN concierge_services cs ON cs.id = t.concierge_service_id
+           WHERE t.id = $1 AND t.deleted_at IS NULL
+           FOR UPDATE OF t"#,
     )
     .bind(task_id)
     .fetch_optional(&mut *transaction)
@@ -3521,6 +3720,12 @@ async fn book_task_provider(
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(response) => return response,
+    }
+    if task_row.try_get::<bool, _>("archived").unwrap_or(false) {
+        return err(
+            StatusCode::CONFLICT,
+            "Restore the archived task before booking a provider",
+        );
     }
     if matches!(task.status.as_str(), "completed" | "cancelled") {
         return err(
@@ -4486,9 +4691,11 @@ async fn apply_task_partner_quote_as_cost_estimate(
         r#"SELECT interaction.provider_id, interaction.quoted_cost,
                   interaction.quoted_currency, interaction.concierge_service_id,
                   decision.id AS decision_id, task.currency,
-                  task.billing_status, task.status
+                  COALESCE(cs.billing_status, task.billing_status) AS billing_status,
+                  task.status
            FROM concierge_service_partner_interactions interaction
            JOIN tasks task ON task.id = interaction.task_id
+           LEFT JOIN concierge_services cs ON cs.id = task.concierge_service_id
            LEFT JOIN concierge_service_cost_estimate_decisions decision
              ON decision.partner_interaction_id = interaction.id
            WHERE interaction.id = $1 AND interaction.task_id = $2
@@ -4610,6 +4817,9 @@ async fn apply_task_partner_quote_as_cost_estimate(
         .execute(&mut *transaction)
         .await
     {
+        if let Some(response) = service_tasks::service_state_error_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, task_id = %task_id, service_id = %service_id, "sync legacy service cost estimate");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -5122,8 +5332,50 @@ async fn update_concierge_service(
             "Service title is required (max 255)",
         );
     }
-    let provider_service_pricing = match body.provider_service_id {
-        Some(provider_service_id) => {
+    // Fields the caller's role receives redacted come back from its editor
+    // as empty values; saving them must not wipe what was stored.
+    let redaction = service_redaction_for_role(&existing, auth.role);
+    let unchanged = NullablePatchValue::Missing;
+
+    let current_provider_id = existing
+        .try_get::<Option<Uuid>, _>("provider_id")
+        .unwrap_or_default();
+    let existing_provider_service = existing
+        .try_get::<Option<Uuid>, _>("provider_service_id")
+        .unwrap_or_default();
+    let existing_taxonomy_node_id = existing
+        .try_get::<Option<Uuid>, _>("taxonomy_node_id")
+        .unwrap_or_default();
+
+    let provider_id_patch =
+        visible_patch(&body.provider_id, redaction.medical_provider, &unchanged);
+    let provider_service_id_patch = visible_patch(
+        &body.provider_service_id,
+        redaction.medical_provider,
+        &unchanged,
+    );
+    let requested_provider_id =
+        match parse_optional_uuid_patch(provider_id_patch, current_provider_id, "provider_id") {
+            Ok(value) => value,
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        };
+    let mut resolved_provider_service_id = match parse_optional_uuid_patch(
+        provider_service_id_patch,
+        existing_provider_service,
+        "provider_service_id",
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let provider_changed = requested_provider_id != current_provider_id;
+    // Changing or clearing the partner without explicitly sending a catalog
+    // service must clear the previous partner's catalog service link.
+    if provider_changed && !provider_service_id_patch.is_present() {
+        resolved_provider_service_id = None;
+    }
+    let provider_service_changed = resolved_provider_service_id != existing_provider_service;
+    let provider_service_pricing = match resolved_provider_service_id {
+        Some(provider_service_id) if provider_service_changed || provider_changed => {
             match load_provider_service_pricing(&state, provider_service_id).await {
                 Ok(Some(value)) => Some(value),
                 Ok(None) => {
@@ -5135,10 +5387,10 @@ async fn update_concierge_service(
                 Err(resp) => return resp,
             }
         }
-        None => None,
+        _ => None,
     };
-    let provider_id_update = match (
-        body.provider_id,
+    let resolved_provider_id = match (
+        requested_provider_id,
         provider_service_pricing
             .as_ref()
             .map(|service| service.provider_id),
@@ -5149,31 +5401,52 @@ async fn update_concierge_service(
                 "provider_service_id must belong to provider_id",
             );
         }
+        (None, Some(_)) if matches!(provider_id_patch, NullablePatchValue::Null) => {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "provider_service_id must belong to provider_id",
+            );
+        }
         (Some(provider_id), _) => Some(provider_id),
         (None, Some(service_provider_id)) => Some(service_provider_id),
         (None, None) => None,
     };
 
-    if let Some(provider_id) = provider_id_update
-        && let Err(resp) = validate_non_medical_provider(&state, provider_id).await
+    if let Some(provider_id) = resolved_provider_id
+        && resolved_provider_id != current_provider_id
     {
-        return resp;
+        if let Err(resp) = validate_non_medical_provider(&state, provider_id).await {
+            return resp;
+        }
+        if let Err(resp) = ensure_provider_accepts_new_work(&state, provider_id).await {
+            return resp;
+        }
     }
-    let current_provider_id = existing
-        .try_get::<Option<Uuid>, _>("provider_id")
-        .unwrap_or_default();
-    if let Some(provider_id) = provider_id_update
-        && Some(provider_id) != current_provider_id
-        && let Err(resp) = ensure_provider_accepts_new_work(&state, provider_id).await
-    {
-        return resp;
-    }
-    if let Some(taxonomy_node_id) = body.taxonomy_node_id
+    let resolved_taxonomy_node_id = match parse_optional_uuid_patch(
+        &body.taxonomy_node_id,
+        existing_taxonomy_node_id,
+        "taxonomy_node_id",
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Some(taxonomy_node_id) = resolved_taxonomy_node_id
+        && resolved_taxonomy_node_id != existing_taxonomy_node_id
         && let Err(resp) = validate_non_medical_taxonomy_node(&state, taxonomy_node_id).await
     {
         return resp;
     }
-    if let Some(assignee_id) = body.assigned_concierge_id {
+    let resolved_assigned_concierge_id = match parse_optional_uuid_patch(
+        &body.assigned_concierge_id,
+        existing_assignee,
+        "assigned_concierge_id",
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Some(assignee_id) = resolved_assigned_concierge_id
+        && resolved_assigned_concierge_id != existing_assignee
+    {
         match load_active_concierge_role(&state, assignee_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
@@ -5185,11 +5458,6 @@ async fn update_concierge_service(
             Err(resp) => return resp,
         }
     }
-
-    // Fields the caller's role receives redacted come back from its editor
-    // as empty values; saving them must not wipe what was stored.
-    let redaction = service_redaction_for_role(&existing, auth.role);
-    let unchanged = NullablePatchValue::Missing;
     let booking_reference = match parse_optional_text_patch(
         visible_patch(
             &body.booking_reference,
@@ -5303,11 +5571,12 @@ async fn update_concierge_service(
                     .try_get::<String, _>("service_kind")
                     .unwrap_or_default()
             });
-            let taxonomy_code_after = match body.taxonomy_node_id {
-                Some(taxonomy_node_id) => load_taxonomy_code(&state, Some(taxonomy_node_id)).await,
-                None => existing
+            let taxonomy_code_after = if resolved_taxonomy_node_id != existing_taxonomy_node_id {
+                load_taxonomy_code(&state, resolved_taxonomy_node_id).await
+            } else {
+                existing
                     .try_get::<Option<String>, _>("taxonomy_node_code")
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
             };
             let details_kind =
                 details::details_kind(&service_kind_after, taxonomy_code_after.as_deref());
@@ -5361,19 +5630,6 @@ async fn update_concierge_service(
         },
         None => None,
     };
-    let unit_price = match provider_service_pricing.as_ref() {
-        Some(service) => match service.unit_price {
-            Some(value) => Some(value),
-            None => match normalize_optional_non_negative(body.unit_price, "unit_price") {
-                Ok(value) => value,
-                Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
-            },
-        },
-        None => match normalize_optional_non_negative(body.unit_price, "unit_price") {
-            Ok(value) => value,
-            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
-        },
-    };
     let existing_quantity = existing
         .try_get::<rust_decimal::Decimal, _>("quantity")
         .ok()
@@ -5394,6 +5650,34 @@ async fn update_concierge_service(
         .ok()
         .flatten()
         .and_then(|value| value.to_string().parse::<f64>().ok());
+    let requested_unit_price = match parse_optional_non_negative_patch(
+        &body.unit_price,
+        existing_unit_price,
+        "unit_price",
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let resolved_unit_price = if provider_service_changed {
+        match provider_service_pricing.as_ref() {
+            Some(service) => service.unit_price.or_else(|| {
+                if body.unit_price.is_present() {
+                    requested_unit_price
+                } else {
+                    None
+                }
+            }),
+            None => {
+                if body.unit_price.is_present() {
+                    requested_unit_price
+                } else {
+                    None
+                }
+            }
+        }
+    } else {
+        requested_unit_price
+    };
     let requested_cost_estimate = match parse_optional_non_negative_patch(
         &body.cost_estimate,
         existing_cost_estimate,
@@ -5410,20 +5694,36 @@ async fn update_concierge_service(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    let cost_estimate = match unit_price.or(existing_unit_price) {
+    let money_changed = |next: Option<f64>, current: Option<f64>| match (next, current) {
+        (Some(next), Some(current)) => (next - current).abs() >= 0.005,
+        (None, None) => false,
+        _ => true,
+    };
+    let quantity_changed = quantity.is_some_and(|value| (value - existing_quantity).abs() >= 0.005);
+    let unit_price_changed = money_changed(resolved_unit_price, existing_unit_price);
+    let cost_estimate_explicitly_changed = body.cost_estimate.is_present()
+        && money_changed(requested_cost_estimate, existing_cost_estimate);
+    // Only recalculate cost_estimate from quantity * unit_price when pricing
+    // inputs actually changed and the caller did not supply a custom estimate
+    // (fixes overwriting custom estimates and locking billed services on save).
+    let cost_estimate = match resolved_unit_price {
         Some(value)
-            if body.provider_service_id.is_some()
-                || body.quantity.is_some()
-                || body.unit_price.is_some() =>
+            if (provider_service_changed || quantity_changed || unit_price_changed)
+                && !cost_estimate_explicitly_changed
+                && !matches!(body.cost_estimate, NullablePatchValue::Null) =>
         {
             Some(round_money(quantity.unwrap_or(existing_quantity) * value))
         }
         _ => requested_cost_estimate,
     };
     let currency = body.currency.or_else(|| {
-        provider_service_pricing
-            .as_ref()
-            .map(|service| service.currency.clone())
+        if provider_service_changed {
+            provider_service_pricing
+                .as_ref()
+                .map(|service| service.currency.clone())
+        } else {
+            None
+        }
     });
 
     let existing_billing = existing
@@ -5432,27 +5732,17 @@ async fn update_concierge_service(
     // Q3: the amounts of a billed or settled service are locked; the forms
     // resend unchanged values with every save.
     if service_tasks::is_financially_locked(&existing_billing) {
-        let money_changed = |next: Option<f64>, current: Option<f64>| match (next, current) {
-            (Some(next), Some(current)) => (next - current).abs() >= 0.005,
-            (None, None) => false,
-            _ => true,
-        };
         let existing_currency = existing
             .try_get::<String, _>("currency")
             .unwrap_or_default();
-        let existing_provider_service = existing
-            .try_get::<Option<Uuid>, _>("provider_service_id")
-            .unwrap_or_default();
         if money_changed(cost_estimate, existing_cost_estimate)
             || money_changed(actual_cost, existing_actual_cost)
-            || quantity.is_some_and(|value| (value - existing_quantity).abs() >= 0.005)
-            || (unit_price.is_some() && money_changed(unit_price, existing_unit_price))
+            || quantity_changed
+            || unit_price_changed
             || currency
                 .as_ref()
                 .is_some_and(|value| !value.trim().eq_ignore_ascii_case(&existing_currency))
-            || body
-                .provider_service_id
-                .is_some_and(|value| Some(value) != existing_provider_service)
+            || provider_service_changed
         {
             return conflict_with_code(
                 service_tasks::AMOUNTS_LOCKED_CODE,
@@ -5489,21 +5779,22 @@ async fn update_concierge_service(
         Some("billed") | Some("settled") => Some(chrono::Utc::now()),
         _ => None,
     };
-    let cost_estimate_changed = match (cost_estimate, existing_cost_estimate) {
-        (Some(next), Some(current)) => (next - current).abs() >= 0.005,
-        (None, None) => false,
-        _ => true,
-    };
+    let cost_estimate_changed = money_changed(cost_estimate, existing_cost_estimate);
     let audit_status = requested_status.clone();
     let audit_billing_status = billing_status_update.clone();
-    let audit_assigned_concierge_id = body.assigned_concierge_id;
+    let audit_assigned_concierge_id = resolved_assigned_concierge_id;
+    let assignee_changed = resolved_assigned_concierge_id != existing_assignee;
 
-    let task_id = match (requested_status.as_deref(), standalone) {
-        (Some(_), false) => match ensure_task_for_service(&state, service_id).await {
+    let require_service_task = requested_status.is_some() && !standalone;
+    let task_id = if require_service_task {
+        match ensure_task_for_service(&state, service_id).await {
             Ok(value) => Some(value),
             Err(response) => return response,
-        },
-        _ => None,
+        }
+    } else if assignee_changed || billing_status_update.is_some() {
+        task_state.linked_task_id
+    } else {
+        None
     };
 
     let failed = |error: sqlx::Error| {
@@ -5527,7 +5818,7 @@ async fn update_concierge_service(
                       task.archived_at IS NOT NULL AS archived, author.role AS author_role
                FROM tasks task
                JOIN users author ON author.id = task.assigned_by
-               WHERE task.id = $1
+               WHERE task.id = $1 AND task.deleted_at IS NULL
                FOR UPDATE OF task"#,
         )
         .bind(task_id)
@@ -5535,7 +5826,10 @@ async fn update_concierge_service(
         .await
         {
             Ok(Some(row)) => Some((task_id, row)),
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Service task not found"),
+            Ok(None) if require_service_task => {
+                return err(StatusCode::NOT_FOUND, "Service task not found");
+            }
+            Ok(None) => None,
             Err(error) => return failed(error),
         },
         None => None,
@@ -5564,6 +5858,8 @@ async fn update_concierge_service(
     let mut checklist_changes = Vec::new();
     let mut task_change: Option<(Uuid, Uuid, String, String)> = None;
     let mut author_notification: Option<(Uuid, Uuid, Uuid)> = None;
+    let mut reassigned_task_event: Option<(Uuid, Uuid, Uuid)> = None;
+    let mut reassignment_notification: Option<(Uuid, Uuid, Uuid)> = None;
     if let (Some((task_id, task)), Some(target)) = (task_row.as_ref(), requested_status.as_deref())
     {
         let task_status = task.try_get::<String, _>("status").unwrap_or_default();
@@ -5670,8 +5966,8 @@ async fn update_concierge_service(
 
     if let Err(error) = sqlx::query(
         r#"UPDATE concierge_services
-           SET provider_id = COALESCE($2, provider_id),
-               assigned_concierge_id = COALESCE($3, assigned_concierge_id),
+           SET provider_id = $2,
+               assigned_concierge_id = $3,
                service_kind = COALESCE($4, service_kind),
                title = COALESCE($5, title),
                billing_status = COALESCE($6, billing_status),
@@ -5690,20 +5986,20 @@ async fn update_concierge_service(
                    WHEN $18::timestamptz IS NOT NULL THEN COALESCE(billed_at, $18)
                    ELSE billed_at
                END,
-               taxonomy_node_id = COALESCE($19, taxonomy_node_id),
-               provider_service_id = COALESCE($20, provider_service_id),
+               taxonomy_node_id = $19,
+               provider_service_id = $20,
                quantity = COALESCE($21, quantity),
-               unit_price = COALESCE($22, unit_price),
+               unit_price = $22,
                patient_visible_note = $23,
                details = COALESCE($24, details)
            WHERE id = $1"#,
     )
     .bind(service_id)
-    .bind(provider_id_update)
-    .bind(body.assigned_concierge_id)
+    .bind(resolved_provider_id)
+    .bind(resolved_assigned_concierge_id)
     .bind(body.service_kind)
     .bind(body.title.map(|value| value.trim().to_string()))
-    .bind(billing_status_update)
+    .bind(billing_status_update.as_deref())
     .bind(booking_reference)
     .bind(vendor_name)
     .bind(vendor_contact)
@@ -5716,10 +6012,10 @@ async fn update_concierge_service(
     .bind(service_notes)
     .bind(billing_notes)
     .bind(billed_at)
-    .bind(body.taxonomy_node_id)
-    .bind(body.provider_service_id)
+    .bind(resolved_taxonomy_node_id)
+    .bind(resolved_provider_service_id)
     .bind(quantity)
-    .bind(unit_price)
+    .bind(resolved_unit_price)
     .bind(patient_visible_note)
     .bind(details_update)
     .execute(&mut *tx)
@@ -5727,6 +6023,80 @@ async fn update_concierge_service(
     {
         return failed(error);
     }
+
+    // Keep the canonical service task's assignee and billing_status in lockstep
+    // with the concierge service (H21 + M13).
+    if let Some((linked_task_id, task)) = task_row.as_ref() {
+        if assignee_changed && let Some(next_assignee) = resolved_assigned_concierge_id {
+            let prev_assignee = task.try_get::<Uuid, _>("assigned_to").unwrap_or_default();
+            if prev_assignee != next_assignee {
+                if let Err(error) = sqlx::query(
+                    "UPDATE tasks SET assigned_to = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
+                )
+                .bind(linked_task_id)
+                .bind(next_assignee)
+                .execute(&mut *tx)
+                .await
+                {
+                    return failed(error);
+                }
+                if let Err(error) = sqlx::query(
+                    r#"INSERT INTO concierge_operational_task_events (
+                           task_id, event_type, actor_id, payload
+                       ) VALUES ($1, 'reassigned', $2, $3)"#,
+                )
+                .bind(linked_task_id)
+                .bind(auth.user_id)
+                .bind(serde_json::json!({
+                    "assigned_to": next_assignee,
+                    "previous_assigned_to": prev_assignee,
+                    "concierge_service_id": service_id,
+                    "reason": "service_reassigned",
+                }))
+                .execute(&mut *tx)
+                .await
+                {
+                    return failed(error);
+                }
+                reassigned_task_event = Some((*linked_task_id, next_assignee, prev_assignee));
+                if let Some(change) = task_change.as_mut() {
+                    change.1 = next_assignee;
+                }
+                if next_assignee != auth.user_id {
+                    let task_title = task.try_get::<String, _>("title").unwrap_or_default();
+                    match sqlx::query_scalar::<_, Uuid>(
+                        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+                           VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
+                           RETURNING id"#,
+                    )
+                    .bind(next_assignee)
+                    .bind(&task_title)
+                    .bind(linked_task_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    {
+                        Ok(notification_id) => {
+                            reassignment_notification =
+                                Some((notification_id, next_assignee, *linked_task_id));
+                        }
+                        Err(error) => return failed(error),
+                    }
+                }
+            }
+        }
+        if let Some(next_billing) = billing_status_update.as_deref()
+            && let Err(error) = sqlx::query(
+                "UPDATE tasks SET billing_status = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
+            )
+            .bind(linked_task_id)
+            .bind(next_billing)
+            .execute(&mut *tx)
+            .await
+        {
+            return failed(error);
+        }
+    }
+
     // A moved service moves its booked task (an event of the calendar) too
     // (QA 2026-11-13, D-11: the task kept the old date). Without a new end
     // the task keeps its length.
@@ -5808,17 +6178,45 @@ async fn update_concierge_service(
                 "concierge_service_id": service_id,
             }),
         ));
+        let mut payload = serde_json::json!({
+            "assigned_to": assigned_to,
+            "status": next_status,
+            "previous_status": previous_status,
+        });
+        if let Some((_, _, previous_assigned_to)) = reassigned_task_event {
+            payload["previous_assigned_to"] = serde_json::json!(previous_assigned_to);
+        }
         crate::realtime::publish_concierge_operational_task_event(
             &state,
             Some(auth.user_id),
             "concierge_operational_item.updated",
             *task_id,
             *assigned_to,
+            payload,
+        )
+        .await;
+    } else if let Some((task_id, next_assignee, previous_assigned_to)) = reassigned_task_event {
+        crate::realtime::publish_concierge_operational_task_event(
+            &state,
+            Some(auth.user_id),
+            "concierge_operational_item.updated",
+            task_id,
+            next_assignee,
             serde_json::json!({
-                "assigned_to": assigned_to,
-                "status": next_status,
-                "previous_status": previous_status,
+                "assigned_to": next_assignee,
+                "previous_assigned_to": previous_assigned_to,
+                "concierge_service_id": service_id,
             }),
+        )
+        .await;
+    }
+    if let Some((notification_id, user_id, task_id)) = reassignment_notification {
+        crate::realtime::publish_notification_event(
+            &state,
+            user_id,
+            "notification.created",
+            Some(notification_id),
+            serde_json::json!({ "entity_type": "concierge_task", "entity_id": task_id }),
         )
         .await;
     }
@@ -6392,8 +6790,11 @@ pub(crate) async fn ensure_task_for_service(
                   ),
                   author.id,
                   patient_id, appointment_id,
-                  (SELECT appointment.order_id FROM appointments appointment
-                   WHERE appointment.id = concierge_services.appointment_id),
+                  COALESCE(
+                      concierge_services.order_id,
+                      (SELECT appointment.order_id FROM appointments appointment
+                       WHERE appointment.id = concierge_services.appointment_id)
+                  ),
                   provider_id,
                   CASE WHEN starts_at IS NULL THEN ends_at ELSE NULL END,
                   'normal',
@@ -7120,14 +7521,14 @@ fn validate_update_fields_for_role(
     // 2026-11-12, the internal cost estimate of an existing service; title,
     // provider, quantity, prices and billing stay with PM and CEO.
     if auth.role == Role::Concierge {
-        if body.provider_id.is_some()
-            || body.provider_service_id.is_some()
-            || body.assigned_concierge_id.is_some()
+        if body.provider_id.is_present()
+            || body.provider_service_id.is_present()
+            || body.assigned_concierge_id.is_present()
             || body.service_kind.is_some()
-            || body.taxonomy_node_id.is_some()
+            || body.taxonomy_node_id.is_present()
             || body.title.is_some()
             || body.quantity.is_some()
-            || body.unit_price.is_some()
+            || body.unit_price.is_present()
             || body.billing_status.is_some()
             || body.billing_notes.is_present()
             || body.currency.is_some()
@@ -7141,11 +7542,11 @@ fn validate_update_fields_for_role(
     }
 
     if auth.role == Role::Billing {
-        if body.provider_id.is_some()
-            || body.provider_service_id.is_some()
-            || body.assigned_concierge_id.is_some()
+        if body.provider_id.is_present()
+            || body.provider_service_id.is_present()
+            || body.assigned_concierge_id.is_present()
             || body.service_kind.is_some()
-            || body.taxonomy_node_id.is_some()
+            || body.taxonomy_node_id.is_present()
             || body.title.is_some()
             || body.status.is_some()
             || body.booking_reference.is_present()
@@ -7156,7 +7557,7 @@ fn validate_update_fields_for_role(
             || body.ends_at.is_present()
             || body.cost_estimate.is_present()
             || body.quantity.is_some()
-            || body.unit_price.is_some()
+            || body.unit_price.is_present()
             || body.service_notes.is_present()
             || body.patient_visible_note.is_present()
             || body.details.is_some()
@@ -7396,6 +7797,38 @@ fn parse_optional_non_negative_patch(
             None => Err("value must be numeric or null"),
         },
         NullablePatchValue::Value(_) => Err("value must be numeric or null"),
+    }
+}
+
+fn parse_optional_uuid_patch(
+    value: &NullablePatchValue,
+    existing: Option<Uuid>,
+    field: &'static str,
+) -> Result<Option<Uuid>, &'static str> {
+    match value {
+        NullablePatchValue::Missing => Ok(existing),
+        NullablePatchValue::Null => Ok(None),
+        NullablePatchValue::Value(serde_json::Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Uuid::parse_str(trimmed).map(Some).map_err(|_| match field {
+                    "provider_id" => "provider_id must be a valid UUID or null",
+                    "provider_service_id" => "provider_service_id must be a valid UUID or null",
+                    "assigned_concierge_id" => "assigned_concierge_id must be a valid UUID or null",
+                    "taxonomy_node_id" => "taxonomy_node_id must be a valid UUID or null",
+                    _ => "field must be a valid UUID or null",
+                })
+            }
+        }
+        NullablePatchValue::Value(_) => match field {
+            "provider_id" => Err("provider_id must be a valid UUID or null"),
+            "provider_service_id" => Err("provider_service_id must be a valid UUID or null"),
+            "assigned_concierge_id" => Err("assigned_concierge_id must be a valid UUID or null"),
+            "taxonomy_node_id" => Err("taxonomy_node_id must be a valid UUID or null"),
+            _ => Err("field must be a valid UUID or null"),
+        },
     }
 }
 

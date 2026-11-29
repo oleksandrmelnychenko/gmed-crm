@@ -484,12 +484,20 @@ function calculatedServiceTotal(service: ServiceItem | null | undefined, quantit
   return roundCents(unitPrice * quantity);
 }
 
-function buildServicesPath(filters: { search: string; mineOnly: boolean; taxonomyNodeId: string }) {
+function buildServicesPath(filters: {
+  search: string;
+  mineOnly: boolean;
+  taxonomyNodeId: string;
+  patientId?: string;
+  orderId?: string;
+}) {
   const params = new URLSearchParams();
   const search = filters.search.trim();
   if (search) params.set("search", search);
   if (filters.mineOnly) params.set("mine_only", "true");
   if (filters.taxonomyNodeId) params.set("taxonomy_node_id", filters.taxonomyNodeId);
+  if (filters.patientId) params.set("patient_id", filters.patientId);
+  if (filters.orderId) params.set("order_id", filters.orderId);
   const query = params.toString();
   return query ? `/concierge-services?${query}` : "/concierge-services";
 }
@@ -1415,16 +1423,40 @@ function useStaffServicesPageContent() {
   const deepLinkCreateHandledRef = useRef(false);
   useEffect(() => {
     if (!deepLinkedServiceId || loading) return;
+    let cancelled = false;
+    const clearParam = () =>
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("service");
+          return next;
+        },
+        { replace: true },
+      );
     const target = items.find((item) => item.id === deepLinkedServiceId);
-    if (target) openServiceDetail(target);
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.delete("service");
-        return next;
-      },
-      { replace: true },
-    );
+    if (target) {
+      openServiceDetail(target);
+      clearParam();
+      return;
+    }
+    // Fallback to direct detail fetch so notifications/links beyond LIMIT 200
+    // or created within the 10s client cache still open cleanly.
+    void apiFetch<StaffConciergeService>(
+      `/concierge-services/${encodeURIComponent(deepLinkedServiceId)}`,
+      { forceFresh: true },
+    )
+      .then((fetched) => {
+        if (!cancelled && fetched) {
+          openServiceDetail(fetched);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) clearParam();
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [deepLinkedServiceId, items, loading, openServiceDetail, setSearchParams]);
 
   useEffect(() => {
@@ -1663,7 +1695,13 @@ function useStaffServicesPageContent() {
 
       try {
         const rows = await apiFetch<StaffConciergeService[]>(
-          buildServicesPath({ search, mineOnly, taxonomyNodeId }),
+          buildServicesPath({
+            search,
+            mineOnly,
+            taxonomyNodeId,
+            patientId: deepLinkedCreate ? "" : deepLinkedPatientId,
+            orderId: deepLinkedCreate ? "" : deepLinkedOrderId,
+          }),
           { cacheTtlMs: STAFF_SERVICES_CACHE_TTL_MS },
         );
         if (cancelled) return;
@@ -1686,7 +1724,7 @@ function useStaffServicesPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [mineOnly, search, t, taxonomyNodeId, version]);
+  }, [deepLinkedCreate, deepLinkedOrderId, deepLinkedPatientId, mineOnly, search, t, taxonomyNodeId, version]);
 
   async function handleCreateService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1810,18 +1848,30 @@ function useStaffServicesPageContent() {
         return;
       }
 
+      const providerServiceChanged =
+        (editForm.providerServiceId || "") !== (selectedService.provider_service_id ?? "");
+      const quantityChanged =
+        Math.abs(quantity - (Number(selectedService.quantity) || 1)) >= 0.005;
       const calculatedCostEstimate =
         selectedEditProviderServiceTotal === null
           ? null
           : roundCents(selectedEditProviderServiceTotal);
-      costEstimate =
-        calculatedCostEstimate ?? optionalMoney(editForm.costEstimate);
-      if (Number.isNaN(costEstimate)) {
+      const parsedFormCostEstimate = optionalMoney(editForm.costEstimate);
+      if (Number.isNaN(parsedFormCostEstimate)) {
         setEditError(t.staff_services_cost_invalid);
         return;
       }
+      costEstimate = amountsLocked
+        ? selectedService.cost_estimate === null || selectedService.cost_estimate === undefined
+          ? null
+          : Number(selectedService.cost_estimate)
+        : providerServiceChanged || quantityChanged
+          ? (calculatedCostEstimate ?? parsedFormCostEstimate)
+          : (parsedFormCostEstimate ?? calculatedCostEstimate);
 
-      currency = editForm.currency.trim().toUpperCase() || "EUR";
+      currency = amountsLocked
+        ? (selectedService.currency || "EUR").trim().toUpperCase()
+        : editForm.currency.trim().toUpperCase() || "EUR";
       if (currency.length !== 3) {
         setEditError(t.staff_services_currency_invalid);
         return;
@@ -1851,24 +1901,39 @@ function useStaffServicesPageContent() {
       vendor_contact: editForm.vendorContact.trim() || null,
       starts_at: editForm.startsAt ? toRfc3339(editForm.startsAt) : null,
       ends_at: editForm.endsAt ? toRfc3339(editForm.endsAt) : null,
-      actual_cost: actualCost,
+      actual_cost: amountsLocked
+        ? selectedService.actual_cost === null || selectedService.actual_cost === undefined
+          ? null
+          : Number(selectedService.actual_cost)
+        : actualCost,
       service_notes: editForm.serviceNotes.trim() || null,
       patient_visible_note: editForm.patientVisibleNote.trim() || null,
       details: serviceDetailsPayload(editDetailsKind, editForm.details),
     };
+    const editUnitPricePayload = amountsLocked
+      ? selectedService.unit_price === null || selectedService.unit_price === undefined
+        ? null
+        : Number(selectedService.unit_price)
+      : (editForm.providerServiceId || "") !== (selectedService.provider_service_id ?? "")
+        ? selectedEditProviderServiceUnitPrice
+        : selectedService.unit_price !== null && selectedService.unit_price !== undefined
+          ? Number(selectedService.unit_price)
+          : selectedEditProviderServiceUnitPrice;
     const updatePayload: ConciergeServiceUpdatePayload =
       canEditProtectedServiceFields
         ? {
-            provider_id: editForm.providerId || null,
-            provider_service_id: editForm.providerServiceId || null,
+            provider_id: amountsLocked ? (selectedService.provider_id ?? null) : (editForm.providerId || null),
+            provider_service_id: amountsLocked
+              ? (selectedService.provider_service_id ?? null)
+              : (editForm.providerServiceId || null),
             taxonomy_node_id: editForm.taxonomyNodeId || null,
             assigned_concierge_id: editForm.assignedConciergeId || null,
             service_kind: editForm.serviceKind,
             title,
             billing_status: editForm.billingStatus,
             cost_estimate: costEstimate,
-            quantity,
-            unit_price: selectedEditProviderServiceUnitPrice,
+            quantity: amountsLocked ? (Number(selectedService.quantity) || 1) : quantity,
+            unit_price: editUnitPricePayload,
             currency,
             billing_notes: editForm.billingNotes.trim() || null,
             ...operationalPayload,
@@ -2274,6 +2339,7 @@ function useStaffServicesPageContent() {
                             providerType="non_medical"
                             taxonomyValue={editForm.taxonomyNodeId}
                             taxonomyMode="leaf"
+                            providerDisabled={amountsLocked}
                             providerPlaceholder={t.staff_services_optional}
                             taxonomyPlaceholder={t.services_category}
                             taxonomyAllLabel={t.services_category}
@@ -2395,7 +2461,9 @@ function useStaffServicesPageContent() {
                                 );
                               }}
                               className={formSelectClassName}
-                              disabled={!editForm.providerId || editProviderServicesLoading}
+                              disabled={
+                                amountsLocked || !editForm.providerId || editProviderServicesLoading
+                              }
                             >
                               <option value="">
                                 {editProviderServicesLoading
@@ -2419,6 +2487,7 @@ function useStaffServicesPageContent() {
                               step="1"
                               inputMode="numeric"
                               value={editForm.quantity}
+                              disabled={amountsLocked}
                               onChange={(event) => {
                                 const quantity = event.target.value;
                                 if (!/^\d*$/.test(quantity)) return;

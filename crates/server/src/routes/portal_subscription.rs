@@ -168,7 +168,10 @@ fn chat_path(path: &str) -> bool {
 /// staff pause closes them.
 fn pause_closed_path(method: &Method, path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
-    method == Method::POST && within(path, "/me/appointment-requests")
+    let path = path.trim_end_matches('/');
+    method == Method::POST
+        && (within(path, "/me/appointment-requests")
+            || (path.starts_with("/me/recommendations/") && path.ends_with("/appointment-request")))
 }
 
 pub async fn middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
@@ -278,6 +281,18 @@ mod tests {
         assert!(pause_closed_path(
             &Method::POST,
             "/api/v1/me/appointment-requests/a/withdraw"
+        ));
+        assert!(pause_closed_path(
+            &Method::POST,
+            "/me/recommendations/rec-1/appointment-request"
+        ));
+        assert!(pause_closed_path(
+            &Method::POST,
+            "/api/v1/me/recommendations/rec-1/appointment-request/"
+        ));
+        assert!(!pause_closed_path(
+            &Method::GET,
+            "/me/recommendations/rec-1/appointment-request"
         ));
         assert!(!pause_closed_path(&Method::GET, "/me/appointment-requests"));
         assert!(!pause_closed_path(&Method::GET, "/me/appointments"));

@@ -654,17 +654,52 @@ pub(crate) async fn close_service_in_tx(
     Ok(Vec::new())
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PendingBookingDecisionNotification {
+    pub(crate) id: Uuid,
+    pub(crate) user_id: Uuid,
+    pub(crate) service_id: Uuid,
+}
+
+#[derive(Default)]
+pub(crate) struct ClosedAppointmentServices {
+    pub(crate) checklist_changes: Vec<ChecklistItemSync>,
+    pub(crate) decision_notifications: Vec<PendingBookingDecisionNotification>,
+}
+
+pub(crate) async fn publish_booking_decision_notifications(
+    state: &crate::state::AppState,
+    notifications: &[PendingBookingDecisionNotification],
+) {
+    for notification in notifications {
+        if notification.id == Uuid::nil() || notification.user_id == Uuid::nil() {
+            continue;
+        }
+        crate::realtime::publish_notification_event(
+            state,
+            notification.user_id,
+            "notification.created",
+            Some(notification.id),
+            json!({
+                "entity_type": "concierge_service",
+                "entity_id": notification.service_id,
+            }),
+        )
+        .await;
+    }
+}
+
 /// A service whose appointment was cancelled or stopped being non-medical
 /// (Q4): staff and portal services survive; an automatic service without a
 /// partner booking is cancelled; a service with a partner booking (or a
 /// billed one) is never cancelled automatically — it is flagged for a
 /// decision and its concierge is notified. Returns the checklist changes of
-/// cancelled tasks.
+/// cancelled tasks and the booking-decision notifications to publish after commit.
 pub(crate) async fn close_services_of_closed_appointments_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     appointment_ids: &[Uuid],
     actor_id: Uuid,
-) -> Result<Vec<ChecklistItemSync>, sqlx::Error> {
+) -> Result<ClosedAppointmentServices, sqlx::Error> {
     let services = sqlx::query(
         r#"SELECT service.id, service.patient_id, service.title, service.request_source,
                   service.billing_status, service.starts_at, service.vendor_name,
@@ -692,7 +727,7 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
     .fetch_all(&mut **tx)
     .await?;
 
-    let mut checklist_changes = Vec::new();
+    let mut result = ClosedAppointmentServices::default();
     for service in services {
         let service_id: Uuid = service.try_get("id")?;
         let billing: String = service.try_get("billing_status")?;
@@ -701,7 +736,9 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
         let reason: String = service.try_get("close_reason")?;
         let reason = reason.as_str();
         if has_partner_booking || is_financially_locked(&billing) {
-            flag_booking_decision_in_tx(tx, &service, actor_id, reason).await?;
+            result
+                .decision_notifications
+                .extend(flag_booking_decision_in_tx(tx, &service, actor_id, reason).await?);
             continue;
         }
         if request_source != "appointment_bootstrap" {
@@ -719,7 +756,7 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
         .bind(service_id)
         .execute(&mut **tx)
         .await?;
-        checklist_changes.extend(
+        result.checklist_changes.extend(
             close_service_in_tx(
                 tx,
                 service_id,
@@ -729,7 +766,7 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
             .await?,
         );
     }
-    Ok(checklist_changes)
+    Ok(result)
 }
 
 async fn flag_booking_decision_in_tx(
@@ -737,7 +774,7 @@ async fn flag_booking_decision_in_tx(
     service: &sqlx::postgres::PgRow,
     actor_id: Uuid,
     reason: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<Vec<PendingBookingDecisionNotification>, sqlx::Error> {
     let service_id: Uuid = service.try_get("id")?;
     let patient_id: Uuid = service.try_get("patient_id")?;
     let flagged = sqlx::query(
@@ -750,7 +787,7 @@ async fn flag_booking_decision_in_tx(
     .await?
     .rows_affected();
     if flagged == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     crate::audit::write_in_transaction(
         tx,
@@ -805,19 +842,26 @@ async fn flag_booking_decision_in_tx(
         "reason": reason,
     })
     .to_string();
+    let mut notifications = Vec::with_capacity(recipients.len());
     for user_id in recipients {
-        sqlx::query(
+        let notification_id = sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-               VALUES ($1, 'concierge_booking_decision', $2, $3, 'concierge_service', $4)"#,
+               VALUES ($1, 'concierge_booking_decision', $2, $3, 'concierge_service', $4)
+               RETURNING id"#,
         )
         .bind(user_id)
         .bind("Appointment cancelled: decide on the concierge booking")
         .bind(&body)
         .bind(service_id)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
+        notifications.push(PendingBookingDecisionNotification {
+            id: notification_id,
+            user_id,
+            service_id,
+        });
     }
-    Ok(())
+    Ok(notifications)
 }
 
 /// The automatic service of an appointment that becomes non-medical again

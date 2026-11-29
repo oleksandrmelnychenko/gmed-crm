@@ -415,6 +415,11 @@ const ORDER_REALTIME_EVENTS = [
   "invoice.prepayment_released",
   "task.created",
   "task.status_changed",
+  "concierge_operational_item.created",
+  "concierge_operational_item.updated",
+  "concierge_operational_item.deleted",
+  "concierge_operational_item.archived",
+  "concierge_operational_item.restored",
   "workflow_checklist_item.created",
   "workflow_checklist_item.completed",
   "workflow_checklist_item.updated",
@@ -6123,8 +6128,12 @@ function useOrdersPageContent() {
                                     !leistung.delivered_at &&
                                     leistung.status !== "cancelled" &&
                                     // Billed estimated outlays are a placeholder, never delivered (QA3 C S1-1).
+                                    // Pre-invoiced interpreter hour pools are settled from approved interpreter reports.
                                     !(leistung.status === "invoiced" && leistung.is_cost_passthrough &&
-                                      leistung.description.trim() === "Voraussichtliche Auslagen") ? (
+                                      leistung.description.trim() === "Voraussichtliche Auslagen") &&
+                                    !(leistung.status === "invoiced" && !leistung.approved_at &&
+                                      !leistung.source_medical_appointment_id &&
+                                      (leistung.agency_service_key_snapshot ?? leistung.agency_service_key) === "interpreter_hours") ? (
                                       <Button
                                         variant="outline"
                                         size="sm"

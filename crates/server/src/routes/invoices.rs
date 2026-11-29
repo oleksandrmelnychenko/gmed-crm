@@ -9780,6 +9780,7 @@ async fn get_patient_billing_workspace(
                         JOIN invoices invoice ON invoice.id = link.invoice_id
                         WHERE link.concierge_service_id = receipt_service.concierge_service_id
                           AND invoice.status <> 'cancelled'
+                          AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
                         ORDER BY link.created_at DESC
                         LIMIT 1
                     ) sale ON true
@@ -9843,6 +9844,7 @@ async fn get_patient_billing_workspace(
                     JOIN invoices invoice ON invoice.id = link.invoice_id
                     WHERE link.concierge_service_id = service.id
                       AND invoice.status <> 'cancelled'
+                      AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
                     ORDER BY link.created_at DESC
                     LIMIT 1
                 ) reservation ON true
@@ -9858,6 +9860,7 @@ async fn get_patient_billing_workspace(
                     JOIN invoices invoice ON invoice.id = allocation.patient_invoice_id
                     WHERE receipt_service.concierge_service_id = service.id
                       AND invoice.status <> 'cancelled'
+                      AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
                     ORDER BY allocation.created_at DESC
                     LIMIT 1
                 ) receipt_rebilling ON true
@@ -14793,6 +14796,28 @@ async fn store_credit_note_tx(
         tracing::error!(error = %e, invoice_id = %invoice_id, "recompute invoice after credit note");
         return Err(failed());
     }
+    // If this credit note brings credited_amount to 100% of total_gross, reopen
+    // any F-C8 concierge services billed solely by this invoice back to `ready`
+    // (matching full cancellation/Storno).
+    let fully_credited: bool = sqlx::query_scalar(
+        "SELECT total_gross > 0 AND COALESCE(credited_amount, 0) >= total_gross
+         FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "check full credit after credit note");
+        failed()
+    })?
+    .unwrap_or(false);
+    if fully_credited
+        && let Err(e) =
+            concierge_lines::reopen_after_cancellation(transaction, invoice_id, issue.user_id).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "reopen concierge services after 100% credit note");
+        return Err(failed());
+    }
     // GoBD: the document is rendered once, at issue, and kept.
     let document = credit_note_pdf::store_issued_credit_note(
         transaction,
@@ -18950,6 +18975,37 @@ async fn update_invoice_status(
                         "Failed to update invoice",
                     );
                 }
+            }
+        }
+        // Every allocated external invoice / concierge expense on this draft
+        // must still be active (never reversed or cancelled after draft creation).
+        match sqlx::query_scalar::<_, i64>(
+            r#"SELECT count(*)
+               FROM external_invoice_patient_invoice_allocations allocation
+               JOIN external_invoices external ON external.id = allocation.external_invoice_id
+               WHERE allocation.patient_invoice_id = $1
+                 AND allocation.reversed_at IS NULL
+                 AND external.status = 'cancelled'"#,
+        )
+        .bind(invoice_id)
+        .fetch_one(&mut *transaction)
+        .await
+        {
+            Ok(0) => {}
+            Ok(_) => {
+                return coded_err(
+                    StatusCode::CONFLICT,
+                    "draft_has_cancelled_external_invoice",
+                    "An allocated expense or partner invoice on this draft was cancelled; cancel the draft and make a new invoice",
+                    json!({}),
+                );
+            }
+            Err(error) => {
+                tracing::error!(%error, %invoice_id, "check allocated external invoices before draft release");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update invoice",
+                );
             }
         }
         // A concierge service the draft bills must still be ready at the price

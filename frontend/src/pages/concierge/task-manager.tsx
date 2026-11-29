@@ -519,6 +519,7 @@ export function ConciergeTaskManager({
   onExpense,
   onStatusChange,
   onCreateAt,
+  initialTiming,
 }: {
   tasks: ConciergeTask[];
   refreshing: boolean;
@@ -529,6 +530,7 @@ export function ConciergeTaskManager({
   updatingTaskId: string | null;
   deletingTaskId: string | null;
   archivingTaskId: string | null;
+  initialTiming?: ConciergeTaskFilters["timing"];
   canModifyTask: (task: ConciergeTask) => boolean;
   canDeleteTask: (task: ConciergeTask) => boolean;
   canChangeTaskStatus: (task: ConciergeTask) => boolean;
@@ -559,7 +561,22 @@ export function ConciergeTaskManager({
   // People without any active task are folded behind one count, so the board
   // is not pushed below ~90 empty names (QA 2026-11-12 system-D F8).
   const [idleTeamShown, setIdleTeamShown] = useState(false);
-  const [filters, setFilters] = useState<ConciergeTaskFilters>({ query: "", assignee: "all", status: "all", priority: "all", kind: "all", audience: "all", timing: "all", archive: "active" });
+  const [filters, setFilters] = useState<ConciergeTaskFilters>(() => ({
+    query: "",
+    assignee: "all",
+    status: "all",
+    priority: "all",
+    kind: "all",
+    audience: "all",
+    timing: initialTiming ?? "all",
+    archive: "active",
+  }));
+  useEffect(() => {
+    if (!initialTiming) return;
+    setFilters((current) =>
+      current.timing === initialTiming ? current : { ...current, timing: initialTiming },
+    );
+  }, [initialTiming]);
   const effectiveNow = useMemo(() => new Date(Math.max(now.getTime(), clock)), [clock, now]);
   const filtered = useMemo(() => sortConciergeTasks(filterConciergeTasks(tasks, filters, effectiveNow)), [effectiveNow, filters, tasks]);
   const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);

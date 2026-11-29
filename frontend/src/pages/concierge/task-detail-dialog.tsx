@@ -557,11 +557,11 @@ export function ConciergeTaskDetailDialog({
   const childTasks = detail ? relatedTasks.filter((task) => task.parent_task_id === detail.item.id) : [];
   const parentTask = detail ? relatedTasks.find((task) => task.id === detail.item.parent_task_id) : undefined;
 
-  const load = useCallback(async (background = false) => {
+  const load = useCallback(async (background = false, preserveError = false) => {
     if (!open || !taskId) return;
     const sequence = ++detailLoadSequenceRef.current;
     setLoading(true);
-    setError("");
+    if (!preserveError) setError("");
     try {
       const payload = await apiFetch<ConciergeTaskDetail>(`/concierge-operational-items/${taskId}`, { forceFresh: true });
       if (sequence !== detailLoadSequenceRef.current) return;
@@ -955,7 +955,8 @@ export function ConciergeTaskDetailDialog({
         }),
       });
       clearApiCache("/concierge-operational-items");
-      await load();
+      await load(false, Boolean(skippedNotice));
+      if (skippedNotice) setError(skippedNotice);
       onChanged();
       if (status === "completed" && item.parent_task_id) {
         const suggestion = await completableParentAfterChild(item, user?.id, user?.role);
@@ -1003,13 +1004,17 @@ export function ConciergeTaskDetailDialog({
     setBusy(true);
     setError("");
     try {
-      if (archive && closeChildren) await closeOpenSubtasks(taskId, "completed");
+      let skippedNotice: string | null = null;
+      if (archive && closeChildren) {
+        skippedNotice = skippedSubtasksNotice(await closeOpenSubtasks(taskId, "completed"), lang);
+      }
       const updated = await apiFetch<ConciergeTask>(`/concierge-operational-items/${taskId}/${archive ? "archive" : "restore"}`, { method: "POST" });
       setDetail((current) => current?.item.id === updated.id ? { ...current, item: updated } : current);
       setPendingStatus(updated.status);
       clearApiCache("/concierge-operational-items");
       onChanged();
-      await load();
+      await load(false, Boolean(skippedNotice));
+      if (skippedNotice) setError(skippedNotice);
     } catch (archiveError) {
       setError(conciergeTaskErrorMessage(archiveError, lang, archive ? labels.archiveAction : labels.restoreAction));
     } finally {

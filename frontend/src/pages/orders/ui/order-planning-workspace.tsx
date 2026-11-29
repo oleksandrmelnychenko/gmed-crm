@@ -260,9 +260,10 @@ export function OrderPlanningWorkspace({
     ? `${step1MedicalPart} · ${tx("немед.", "n.-med.")} ${planning.non_medical_confirmed}`
     : step1MedicalPart;
 
-  const planDone =
-    planning.treatment_plan_status === "finalized" ||
-    planning.treatment_plan_status === "agreed";
+  const planDone = planning.treatment_plan_status === "finalized";
+  const hasAnyAppointments =
+    planning.medical_total + planning.non_medical_total > 0 ||
+    portalState.unreleased > 0;
   const step2Ready = planDone && portalState.unreleased === 0;
   const step2Badge =
     portalState.unreleased > 0
@@ -775,10 +776,15 @@ export function OrderPlanningWorkspace({
                         `Скрыто от пациента приёмов: ${portalState.unreleased}. Нажмите «Показать план пациенту», чтобы пациент увидел расписание в портале.`,
                         `Noch für den Patienten verborgen: ${portalState.unreleased} Termin(e). Mit «Plan dem Patienten zeigen» im Portal freigeben.`,
                       )
-                    : tx(
-                        "Все запланированные приёмы уже видны пациенту в портале.",
-                        "Alle geplanten Termine sind für den Patienten im Portal sichtbar.",
-                      )}
+                    : !hasAnyAppointments
+                      ? tx(
+                          "Запланированных приёмов пока нет — добавьте приёмы на шаге 1.",
+                          "Noch keine Termine geplant – legen Sie diese in Schritt 1 an.",
+                        )
+                      : tx(
+                          "Все запланированные приёмы уже видны пациенту в портале.",
+                          "Alle geplanten Termine sind für den Patienten im Portal sichtbar.",
+                        )}
                 </p>
                 {portalReleaseError ? (
                   <p className="text-xs font-medium text-destructive">{portalReleaseError}</p>
@@ -786,7 +792,9 @@ export function OrderPlanningWorkspace({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {portalState.unreleased === 0 && portalState.pendingDrafts === 0 ? (
+                {hasAnyAppointments &&
+                portalState.unreleased === 0 &&
+                portalState.pendingDrafts === 0 ? (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
                     <CheckCircle2 aria-hidden className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     {tx("Опубликовано в портале", "Im Portal freigegeben")}

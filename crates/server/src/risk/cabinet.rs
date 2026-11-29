@@ -259,6 +259,8 @@ pub async fn follow_up_json(
         sqlx::query_scalar(r#"SELECT EXISTS (
             SELECT 1 FROM leads l, jsonb_each(CASE WHEN jsonb_typeof(l.portal_field_updates) = 'object' THEN l.portal_field_updates ELSE '{}'::jsonb END) f
             WHERE l.id = $1 AND f.key = ANY(ARRAY['enhanced_details','statements','identification','representation','representative_questions','billing','payer'])
+              AND COALESCE(f.value->>'kind', '') <> 'staff'
+              AND NOT COALESCE((f.value->>'sent_with_save')::boolean, false)
               AND (f.value->>'at')::timestamptz > $2
         ) OR EXISTS (
             SELECT 1 FROM lead_portal_uploads u WHERE u.lead_id = $1

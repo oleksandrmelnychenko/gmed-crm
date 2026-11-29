@@ -6083,6 +6083,16 @@ async fn staff_send(
         {
             return intake::internal(error, "audit payer statement reopen");
         }
+        if let Err(error) = crate::risk::store::reassess(
+            &mut tx,
+            lead_id,
+            crate::risk::store::Cause::Staff,
+            Some(auth.user_id),
+        )
+        .await
+        {
+            return intake::internal(error, "reassess risk after payer statement reopen");
+        }
     }
     if !reuse
         && let Err(error) = revoke_active(&mut tx, lead_id, "resent", Some(auth.user_id)).await

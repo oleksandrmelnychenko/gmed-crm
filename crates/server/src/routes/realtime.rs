@@ -551,9 +551,18 @@ async fn can_receive_event(
             }
         }
         "feedback" => can_receive_feedback_event(state, auth, event).await,
+        "privacy_request" => {
+            if auth.role == Role::ItAdmin {
+                return Ok(true);
+            }
+            if let Some(patient_id) = event.patient_id {
+                can_receive_patient_event(state, auth, patient_id).await
+            } else {
+                Ok(false)
+            }
+        }
         "document"
         | "invoice"
-        | "privacy_request"
         | "workflow_checklist_item"
         | "appointment_checklist"
         | "reminder" => {
@@ -1006,27 +1015,56 @@ async fn can_receive_task_event(
         return can_receive_patient_event(state, auth, patient_id).await;
     }
 
-    let is_assigned = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
-               SELECT 1
-               FROM tasks
-               WHERE id = $1
-                 AND (assigned_to = $2 OR assigned_by = $2)
-                 AND ($3 OR source_recommendation_id IS NULL)
-           )"#,
-    )
-    .bind(event.entity_id)
-    .bind(auth.user_id)
-    .bind(may_see_recommendation_tasks)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|error| {
-        tracing::error!(error = %error, task_id = %event.entity_id, "check realtime task access");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to validate event access",
+    // Reassignment clears `assigned_to` in the DB before broadcast; still let
+    // the former assignee receive the event (subject to explicit patient DENY)
+    // so their open Work Center board removes the reassigned task live.
+    let was_previous_assignee = payload_uuid(event, "previous_assigned_to") == Some(auth.user_id);
+
+    let is_teamlead = auth.role == Role::TeamleadInterpreter;
+    let is_assigned = was_previous_assignee
+        || sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM tasks t
+                   LEFT JOIN users assigner ON assigner.id = t.assigned_by
+                   WHERE t.id = $1
+                     AND ($3 OR t.source_recommendation_id IS NULL)
+                     AND (
+                         t.assigned_to = $2
+                         OR t.assigned_by = $2
+                         OR ($4 AND assigner.role = 'interpreter')
+                         OR EXISTS (
+                             SELECT 1
+                             FROM crm_projects p
+                             WHERE p.id = t.project_id
+                               AND p.archived_at IS NULL
+                               AND (
+                                   p.owner_id = $2
+                                   OR p.created_by = $2
+                                   OR EXISTS (
+                                       SELECT 1
+                                       FROM crm_project_members m
+                                       WHERE m.project_id = p.id
+                                         AND m.user_id = $2
+                                   )
+                               )
+                         )
+                     )
+               )"#,
         )
-    })?;
+        .bind(event.entity_id)
+        .bind(auth.user_id)
+        .bind(may_see_recommendation_tasks)
+        .bind(is_teamlead)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, task_id = %event.entity_id, "check realtime task access");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate event access",
+            )
+        })?;
     if !is_assigned {
         return Ok(false);
     }
@@ -1175,7 +1213,7 @@ async fn can_receive_order_event(
     if matches!(auth.role, Role::Concierge | Role::TeamleadInterpreter) {
         return Ok(false);
     }
-    if auth.role == Role::Billing {
+    if matches!(auth.role, Role::Billing | Role::CeoAssistant) {
         return match event.patient_id {
             Some(patient_id) => can_receive_patient_event(state, auth, patient_id).await,
             None => Ok(true),

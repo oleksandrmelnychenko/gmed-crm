@@ -34,6 +34,7 @@ export type AppointmentItem = {
   id: string;
   title: string;
   date: string;
+  end_date?: string | null;
   time_start?: string | null;
   apt_type: string;
   /** `null` on a blocked slot. */

@@ -403,7 +403,7 @@ async fn load_package_actions(
                   COALESCE(spi.requires_patient_approval, false) AS requires_patient_approval,
                   COALESCE(SUM({COUNTED_QUANTITY_SQL}), 0) AS used_quantity,
                   COALESCE(SUM(spc.overage_quantity) FILTER (
-                      WHERE spc.approval_status <> 'declined'
+                      WHERE spc.approval_status = 'pending'
                   ), 0) AS overage_quantity,
                   COALESCE(bool_or(spc.approval_status = 'pending'), false) AS pending_approval
            FROM patient_service_packages psp
@@ -423,7 +423,7 @@ async fn load_package_actions(
               OR (
                    COALESCE(spi.requires_patient_approval, false) = true
                    AND COALESCE(SUM(spc.overage_quantity) FILTER (
-                       WHERE spc.approval_status <> 'declined'
+                       WHERE spc.approval_status = 'pending'
                    ), 0) > 0
                  )
            ORDER BY psp.assigned_at DESC
@@ -446,6 +446,11 @@ async fn load_package_actions(
             let patient_service_package_id = row
                 .try_get::<Uuid, _>("patient_service_package_id")
                 .unwrap_or_else(|_| Uuid::nil());
+            let package_item_id = row
+                .try_get::<Option<Uuid>, _>("package_item_id")
+                .unwrap_or_default()
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "none".to_string());
             let included = row
                 .try_get::<Decimal, _>("included_quantity")
                 .unwrap_or(Decimal::ZERO);
@@ -457,7 +462,7 @@ async fn load_package_actions(
                 .try_get::<Decimal, _>("overage_quantity")
                 .unwrap_or(Decimal::ZERO);
             json!({
-                "id": format!("package_approval:{patient_service_package_id}:{package_id}"),
+                "id": format!("package_approval:{patient_service_package_id}:{package_id}:{package_item_id}"),
                 "kind": "package_approval",
                 "entity_type": "service_package",
                 "entity_id": package_id,

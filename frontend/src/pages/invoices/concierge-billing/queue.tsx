@@ -12,6 +12,7 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
+import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 import { fetchConciergeBillingQueue } from "./api";
@@ -177,8 +178,17 @@ export function ConciergeBillingQueue({
       width: 210,
       render: (row) => {
         // F-C8: an unpriced service cannot be billed; its price is set on
-        // the service. A service already on a draft opens that draft.
+        // the service by a role with `services.edit` (PM/CEO). A service
+        // already on a draft opens that draft.
         const action = conciergeQueueAction(row);
+        const canEditServices = hasCapability(user, "services.edit");
+        if (action.kind === "set_price" && !canEditServices) {
+          return (
+            <span className="text-xs text-muted-foreground">
+              {tx("Ожидает цену от менеджера", "Preis durch PM erforderlich")}
+            </span>
+          );
+        }
         const label = action.kind === "billed_by_receipt"
           ? [tx("Уже выставлено как расход по чеку", "Bereits als Beleg berechnet"), action.invoiceNumber].filter(Boolean).join(" · ")
           : action.kind === "set_price"

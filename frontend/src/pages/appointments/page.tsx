@@ -242,6 +242,14 @@ const APPOINTMENT_REALTIME_EVENTS = [
   "reminder.completed",
   "task.created",
   "task.status_changed",
+  "concierge_operational_item.created",
+  "concierge_operational_item.updated",
+  "concierge_operational_item.deleted",
+  "concierge_operational_item.archived",
+  "concierge_operational_item.restored",
+  "workflow_checklist_item.created",
+  "workflow_checklist_item.completed",
+  "workflow_checklist_item.updated",
 ] as const;
 
 const loadDesktopDetailWorkspaceContent = () =>
@@ -667,8 +675,10 @@ function useStaffAppointmentsPageContent() {
                 : "all";
   const taskAssignableStaff = useMemo(
     () =>
-      staff.filter((member) => isAppointmentTaskAssignableRole(member.role)),
-    [staff],
+      staff.filter((member) =>
+        isAppointmentTaskAssignableRole(member.role, user?.role),
+      ),
+    [staff, user?.role],
   );
   const billingStaff = useMemo(
     () => staff.filter((member) => member.role === "billing"),
@@ -921,6 +931,7 @@ function useStaffAppointmentsPageContent() {
     >();
     for (const item of handoffStakeholders) {
       if (!item.canReceiveReminder) continue;
+      if (item.role === "ceo" && user?.role !== "ceo") continue;
       doctorFollowUpAssigneeMap.set(item.id, {
         id: item.id,
         name: item.name,
@@ -1055,6 +1066,7 @@ function useStaffAppointmentsPageContent() {
       shouldBuildExtendedDetailDerivedState,
       t.appointments_billing_sync_missing_catalog,
       t.appointments_billing_sync_missing_order,
+      user?.role,
     ]);
   const {
     canSubmitInterpreterReport,

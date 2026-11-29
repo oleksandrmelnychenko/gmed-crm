@@ -1055,6 +1055,7 @@ async fn active_guardian_link(
     // through a guardian grant).
     sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT a.user_id, u.email, u.is_active,
+                  COALESCE(cp.birth_date, lead.date_of_birth) AS effective_dob,
                   EXISTS(SELECT 1 FROM patient_assignments pa
                          WHERE pa.user_id = a.user_id AND pa.revoked_at IS NULL
                            AND pa.source <> 'lead_guardian')
@@ -1073,6 +1074,8 @@ async fn active_guardian_link(
                    ORDER BY pa.assigned_at DESC, p.id DESC
                    LIMIT 1) AS own_patient_id
            FROM lead_portal_access a
+           JOIN leads lead ON lead.id = a.lead_id
+           LEFT JOIN patients cp ON cp.id = lead.converted_patient_id
            JOIN users u ON u.id = a.user_id
            WHERE a.id = $1 AND a.lead_id = $2 AND a.kind = 'guardian' AND a.revoked_at IS NULL"#,
     )))
@@ -1101,6 +1104,14 @@ async fn reset_guardian_password(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Access not found"),
         Err(error) => return internal(error, "load access"),
     };
+    let effective_dob: Option<chrono::NaiveDate> = link.try_get("effective_dob").ok().flatten();
+    if !crate::routes::leads::is_minor_on(effective_dob, crate::app_time::today()) {
+        return coded(
+            StatusCode::CONFLICT,
+            "guardian_access_minors_only",
+            "Parents' access ended because the person is 18 or older",
+        );
+    }
     let user_id: Uuid = match link.try_get("user_id") {
         Ok(id) => id,
         Err(error) => return internal(error, "read access"),

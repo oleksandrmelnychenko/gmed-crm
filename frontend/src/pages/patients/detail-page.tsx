@@ -1174,8 +1174,15 @@ function usePatientDetailPageContent() {
 
   const canManage = patientPermissions(user).canManageAssignments;
   const canCreateOrders = hasCapability(user, "orders.edit");
-  // Task creation follows the task-manager hierarchy (who may assign to concierge).
-  const canCreateTasks = user?.role === "ceo" || user?.role === "concierge" || user?.role === "billing";
+  // Task creation follows the task-manager operational roles that can open
+  // patients and create patient-linked tasks (H38).
+  const canCreateTasks =
+    user?.role === "ceo" ||
+    user?.role === "patient_manager" ||
+    user?.role === "concierge" ||
+    user?.role === "billing" ||
+    user?.role === "teamlead_interpreter" ||
+    user?.role === "interpreter";
   const canManageRelations = hasCapability(user, "patients.edit");
   // A relation becomes a lead through the staff wizard: the leads page opens it only with both rights.
   const canCreateLeadForRelation = hasCapability(user, "leads.edit") && hasCapability(user, "leads.convert") && canStaffPath("/leads");

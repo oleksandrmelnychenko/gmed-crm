@@ -260,6 +260,7 @@ pub(super) async fn append_lines(
             ));
         }
         // Read after the row lock: a draft made meanwhile is committed.
+        // A 100%-credited invoice no longer counts as live billing.
         let already_invoiced = sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS (
                    SELECT 1
@@ -267,6 +268,7 @@ pub(super) async fn append_lines(
                    JOIN invoices invoice ON invoice.id = link.invoice_id
                    WHERE link.concierge_service_id = $1
                      AND invoice.status <> 'cancelled'
+                     AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
                )"#,
         )
         .bind(*service_id)
@@ -283,6 +285,7 @@ pub(super) async fn append_lines(
                        WHERE allocation.external_invoice_id = receipt_service.external_invoice_id
                          AND allocation.reversed_at IS NULL
                          AND rebilling.status <> 'cancelled'
+                         AND NOT (rebilling.total_gross > 0 AND COALESCE(rebilling.credited_amount, 0) >= rebilling.total_gross)
                    )), false),
                    COALESCE(BOOL_OR(receipt_service.external_invoice_id = ANY($2)), false)
                FROM concierge_receipt_services receipt_service
@@ -439,6 +442,7 @@ pub(super) async fn billed_twice_on_draft(
                FROM invoice_concierge_service_lines link
                JOIN invoices invoice ON invoice.id = link.invoice_id
                WHERE invoice.status <> 'cancelled'
+                 AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
            ), live_receipts AS (
                SELECT receipt_service.concierge_service_id AS service_id
                FROM external_invoice_patient_invoice_allocations allocation
@@ -450,6 +454,7 @@ pub(super) async fn billed_twice_on_draft(
                 AND external.status <> 'cancelled'
                WHERE allocation.reversed_at IS NULL
                  AND invoice.status <> 'cancelled'
+                 AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
            )
            SELECT DISTINCT service.title
            FROM draft_services draft
@@ -515,6 +520,15 @@ pub(super) async fn mark_billed(
     .bind(invoice_id)
     .fetch_all(&mut *conn)
     .await?;
+    if !services.is_empty() {
+        sqlx::query(
+            "UPDATE tasks SET billing_status = 'billed', updated_at = now()
+             WHERE concierge_service_id = ANY($1) AND deleted_at IS NULL",
+        )
+        .bind(&services)
+        .execute(&mut *conn)
+        .await?;
+    }
     for service_id in services {
         audit::write_in_transaction(
             &mut *conn,
@@ -562,12 +576,22 @@ pub(super) async fn reopen_after_cancellation(
                  WHERE other_link.concierge_service_id = service.id
                    AND other_link.invoice_id <> $1
                    AND other_invoice.status <> 'cancelled'
+                   AND NOT (other_invoice.total_gross > 0 AND COALESCE(other_invoice.credited_amount, 0) >= other_invoice.total_gross)
              )
            RETURNING service.id"#,
     )
     .bind(invoice_id)
     .fetch_all(&mut *conn)
     .await?;
+    if !services.is_empty() {
+        sqlx::query(
+            "UPDATE tasks SET billing_status = 'ready', updated_at = now()
+             WHERE concierge_service_id = ANY($1) AND deleted_at IS NULL",
+        )
+        .bind(&services)
+        .execute(&mut *conn)
+        .await?;
+    }
     for service_id in services {
         audit::write_in_transaction(
             &mut *conn,

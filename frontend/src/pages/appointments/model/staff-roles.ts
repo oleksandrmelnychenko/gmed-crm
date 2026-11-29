@@ -7,7 +7,8 @@ const APPOINTMENT_TASK_ASSIGNABLE_ROLES = new Set([
   "concierge",
 ]);
 
-export function isAppointmentTaskAssignableRole(role: string) {
+export function isAppointmentTaskAssignableRole(role: string, actorRole?: string) {
+  if (role === "ceo") return actorRole === "ceo";
   return APPOINTMENT_TASK_ASSIGNABLE_ROLES.has(role);
 }
 

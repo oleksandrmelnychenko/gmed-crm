@@ -587,6 +587,51 @@ pub(crate) async fn reverse_order_service_in_tx(
         }
     };
     reversal.cancelled_at = cancelled_at;
+    // Keep interpreter report billing facts consistent whenever an order line
+    // is cancelled directly (from Orders or Concierge reversal):
+    // 1) If the cancelled line was an approved report's own line and no other
+    //    active own line remains for that report, mark `billing_reversed_at` so
+    //    it stops consuming prepaid pool hours, inflating overage math, or
+    //    locking interpreter reassignment.
+    // 2) If the cancelled line was a pre-invoiced interpreter hours pool, clear
+    //    its consumption rows so worked hours can be re-synced and billed.
+    if let Err(error) = sqlx::query(
+        r#"UPDATE interpreter_reports ir
+           SET billing_reversed_at = COALESCE(ir.billing_reversed_at, now())
+           FROM order_leistungen ol
+           WHERE ol.id = $1
+             AND ir.id = ol.source_interpreter_report_id
+             AND NOT EXISTS (
+                 SELECT 1 FROM order_leistungen active_line
+                 WHERE active_line.source_interpreter_report_id = ir.id
+                   AND active_line.status <> 'cancelled'
+             )"#,
+    )
+    .bind(leistung_id)
+    .execute(&mut **tx)
+    .await
+    {
+        reversal.discard_documents().await;
+        return Err(failed(
+            error,
+            leistung_id,
+            "sync interpreter report reversal",
+        ));
+    }
+    if let Err(error) = sqlx::query(
+        "DELETE FROM interpreter_report_invoiced_line_consumptions WHERE order_leistung_id = $1",
+    )
+    .bind(leistung_id)
+    .execute(&mut **tx)
+    .await
+    {
+        reversal.discard_documents().await;
+        return Err(failed(
+            error,
+            leistung_id,
+            "clear prepaid interpreter pool consumptions",
+        ));
+    }
     let audited = audit::write_in_transaction(
         tx,
         &audit::domain_event(

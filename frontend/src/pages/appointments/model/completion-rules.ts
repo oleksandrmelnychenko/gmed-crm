@@ -1,3 +1,4 @@
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { currentDateInput } from "@/pages/appointments/model/date-time";
 
 /** Error code the server returns when completion is requested too early. */
@@ -79,14 +80,14 @@ export function isAppointmentCompletionTooEarly(
  */
 export const isInterpreterReportTooEarly = isAppointmentCompletionTooEarly;
 
-/** Open targets of a completion scope that are still dated after today. */
+/** Open targets of a completion scope whose final day is still after today. */
 export function futureCompletionTargets<
-  T extends { date: string; status: string },
+  T extends { date: string; end_date?: string | null; status: string },
 >(targets: readonly T[], today: string = currentDateInput()): T[] {
   return targets.filter(
     (item) =>
       item.status !== "completed" &&
       item.status !== "cancelled" &&
-      isAppointmentCompletionTooEarly(item.date, today),
+      isAppointmentCompletionTooEarly(appointmentLastDay(item), today),
   );
 }

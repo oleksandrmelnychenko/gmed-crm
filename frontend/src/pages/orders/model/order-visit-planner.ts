@@ -13,6 +13,7 @@ import {
   type AppointmentSpanSource,
 } from "@/pages/appointments/model/appointment-span";
 
+import type { OrderPipelineEstimateService } from "./order-pipeline";
 import type { PlanningDoctor } from "./order-planned-appointments";
 import { multiDaySpanLabel, shortDayLabel } from "./visit-span-label";
 
@@ -150,6 +151,9 @@ export function draftSpanLabel(draft: Pick<DraftVisit, "date" | "start" | "durat
   return multiDaySpanLabel(span) ?? `${span.time_start}–${span.time_end}`;
 }
 
+/** Matches the server's `MAX_BUSY_RANGE_DAYS` cap on `GET /orders/{id}/appointments/busy`. */
+export const MAX_BUSY_WINDOW_DAYS = 31;
+
 /**
  * The last day taken time is asked for: the grid's Sunday, or later when a
  * planned visit of the week runs past it.
@@ -163,6 +167,87 @@ export function busyWindowEnd(days: readonly string[], drafts: readonly DraftVis
     if (draft.date <= sunday && last >= first && last > end) end = last;
   }
   return end;
+}
+
+/**
+ * Covers the visible week plus every unsaved draft's full multi-day span in
+ * one or more server-bounded windows (<= `maxRangeDays` days each). Keeps the
+ * common single-month case to one request while avoiding HTTP 422 when browsing
+ * >31 days away from a draft or placing a 32–60-day stay.
+ */
+export function busyDateWindows(
+  days: readonly string[],
+  drafts: readonly DraftVisit[],
+  maxRangeDays = MAX_BUSY_WINDOW_DAYS,
+): Array<{ from: string; to: string }> {
+  if (days.length === 0) return [];
+  const cap = Math.max(1, maxRangeDays);
+  const raw: Array<{ from: string; to: string }> = [
+    { from: days[0], to: days[days.length - 1] },
+  ];
+  for (const draft of drafts) {
+    const last = appointmentLastDay(draftSpan(draft));
+    raw.push({ from: draft.date, to: last >= draft.date ? last : draft.date });
+  }
+  raw.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+
+  // First merge overlapping/contiguous intervals without losing multi-day spans.
+  const merged: Array<{ from: string; to: string }> = [];
+  for (const interval of raw) {
+    const prev = merged[merged.length - 1];
+    if (!prev) {
+      merged.push({ ...interval });
+      continue;
+    }
+    const candidateTo = interval.to > prev.to ? interval.to : prev.to;
+    if (daysBetweenDateKeys(prev.from, candidateTo) <= cap) {
+      prev.to = candidateTo;
+    } else if (interval.from <= prev.to) {
+      // Overlaps prev, but merging would exceed cap: extend prev up to cap and push remainder.
+      const cappedEnd = addDaysToDateKey(prev.from, cap);
+      if (cappedEnd > prev.to) prev.to = cappedEnd;
+      if (candidateTo > prev.to) {
+        merged.push({ from: addDaysToDateKey(prev.to, 1), to: candidateTo });
+      }
+    } else {
+      merged.push({ ...interval });
+    }
+  }
+
+  // Slice any single interval that still exceeds `cap` (e.g., a 35–60 day stay).
+  const windows: Array<{ from: string; to: string }> = [];
+  for (const interval of merged) {
+    let cursor = interval.from;
+    while (daysBetweenDateKeys(cursor, interval.to) > cap) {
+      const sliceEnd = addDaysToDateKey(cursor, cap);
+      windows.push({ from: cursor, to: sliceEnd });
+      cursor = addDaysToDateKey(sliceEnd, 1);
+    }
+    windows.push({ from: cursor, to: interval.to });
+  }
+  return windows;
+}
+
+/** Deduplicates busy slots fetched across adjacent/sliced date windows. */
+export function dedupeBusySlots(slots: readonly BusySlot[]): BusySlot[] {
+  const seen = new Set<string>();
+  const out: BusySlot[] = [];
+  for (const slot of slots) {
+    const key = [
+      slot.id ?? "",
+      [...slot.scopes].sort().join(","),
+      slot.date,
+      slot.end_date ?? "",
+      slot.time_start ?? "",
+      slot.time_end ?? "",
+      slot.doctor_id ?? "",
+      slot.interpreter_id ?? "",
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(slot);
+  }
+  return out;
 }
 
 /** «08:00 Check up-Kardiologie (Hölzenbein)»: the patient's existing visit, named. */
@@ -389,20 +474,341 @@ export function doctorKeyOf(doctor: PlanningDoctor) {
   return `${doctor.providerId}:${doctor.doctorId ?? ""}`;
 }
 
+/** A work type of the order's estimate, as the pipeline names it. */
+export type PlannerWorkType = {
+  id: string;
+  name_de: string;
+  name_ru: string;
+  duration_hours?: number | null;
+  specialization_code?: string | null;
+  specialization_de: string;
+  specialization_ru: string;
+};
+
+/** Minimal appointment facts used to detect which estimate items are already planned. */
+export type PlannerEstimateAppointment = {
+  id: string;
+  title: string;
+  appointment_type: string;
+  status: string;
+  provider_id?: string | null;
+  doctor_id?: string | null;
+  is_blocked?: boolean;
+};
+
+/** One high-priority item from the order's estimate to plan on the calendar. */
+export type PlannerEstimateItem = {
+  key: string;
+  kind: "work_type" | "service";
+  /** Visit title placed into the appointment (German canonical for catalog work types). */
+  visitTitle: string;
+  /** Staff-facing label in the UI language. */
+  label: string;
+  /** Subtle hint (specialization or clinic/doctor). */
+  subtitle: string | null;
+  /** Normalized title aliases used to match existing visits and drafts. */
+  matchTitles: string[];
+  /** Suggested visit length in minutes (from catalog `duration_hours`). */
+  durationMinutes: number | null;
+  /** Preferred specialization code for the doctor picker, when known. */
+  specializationCode: string | null;
+  /** Concrete doctor/provider from `order_leistungen`, when bound in the estimate. */
+  doctor: PlanningDoctor | null;
+  /** Linked appointment id when an estimate line was created from a visit. */
+  linkedAppointmentId: string | null;
+  /** `pending` = still needs to be scheduled (high priority). */
+  state: "pending" | "draft" | "scheduled";
+  /** Count of matching active visits + drafts. */
+  plannedCount: number;
+};
+
+const MAX_AUTO_ESTIMATE_MINUTES = 480;
+
+function normalizeEstimateText(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function titleMatchesAliases(title: string | null | undefined, aliases: readonly string[]): boolean {
+  const normalized = normalizeEstimateText(title);
+  if (!normalized) return false;
+  return aliases.some(
+    (alias) =>
+      alias === normalized ||
+      (alias.length >= 6 && normalized.includes(alias)) ||
+      (normalized.length >= 6 && alias.includes(normalized)),
+  );
+}
+
+/** Converts catalog `duration_hours` into a sane single-day default duration in minutes. */
+export function estimateDurationMinutes(hours: number | null | undefined): number | null {
+  if (typeof hours !== "number" || !Number.isFinite(hours) || hours <= 0) return null;
+  return Math.max(GRID_STEP_MINUTES, Math.min(Math.round(hours * 60), MAX_AUTO_ESTIMATE_MINUTES));
+}
+
+/** Clamps a suggested single-day visit duration so it fits cleanly within the day. */
+export function clampDraftDuration(start: number, durationMinutes: number): number {
+  const maxSameDay =
+    start < GRID_END_MINUTES ? GRID_END_MINUTES - start : Math.max(1, MINUTES_PER_DAY - 1 - start);
+  return Math.max(Math.min(GRID_STEP_MINUTES, maxSameDay), Math.min(durationMinutes, maxSameDay));
+}
+
+/**
+ * Combines the order's medical work types and medical `order_leistungen` lines
+ * into a prioritized planning queue: unscheduled (`pending`) items first, then
+ * items currently in drafts on the grid (`draft`), then already scheduled (`scheduled`).
+ */
+export function buildPlannerEstimateItems({
+  workTypes = [],
+  estimateServices = [],
+  appointments = [],
+  drafts = [],
+  lang,
+}: {
+  workTypes?: readonly PlannerWorkType[];
+  estimateServices?: readonly OrderPipelineEstimateService[];
+  appointments?: readonly PlannerEstimateAppointment[];
+  drafts?: readonly DraftVisit[];
+  lang: string;
+}): PlannerEstimateItem[] {
+  const de = lang === "de";
+
+  type RawItem = Omit<PlannerEstimateItem, "state" | "plannedCount"> & { orderIndex: number };
+  const raw: RawItem[] = [];
+
+  for (const item of workTypes) {
+    const spec = de ? item.specialization_de : item.specialization_ru;
+    const name = de ? item.name_de : item.name_ru;
+    const visitTitle = (item.name_de || item.name_ru || "").trim();
+    const aliases = [
+      item.name_de,
+      item.name_ru,
+      `${item.specialization_de}: ${item.name_de}`,
+      `${item.specialization_ru}: ${item.name_ru}`,
+    ]
+      .map(normalizeEstimateText)
+      .filter((value, index, all) => value.length > 0 && all.indexOf(value) === index);
+    raw.push({
+      key: `wt:${item.id}`,
+      kind: "work_type",
+      visitTitle,
+      label: name || visitTitle,
+      subtitle: spec || null,
+      matchTitles: aliases,
+      durationMinutes: estimateDurationMinutes(item.duration_hours),
+      specializationCode: item.specialization_code ?? null,
+      doctor: null,
+      linkedAppointmentId: null,
+      orderIndex: raw.length,
+    });
+  }
+
+  for (const service of estimateServices) {
+    const description = (service.description ?? "").trim();
+    if (!description) continue;
+    const serviceDoctor: PlanningDoctor = {
+      providerId: service.provider_id,
+      providerName: service.provider_name,
+      doctorId: service.doctor_id,
+      doctorName: service.doctor_name,
+      ...(service.doctor_specialty ? { specialty: service.doctor_specialty } : {}),
+    };
+    const duplicateWorkType = raw.find(
+      (existing) =>
+        existing.kind === "work_type" && titleMatchesAliases(description, existing.matchTitles),
+    );
+    if (duplicateWorkType) {
+      if (!duplicateWorkType.doctor) duplicateWorkType.doctor = serviceDoctor;
+      if (!duplicateWorkType.linkedAppointmentId && service.source_medical_appointment_id) {
+        duplicateWorkType.linkedAppointmentId = service.source_medical_appointment_id;
+      }
+      continue;
+    }
+    const subtitle = service.doctor_name
+      ? `${service.doctor_name} · ${service.provider_name}`
+      : service.provider_name;
+    raw.push({
+      key: `svc:${service.id}`,
+      kind: "service",
+      visitTitle: description,
+      label: description,
+      subtitle: subtitle || null,
+      matchTitles: [normalizeEstimateText(description)].filter(Boolean),
+      durationMinutes: null,
+      specializationCode: null,
+      doctor: serviceDoctor,
+      linkedAppointmentId: service.source_medical_appointment_id ?? null,
+      orderIndex: raw.length,
+    });
+  }
+
+  const activeAppointments = appointments.filter(
+    (appointment) =>
+      appointment.status !== "cancelled" &&
+      !appointment.is_blocked &&
+      appointment.appointment_type === "medical",
+  );
+
+  const scheduledCounts = new Map<string, number>();
+  const draftCounts = new Map<string, number>();
+  const claimedAppointments = new Set<string>();
+  const claimedDrafts = new Set<string>();
+
+  const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
+
+  // Pass 1: exact source_medical_appointment_id linkage.
+  for (const item of raw) {
+    if (!item.linkedAppointmentId) continue;
+    const match = activeAppointments.find((a) => a.id === item.linkedAppointmentId);
+    if (match) {
+      bump(scheduledCounts, item.key);
+      claimedAppointments.add(match.id);
+    }
+  }
+
+  // Pass 2: title match against appointments and drafts.
+  for (const item of raw) {
+    for (const appointment of activeAppointments) {
+      if (claimedAppointments.has(appointment.id)) continue;
+      if (titleMatchesAliases(appointment.title, item.matchTitles)) {
+        bump(scheduledCounts, item.key);
+        claimedAppointments.add(appointment.id);
+      }
+    }
+    for (const draft of drafts) {
+      if (claimedDrafts.has(draft.key)) continue;
+      if (titleMatchesAliases(draft.title, item.matchTitles)) {
+        bump(draftCounts, item.key);
+        claimedDrafts.add(draft.key);
+      }
+    }
+  }
+
+  // Pass 3: doctor/provider fallback for commercial medical estimate lines without title match yet.
+  for (const item of raw) {
+    if (item.kind !== "service" || !item.doctor) continue;
+    if ((scheduledCounts.get(item.key) ?? 0) > 0 || (draftCounts.get(item.key) ?? 0) > 0) continue;
+    const matchesDoctor = (providerId?: string | null, doctorId?: string | null) =>
+      providerId === item.doctor!.providerId &&
+      (item.doctor!.doctorId === null || doctorId === item.doctor!.doctorId);
+    const appointment = activeAppointments.find(
+      (candidate) =>
+        !claimedAppointments.has(candidate.id) &&
+        matchesDoctor(candidate.provider_id, candidate.doctor_id),
+    );
+    if (appointment) {
+      bump(scheduledCounts, item.key);
+      claimedAppointments.add(appointment.id);
+      continue;
+    }
+    const draft = drafts.find(
+      (candidate) =>
+        !claimedDrafts.has(candidate.key) &&
+        matchesDoctor(candidate.doctor.providerId, candidate.doctor.doctorId),
+    );
+    if (draft) {
+      bump(draftCounts, item.key);
+      claimedDrafts.add(draft.key);
+    }
+  }
+
+  const stateRank = { pending: 0, draft: 1, scheduled: 2 } as const;
+
+  return raw
+    .map((item) => {
+      const scheduled = scheduledCounts.get(item.key) ?? 0;
+      const inDraft = draftCounts.get(item.key) ?? 0;
+      const state: PlannerEstimateItem["state"] =
+        scheduled > 0 ? "scheduled" : inDraft > 0 ? "draft" : "pending";
+      const normalized: PlannerEstimateItem = {
+        key: item.key,
+        kind: item.kind,
+        visitTitle: item.visitTitle,
+        label: item.label,
+        subtitle: item.subtitle,
+        matchTitles: item.matchTitles,
+        durationMinutes: item.durationMinutes,
+        specializationCode: item.specializationCode,
+        doctor: item.doctor,
+        linkedAppointmentId: item.linkedAppointmentId,
+        state,
+        plannedCount: scheduled + inDraft,
+      };
+      return { item: normalized, orderIndex: item.orderIndex };
+    })
+    .sort((a, b) => stateRank[a.item.state] - stateRank[b.item.state] || a.orderIndex - b.orderIndex)
+    .map((entry) => entry.item);
+}
+
+/** Finds the estimate item key matching a draft's current title, or `""` when off-estimate. */
+export function matchDraftEstimateKey(
+  draft: Pick<DraftVisit, "title" | "doctor">,
+  estimateItems: readonly PlannerEstimateItem[],
+): string {
+  const byTitle = estimateItems.find((item) => titleMatchesAliases(draft.title, item.matchTitles));
+  return byTitle?.key ?? "";
+}
+
+/**
+ * Orders doctors for «Какой врач?» when placing a selected estimate item:
+ * bound estimate doctor/provider first, then matching specialty, then others.
+ */
+export function sortDoctorsForEstimateItem(
+  doctors: readonly PlanningDoctor[],
+  estimateItem: PlannerEstimateItem | null,
+): Array<{ doctor: PlanningDoctor; fromEstimate: boolean }> {
+  if (!estimateItem) {
+    return doctors.map((doctor) => ({ doctor, fromEstimate: false }));
+  }
+
+  const pool = [...doctors];
+  if (
+    estimateItem.doctor &&
+    !pool.some((doctor) => doctorKeyOf(doctor) === doctorKeyOf(estimateItem.doctor!))
+  ) {
+    pool.unshift(estimateItem.doctor);
+  }
+
+  const specHints = [estimateItem.specializationCode, estimateItem.subtitle]
+    .map(normalizeEstimateText)
+    .filter((value) => value.length >= 4);
+
+  const score = (doctor: PlanningDoctor): number => {
+    if (estimateItem.doctor) {
+      if (doctorKeyOf(doctor) === doctorKeyOf(estimateItem.doctor)) return 0;
+      if (doctor.providerId === estimateItem.doctor.providerId) return 1;
+    }
+    const docSpec = normalizeEstimateText(doctor.specialty);
+    if (
+      docSpec &&
+      specHints.some((hint) => docSpec.includes(hint) || hint.includes(docSpec))
+    ) {
+      return 2;
+    }
+    return 3;
+  };
+
+  return pool
+    .map((doctor, index) => ({ doctor, index, rank: score(doctor) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ doctor, rank }) => ({ doctor, fromEstimate: rank < 3 }));
+}
+
 /** A visit placed at a slot ends by 20:00 at the latest. */
 export function newDraft(
   key: string,
   doctor: PlanningDoctor,
   date: string,
   start: number,
+  estimateItem?: Pick<PlannerEstimateItem, "visitTitle" | "durationMinutes"> | null,
 ): DraftVisit {
+  const targetDuration = estimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
   return {
     key,
     doctor,
     date,
     start,
-    duration: Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - start),
-    title: doctor.doctorName ?? doctor.providerName,
+    duration: clampDraftDuration(start, targetDuration),
+    title: estimateItem?.visitTitle?.trim() || (doctor.doctorName ?? doctor.providerName),
     interpreterNeeded: false,
     interpreterId: "",
     patientPlanText: "",
@@ -425,9 +831,10 @@ export function draftDurationForEnd(
   timeEnd: string,
 ): { duration: number; problem: null } | { duration: null; problem: DraftEndProblem } {
   if (!endDate || endDate === draft.date) {
-    const sameDay = Math.max(
-      GRID_STEP_MINUTES,
-      Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - draft.start),
+    const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - draft.start);
+    const sameDay = Math.min(
+      maxSameDay,
+      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - draft.start)),
     );
     return { duration: isMultiDayDraft(draft) ? sameDay : draft.duration, problem: null };
   }
@@ -442,6 +849,96 @@ export function draftDurationForEnd(
     duration: daysBetweenDateKeys(draft.date, endDate) * MINUTES_PER_DAY + end - draft.start,
     problem: null,
   };
+}
+
+/**
+ * Updates the visit's start date/time from the editor.
+ * - Single-day visit: keeps its duration (clamped within the day so changing the
+ *   start time never turns a same-day visit into an overnight stay by surprise).
+ * - Multi-day visit: keeps the visible end date & time fixed while the new start
+ *   stays within 60 days before it; moving the start past the old end (or more
+ *   than 60 days before it) shifts the whole span preserving its duration.
+ */
+export function draftForStartChange(
+  draft: Pick<DraftVisit, "date" | "start" | "duration">,
+  nextDate: string,
+  nextStartTime: string,
+): Pick<DraftVisit, "date" | "start" | "duration"> | null {
+  if (!nextDate || !parseDateKey(nextDate)) return null;
+  const parsedStart = timeToMinutes(nextStartTime);
+  const nextStart = parsedStart === null ? draft.start : parsedStart;
+  if (nextStart < 0 || nextStart >= MINUTES_PER_DAY) return null;
+
+  if (!isMultiDayDraft(draft)) {
+    const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - nextStart);
+    return {
+      date: nextDate,
+      start: nextStart,
+      duration: Math.min(draft.duration, maxSameDay),
+    };
+  }
+
+  const span = draftSpan(draft);
+  const currentEndDate = span.end_date!;
+  const currentEndMinutes = timeToMinutes(span.time_end) ?? 0;
+
+  if (nextDate < currentEndDate) {
+    const extraDays = daysBetweenDateKeys(nextDate, currentEndDate);
+    if (extraDays <= APPOINTMENT_MAX_EXTRA_DAYS) {
+      return {
+        date: nextDate,
+        start: nextStart,
+        duration: extraDays * MINUTES_PER_DAY + currentEndMinutes - nextStart,
+      };
+    }
+  } else if (nextDate === currentEndDate) {
+    if (currentEndMinutes > nextStart) {
+      return {
+        date: nextDate,
+        start: nextStart,
+        duration: currentEndMinutes - nextStart,
+      };
+    }
+    const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - nextStart);
+    const sameDay = Math.min(
+      maxSameDay,
+      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - nextStart)),
+    );
+    return {
+      date: nextDate,
+      start: nextStart,
+      duration: sameDay,
+    };
+  }
+
+  const maxSpan = (APPOINTMENT_MAX_EXTRA_DAYS + 1) * MINUTES_PER_DAY - 1 - nextStart;
+  return {
+    date: nextDate,
+    start: nextStart,
+    duration: Math.max(1, Math.min(draft.duration, maxSpan)),
+  };
+}
+
+/**
+ * Updates duration when editing «Время завершения» directly.
+ * Works both for single-day visits (must end after start) and multi-day visits
+ * (any end time on the end day is valid).
+ */
+export function draftDurationForEndTime(
+  draft: Pick<DraftVisit, "date" | "start" | "duration">,
+  timeEnd: string,
+): { duration: number; problem: null } | { duration: null; problem: "end_before_start" } | null {
+  const endMinutes = timeToMinutes(timeEnd);
+  if (endMinutes === null || endMinutes < 0 || endMinutes >= MINUTES_PER_DAY) return null;
+  const span = draftSpan(draft);
+  if (span.end_date) {
+    const result = draftDurationForEnd(draft, span.end_date, timeEnd);
+    return result.problem === null ? result : { duration: null, problem: "end_before_start" };
+  }
+  if (endMinutes <= draft.start) {
+    return { duration: null, problem: "end_before_start" };
+  }
+  return { duration: endMinutes - draft.start, problem: null };
 }
 
 /**

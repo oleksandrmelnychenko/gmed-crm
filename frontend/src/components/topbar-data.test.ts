@@ -418,6 +418,19 @@ describe("notificationHrefForRole", () => {
     expect(notificationHrefForRole(feedback, "ceo")).toBe("/feedback");
     expect(notificationHrefForRole(feedback, "patient_manager")).toBe("/feedback");
   });
+
+  it("deep-links staff recommendation notices to patient clinical tab or recommendations", () => {
+    const withPatient = {
+      ...notification("recommendation", "rec-1"),
+      params: { patient_id: "pat-42" },
+    };
+    expect(notificationHrefForRole(withPatient, "patient_manager")).toBe(
+      "/patients/pat-42?tab=clinical",
+    );
+    expect(notificationHrefForRole(notification("recommendation", "rec-1"), "ceo")).toBe(
+      "/recommendations",
+    );
+  });
 });
 
 describe("announcements in the bell", () => {

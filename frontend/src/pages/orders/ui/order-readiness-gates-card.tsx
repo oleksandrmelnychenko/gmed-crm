@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowUpRight,
   Banknote,
@@ -83,6 +84,7 @@ export function OrderReadinessGatesCard({
   onSavePackageCoverage,
 }: OrderReadinessGatesCardProps) {
   const gates = orderDetail.process_gates;
+  const [packageCoverageOpen, setPackageCoverageOpen] = useState(false);
   if (!gates) return null;
 
   const de = lang === "de";
@@ -383,7 +385,8 @@ export function OrderReadinessGatesCard({
 
           {canManagePhase ? (
             <details
-              open={packageCoverageDirty}
+              open={packageCoverageOpen || packageCoverageDirty}
+              onToggle={(event) => setPackageCoverageOpen(event.currentTarget.open)}
               className="rounded-lg border border-border/70 bg-background"
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">

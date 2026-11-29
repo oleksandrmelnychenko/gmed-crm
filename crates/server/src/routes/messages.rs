@@ -1192,6 +1192,7 @@ async fn list_conversations(
             WHERE (from_user = $1 OR to_user = $1)
               AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
               AND deleted_at IS NULL
+              AND redacted_at IS NULL
               AND (expires_at IS NULL OR expires_at > now())
            ORDER BY peer, created_at DESC
         )
@@ -1216,6 +1217,7 @@ async fn list_conversations(
                    AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
                    AND NOT is_read
                    AND deleted_at IS NULL
+                   AND redacted_at IS NULL
                    AND (expires_at IS NULL OR expires_at > now())) AS unread
         FROM latest l
         JOIN users u ON u.id = l.peer
@@ -1237,33 +1239,110 @@ async fn list_conversations(
                 let Some(peer_role) = parse_role_name(&role_name) else {
                     continue;
                 };
-                let allowed = match can_message_known_peer(&state, &auth, peer_id, peer_role).await {
-                    Ok(value) => value,
-                    Err(resp) => return resp,
-                };
-                if !allowed {
-                    continue;
-                }
 
-                let is_e2e = r
+                // For staff reading a portal conversation, scope both the preview
+                // and unread count to currently shared active patients so revoked,
+                // denied, or came-of-age children never leak through another sibling.
+                let (shared_patients_for_portal, scoped_row) =
+                    if auth.role != Role::Patient && peer_role == Role::Patient {
+                        if !can_have_patient_chat(auth.role) {
+                            continue;
+                        }
+                        let shared = match load_shared_active_patients_for_staff_and_portal(
+                            &state, &auth, peer_id,
+                        )
+                        .await
+                        {
+                            Ok(items) => items,
+                            Err(resp) => return resp,
+                        };
+                        if shared.is_empty() {
+                            continue;
+                        }
+                        let allowed_ids: Vec<Uuid> =
+                            shared.iter().map(|patient| patient.id).collect();
+                        let scoped = match sqlx::query(
+                            r#"SELECT message AS legacy_message,
+                                      message_ciphertext,
+                                      message_nonce,
+                                      encryption_key_id,
+                                      e2e_algorithm,
+                                      e2e_ciphertext,
+                                      e2e_nonce,
+                                      e2e_salt,
+                                      sender_key_fingerprint,
+                                      recipient_key_fingerprint,
+                                      created_at AS last_at,
+                                      is_read,
+                                      read_at AS last_read_at,
+                                      CASE WHEN from_user = $1 THEN true ELSE false END AS is_mine,
+                                      attachment_filename,
+                                      (SELECT count(*)
+                                         FROM direct_messages
+                                        WHERE from_user = $2
+                                          AND to_user = $1
+                                          AND (patient_id IS NULL OR patient_id = ANY($3))
+                                          AND NOT is_read
+                                          AND deleted_at IS NULL
+                                          AND redacted_at IS NULL
+                                          AND (expires_at IS NULL OR expires_at > now())) AS unread
+                                 FROM direct_messages
+                                WHERE ((from_user = $1 AND to_user = $2)
+                                       OR (from_user = $2 AND to_user = $1))
+                                  AND (patient_id IS NULL OR patient_id = ANY($3))
+                                  AND deleted_at IS NULL
+                                  AND redacted_at IS NULL
+                                  AND (expires_at IS NULL OR expires_at > now())
+                                ORDER BY created_at DESC, id DESC
+                                LIMIT 1"#,
+                        )
+                        .bind(auth.user_id)
+                        .bind(peer_id)
+                        .bind(&allowed_ids)
+                        .fetch_optional(&state.db)
+                        .await
+                        {
+                            Ok(Some(row)) => row,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                tracing::error!(error = %e, peer_id = %peer_id, "load scoped portal conversation preview");
+                                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                            }
+                        };
+                        (Some(shared), Some(scoped))
+                    } else {
+                        let allowed =
+                            match can_message_known_peer(&state, &auth, peer_id, peer_role).await {
+                                Ok(value) => value,
+                                Err(resp) => return resp,
+                            };
+                        if !allowed {
+                            continue;
+                        }
+                        (None, None)
+                    };
+
+                let preview = scoped_row.as_ref().unwrap_or(&r);
+
+                let is_e2e = preview
                     .try_get::<Option<Vec<u8>>, _>("e2e_ciphertext")
                     .ok()
                     .flatten()
                     .is_some();
-                let ciphertext = r
+                let ciphertext = preview
                     .try_get::<Option<Vec<u8>>, _>("message_ciphertext")
                     .ok()
                     .flatten();
-                let nonce = r
+                let nonce = preview
                     .try_get::<Option<Vec<u8>>, _>("message_nonce")
                     .ok()
                     .flatten();
-                let key_id = r
+                let key_id = preview
                     .try_get::<Option<String>, _>("encryption_key_id")
                     .ok()
                     .flatten()
                     .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
-                let is_mine = r.try_get::<bool, _>("is_mine").unwrap_or(false);
+                let is_mine = preview.try_get::<bool, _>("is_mine").unwrap_or(false);
                 let (from_user, to_user) = if is_mine {
                     (auth.user_id, peer_id)
                 } else {
@@ -1284,7 +1363,7 @@ async fn list_conversations(
                                 &n,
                             )
                             .unwrap_or_default(),
-                        _ => r
+                        _ => preview
                             .try_get::<Option<String>, _>("legacy_message")
                             .unwrap_or_default()
                             .unwrap_or_default(),
@@ -1293,7 +1372,8 @@ async fn list_conversations(
                 // A file-only message previews as its file name; brackets
                 // were cut off by the list's truncation (QA 2026-11-12 B-10).
                 let last_msg = if last_message.is_empty() {
-                    r.try_get::<Option<String>, _>("attachment_filename")
+                    preview
+                        .try_get::<Option<String>, _>("attachment_filename")
                         .unwrap_or_default()
                         .unwrap_or_default()
                 } else {
@@ -1311,30 +1391,27 @@ async fn list_conversations(
                     "role": role_name,
                     "last_message": last_msg,
                     "is_e2e": is_e2e,
-                    "last_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("last_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
-                    "is_read": r.try_get::<bool, _>("is_read").unwrap_or(false),
-                    "last_read_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_read_at").ok().flatten().map(|value| value.to_rfc3339()),
-                    "is_mine": r.try_get::<bool, _>("is_mine").unwrap_or(false),
-                    "unread": r.try_get::<i64, _>("unread").unwrap_or(0),
+                    "last_at": preview.try_get::<chrono::DateTime<chrono::Utc>, _>("last_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
+                    "is_read": preview.try_get::<bool, _>("is_read").unwrap_or(false),
+                    "last_read_at": preview.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_read_at").ok().flatten().map(|value| value.to_rfc3339()),
+                    "is_mine": is_mine,
+                    "unread": preview.try_get::<i64, _>("unread").unwrap_or(0),
                 });
-                if auth.role != Role::Patient && peer_role == Role::Patient {
-                    let shared = match load_shared_active_patients_for_staff_and_portal(
-                        &state, &auth, peer_id,
-                    )
-                    .await
-                    {
-                        Ok(items) => items,
-                        Err(resp) => return resp,
-                    };
-                    if let Some(obj) = item.as_object_mut() {
-                        obj.insert(
-                            "shared_patients".to_string(),
-                            shared_patients_json(&shared),
-                        );
-                    }
+                if let Some(shared) = shared_patients_for_portal
+                    && let Some(obj) = item.as_object_mut()
+                {
+                    obj.insert(
+                        "shared_patients".to_string(),
+                        shared_patients_json(&shared),
+                    );
                 }
                 data.push(item);
             }
+            data.sort_by(|a, b| {
+                let b_at = b.get("last_at").and_then(|v| v.as_str()).unwrap_or("");
+                let a_at = a.get("last_at").and_then(|v| v.as_str()).unwrap_or("");
+                b_at.cmp(a_at)
+            });
             Json(data).into_response()
         }
         Err(e) => {
@@ -1367,17 +1444,11 @@ async fn get_conversation(
             "Both before_created_at and before_id are required",
         );
     }
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
-        return resp;
-    }
-    let patient_scope = if auth.role == Role::Patient {
-        match resolve_self_patient_id(&state, &auth).await {
-            Ok(pid) => Some(pid),
+    let allowed_patient_ids =
+        match ensure_message_peer_access_with_patient_scope(&state, &auth, user_id).await {
+            Ok(scope) => scope,
             Err(resp) => return resp,
-        }
-    } else {
-        None
-    };
+        };
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
 
     match sqlx::query(
@@ -1391,7 +1462,7 @@ async fn get_conversation(
                   attachment_converted_from_e2e_at, attachment_converted_by
            FROM direct_messages
            WHERE ((from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1))
-             AND ($6::uuid IS NULL OR patient_id IS NULL OR patient_id = $6)
+             AND ($6::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($6))
              AND deleted_at IS NULL
              AND redacted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())
@@ -1406,7 +1477,7 @@ async fn get_conversation(
     .bind(q.before_created_at)
     .bind(q.before_id)
     .bind(limit)
-    .bind(patient_scope)
+    .bind(allowed_patient_ids.as_deref())
     .fetch_all(&state.db)
     .await
     {
@@ -3024,23 +3095,15 @@ async fn download_file(
     if !is_safe_chat_file_key(&file_key) {
         return err(StatusCode::NOT_FOUND, "File not found");
     }
-    let patient_scope = if auth.role == Role::Patient {
-        match resolve_self_patient_id(&state, &auth).await {
-            Ok(pid) => Some(pid),
-            Err(resp) => return resp,
-        }
-    } else {
-        None
-    };
-    // Verify the user is a participant of this conversation and (for portals)
-    // that the attachment belongs to the currently accessible patient record.
+    // Verify the user is a participant of this conversation; patient-scope
+    // enforcement runs right below for both portal accounts and staff talking
+    // to multi-patient guardians.
     let row = sqlx::query(
-        r#"SELECT id, from_user, to_user, attachment_filename, attachment_mime, attachment_size,
+        r#"SELECT id, from_user, to_user, patient_id, attachment_filename, attachment_mime, attachment_size,
                   attachment_nonce, attachment_e2e_algorithm, encryption_key_id
            FROM direct_messages
            WHERE attachment_key = $1
              AND (from_user = $2 OR to_user = $2)
-             AND ($3::uuid IS NULL OR patient_id IS NULL OR patient_id = $3)
              AND deleted_at IS NULL
              AND redacted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())
@@ -3048,7 +3111,6 @@ async fn download_file(
     )
     .bind(&file_key)
     .bind(auth.user_id)
-    .bind(patient_scope)
     .fetch_optional(&state.db)
     .await;
 
@@ -3057,6 +3119,7 @@ async fn download_file(
         from_user,
         to_user,
         peer_id,
+        msg_patient_id,
         filename,
         mime,
         attachment_size,
@@ -3081,6 +3144,7 @@ async fn download_file(
                 from_user,
                 to_user,
                 peer_id,
+                r.try_get::<Option<Uuid>, _>("patient_id").ok().flatten(),
                 r.try_get::<Option<String>, _>("attachment_filename")
                     .unwrap_or_default()
                     .unwrap_or_else(|| "file".to_string()),
@@ -3105,8 +3169,15 @@ async fn download_file(
         _ => return err(StatusCode::NOT_FOUND, "File not found"),
     };
 
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, peer_id).await {
-        return resp;
+    let allowed_patient_ids =
+        match ensure_message_peer_access_with_patient_scope(&state, &auth, peer_id).await {
+            Ok(scope) => scope,
+            Err(resp) => return resp,
+        };
+    if let (Some(allowed), Some(pid)) = (allowed_patient_ids.as_deref(), msg_patient_id)
+        && !allowed.contains(&pid)
+    {
+        return err(StatusCode::NOT_FOUND, "File not found");
     }
 
     let path = std::path::Path::new(UPLOAD_DIR).join(&file_key);
@@ -3195,17 +3266,11 @@ async fn mark_conversation_read(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
-        return resp;
-    }
-    let patient_scope = if auth.role == Role::Patient {
-        match resolve_self_patient_id(&state, &auth).await {
-            Ok(pid) => Some(pid),
+    let allowed_patient_ids =
+        match ensure_message_peer_access_with_patient_scope(&state, &auth, user_id).await {
+            Ok(scope) => scope,
             Err(resp) => return resp,
-        }
-    } else {
-        None
-    };
+        };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -3220,15 +3285,16 @@ async fn mark_conversation_read(
              read_at = COALESCE(read_at, now())
          WHERE from_user = $2
            AND to_user = $1
-           AND ($3::uuid IS NULL OR patient_id IS NULL OR patient_id = $3)
+           AND ($3::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($3))
            AND NOT is_read
            AND deleted_at IS NULL
+           AND redacted_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())
          RETURNING read_at",
     )
     .bind(auth.user_id)
     .bind(user_id)
-    .bind(patient_scope)
+    .bind(allowed_patient_ids.as_deref())
     .fetch_all(&mut *tx)
     .await
     {
@@ -3258,7 +3324,7 @@ async fn mark_conversation_read(
              AND n.kind IN ('direct_message', 'direct_message_attachment')
              AND NOT n.is_read
              AND (
-                 $3::uuid IS NULL
+                 $3::uuid[] IS NULL
                  OR COALESCE(
                      n.patient_id,
                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
@@ -3266,12 +3332,12 @@ async fn mark_conversation_read(
                  OR COALESCE(
                      n.patient_id,
                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
-                 ) = $3
+                 ) = ANY($3)
              )"#,
     )
     .bind(auth.user_id)
     .bind(user_id)
-    .bind(patient_scope)
+    .bind(allowed_patient_ids.as_deref())
     .execute(&mut *tx)
     .await
     {
@@ -3847,18 +3913,62 @@ async fn ensure_message_peer_access(
     auth: &AuthUser,
     peer_id: Uuid,
 ) -> Result<(), axum::response::Response> {
+    let _ = ensure_message_peer_access_with_patient_scope(state, auth, peer_id).await?;
+    Ok(())
+}
+
+/// Validates peer access and returns the allowed `patient_id` filter for
+/// reading or marking messages with `peer_id`.
+/// - `Role::Patient`: restricted to the portal user's active patient record.
+/// - Staff talking to `Role::Patient`: restricted to patients currently shared
+///   with that portal account (active assignment, active patient, no explicit
+///   deny, and minor-age rule for `lead_guardian`).
+/// - Staff talking to staff: `None` (unscoped).
+async fn ensure_message_peer_access_with_patient_scope(
+    state: &AppState,
+    auth: &AuthUser,
+    peer_id: Uuid,
+) -> Result<Option<Vec<Uuid>>, axum::response::Response> {
     let Some((_, peer_role)) = load_active_peer(state, peer_id).await? else {
         return Err(err(StatusCode::NOT_FOUND, "Chat peer not found"));
     };
 
-    if !can_message_known_peer(state, auth, peer_id, peer_role).await? {
+    if auth.role == Role::Patient {
+        if !can_message_known_peer(state, auth, peer_id, peer_role).await? {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "You cannot exchange messages with this user",
+            ));
+        }
+        let self_patient_id = resolve_self_patient_id(state, auth).await?;
+        return Ok(Some(vec![self_patient_id]));
+    }
+
+    if peer_role == Role::Patient {
+        if !can_have_patient_chat(auth.role) {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "You cannot exchange messages with this user",
+            ));
+        }
+        let shared = load_shared_active_patients_for_staff_and_portal(state, auth, peer_id).await?;
+        if shared.is_empty() {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "You cannot exchange messages with this user",
+            ));
+        }
+        return Ok(Some(shared.into_iter().map(|patient| patient.id).collect()));
+    }
+
+    if !staff_roles_may_chat(auth.role, peer_role) {
         return Err(err(
             StatusCode::FORBIDDEN,
             "You cannot exchange messages with this user",
         ));
     }
 
-    Ok(())
+    Ok(None)
 }
 
 /// Validates peer access for sending a new message or attachment, resolves the

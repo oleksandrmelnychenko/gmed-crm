@@ -26,6 +26,8 @@ import {
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKeyOf, formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
+import { usePortalPatientId } from "@/lib/portal-patient-context";
+import { isPortalSubscriptionPaused } from "@/lib/portal-subscription";
 import { uiText, useLang, useLanguageBound } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { appointmentRequestStands } from "@/pages/patients/model/portal-shared";
@@ -144,6 +146,7 @@ export function PatientRecommendationsPage() {
     version,
   } = recommendationsState;
   const isPatientPortalUser = user?.role === "patient";
+  const subscriptionPaused = isPortalSubscriptionPaused(user ?? null, usePortalPatientId(user?.id));
 
   useRealtimeSubscription(PORTAL_RECOMMENDATION_REALTIME_EVENTS, () => {
     clearApiCache("/me/recommendations");
@@ -285,6 +288,11 @@ export function PatientRecommendationsPage() {
         }
       />
 
+      {subscriptionPaused ? (
+        <Banner tone="warning" withIcon>
+          <span data-testid="portal-recommendations-paused">{uiText("portal_paused_appointments_note", lang)}</span>
+        </Banner>
+      ) : null}
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
 
@@ -356,7 +364,7 @@ export function PatientRecommendationsPage() {
                     <ActionButton
                       variant="default"
                       busy={busyId === `${recommendationId}:schedule`}
-                      disabled={disabled || appointmentRequestStands(item)}
+                      disabled={disabled || subscriptionPaused || appointmentRequestStands(item)}
                       icon={<CalendarPlus className="size-4" />}
                       label={appointmentRequestStands(item) ? t.portal_recommendations_request_created : t.portal_recommendations_schedule}
                       onClick={() => void handleDecision(recommendationId, "schedule")}

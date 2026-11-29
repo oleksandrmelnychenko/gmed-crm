@@ -918,8 +918,47 @@ async fn get_interpreter_suggestions(
             );
         }
     };
+    let interpreter_id = row
+        .try_get::<Option<Uuid>, _>("interpreter_id")
+        .unwrap_or_default();
+    let owner_user_id = row
+        .try_get::<Option<Uuid>, _>("owner_user_id")
+        .unwrap_or_default();
     if let Err(resp) = ensure_patient_scope(&state, &auth, patient_id).await {
         return resp;
+    }
+    match crate::routes::appointments::patient_denied_by_explicit_rule(
+        &state, &auth, patient_id, false,
+    )
+    .await
+    {
+        Ok(true) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Ok(false) => {}
+        Err(resp) => return resp,
+    }
+    match crate::access::can_view_appointment_row(
+        &state.db,
+        crate::access::AppointmentRow {
+            role: auth.role,
+            user_id: auth.user_id,
+            appointment_id,
+            patient_id,
+            interpreter_id,
+            owner_user_id,
+        },
+        crate::access::AppointmentAccess::Read,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(error) => {
+            tracing::error!(error = %error, appointment_id = %appointment_id, "check appointment scope for interpreter suggestions");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate appointment access",
+            );
+        }
     }
 
     match load_appointment_interpreter_suggestions(&state.db, appointment_id).await {
@@ -1218,7 +1257,8 @@ async fn load_interpreter_operations_payload(
                 (SELECT COUNT(*)
                    FROM interpreter_reports ir
                   WHERE ir.interpreter_id = $1
-                    AND ir.approval_status = 'approved') AS approved_reports,
+                    AND ir.approval_status = 'approved'
+                    AND ir.billing_reversed_at IS NULL) AS approved_reports,
                 (SELECT COUNT(*)
                    FROM interpreter_reports ir
                   WHERE ir.interpreter_id = $1
@@ -1226,27 +1266,32 @@ async fn load_interpreter_operations_payload(
                 (SELECT ROUND(COALESCE(SUM(ir.hours), 0)::numeric, 2)
                    FROM interpreter_reports ir
                   WHERE ir.interpreter_id = $1
-                    AND ir.approval_status = 'approved') AS approved_report_hours,
+                    AND ir.approval_status = 'approved'
+                    AND ir.billing_reversed_at IS NULL) AS approved_report_hours,
                 (SELECT COUNT(*)
                    FROM tasks t
                   WHERE t.assigned_to = $1
                     AND t.deleted_at IS NULL
-                    AND t.status IN ('open', 'in_progress')) AS active_tasks,
+                    AND t.status NOT IN ('completed', 'cancelled')) AS active_tasks,
                 (SELECT COUNT(*)
                    FROM tasks t
                   WHERE t.assigned_to = $1
                     AND t.deleted_at IS NULL
-                    AND t.status IN ('open', 'in_progress')
+                    AND t.status NOT IN ('completed', 'cancelled')
                     AND t.due_date IS NOT NULL
                     AND t.due_date < now()) AS overdue_tasks,
                 (SELECT COUNT(*)
                    FROM order_leistungen ol
                    JOIN interpreter_reports ir ON ir.id = ol.source_interpreter_report_id
-                  WHERE ir.interpreter_id = $1) AS synced_billing_lines,
+                  WHERE ir.interpreter_id = $1
+                    AND ir.billing_reversed_at IS NULL
+                    AND ol.status <> 'cancelled') AS synced_billing_lines,
                 (SELECT COALESCE(SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent)), 0)
                    FROM order_leistungen ol
                    JOIN interpreter_reports ir ON ir.id = ol.source_interpreter_report_id
-                  WHERE ir.interpreter_id = $1) AS synced_billing_net,
+                  WHERE ir.interpreter_id = $1
+                    AND ir.billing_reversed_at IS NULL
+                    AND ol.status <> 'cancelled') AS synced_billing_net,
                 (SELECT p.profile
                    FROM interpreter_profiles p
                   WHERE p.user_id = $1) AS raw_profile"#,
@@ -1348,7 +1393,7 @@ async fn load_interpreter_operations_payload(
            LEFT JOIN orders o ON o.id = t.order_id
            WHERE t.assigned_to = $1
              AND t.deleted_at IS NULL
-             AND t.status IN ('open', 'in_progress')
+             AND t.status NOT IN ('completed', 'cancelled')
              AND ($2::uuid IS NULL OR EXISTS (
                  SELECT 1 FROM patient_assignments scoped_assignment
                  WHERE scoped_assignment.patient_id = t.patient_id
@@ -1379,7 +1424,9 @@ async fn load_interpreter_operations_payload(
            FROM interpreter_reports ir
            JOIN appointments a ON a.id = ir.appointment_id
            JOIN patients p ON p.id = a.patient_id
-           LEFT JOIN order_leistungen ol ON ol.source_interpreter_report_id = ir.id
+           LEFT JOIN order_leistungen ol
+             ON ol.source_interpreter_report_id = ir.id
+            AND ol.status <> 'cancelled'
            WHERE ir.interpreter_id = $1
              AND ($2::uuid IS NULL OR EXISTS (
                  SELECT 1 FROM patient_assignments scoped_assignment
@@ -1403,6 +1450,8 @@ async fn load_interpreter_operations_payload(
            JOIN interpreter_reports ir ON ir.id = ol.source_interpreter_report_id
            JOIN orders o ON o.id = ol.order_id
            WHERE ir.interpreter_id = $1
+             AND ir.billing_reversed_at IS NULL
+             AND ol.status <> 'cancelled'
              AND ($2::uuid IS NULL OR EXISTS (
                  SELECT 1 FROM patient_assignments scoped_assignment
                  WHERE scoped_assignment.patient_id = o.patient_id

@@ -234,23 +234,102 @@ async fn get_order_pipeline(
         Err(e) => return fail(e, order_id, "order"),
     };
 
-    let work_types = match sqlx::query(
-        r#"SELECT requested.id, requested.status, work_type.name_de, work_type.name_ru,
-                  COALESCE(specialization.name_de, specialization.name_en) AS specialization_de,
-                  COALESCE(specialization.name_ru, specialization.name_en) AS specialization_ru
-           FROM patient_requested_work_types requested
-           JOIN medical_specialization_work_types work_type ON work_type.id = requested.work_type_id
-           JOIN medical_specializations specialization
-             ON specialization.id = work_type.specialization_id
-           WHERE requested.order_id = $1
-           ORDER BY requested.requested_at, requested.id"#,
-    )
-    .bind(order_id)
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows,
-        Err(e) => return fail(e, order_id, "work types"),
+    let medical_visible = can_view_order_medical(auth.role);
+
+    let work_types = if medical_visible {
+        match sqlx::query(
+            r#"WITH requested_rows AS (
+                   SELECT requested.id,
+                          requested.work_type_id,
+                          requested.status,
+                          requested.requested_at AS sort_at,
+                          0 AS ord
+                   FROM patient_requested_work_types requested
+                   WHERE requested.order_id = $1
+               ),
+               intake_rows AS (
+                   SELECT parsed.wt_id AS id,
+                          parsed.wt_id AS work_type_id,
+                          'requested'::text AS status,
+                          intake.updated_at AS sort_at,
+                          elem.ord::int AS ord
+                   FROM order_intakes intake
+                   CROSS JOIN LATERAL jsonb_array_elements_text(
+                       CASE WHEN jsonb_typeof(intake.data -> 'selected_work_type_ids') = 'array'
+                            THEN intake.data -> 'selected_work_type_ids'
+                            ELSE '[]'::jsonb END
+                   ) WITH ORDINALITY AS elem(raw_id, ord)
+                   CROSS JOIN LATERAL (
+                       SELECT CASE
+                           WHEN elem.raw_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                           THEN elem.raw_id::uuid
+                           ELSE NULL
+                       END AS wt_id
+                   ) parsed
+                   WHERE intake.order_id = $1
+                     AND parsed.wt_id IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM requested_rows)
+               ),
+               combined AS (
+                   SELECT * FROM requested_rows
+                   UNION ALL
+                   SELECT * FROM intake_rows
+               )
+               SELECT combined.id,
+                      combined.status,
+                      work_type.name_de,
+                      work_type.name_ru,
+                      work_type.duration_hours::INT AS duration_hours,
+                      specialization.code AS specialization_code,
+                      COALESCE(specialization.name_de, specialization.name_en) AS specialization_de,
+                      COALESCE(specialization.name_ru, specialization.name_en) AS specialization_ru
+               FROM combined
+               JOIN medical_specialization_work_types work_type ON work_type.id = combined.work_type_id
+               JOIN medical_specializations specialization
+                 ON specialization.id = work_type.specialization_id
+               ORDER BY combined.sort_at, combined.ord, combined.id"#,
+        )
+        .bind(order_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return fail(e, order_id, "work types"),
+        }
+    } else {
+        Vec::new()
+    };
+
+    let estimate_services = if medical_visible {
+        match sqlx::query(
+            r#"SELECT service.id,
+                      service.description,
+                      service.quantity::float8 AS quantity,
+                      service.status,
+                      service.provider_id,
+                      provider.name AS provider_name,
+                      service.doctor_id,
+                      doctor.name AS doctor_name,
+                      doctor.fachbereich AS doctor_specialty,
+                      service.source_medical_appointment_id
+               FROM order_leistungen service
+               JOIN providers provider ON provider.id = service.provider_id
+               LEFT JOIN provider_doctors doctor ON doctor.id = service.doctor_id
+               WHERE service.order_id = $1
+                 AND service.status <> 'cancelled'
+                 AND service.source_interpreter_report_id IS NULL
+                 AND provider.provider_type = 'medical'
+               ORDER BY service.created_at, service.id"#,
+        )
+        .bind(order_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => return fail(e, order_id, "estimate services"),
+        }
+    } else {
+        Vec::new()
     };
 
     // A provider or doctor belongs to the order once a service line, a
@@ -464,7 +543,6 @@ async fn get_order_pipeline(
             .is_ok_and(|status| status == "completed"),
     };
 
-    let medical_visible = can_view_order_medical(auth.role);
     let medical = if medical_visible {
         json!({
             "visible": true,
@@ -484,8 +562,22 @@ async fn get_order_pipeline(
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "name_de": row.try_get::<String, _>("name_de").unwrap_or_default(),
                 "name_ru": row.try_get::<String, _>("name_ru").unwrap_or_default(),
+                "duration_hours": row.try_get::<Option<i32>, _>("duration_hours").unwrap_or(None),
+                "specialization_code": row.try_get::<Option<String>, _>("specialization_code").unwrap_or(None),
                 "specialization_de": row.try_get::<String, _>("specialization_de").unwrap_or_default(),
                 "specialization_ru": row.try_get::<String, _>("specialization_ru").unwrap_or_default(),
+            })).collect::<Vec<Value>>(),
+            "estimate_services": estimate_services.iter().map(|row| json!({
+                "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                "description": row.try_get::<String, _>("description").unwrap_or_default(),
+                "quantity": row.try_get::<Option<f64>, _>("quantity").unwrap_or(None).unwrap_or(1.0),
+                "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                "provider_id": row.try_get::<Uuid, _>("provider_id").unwrap_or_default(),
+                "provider_name": row.try_get::<String, _>("provider_name").unwrap_or_default(),
+                "doctor_id": row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or(None),
+                "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or(None),
+                "doctor_specialty": row.try_get::<Option<String>, _>("doctor_specialty").unwrap_or(None),
+                "source_medical_appointment_id": row.try_get::<Option<Uuid>, _>("source_medical_appointment_id").unwrap_or(None),
             })).collect::<Vec<Value>>(),
         })
     } else {

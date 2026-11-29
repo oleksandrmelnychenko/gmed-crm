@@ -274,14 +274,37 @@ struct UpdateOrderProcessGatesRequest {
     package_coverage_note: Option<String>,
 }
 
+fn deserialize_explicit_nullable_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
+fn deserialize_explicit_nullable_uuid<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<Uuid>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<Uuid>::deserialize(deserializer)?))
+}
+
 #[derive(Deserialize)]
 struct UpdateOrderDebtManagementRequest {
     status: Option<String>,
-    note: Option<String>,
-    owner_user_id: Option<Uuid>,
-    next_review_at: Option<String>,
-    last_contact_at: Option<String>,
-    resolution_note: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_uuid")]
+    owner_user_id: Option<Option<Uuid>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    next_review_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    last_contact_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    resolution_note: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -302,8 +325,10 @@ struct UpdateOrderExecutionFlowRequest {
     non_medical_execution_status: Option<String>,
     interpreter_service_status: Option<String>,
     issue_status: Option<String>,
-    deviation_note: Option<String>,
-    execution_summary: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    deviation_note: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    execution_summary: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -312,31 +337,37 @@ struct UpdateOrderFollowupFlowRequest {
     followup_1w_status: Option<String>,
     followup_1m_status: Option<String>,
     followup_6m_status: Option<String>,
-    /// Planned date (YYYY-MM-DD, "" clears) of a milestone marked scheduled.
-    followup_1w_date: Option<String>,
-    followup_1m_date: Option<String>,
-    followup_6m_date: Option<String>,
-    package_end_date: Option<String>,
+    /// Planned date (YYYY-MM-DD, "" or null clears) of a milestone marked scheduled.
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    followup_1w_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    followup_1m_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    followup_6m_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    package_end_date: Option<Option<String>>,
     package_end_status: Option<String>,
     results_handoff_status: Option<String>,
-    followup_summary: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
+    followup_summary: Option<Option<String>>,
     /// Milestones (`doctor`, `post_1w`, `post_1m`, `post_6m`, `package_end`)
-    /// marked not required with this update whose planned or confirmed
-    /// visits are cancelled together with it.
+    /// marked not required with this update whose open visits are cancelled
+    /// together with it.
     #[serde(default)]
     cancel_open_visits_for: Vec<String>,
 }
 
 /// An optional date field of a partial update: `None` keeps the stored value,
-/// `Some(None)` clears it ("" in the request), `Some(Some(date))` sets it.
+/// `Some(None)` clears it ("" or null in the request), `Some(Some(date))` sets it.
 fn parse_optional_date_update(
-    value: Option<&str>,
+    value: Option<Option<&str>>,
     field: &str,
 ) -> Result<Option<Option<chrono::NaiveDate>>, axum::response::Response> {
     match value {
         None => Ok(None),
-        Some(raw) if raw.trim().is_empty() => Ok(Some(None)),
-        Some(raw) => chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+        Some(None) => Ok(Some(None)),
+        Some(Some(raw)) if raw.trim().is_empty() => Ok(Some(None)),
+        Some(Some(raw)) => chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
             .map(|date| Some(Some(date)))
             .map_err(|_| {
                 err(
@@ -3402,7 +3433,12 @@ async fn load_order_followup_readiness_scoped(
         || followup_1w_planned
         || followup_1m_planned
         || followup_6m_planned
-        || package_end_planned;
+        || package_end_planned
+        || doctor_followup_status == "completed"
+        || followup_1w_status == "completed"
+        || followup_1m_status == "completed"
+        || followup_6m_status == "completed"
+        || (package_end_required && package_end_status == "completed");
     let followup_activity_required = doctor_followup_status != "not_required"
         || followup_1w_status != "not_required"
         || followup_1m_status != "not_required"
@@ -4459,7 +4495,8 @@ async fn get_order(
                   ol.cancelled_at, ol.cancellation_reason,
                   ol.client_reference,
                   ol.provider_id, ol.doctor_id, ol.source_interpreter_report_id,
-                  ol.source_medical_appointment_id, ol.source_order_amendment_id, ol.agency_service_id,
+                  ol.source_medical_appointment_id, ol.source_order_amendment_id,
+                  ol.source_service_group_id, ol.agency_service_id,
                   ol.agency_service_price_version_id,
                   ol.external_document_id,
                   ol.tax_profile_id, line_tp.name AS tax_profile_name,
@@ -4725,6 +4762,7 @@ async fn get_order(
                 .then(|| l.try_get::<Option<Uuid>, _>("source_medical_appointment_id").unwrap_or_default())
                 .flatten(),
             "source_order_amendment_id": l.try_get::<Option<Uuid>, _>("source_order_amendment_id").unwrap_or_default(),
+            "source_service_group_id": l.try_get::<Option<Uuid>, _>("source_service_group_id").unwrap_or_default(),
             // Readable charge source (QA C3-11): the visit's date always, its
             // title only for readers of medical data (it can name the
             // treatment), the reported hours of an interpreter report.
@@ -8431,32 +8469,44 @@ async fn update_debt_management(
         );
     }
 
-    let next_review_at = match parse_optional_datetime(body.next_review_at.as_deref()) {
-        Ok(value) => value,
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
-    };
-    let last_contact_at = match parse_optional_datetime(body.last_contact_at.as_deref()) {
-        Ok(value) => value,
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
-    };
     let note_supplied = body.note.is_some();
+    let owner_user_id_supplied = body.owner_user_id.is_some();
+    let owner_user_id = body.owner_user_id.flatten();
     let resolution_note_supplied = body.resolution_note.is_some();
     let next_review_supplied = body.next_review_at.is_some();
     let last_contact_supplied = body.last_contact_at.is_some();
+    let next_review_at = match parse_optional_datetime(
+        body.next_review_at
+            .as_ref()
+            .and_then(|value| value.as_deref()),
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let last_contact_at = match parse_optional_datetime(
+        body.last_contact_at
+            .as_ref()
+            .and_then(|value| value.as_deref()),
+    ) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
     let note = body
         .note
-        .as_deref()
+        .as_ref()
+        .and_then(|value| value.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
     let resolution_note = body
         .resolution_note
-        .as_deref()
+        .as_ref()
+        .and_then(|value| value.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
 
-    if let Some(owner_user_id) = body.owner_user_id {
+    if let Some(owner_user_id) = owner_user_id {
         let exists = match sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)",
         )
@@ -8493,7 +8543,7 @@ async fn update_debt_management(
         r#"UPDATE order_debt_management
            SET status = COALESCE($2, status),
                note = CASE WHEN $3::bool THEN $4 ELSE note END,
-               owner_user_id = COALESCE($5, owner_user_id),
+               owner_user_id = CASE WHEN $13::bool THEN $5 ELSE owner_user_id END,
                next_review_at = CASE WHEN $6::bool THEN $7 ELSE next_review_at END,
                last_contact_at = CASE WHEN $8::bool THEN $9 ELSE last_contact_at END,
                resolution_note = CASE WHEN $10::bool THEN $11 ELSE resolution_note END,
@@ -8513,7 +8563,7 @@ async fn update_debt_management(
     .bind(status.clone())
     .bind(note_supplied)
     .bind(note.clone())
-    .bind(body.owner_user_id)
+    .bind(owner_user_id)
     .bind(next_review_supplied)
     .bind(next_review_at)
     .bind(last_contact_supplied)
@@ -8521,6 +8571,7 @@ async fn update_debt_management(
     .bind(resolution_note_supplied)
     .bind(resolution_note.clone())
     .bind(auth.user_id)
+    .bind(owner_user_id_supplied)
     .execute(&state.db)
     .await
     {
@@ -8528,7 +8579,7 @@ async fn update_debt_management(
             let realtime_payload = serde_json::json!({
                 "status": status,
                 "note": note,
-                "owner_user_id": body.owner_user_id,
+                "owner_user_id": owner_user_id,
                 "next_review_at": next_review_at.map(|value| value.to_rfc3339()),
                 "last_contact_at": last_contact_at.map(|value| value.to_rfc3339()),
                 "resolution_note": resolution_note,
@@ -8817,9 +8868,9 @@ async fn update_execution_flow(
         .map(|value| value.to_lowercase());
     let issue_status = body.issue_status.map(|value| value.to_lowercase());
     let deviation_note_supplied = body.deviation_note.is_some();
-    let deviation_note = normalize_optional_text(body.deviation_note);
+    let deviation_note = normalize_optional_text(body.deviation_note.flatten());
     let execution_summary_supplied = body.execution_summary.is_some();
-    let execution_summary = normalize_optional_text(body.execution_summary);
+    let execution_summary = normalize_optional_text(body.execution_summary.flatten());
 
     if let Some(ref value) = arrival_status
         && !is_valid_execution_arrival_status(value)
@@ -9025,7 +9076,7 @@ async fn update_followup_flow(
         .results_handoff_status
         .map(|value| value.to_lowercase());
     let followup_summary_supplied = body.followup_summary.is_some();
-    let followup_summary = normalize_optional_text(body.followup_summary);
+    let followup_summary = normalize_optional_text(body.followup_summary.flatten());
 
     if let Some(ref value) = doctor_followup_status
         && !is_valid_followup_status(value)
@@ -9077,7 +9128,11 @@ async fn update_followup_flow(
     }
 
     let package_end_date_supplied = body.package_end_date.is_some();
-    let package_end_date = match body.package_end_date.as_deref() {
+    let package_end_date = match body
+        .package_end_date
+        .as_ref()
+        .and_then(|value| value.as_deref())
+    {
         Some(raw) if raw.trim().is_empty() => None,
         Some(raw) => match chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d") {
             Ok(value) => Some(value),
@@ -9091,21 +9146,27 @@ async fn update_followup_flow(
         None => None,
     };
 
-    let followup_1w_date =
-        match parse_optional_date_update(body.followup_1w_date.as_deref(), "followup_1w_date") {
-            Ok(value) => value,
-            Err(resp) => return resp,
-        };
-    let followup_1m_date =
-        match parse_optional_date_update(body.followup_1m_date.as_deref(), "followup_1m_date") {
-            Ok(value) => value,
-            Err(resp) => return resp,
-        };
-    let followup_6m_date =
-        match parse_optional_date_update(body.followup_6m_date.as_deref(), "followup_6m_date") {
-            Ok(value) => value,
-            Err(resp) => return resp,
-        };
+    let followup_1w_date = match parse_optional_date_update(
+        body.followup_1w_date.as_ref().map(|v| v.as_deref()),
+        "followup_1w_date",
+    ) {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
+    let followup_1m_date = match parse_optional_date_update(
+        body.followup_1m_date.as_ref().map(|v| v.as_deref()),
+        "followup_1m_date",
+    ) {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
+    let followup_6m_date = match parse_optional_date_update(
+        body.followup_6m_date.as_ref().map(|v| v.as_deref()),
+        "followup_6m_date",
+    ) {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
 
     let mut cancel_milestones: Vec<&'static str> = Vec::new();
     for requested in &body.cancel_open_visits_for {
@@ -9210,7 +9271,7 @@ async fn update_followup_flow(
             }
             cancel_visit_ids.extend(
                 followup_milestone_visits(&visits, spec.key)
-                    .filter(|visit| matches!(visit.status.as_str(), "planned" | "confirmed"))
+                    .filter(|visit| visit.is_open())
                     .map(|visit| visit.id),
             );
         }
@@ -12578,6 +12639,20 @@ async fn deliver_leistung(
            -- delivered cost (QA3 C S1-1).
            AND NOT (line.status = 'invoiced' AND line.is_cost_passthrough
                     AND btrim(line.description) = 'Voraussichtliche Auslagen')
+           -- Pre-invoiced interpreter hour pools are settled from approved
+           -- interpreter reports (`order_prepaid_interpreter_hours`); manually
+           -- marking the pool delivered breaks unused-hours credit and causes
+           -- duplicate billing on subsequent reports.
+           AND NOT (
+               line.status = 'invoiced'
+               AND line.delivered_at IS NULL
+               AND line.approved_at IS NULL
+               AND line.source_medical_appointment_id IS NULL
+               AND COALESCE(
+                   line.agency_service_key_snapshot,
+                   (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id)
+               ) = 'interpreter_hours'
+           )
            AND line.id = $2 AND line.order_id = $1
          RETURNING previous.status AS previous_status, line.status",
     )
@@ -16229,6 +16304,47 @@ mod tests {
         assert_eq!(
             concierge_sale_state("draft", false),
             ConciergeSaleState::NotBilled
+        );
+    }
+
+    #[test]
+    fn explicit_null_clears_optional_fields_in_order_flow_patches() {
+        let debt: UpdateOrderDebtManagementRequest = serde_json::from_str(
+            r#"{"note": null, "owner_user_id": null, "next_review_at": null, "resolution_note": "cleared"}"#,
+        )
+        .expect("debt patch parses");
+        assert_eq!(debt.note, Some(None));
+        assert_eq!(debt.owner_user_id, Some(None));
+        assert_eq!(debt.next_review_at, Some(None));
+        assert_eq!(debt.last_contact_at, None);
+        assert_eq!(debt.resolution_note, Some(Some("cleared".to_string())));
+
+        let exec: UpdateOrderExecutionFlowRequest =
+            serde_json::from_str(r#"{"deviation_note": null}"#).expect("execution patch parses");
+        assert_eq!(exec.deviation_note, Some(None));
+        assert_eq!(exec.execution_summary, None);
+
+        let followup: UpdateOrderFollowupFlowRequest =
+            serde_json::from_str(r#"{"followup_summary": null, "followup_1w_date": null}"#)
+                .expect("followup patch parses");
+        assert_eq!(followup.followup_summary, Some(None));
+        assert_eq!(followup.followup_1w_date, Some(None));
+        assert_eq!(followup.followup_1m_date, None);
+
+        assert_eq!(parse_optional_date_update(None, "d").unwrap(), None);
+        assert_eq!(
+            parse_optional_date_update(Some(None), "d").unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            parse_optional_date_update(Some(Some("")), "d").unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            parse_optional_date_update(Some(Some("2026-12-01")), "d").unwrap(),
+            Some(Some(
+                chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid date")
+            ))
         );
     }
 }

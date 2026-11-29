@@ -107,6 +107,7 @@ const EMPTY_TAB_STATE: TabState = {
 };
 
 type PatientDetailTabDataState = {
+  patientId: string;
   tabs: TabState;
   settledKey: string;
   error: string;
@@ -114,12 +115,14 @@ type PatientDetailTabDataState = {
 
 type PatientDetailTabDataAction = {
   type: "settle";
+  patientId: string;
   requestKey: string;
   update: (current: TabState) => TabState;
   error?: string;
 };
 
 const EMPTY_PATIENT_DETAIL_TAB_DATA_STATE: PatientDetailTabDataState = {
+  patientId: "",
   tabs: EMPTY_TAB_STATE,
   settledKey: "",
   error: "",
@@ -130,12 +133,16 @@ function patientDetailTabDataReducer(
   action: PatientDetailTabDataAction,
 ): PatientDetailTabDataState {
   switch (action.type) {
-    case "settle":
+    case "settle": {
+      const baseTabs =
+        state.patientId === action.patientId ? state.tabs : EMPTY_TAB_STATE;
       return {
-        tabs: action.update(state.tabs),
+        patientId: action.patientId,
+        tabs: action.update(baseTabs),
         settledKey: action.requestKey,
         error: action.error ?? "",
       };
+    }
     default:
       return state;
   }
@@ -159,7 +166,7 @@ export function usePatientDetailTabData({
   timelineRangeFilter,
   timelineSourceFilter,
 }: UsePatientDetailTabDataArgs) {
-  const [{ tabs, settledKey, error }, dispatchTabData] = useReducer(
+  const [{ patientId: loadedPatientId, tabs, settledKey, error }, dispatchTabData] = useReducer(
     patientDetailTabDataReducer,
     EMPTY_PATIENT_DETAIL_TAB_DATA_STATE,
   );
@@ -204,6 +211,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({ ...current, relations: result }),
               });
@@ -216,6 +224,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({ ...current, orders: result }),
               });
@@ -230,6 +239,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({ ...current, appointments: result }),
               });
@@ -257,6 +267,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({
                   ...current,
@@ -275,6 +286,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({ ...current, contracts: result }),
               });
@@ -305,6 +317,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({
                   ...current,
@@ -323,6 +336,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({ ...current, workflowChecklist: result }),
               });
@@ -359,6 +373,7 @@ export function usePatientDetailTabData({
             startTransition(() => {
               dispatchTabData({
                 type: "settle",
+                patientId: id ?? "",
                 requestKey,
                 update: (current) => ({
                   ...current,
@@ -389,6 +404,7 @@ export function usePatientDetailTabData({
         startTransition(() => {
           dispatchTabData({
             type: "settle",
+            patientId: id ?? "",
             requestKey,
             error: message,
             update: (current) => {
@@ -456,8 +472,10 @@ export function usePatientDetailTabData({
     timelineSourceFilter,
   ]);
 
+  const activeTabs = loadedPatientId === (id ?? "") ? tabs : EMPTY_TAB_STATE;
+
   return {
-    ...tabs,
+    ...activeTabs,
     tabError: requestKey && settledKey === requestKey ? error : "",
     tabLoading: Boolean(requestKey) && settledKey !== requestKey,
   };

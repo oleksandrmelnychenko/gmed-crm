@@ -116,8 +116,10 @@ describe("appointment staff roles", () => {
     expect(filterAppointmentOwnerOptions(staff, "it_admin", "it-1")).toEqual([]);
   });
 
-  it("excludes IT admin from task assignees", () => {
+  it("excludes IT admin from task assignees and allows CEO only for CEO actor", () => {
     expect(isAppointmentTaskAssignableRole("it_admin")).toBe(false);
     expect(isAppointmentTaskAssignableRole("interpreter")).toBe(true);
+    expect(isAppointmentTaskAssignableRole("ceo", "patient_manager")).toBe(false);
+    expect(isAppointmentTaskAssignableRole("ceo", "ceo")).toBe(true);
   });
 });

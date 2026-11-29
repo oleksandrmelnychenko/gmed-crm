@@ -3217,7 +3217,12 @@ function StaffDocumentsPage({
       request.status,
       undefined,
       t.documents_translation_workspace_saved,
-      { includeWorkspaceFields: true },
+      {
+        includeWorkspaceFields: true,
+        createTranslatedDocument:
+          request.status === "completed" &&
+          (request.request_source === "patient_portal" || Boolean(request.translated_document_id)),
+      },
     );
   }
 
@@ -7488,8 +7493,16 @@ function StaffDocumentsPage({
                             canUpdateTranslation &&
                             request.status !== "completed" &&
                             request.status !== "cancelled";
+                          const canReopenTranslation =
+                            (user?.role === "ceo" || user?.role === "teamlead_interpreter") &&
+                            (request.status === "completed" || request.status === "cancelled");
+                          const portalNeedsDocument =
+                            request.request_source === "patient_portal" &&
+                            !request.translated_document_id;
                           const canShowTranslationActionMenu =
-                            canActOnTranslation || Boolean(request.translated_document_id);
+                            canActOnTranslation ||
+                            canReopenTranslation ||
+                            Boolean(request.translated_document_id);
                           const actionMenuButtonClass =
                             "h-8 w-full justify-start rounded-md px-2.5 text-xs font-medium text-foreground hover:bg-muted hover:text-foreground";
 
@@ -7607,23 +7620,25 @@ function StaffDocumentsPage({
                                         ) : null}
                                         {canActOnTranslation ? (
                                           <>
-                                            <Button
-                                              type="button"
-                                              variant="ghost"
-                                              size="sm"
-                                              className={actionMenuButtonClass}
-                                              disabled={translationBusy}
-                                              onClick={() => {
-                                                setTranslationActionMenuOpen(null);
-                                                setTranslationActionMenuPosition(null);
-                                                void handleUpdateTranslationRequest(
-                                                  request.id,
-                                                  "completed",
-                                                );
-                                              }}
-                                            >
-                                              {t.documents_translation_complete}
-                                            </Button>
+                                            {!portalNeedsDocument ? (
+                                              <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                className={actionMenuButtonClass}
+                                                disabled={translationBusy}
+                                                onClick={() => {
+                                                  setTranslationActionMenuOpen(null);
+                                                  setTranslationActionMenuPosition(null);
+                                                  void handleUpdateTranslationRequest(
+                                                    request.id,
+                                                    "completed",
+                                                  );
+                                                }}
+                                              >
+                                                {t.documents_translation_complete}
+                                              </Button>
+                                            ) : null}
                                             <Button
                                               type="button"
                                               variant="ghost"
@@ -7662,6 +7677,25 @@ function StaffDocumentsPage({
                                               {t.documents_translation_cancel}
                                             </Button>
                                           </>
+                                        ) : null}
+                                        {canReopenTranslation ? (
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className={actionMenuButtonClass}
+                                            disabled={translationBusy}
+                                            onClick={() => {
+                                              setTranslationActionMenuOpen(null);
+                                              setTranslationActionMenuPosition(null);
+                                              void handleUpdateTranslationRequest(
+                                                request.id,
+                                                request.status === "completed" ? "in_progress" : "pending",
+                                              );
+                                            }}
+                                          >
+                                            {lang === "de" ? "Wieder öffnen" : "Открыть снова"}
+                                          </Button>
                                         ) : null}
                                       </div>,
                                       document.body,

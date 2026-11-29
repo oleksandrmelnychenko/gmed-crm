@@ -26,6 +26,7 @@ import {
   type OrderPipeline,
   type OrderPipelineAppointment,
   type OrderPipelineCareTeamMember,
+  type OrderPipelineEstimateService,
 } from "../model/order-pipeline";
 import { AppointmentEntryRow, PlanningDoctorPicker } from "./order-appointment-entry";
 import { storedPlannerDraftCount } from "../model/order-visit-planner";
@@ -239,6 +240,7 @@ export function OrderPlannedAppointments({
     items: OrderPipelineAppointment[];
     careTeam: OrderPipelineCareTeamMember[];
     workTypes: PlannerWorkType[];
+    estimateServices: OrderPipelineEstimateService[];
   } | null>(null);
   const [addedDoctors, setAddedDoctors] = useState<{
     orderId: string;
@@ -291,8 +293,9 @@ export function OrderPlannedAppointments({
             orderId,
             items: localizePipelineAppointments(pipeline).appointments,
             careTeam: pipeline.care_team ?? [],
-            // The estimate's work types: the grid offers them as a visit's title.
+            // The estimate's work types & medical service lines: high-priority items on the planning grid.
             workTypes: pipeline.medical?.visible ? (pipeline.medical.work_types ?? []) : [],
+            estimateServices: pipeline.medical?.visible ? (pipeline.medical.estimate_services ?? []) : [],
           });
         }
       })
@@ -389,21 +392,28 @@ export function OrderPlannedAppointments({
   // The grid's doctors: the care team, the doctors already booked, the added ones.
   const gridDoctors = useMemo(() => {
     if (!gridShown || !appointments) return [];
+    const specialtyByKey = new Map<string, string>();
+    for (const member of careTeam ?? []) {
+      if (member.doctor_specialty) {
+        specialtyByKey.set(`${member.provider_id}:${member.doctor_id ?? ""}`, member.doctor_specialty);
+      }
+    }
     return groupAppointmentsByDoctor(appointments, [
       ...planningDoctorsFromCareTeam(careTeam ?? []),
       ...extraDoctors,
-    ]).flatMap((group) =>
-      group.providerId
-        ? [
-            {
-              providerId: group.providerId,
-              providerName: group.providerName ?? "",
-              doctorId: group.doctorId,
-              doctorName: group.doctorName,
-            },
-          ]
-        : [],
-    );
+    ]).flatMap((group) => {
+      if (!group.providerId) return [];
+      const specialty = specialtyByKey.get(`${group.providerId}:${group.doctorId ?? ""}`);
+      return [
+        {
+          providerId: group.providerId,
+          providerName: group.providerName ?? "",
+          doctorId: group.doctorId,
+          doctorName: group.doctorName,
+          ...(specialty ? { specialty } : {}),
+        },
+      ];
+    });
   }, [appointments, careTeam, extraDoctors, gridShown]);
   const gridFirstDay = useMemo(() => {
     const today = appDateKey();
@@ -573,6 +583,8 @@ export function OrderPlannedAppointments({
             preferredSpecialtyCodes={preferredSpecialtyCodes}
             onPendingChange={(count) => setPending({ orderId, count })}
             workTypes={loaded?.orderId === orderId ? loaded.workTypes : []}
+            estimateServices={loaded?.orderId === orderId ? loaded.estimateServices : []}
+            existingAppointments={appointments}
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}

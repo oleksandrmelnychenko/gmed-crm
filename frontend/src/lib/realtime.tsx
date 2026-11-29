@@ -139,6 +139,10 @@ function invalidateStatsCacheForEvent(event: RealtimeEvent) {
   if (event.type.startsWith("concierge_operational_item.") || event.type.startsWith("task.")) {
     clearApiCache("/concierge-operational-items");
     clearApiCache("/projects");
+    clearApiCache("/tasks");
+    clearApiCache("/appointments");
+    clearApiCache("/orders");
+    clearApiCache("/patients");
   }
   if (event.type.startsWith("crm_project.")) {
     clearApiCache("/projects");
@@ -173,6 +177,8 @@ function invalidateStatsCacheForEvent(event: RealtimeEvent) {
   if (event.type.startsWith("workflow_checklist_item.")) {
     clearApiCache("/orders");
     clearApiCache("/patients");
+    clearApiCache("/concierge-operational-items");
+    clearApiCache("/projects");
   }
   if (event.type.startsWith("provider.")) {
     clearApiCache("/providers");

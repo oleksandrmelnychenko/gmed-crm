@@ -49,6 +49,7 @@ function orderConcernLine(order: OrderItem): string | null {
 export function PatientOperationalSpotlight({
   patientId,
   lang,
+  reloadKey = 0,
   canViewOrders,
   canViewAppointments,
   canCreateOrders,
@@ -62,6 +63,7 @@ export function PatientOperationalSpotlight({
 }: {
   patientId: string;
   lang: Lang;
+  reloadKey?: number;
   canViewOrders: boolean;
   canViewAppointments: boolean;
   canCreateOrders: boolean;
@@ -77,18 +79,22 @@ export function PatientOperationalSpotlight({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const { statusLabel: appointmentStatusLabel } = useAppointmentLabels();
 
-  const [orders, setOrders] = useState<OrderItem[] | null>(null);
-  const [appointments, setAppointments] = useState<AppointmentItem[] | null>(null);
+  const [loaded, setLoaded] = useState<{
+    patientId: string;
+    orders: OrderItem[];
+    appointments: AppointmentItem[];
+  } | null>(null);
 
   useEffect(() => {
     if (!patientId || (!canViewOrders && !canViewAppointments)) return;
     let cancelled = false;
+    const forceFresh = reloadKey > 0;
     Promise.all([
       canViewOrders
-        ? apiFetch<OrderItem[]>(`/patients/${patientId}/orders`).catch(() => [])
+        ? apiFetch<OrderItem[]>(`/patients/${patientId}/orders`, { forceFresh }).catch(() => [])
         : Promise.resolve([]),
       canViewAppointments
-        ? apiFetch<AppointmentItem[]>(`/patients/${patientId}/appointments`)
+        ? apiFetch<AppointmentItem[]>(`/patients/${patientId}/appointments`, { forceFresh })
             .then((rows) =>
               Array.isArray(rows)
                 ? rows.map((item) => localizeBlockedAppointmentTitle(item))
@@ -98,28 +104,32 @@ export function PatientOperationalSpotlight({
         : Promise.resolve([]),
     ]).then(([loadedOrders, loadedAppointments]) => {
       if (cancelled) return;
-      setOrders(Array.isArray(loadedOrders) ? loadedOrders : []);
-      setAppointments(Array.isArray(loadedAppointments) ? loadedAppointments : []);
+      setLoaded({
+        patientId,
+        orders: Array.isArray(loadedOrders) ? loadedOrders : [],
+        appointments: Array.isArray(loadedAppointments) ? loadedAppointments : [],
+      });
     });
     return () => {
       cancelled = true;
     };
-  }, [canViewAppointments, canViewOrders, patientId]);
+  }, [canViewAppointments, canViewOrders, patientId, reloadKey]);
 
   if (!canViewOrders && !canViewAppointments) return null;
-  if (orders === null && appointments === null) return null;
+  if (!loaded || loaded.patientId !== patientId) return null;
+  const { orders, appointments } = loaded;
 
-  const activeOrders = (orders ?? []).filter(
+  const activeOrders = orders.filter(
     (order) => order.status === "active" || order.status === "paused" || order.intake_state === "draft",
   );
   const primaryOrder = activeOrders[0] ?? null;
   const today = appDateKey();
-  const upcomingAppointments = (appointments ?? [])
+  const upcomingAppointments = appointments
     .filter(
       (item) =>
         item.status !== "cancelled" &&
         item.status !== "completed" &&
-        item.date >= today,
+        (item.end_date ?? item.date) >= today,
     )
     .sort((a, b) =>
       `${a.date} ${a.time_start ?? ""}`.localeCompare(`${b.date} ${b.time_start ?? ""}`),

@@ -747,7 +747,7 @@ function AppointmentInterpreterSection({
 
   async function handleAssignInterpreter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!assignInterpreterId) return;
+    if (!assignInterpreterId && !detail.interpreter_id) return;
     dispatchInterpreterState({
       type: "patch",
       value: { busyAction: "assign", assignError: null },
@@ -757,7 +757,7 @@ function AppointmentInterpreterSection({
         `/appointments/${detail.id}/assign-interpreter`,
         {
           method: "POST",
-          body: JSON.stringify({ interpreter_id: assignInterpreterId }),
+          body: JSON.stringify({ interpreter_id: assignInterpreterId || null }),
         },
       );
       dispatchInterpreterState({
@@ -1038,12 +1038,14 @@ function InterpreterAssignmentManagement({
               type="submit"
               size="sm"
               className="h-8 rounded-lg gap-1.5"
-              disabled={!assignInterpreterId || busyAction === "assign"}
+              disabled={(!assignInterpreterId && !detail.interpreter_id) || busyAction === "assign"}
             >
               {busyAction === "assign" ? (
                 <LoaderCircle className="size-3.5 animate-spin" />
               ) : null}
-              {appointmentText("appointments_assign_interpreter")}
+              {!assignInterpreterId && detail.interpreter_id
+                ? (t.common_remove ?? t.common_save)
+                : appointmentText("appointments_assign_interpreter")}
             </Button>
           </>
         }
@@ -2152,6 +2154,7 @@ export function AppointmentStatusToggleControl({
             {
               id: detail.id,
               date: detail.date,
+              end_date: detail.end_date,
               status: visibleStatus,
               recurrence_index: detail.recurrence_index,
               open_checklist_count: openChecklistCount,
@@ -2422,11 +2425,17 @@ function AppointmentTasksSectionContent({
   const { appointmentText, taskStatusLabel } = useAppointmentLabels();
   const { t } = useLang();
   const { user } = useAuth();
+  const resolveDefaultTaskAssignee = () => {
+    const candidates = [detail.interpreter_id, detail.owner_user_id];
+    for (const candidate of candidates) {
+      if (candidate && assignableStaff.some((member) => member.id === candidate)) {
+        return candidate;
+      }
+    }
+    return assignableStaff[0]?.id ?? "";
+  };
   const [form, setForm] = useState<TaskFormState>(() =>
-    blankTaskForm(
-      detail.interpreter_id ?? detail.owner_user_id ?? assignableStaff[0]?.id ?? "",
-      buildTaskDefaultDueDate(detail),
-    ),
+    blankTaskForm(resolveDefaultTaskAssignee(), buildTaskDefaultDueDate(detail)),
   );
   const [sheetOpen, setSheetOpen] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
@@ -2436,10 +2445,7 @@ function AppointmentTasksSectionContent({
 
   function buildDefaultTaskForm() {
     return blankTaskForm(
-      detail.interpreter_id ??
-        detail.owner_user_id ??
-        assignableStaff[0]?.id ??
-        "",
+      resolveDefaultTaskAssignee(),
       buildTaskDefaultDueDate(detail),
     );
   }

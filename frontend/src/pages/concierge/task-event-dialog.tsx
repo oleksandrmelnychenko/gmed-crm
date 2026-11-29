@@ -47,7 +47,7 @@ import {
   taskAttachmentFileKey,
   uploadConciergeTaskAttachment,
 } from "./task-attachments";
-import { closeOpenSubtasks, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, subtaskCloseStatus, type OpenChecklistRequest, type ParentCloseRequest } from "./subtask-flow";
+import { closeOpenSubtasks, needsOpenChecklistConfirmation, OpenChecklistCompletionDialog, ParentCloseChoiceDialog, skippedSubtasksNotice, subtaskCloseStatus, type OpenChecklistRequest, type ParentCloseRequest } from "./subtask-flow";
 
 const copy = {
   de: {
@@ -451,9 +451,18 @@ export function ConciergeTaskEventDialog({
   useEffect(() => {
     if (!open || !serviceId) return;
     const selectedService = services.find((service) => service.id === serviceId);
+    // When editing a task whose linked service is outside the caller's loaded
+    // `services` list (e.g. Billing/Sales or >200 services), preserve the
+    // existing link instead of silently clearing `concierge_service_id = null`.
+    if (!selectedService) {
+      if (item?.concierge_service_id && serviceId === item.concierge_service_id) {
+        return;
+      }
+      setServiceId("");
+      return;
+    }
     if (
-      !selectedService
-      || !isConciergeServiceSelectableForTask(
+      !isConciergeServiceSelectableForTask(
         selectedService,
         assigneeId || null,
         item?.concierge_service_id ?? null,
@@ -496,6 +505,17 @@ export function ConciergeTaskEventDialog({
     setExternalPhone(item?.external_assignee_phone ?? "");
     setExternalEmail(item?.external_assignee_email ?? "");
   }, [assignees, currentUserId, initialAssigneeId, initialDate, initialKind, initialPatientId, initialProjectId, initialProviderId, initialServiceId, initialTitle, item, open, parentTask]);
+
+  // If the create dialog opened before `/assignees` finished loading (M21),
+  // fill the default assignee as soon as the list arrives without overwriting
+  // an explicit selection.
+  useEffect(() => {
+    if (!open || item || assigneeId || assignees.length === 0) return;
+    const nextAssignee = selectTaskAssigneeId(initialAssigneeId, currentUserId, assignees, {
+      serviceLinked: Boolean(serviceId || initialServiceId),
+    });
+    if (nextAssignee) setAssigneeId(nextAssignee);
+  }, [assigneeId, assignees, currentUserId, initialAssigneeId, initialServiceId, item, open, serviceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -606,7 +626,9 @@ export function ConciergeTaskEventDialog({
       const retryingAttachmentUpload = Boolean(saved);
       if (!saved && closeChildren && item) {
         try {
-          await closeOpenSubtasks(item.id, subtaskCloseStatus(status) ?? "completed");
+          const result = await closeOpenSubtasks(item.id, subtaskCloseStatus(status) ?? "completed");
+          const skipped = skippedSubtasksNotice(result, lang);
+          if (skipped) setScheduleError(skipped);
         } catch {
           setScheduleError(labels.closeChildrenFailed);
           return;
@@ -614,15 +636,23 @@ export function ConciergeTaskEventDialog({
       }
       if (!saved) {
         const selectedService = services.find((service) => service.id === serviceId);
-        const selectedServiceId = showServiceLink
-          && selectedService
-          && isConciergeServiceSelectableForTask(
-            selectedService,
-            assigneeId || null,
-            item?.concierge_service_id ?? null,
-          )
-          ? selectedService.id
-          : null;
+        const preservedUnloadedServiceId =
+          showServiceLink &&
+          !selectedService &&
+          item?.concierge_service_id &&
+          serviceId === item.concierge_service_id
+            ? item.concierge_service_id
+            : null;
+        const selectedServiceId = preservedUnloadedServiceId
+          ?? (showServiceLink
+            && selectedService
+            && isConciergeServiceSelectableForTask(
+              selectedService,
+              assigneeId || null,
+              item?.concierge_service_id ?? null,
+            )
+            ? selectedService.id
+            : null);
         saved = await onSave({
           kind,
           title: item && localizeTaskTitle(title.trim(), lang) === localizeTaskTitle(item.title, lang)

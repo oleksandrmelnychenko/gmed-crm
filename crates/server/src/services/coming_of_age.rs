@@ -186,6 +186,50 @@ pub(crate) async fn process_patient_and_notify(
     Ok(())
 }
 
+/// Immediately revokes guardian access and publishes notifications/events for
+/// a single unconverted lead who has reached 18 (e.g. when `date_of_birth` is
+/// corrected via `PUT /leads/{id}`).
+pub(crate) async fn process_lead_and_notify(
+    state: &AppState,
+    lead_id: Uuid,
+    today: NaiveDate,
+) -> Result<(), sqlx::Error> {
+    let outcome = process_lead(state, lead_id, today).await?;
+    for (notification_id, user_id) in outcome.notifications {
+        crate::realtime::publish_notification_event(
+            state,
+            user_id,
+            "notification.created",
+            Some(notification_id),
+            json!({ "entity_type": "lead", "entity_id": lead_id }),
+        )
+        .await;
+    }
+    if outcome.lead_accesses_revoked > 0 {
+        crate::realtime::publish_lead_event(
+            state,
+            None,
+            "lead.portal_updated",
+            lead_id,
+            json!({ "change": "guardian_access_revoked", "reason": REVOKE_REASON }),
+        )
+        .await;
+        crate::realtime::publish_lead_event(
+            state,
+            None,
+            LEAD_CAME_OF_AGE_EVENT,
+            lead_id,
+            json!({
+                "reason": REVOKE_REASON,
+                "lead_accesses_revoked": outcome.lead_accesses_revoked,
+            }),
+        )
+        .await;
+    }
+    publish_ended_lead_accesses(state, outcome.ended_lead_accesses).await;
+    Ok(())
+}
+
 /// Runs the job for the German calendar day `today`.
 pub async fn run_on(state: &AppState, today: NaiveDate) -> Result<ComingOfAgeReport, sqlx::Error> {
     let candidates: Vec<Uuid> = sqlx::query_scalar(CANDIDATES_SQL)

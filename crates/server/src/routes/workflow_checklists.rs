@@ -1315,17 +1315,12 @@ async fn create_custom_workflow_item(
         _ => None,
     };
 
-    let owner_user_id = match resolve_requested_assignee(
-        state,
-        context.patient_id,
-        body.owner_user_id,
-        auth.user_id,
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(resp) => return resp,
-    };
+    let owner_user_id =
+        match resolve_requested_assignee(state, auth, context.patient_id, body.owner_user_id).await
+        {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
     let owner_role = match owner_user_role(state, owner_user_id).await {
         Ok(value) => value,
         Err(resp) => return resp,
@@ -1420,6 +1415,28 @@ async fn create_custom_workflow_item(
         );
     }
 
+    let assigned_notification_id = if owner_user_id != auth.user_id {
+        match sqlx::query_scalar::<_, Uuid>(
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+               VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
+               RETURNING id"#,
+        )
+        .bind(owner_user_id)
+        .bind(item_text)
+        .bind(task_id)
+        .fetch_one(&state.db)
+        .await
+        {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::error!(error = %e, checklist_item_id = %checklist_item_id, task_id = %task_id, "Failed to notify assignee of custom workflow checklist item");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     state.audit_sender.try_send(audit::domain_event(
         "workflow_checklist_item_created",
         Some(auth.user_id),
@@ -1465,6 +1482,16 @@ async fn create_custom_workflow_item(
         }),
     )
     .await;
+    if let Some(notification_id) = assigned_notification_id {
+        crate::realtime::publish_notification_event(
+            state,
+            owner_user_id,
+            "notification.created",
+            Some(notification_id),
+            json!({ "entity_type": "concierge_task", "entity_id": task_id }),
+        )
+        .await;
+    }
 
     (
         StatusCode::CREATED,
@@ -1548,6 +1575,169 @@ async fn complete_workflow_item(
         return Json(json!({ "ok": true })).into_response();
     }
 
+    // Lock the linked task before completing the checklist item so an assignee
+    // who cannot review its creator's task submits it for review instead of
+    // bypassing the Work Center author-review rule (M17).
+    let linked_task_id: Option<Uuid> = row.try_get("linked_task_id").unwrap_or_default();
+    let locked_task = if let Some(linked_task_id) = linked_task_id {
+        match sqlx::query_as::<_, (String, Uuid, Uuid, String, String)>(
+            r#"SELECT task.status, task.assigned_to, task.assigned_by, task.title,
+                      creator.role AS assigned_by_role
+               FROM tasks task
+               JOIN users creator ON creator.id = task.assigned_by
+               WHERE task.id = $1
+                 AND task.deleted_at IS NULL
+                 AND task.archived_at IS NULL
+               FOR UPDATE OF task"#,
+        )
+        .bind(linked_task_id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::error!(error = %e, item_id = %item_id, task_id = %linked_task_id, "Failed to lock checklist task");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update checklist item",
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    if let (
+        Some(linked_task_id),
+        Some((previous_status, assigned_to, assigned_by, title, assigned_by_role)),
+    ) = (linked_task_id, locked_task.as_ref())
+        && !matches!(previous_status.as_str(), "completed" | "cancelled")
+    {
+        let can_review_task = auth.user_id == *assigned_by
+            || crate::routes::concierge_operational_items::can_manage_operational_role(
+                auth.role,
+                assigned_by_role,
+            );
+        if !can_review_task {
+            let mut review_notification_id: Option<Uuid> = None;
+            let moved_to_review = previous_status != "review";
+            if moved_to_review {
+                let failed = |e: sqlx::Error| {
+                    tracing::error!(error = %e, item_id = %item_id, task_id = %linked_task_id, "Failed to submit checklist task for review");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to update checklist item",
+                    )
+                };
+                if let Err(e) = sqlx::query(
+                    r#"UPDATE tasks
+                       SET status = 'review',
+                           completed_at = NULL,
+                           updated_at = now()
+                       WHERE id = $1"#,
+                )
+                .bind(linked_task_id)
+                .execute(&mut *tx)
+                .await
+                {
+                    return failed(e);
+                }
+                if let Err(e) = sqlx::query(
+                    r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
+                       VALUES ($1, 'status_changed', $2, $3)"#,
+                )
+                .bind(linked_task_id)
+                .bind(auth.user_id)
+                .bind(json!({
+                    "assigned_to": assigned_to,
+                    "status": "review",
+                    "previous_status": previous_status,
+                    "reason": "checklist_item_submitted_for_review",
+                    "checklist_item_id": item_id,
+                }))
+                .execute(&mut *tx)
+                .await
+                {
+                    return failed(e);
+                }
+                if *assigned_by != auth.user_id {
+                    match sqlx::query_scalar::<_, Uuid>(
+                        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+                           VALUES ($1, 'operational_task_updated', 'Task status changed', $2, 'concierge_task', $3, $4)
+                           RETURNING id"#,
+                    )
+                    .bind(*assigned_by)
+                    .bind(title)
+                    .bind(linked_task_id)
+                    .bind(json!({
+                        "previous_status": previous_status,
+                        "status": "review",
+                    }))
+                    .fetch_one(&mut *tx)
+                    .await
+                    {
+                        Ok(id) => review_notification_id = Some(id),
+                        Err(e) => return failed(e),
+                    }
+                }
+            }
+            if let Err(e) = tx.commit().await {
+                tracing::error!(error = %e, item_id = %item_id, "Failed to commit checklist review submission");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update checklist item",
+                );
+            }
+            if let Some(notification_id) = review_notification_id {
+                crate::realtime::publish_notification_event(
+                    state,
+                    *assigned_by,
+                    "notification.created",
+                    Some(notification_id),
+                    json!({ "entity_type": "concierge_task", "entity_id": linked_task_id }),
+                )
+                .await;
+            }
+            if moved_to_review {
+                crate::realtime::publish_task_event(
+                    state,
+                    Some(auth.user_id),
+                    "task.status_changed",
+                    linked_task_id,
+                    json!({
+                        "status": "review",
+                        "source": "workflow_checklist",
+                        "scope_type": scope.as_str(),
+                        "scope_id": scope_id,
+                        "order_id": order_id,
+                        "checklist_item_id": item_id,
+                    }),
+                )
+                .await;
+                crate::realtime::publish_concierge_operational_task_event(
+                    state,
+                    Some(auth.user_id),
+                    "concierge_operational_item.updated",
+                    linked_task_id,
+                    *assigned_to,
+                    json!({
+                        "assigned_to": assigned_to,
+                        "status": "review",
+                        "previous_status": previous_status,
+                        "checklist_item_id": item_id,
+                    }),
+                )
+                .await;
+            }
+            return Json(json!({
+                "ok": true,
+                "status": "review",
+                "submitted_for_review": true,
+            }))
+            .into_response();
+        }
+    }
+
     if let Err(e) = sqlx::query(
         r#"UPDATE workflow_checklist_items
            SET is_completed = true, completed_by = $2, completed_at = now(), updated_at = now()
@@ -1568,91 +1758,68 @@ async fn complete_workflow_item(
     // The linked task follows in the same transaction, with a history entry
     // and a notice to its author like any work-center status change. A
     // cancelled or archived task stays as it is.
-    let linked_task_id: Option<Uuid> = row.try_get("linked_task_id").unwrap_or_default();
     let mut completed_task: Option<(Uuid, Option<Uuid>)> = None;
-    if let Some(linked_task_id) = linked_task_id {
-        let task = match sqlx::query_as::<_, (String, Uuid, Uuid, String)>(
-            r#"SELECT status, assigned_to, assigned_by, title
-               FROM tasks
-               WHERE id = $1
-                 AND deleted_at IS NULL
-                 AND archived_at IS NULL
-               FOR UPDATE"#,
+    if let (Some(linked_task_id), Some((previous_status, assigned_to, assigned_by, title, _))) =
+        (linked_task_id, locked_task)
+        && !matches!(previous_status.as_str(), "completed" | "cancelled")
+    {
+        let failed = |e: sqlx::Error| {
+            tracing::error!(error = %e, item_id = %item_id, task_id = %linked_task_id, "Failed to complete checklist task");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update checklist item",
+            )
+        };
+        if let Err(e) = sqlx::query(
+            r#"UPDATE tasks
+               SET status = 'completed',
+                   completed_at = COALESCE(completed_at, now()),
+                   updated_at = now()
+               WHERE id = $1"#,
         )
         .bind(linked_task_id)
-        .fetch_optional(&mut *tx)
+        .execute(&mut *tx)
         .await
         {
-            Ok(value) => value,
-            Err(e) => {
-                tracing::error!(error = %e, item_id = %item_id, task_id = %linked_task_id, "Failed to lock checklist task");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to update checklist item",
-                );
-            }
-        };
-        if let Some((previous_status, assigned_to, assigned_by, title)) = task
-            && !matches!(previous_status.as_str(), "completed" | "cancelled")
-        {
-            let failed = |e: sqlx::Error| {
-                tracing::error!(error = %e, item_id = %item_id, task_id = %linked_task_id, "Failed to complete checklist task");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to update checklist item",
-                )
-            };
-            if let Err(e) = sqlx::query(
-                r#"UPDATE tasks
-                   SET status = 'completed',
-                       completed_at = COALESCE(completed_at, now()),
-                       updated_at = now()
-                   WHERE id = $1"#,
-            )
-            .bind(linked_task_id)
-            .execute(&mut *tx)
-            .await
-            {
-                return failed(e);
-            }
-            if let Err(e) = sqlx::query(
-                r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
-                   VALUES ($1, 'status_changed', $2, $3)"#,
-            )
-            .bind(linked_task_id)
-            .bind(auth.user_id)
-            .bind(json!({
-                "assigned_to": assigned_to,
-                "status": "completed",
-                "previous_status": previous_status,
-                "reason": "checklist_item_completed",
-                "checklist_item_id": item_id,
-            }))
-            .execute(&mut *tx)
-            .await
-            {
-                return failed(e);
-            }
-            let notification_id = if assigned_by != auth.user_id {
-                match sqlx::query_scalar::<_, Uuid>(
-                    r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-                       VALUES ($1, 'operational_task_updated', 'Task status changed', $2, 'concierge_task', $3)
-                       RETURNING id"#,
-                )
-                .bind(assigned_by)
-                .bind(&title)
-                .bind(linked_task_id)
-                .fetch_one(&mut *tx)
-                .await
-                {
-                    Ok(id) => Some(id),
-                    Err(e) => return failed(e),
-                }
-            } else {
-                None
-            };
-            completed_task = Some((assigned_by, notification_id));
+            return failed(e);
         }
+        if let Err(e) = sqlx::query(
+            r#"INSERT INTO concierge_operational_task_events (task_id, event_type, actor_id, payload)
+               VALUES ($1, 'status_changed', $2, $3)"#,
+        )
+        .bind(linked_task_id)
+        .bind(auth.user_id)
+        .bind(json!({
+            "assigned_to": assigned_to,
+            "status": "completed",
+            "previous_status": previous_status,
+            "reason": "checklist_item_completed",
+            "checklist_item_id": item_id,
+        }))
+        .execute(&mut *tx)
+        .await
+        {
+            return failed(e);
+        }
+        let notification_id = if assigned_by != auth.user_id {
+            match sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+                   VALUES ($1, 'operational_task_updated', 'Task status changed', $2, 'concierge_task', $3)
+                   RETURNING id"#,
+            )
+            .bind(assigned_by)
+            .bind(&title)
+            .bind(linked_task_id)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(id) => Some(id),
+                Err(e) => return failed(e),
+            }
+        } else {
+            None
+        };
+        completed_task = Some((assigned_by, notification_id));
     }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, item_id = %item_id, "Failed to commit checklist completion");
@@ -1868,14 +2035,23 @@ async fn resolve_default_assignee(
     Ok(fallback_user_id)
 }
 
+fn can_assign_workflow_checklist_role(actor_role: Role, target_role: &str) -> bool {
+    match actor_role {
+        Role::Ceo => target_role != "patient",
+        Role::PatientManager => !matches!(target_role, "patient" | "ceo" | "ceo_assistant"),
+        Role::Concierge => target_role == "concierge",
+        _ => false,
+    }
+}
+
 async fn resolve_requested_assignee(
     state: &AppState,
+    auth: &AuthUser,
     patient_id: Uuid,
     requested_user_id: Option<Uuid>,
-    fallback_user_id: Uuid,
 ) -> Result<Uuid, axum::response::Response> {
     let Some(requested_user_id) = requested_user_id else {
-        return Ok(fallback_user_id);
+        return Ok(auth.user_id);
     };
 
     // A checklist item is internal work (QA 2026-11-13, D-09): staff only,
@@ -1883,7 +2059,7 @@ async fn resolve_requested_assignee(
     // assigned to the patient too. Billing works on every patient without an
     // assignment and owns the billing items.
     let row = sqlx::query(
-        r#"SELECT u.id
+        r#"SELECT u.id, u.role::text AS role
            FROM users u
            WHERE u.id = $2
              AND u.is_active = true
@@ -1907,7 +2083,16 @@ async fn resolve_requested_assignee(
         )
     })?;
 
-    if row.is_some() {
+    if let Some(row) = row {
+        let target_role: String = row.try_get("role").unwrap_or_default();
+        if requested_user_id != auth.user_id
+            && !can_assign_workflow_checklist_role(auth.role, &target_role)
+        {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "Workflow checklist items cannot be assigned to a higher role",
+            ));
+        }
         Ok(requested_user_id)
     } else {
         Err(err(

@@ -19,6 +19,7 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount, moneyLinePartAmounts, roundCents } from "@/lib/money";
+import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import {
   invoiceCreationErrorMessage,
@@ -615,7 +616,11 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       })}
     </div>}
     {unpricedConcierge.length ? <p className="border-t border-border/60 px-4 py-3 text-xs text-muted-foreground" data-testid="patient-billing-concierge-no-price">
-      {copy.conciergeNoPrice(unpricedConcierge.length)}{" "}
+      {hasCapability(user, "services.edit")
+        ? copy.conciergeNoPrice(unpricedConcierge.length)
+        : (lang === "de"
+          ? `${unpricedConcierge.length} Leistung(en) ohne Verkaufspreis (Preis wird durch PM/CEO erfasst):`
+          : `${unpricedConcierge.length} услуг(и) без цены продажи (цену указывает PM/CEO):`)}{" "}
       {unpricedConcierge.map((service, index) => <span key={service.id}>{index ? ", " : ""}<StaffLink className="font-medium text-primary hover:underline" to={`/services?service=${encodeURIComponent(service.id)}`}>{service.title}</StaffLink></span>)}
     </p> : null}
   </section>;

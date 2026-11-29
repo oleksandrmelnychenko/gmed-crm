@@ -532,18 +532,72 @@ pub(crate) async fn create_for_lead_in_tx(
     name: &str,
     created_by: Uuid,
 ) -> Result<NewPortalAccount, sqlx::Error> {
-    let (birth_date, converted_patient): (Option<chrono::NaiveDate>, Option<Uuid>) =
-        sqlx::query_as("SELECT date_of_birth, converted_patient_id FROM leads WHERE id=$1")
+    let (birth_date, converted_patient, repeat_patient): (
+        Option<chrono::NaiveDate>,
+        Option<Uuid>,
+        Option<Uuid>,
+    ) = sqlx::query_as(
+        "SELECT date_of_birth, converted_patient_id, repeat_patient_id FROM leads WHERE id=$1",
+    )
+    .bind(lead_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    // For a repeat intake of an existing patient who already has an active own
+    // portal login with the same e-mail, link that existing login instead of
+    // colliding with `409 portal_email_taken`.
+    if let Some(repeat_patient_id) = repeat_patient
+        && let Some(existing_user_id) = sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT pa.user_id
+               FROM patient_assignments pa
+               JOIN users u ON u.id = pa.user_id
+               WHERE pa.patient_id = $1
+                 AND pa.revoked_at IS NULL
+                 AND pa.source <> 'lead_guardian'
+                 AND u.role = 'patient'
+                 AND u.is_active
+                 AND lower(btrim(u.email)) = lower(btrim($2))
+               ORDER BY pa.assigned_at DESC, pa.user_id DESC
+               LIMIT 1"#,
+        )
+        .bind(repeat_patient_id)
+        .bind(email)
+        .fetch_optional(&mut **tx)
+        .await?
+    {
+        sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
             .bind(lead_id)
-            .fetch_one(&mut **tx)
+            .bind(existing_user_id)
+            .execute(&mut **tx)
             .await?;
+        audit::write_in_transaction(
+            tx,
+            &audit::domain_event(
+                "reuse_repeat_patient_portal_account",
+                Some(created_by),
+                "lead",
+                Some(lead_id),
+                json!({
+                    "portal_user_id": existing_user_id,
+                    "repeat_patient_id": repeat_patient_id,
+                    "password_changed": false,
+                }),
+            ),
+        )
+        .await?;
+        return Ok(NewPortalAccount {
+            user_id: existing_user_id,
+            email: email.to_string(),
+            one_time_password: None,
+            reused: true,
+        });
+    }
     if let Some(guardian) = reusable_guardian_scoped_in_tx(
         tx,
         email,
         name,
         birth_date,
         Some(lead_id),
-        converted_patient,
+        converted_patient.or(repeat_patient),
         true,
     )
     .await?
@@ -915,6 +969,13 @@ pub async fn link_to_patient_in_tx(
     link_parent_relations_by_email_in_tx(tx, patient_id, assigned_by).await?;
     sqlx::query(
         "UPDATE consent_records SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
+    )
+    .bind(lead_id)
+    .bind(patient_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
     )
     .bind(lead_id)
     .bind(patient_id)

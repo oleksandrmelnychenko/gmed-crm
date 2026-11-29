@@ -4545,6 +4545,24 @@ async fn update_patient(
                     "Failed to update patient",
                 );
             }
+            if birth_date_supplied
+                && let Err(e) = sqlx::query(
+                    "UPDATE leads
+                     SET date_of_birth = $2, updated_at = now()
+                     WHERE converted_patient_id = $1
+                       AND date_of_birth IS DISTINCT FROM $2",
+                )
+                .bind(patient_uuid)
+                .bind(birth_date)
+                .execute(&mut *tx)
+                .await
+            {
+                tracing::error!(error = %e, patient_id = %patient_uuid, "Failed to sync converted lead date_of_birth");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update patient",
+                );
+            }
             let mut representative_invites = Vec::new();
             for (lead_id, before) in representative_before {
                 let result = async {
@@ -8006,7 +8024,7 @@ async fn activate_patient_portal_account(
     }
 
     let reusable_guardian = if linked_accounts.is_empty() {
-        super::lead_portal_account::reusable_guardian_in_tx(
+        super::lead_portal_account::reusable_guardian_scoped_in_tx(
             &mut tx,
             &email,
             &patient_name,
@@ -8016,10 +8034,46 @@ async fn activate_patient_portal_account(
                 .flatten(),
             None,
             Some(patient_uuid),
+            true,
         )
         .await
         .map_err(|error| {
             tracing::error!(%error,"check guardian account identity");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to activate patient account",
+            )
+        })?
+    } else {
+        None
+    };
+    let converted_request_login: Option<(Uuid, Uuid)> = if linked_accounts.is_empty()
+        && reusable_guardian.is_none()
+    {
+        sqlx::query_as(
+            r#"SELECT l.id AS lead_id, u.id AS user_id
+               FROM leads l
+               JOIN users u ON u.id = l.portal_user_id AND u.role = 'patient'
+               WHERE l.converted_patient_id = $1
+                 AND lower(btrim(u.email)) = $2
+                 AND NOT EXISTS (
+                     SELECT 1 FROM lead_portal_access a
+                     WHERE a.user_id = u.id AND a.kind = 'guardian'
+                 )
+                 AND NOT EXISTS (
+                     SELECT 1 FROM patient_assignments pa
+                     WHERE pa.user_id = u.id AND pa.patient_id <> $1 AND pa.revoked_at IS NULL
+                 )
+               ORDER BY l.created_at DESC, l.id DESC
+               LIMIT 1
+               FOR UPDATE OF u"#,
+        )
+        .bind(patient_uuid)
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, patient_id = %patient_uuid, "find converted lead login during portal activation");
             err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to activate patient account",
@@ -8088,8 +8142,10 @@ async fn activate_patient_portal_account(
             return Err(err(StatusCode::CONFLICT, "Email already exists"));
         }
         linked_user_id
-    } else if let Some(existing_user_id) = reusable_guardian {
-        existing_user_id
+    } else if let Some(ref guardian) = reusable_guardian {
+        guardian.user_id
+    } else if let Some((_, converted_user_id)) = converted_request_login {
+        converted_user_id
     } else if let Some(owner) = super::lead_portal_account::email_owner(&mut *tx, &email, None)
         .await
         .map_err(|error| {
@@ -8205,7 +8261,97 @@ async fn activate_patient_portal_account(
         )
     })?;
     }
-    if reused {
+    if let Some((lead_id, _)) = converted_request_login {
+        sqlx::query(
+            "UPDATE consent_records SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
+        )
+        .bind(lead_id)
+        .bind(patient_uuid)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, patient_id = %patient_uuid, %lead_id, "link converted lead consents");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to activate patient account",
+            )
+        })?;
+        sqlx::query(
+            "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
+        )
+        .bind(lead_id)
+        .bind(patient_uuid)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, patient_id = %patient_uuid, %lead_id, "link converted lead login emails");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to activate patient account",
+            )
+        })?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "link_request_login_to_patient",
+                Some(auth.user_id),
+                "patient",
+                Some(patient_uuid),
+                json!({
+                    "portal_user_id": user_id,
+                    "lead_id": lead_id,
+                    "reason": "patient_of_age",
+                }),
+            ),
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, patient_id = %patient_uuid, "audit converted request login");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to activate patient account",
+            )
+        })?;
+    }
+    if let Some(guardian) = reusable_guardian {
+        if guardian.deactivated_by_coming_of_age {
+            sqlx::query(
+                "UPDATE users SET is_active = true, updated_at = now()
+                 WHERE id = $1 AND role = 'patient' AND NOT is_active",
+            )
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, patient_id = %patient_uuid, user_id = %user_id, "reactivate coming-of-age guardian login");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to activate patient account",
+                )
+            })?;
+            audit::write_in_transaction(
+                &mut tx,
+                &audit::domain_event(
+                    "reactivate_guardian_for_own_patient",
+                    Some(auth.user_id),
+                    "patient",
+                    Some(patient_uuid),
+                    json!({
+                        "portal_user_id": user_id,
+                        "deactivated_reason": crate::services::coming_of_age::REVOKE_REASON,
+                        "password_changed": false,
+                    }),
+                ),
+            )
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "audit guardian reactivation");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to activate patient account",
+                )
+            })?;
+        }
         super::lead_portal_account::link_guardian_relationships_in_tx(
             &mut tx,
             user_id,
@@ -9896,13 +10042,17 @@ async fn get_patient_document_alerts(
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
     let visible_document_ids =
         load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, false).await?;
-    // An interpreter sees only the documents opened to him, so his alerts are
-    // counted from those documents: the fulfilled rules and missing counts
-    // must not reveal that the patient has documents closed to him.
+    // Roles with restricted document visibility (Interpreter, TeamleadInterpreter,
+    // Billing) must evaluate alerts strictly over the documents visible to them
+    // so fulfilled/missing counts never reveal closed medical, AML, or ID files.
     let summary = evaluate_patient_document_alerts(
         &state,
         patient_uuid,
-        (auth.role == Role::Interpreter).then_some(&visible_document_ids),
+        matches!(
+            auth.role,
+            Role::Interpreter | Role::TeamleadInterpreter | Role::Billing
+        )
+        .then_some(&visible_document_ids),
     )
     .await?;
     let mut payload = patient_document_alerts_payload(&summary);
@@ -11391,6 +11541,17 @@ async fn get_patient_timeline(
                       task_lead.converted_patient_id,
                       task_appointment.patient_id
                   ) = $1
+              AND t.deleted_at IS NULL
+              AND (t.source_recommendation_id IS NULL OR $11::boolean)
+              AND (
+                    $11::boolean
+                    OR COALESCE(task_appointment.appointment_type, 'non_medical') <> 'medical'
+              )
+              AND (
+                    NOT $16::boolean
+                    OR t.assigned_to = $15::uuid
+                    OR t.assigned_by = $15::uuid
+              )
               AND NOT $12::boolean
               AND NOT EXISTS (
                   SELECT 1
@@ -12446,6 +12607,8 @@ async fn get_patient_timeline(
         .bind(interpreter_team_scope)
         .bind(can_view_compliance)
         .bind(visible_document_ids.as_deref())
+        .bind(auth.user_id)
+        .bind(auth.role == Role::Billing)
         .fetch_one(&state.db)
         .await
         .map_err(|e| {

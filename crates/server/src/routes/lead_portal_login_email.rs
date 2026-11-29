@@ -100,7 +100,10 @@ async fn login_email_history(
            FROM portal_login_emails e
            LEFT JOIN users u ON u.id = e.sent_by
            WHERE ($1::uuid IS NOT NULL AND e.lead_id = $1)
-              OR ($2::uuid IS NOT NULL AND e.patient_id = $2)
+              OR ($2::uuid IS NOT NULL AND (
+                  e.patient_id = $2
+                  OR e.lead_id IN (SELECT l.id FROM leads l WHERE l.converted_patient_id = $2)
+              ))
            ORDER BY e.created_at DESC
            LIMIT 20"#,
     )

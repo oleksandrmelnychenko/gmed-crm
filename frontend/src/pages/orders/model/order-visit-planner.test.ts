@@ -9,25 +9,33 @@ import {
   patientTakenSlotStarts,
   coveredSlotStarts,
   batchPayload,
+  buildPlannerEstimateItems,
+  busyDateWindows,
   busySpanLabel,
   busyWindowEnd,
+  dedupeBusySlots,
   draftConflicts,
   draftDurationForEnd,
+  draftDurationForEndTime,
+  draftForStartChange,
   draftSavePayload,
   draftSpan,
   draftSpanLabel,
   draftsFromSaved,
   edgeMarkerLabel,
+  estimateDurationMinutes,
   existingVisitLabel,
   gridDaySegment,
   isMultiDayDraft,
   gridDays,
   gridRangeLabel,
+  matchDraftEstimateKey,
   VISIT_DURATIONS,
   visitDurationLabel,
   gridSlots,
   minutesToTime,
   newDraft,
+  sortDoctorsForEstimateItem,
   timeToMinutes,
   nextDraftNumber,
   plannerDraftStorageKey,
@@ -470,6 +478,72 @@ describe("a visit that ends on a later day", () => {
     expect(draftDurationForEnd(visit, "2027-01-31", "10:00")).toEqual({ duration: null, problem: "span_too_long" });
   });
 
+  it("edits start date/time and end time directly for both single-day and multi-day visits", () => {
+    const single = { ...newDraft("s", mueller, "2026-11-24", 12 * 60), duration: 60 };
+    // Moving single-day start date or start time preserves its duration.
+    expect(draftForStartChange(single, "2026-11-26", "12:00")).toEqual({
+      date: "2026-11-26",
+      start: 12 * 60,
+      duration: 60,
+    });
+    expect(draftForStartChange(single, "2026-11-24", "12:15")).toEqual({
+      date: "2026-11-24",
+      start: 12 * 60 + 15,
+      duration: 60,
+    });
+    // Single-day end time adjusts duration directly and rejects an end at/before start.
+    expect(draftDurationForEndTime(single, "13:45")).toEqual({ duration: 105, problem: null });
+    expect(draftDurationForEndTime(single, "12:00")).toEqual({ duration: null, problem: "end_before_start" });
+    expect(draftDurationForEndTime(single, "11:30")).toEqual({ duration: null, problem: "end_before_start" });
+
+    // Multi-day stay: 24.11 12:00 – 29.11 13:10.
+    const multi = {
+      ...newDraft("m", mueller, "2026-11-24", 12 * 60),
+      duration: 5 * 24 * 60 + 70,
+    };
+    // Moving start date forward before end date keeps the end point (29.11 13:10) fixed.
+    const trimmed = draftForStartChange(multi, "2026-11-25", "12:00")!;
+    expect(draftSpan(trimmed)).toEqual({
+      date: "2026-11-25",
+      end_date: "2026-11-29",
+      time_start: "12:00",
+      time_end: "13:10",
+    });
+    // Moving start time on a multi-day stay keeps the end point fixed.
+    const earlierStart = draftForStartChange(multi, "2026-11-24", "10:00")!;
+    expect(draftSpan(earlierStart)).toEqual({
+      date: "2026-11-24",
+      end_date: "2026-11-29",
+      time_start: "10:00",
+      time_end: "13:10",
+    });
+    // Moving start date to equal end date (with end time > start time) turns it into a same-day visit.
+    const sameDayEnd = draftForStartChange(multi, "2026-11-29", "12:00")!;
+    expect(draftSpan(sameDayEnd)).toEqual({
+      date: "2026-11-29",
+      end_date: null,
+      time_start: "12:00",
+      time_end: "13:10",
+    });
+    // Moving start date past old end shifts the whole multi-day span preserving its length.
+    const shifted = draftForStartChange(multi, "2026-12-01", "12:00")!;
+    expect(draftSpan(shifted)).toEqual({
+      date: "2026-12-01",
+      end_date: "2026-12-06",
+      time_start: "12:00",
+      time_end: "13:10",
+    });
+    // Multi-day end time can be earlier than start time (e.g. 09:30 on 29.11).
+    const earlierEnd = draftDurationForEndTime(multi, "09:30")!;
+    expect(earlierEnd).toEqual({ duration: 5 * 24 * 60 - 150, problem: null });
+    expect(draftSpan({ ...multi, duration: earlierEnd.duration! })).toEqual({
+      date: "2026-11-24",
+      end_date: "2026-11-29",
+      time_start: "12:00",
+      time_end: "09:30",
+    });
+  });
+
   it("asks for taken time up to the end of a visit that runs past the week's Sunday", () => {
     const days = gridDays("2026-12-01");
     expect(busyWindowEnd(days, [])).toBe("2026-12-06");
@@ -494,5 +568,172 @@ describe("a visit that ends on a later day", () => {
     expect(readStoredPlannerDrafts(store, "k", 2_000)).toEqual([]);
     writeStoredPlannerDrafts(store, "k", [{ ...operation, date: "2026-13-40" }], 1_000);
     expect(readStoredPlannerDrafts(store, "k", 2_000)).toEqual([]);
+  });
+
+  it("keeps every busy-slot query within the server's 31-day limit across distant weeks and long stays", () => {
+    const week1 = gridDays("2026-12-01"); // 2026-11-30..2026-12-06
+    const week6 = gridDays("2027-01-05"); // 2027-01-04..2027-01-10
+    // Nearby draft merges into one single window.
+    expect(busyDateWindows(week1, [operation])).toEqual([
+      { from: "2026-11-30", to: "2026-12-06" },
+    ]);
+    // Distant draft (>31 days away) splits into two separate bounded windows.
+    expect(busyDateWindows(week6, [operation])).toEqual([
+      { from: "2026-12-01", to: "2026-12-02" },
+      { from: "2027-01-04", to: "2027-01-10" },
+    ]);
+    // Multi-day stay spanning 45 days is sliced into <=31-day chunks.
+    const longStay = {
+      ...newDraft("stay45", mueller, "2026-12-01", 8 * 60),
+      duration: 45 * 24 * 60,
+    };
+    const windows = busyDateWindows(week1, [longStay]);
+    expect(windows).toEqual([
+      { from: "2026-11-30", to: "2026-12-31" },
+      { from: "2027-01-01", to: "2027-01-15" },
+    ]);
+    // A multi-day draft starting after Sunday still includes its full end_date.
+    const futureStay = {
+      ...newDraft("later", mueller, "2026-12-10", 12 * 60),
+      duration: 4 * 24 * 60,
+    };
+    expect(busyDateWindows(week1, [futureStay])).toEqual([
+      { from: "2026-11-30", to: "2026-12-14" },
+    ]);
+    // Deduplication collapses identical slots returned across adjacent windows.
+    const dup = busy({ id: "v9", date: "2026-12-31", end_date: "2027-01-02" });
+    expect(dedupeBusySlots([dup, { ...dup }])).toHaveLength(1);
+  });
+});
+
+describe("high-priority estimate queue for the calendar planner", () => {
+  const cardioWorkType = {
+    id: "wt-cardio",
+    name_de: "Kardiologische Untersuchung",
+    name_ru: "Обследование кардиолога",
+    duration_hours: 2,
+    specialization_code: "cardiology",
+    specialization_de: "Kardiologie",
+    specialization_ru: "Кардиология",
+  };
+  const mrtWorkType = {
+    id: "wt-mrt",
+    name_de: "Fremdbildbefundung von MRT-Aufnahmen",
+    name_ru: "Оценка снимков МРТ",
+    duration_hours: 1,
+    specialization_code: "radiology",
+    specialization_de: "Radiologie",
+    specialization_ru: "Радиология",
+  };
+  const dermaService = {
+    id: "svc-derma",
+    description: "Hautkrebsvorsorge",
+    quantity: 1,
+    status: "planned",
+    provider_id: "p-derma",
+    provider_name: "Hautzentrum",
+    doctor_id: "d-derma",
+    doctor_name: "Frau Dr. Schmid",
+    doctor_specialty: "Dermatologie",
+    source_medical_appointment_id: null,
+  };
+
+  it("orders pending estimate items first, then drafts, then scheduled appointments", () => {
+    const items = buildPlannerEstimateItems({
+      workTypes: [cardioWorkType, mrtWorkType],
+      estimateServices: [dermaService],
+      appointments: [
+        {
+          id: "a1",
+          title: "Kardiologische Untersuchung",
+          appointment_type: "medical",
+          status: "confirmed",
+          provider_id: "p1",
+          doctor_id: "d1",
+        },
+        {
+          id: "a-cancelled",
+          title: "Hautkrebsvorsorge",
+          appointment_type: "medical",
+          status: "cancelled",
+          provider_id: "p-derma",
+          doctor_id: "d-derma",
+        },
+      ],
+      drafts: [
+        {
+          ...newDraft("draft-1", mueller, "2026-12-01", 10 * 60),
+          title: "Fremdbildbefundung von MRT-Aufnahmen",
+        },
+      ],
+      lang: "ru",
+    });
+
+    expect(items.map((item) => [item.key, item.state, item.durationMinutes])).toEqual([
+      ["svc:svc-derma", "pending", null],
+      ["wt:wt-mrt", "draft", 60],
+      ["wt:wt-cardio", "scheduled", 120],
+    ]);
+    expect(items[0].doctor?.doctorName).toBe("Frau Dr. Schmid");
+    expect(items[2].visitTitle).toBe("Kardiologische Untersuchung");
+    expect(items[2].label).toBe("Обследование кардиолога");
+  });
+
+  it("deduplicates a medical service that matches a work type while inheriting its bound doctor", () => {
+    const items = buildPlannerEstimateItems({
+      workTypes: [cardioWorkType],
+      estimateServices: [
+        {
+          ...dermaService,
+          id: "svc-cardio",
+          description: "Kardiologische Untersuchung",
+          provider_id: "p1",
+          provider_name: "Charité",
+          doctor_id: "d1",
+          doctor_name: "Dr. Müller",
+        },
+      ],
+      lang: "de",
+    });
+
+    expect(items).toHaveLength(1);
+    expect(items[0].key).toBe("wt:wt-cardio");
+    expect(items[0].doctor?.doctorId).toBe("d1");
+  });
+
+  it("prefills title and clamped duration when creating a draft from an estimate item", () => {
+    expect(estimateDurationMinutes(2)).toBe(120);
+    expect(estimateDurationMinutes(15)).toBe(480);
+    expect(estimateDurationMinutes(null)).toBeNull();
+
+    const [cardio] = buildPlannerEstimateItems({ workTypes: [cardioWorkType], lang: "ru" });
+    const morning = newDraft("d1", mueller, "2026-12-01", 9 * 60, cardio);
+    expect(morning.title).toBe("Kardiologische Untersuchung");
+    expect(morning.duration).toBe(120);
+
+    // Late evening slot clamps cleanly to 20:00 instead of overflowing past the grid.
+    const late = newDraft("d2", mueller, "2026-12-01", 19 * 60, cardio);
+    expect(late.duration).toBe(60);
+
+    expect(matchDraftEstimateKey(morning, [cardio])).toBe("wt:wt-cardio");
+    expect(matchDraftEstimateKey({ ...morning, title: "Sondertermin" }, [cardio])).toBe("");
+  });
+
+  it("prioritizes the estimate's doctor or matching specialty in the doctor picker", () => {
+    const cardioDoc = { ...mueller, specialty: "Kardiologie" };
+    const [cardio] = buildPlannerEstimateItems({ workTypes: [cardioWorkType], lang: "de" });
+    const bySpecialty = sortDoctorsForEstimateItem([schmidt, cardioDoc], cardio);
+    expect(bySpecialty.map((entry) => [entry.doctor.doctorId, entry.fromEstimate])).toEqual([
+      ["d1", true],
+      ["d2", false],
+    ]);
+
+    const [derma] = buildPlannerEstimateItems({ estimateServices: [dermaService], lang: "ru" });
+    // Even if the bound estimate doctor isn't in the list yet, they appear first.
+    const byBoundDoctor = sortDoctorsForEstimateItem([schmidt, mueller], derma);
+    expect(byBoundDoctor[0]).toEqual({
+      doctor: expect.objectContaining({ providerId: "p-derma", doctorId: "d-derma" }),
+      fromEstimate: true,
+    });
   });
 });

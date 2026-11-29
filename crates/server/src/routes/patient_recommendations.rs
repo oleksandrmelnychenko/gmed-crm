@@ -1481,6 +1481,9 @@ fn recommendation_select_sql(where_clause: &str) -> String {
                   updater.name AS updated_by_name,
                   appointment.title AS source_appointment_title,
                   (appointment.portal_released_at IS NOT NULL) AS source_appointment_released,
+                  appointment.status AS source_appointment_status,
+                  appointment.date AS source_appointment_date,
+                  appointment.end_date AS source_appointment_end_date,
                   COALESCE(document.original_filename, document.auto_name) AS source_document_name,
                   source_order.order_number AS source_order_number,
                   request.status AS appointment_request_status
@@ -1619,15 +1622,47 @@ fn portal_recommendation_json(row: &sqlx::postgres::PgRow) -> serde_json::Value 
             map.remove(key);
         }
         // A source visit the patient cannot see yet stays unnamed until the
-        // plan is released (owner decision 2026-11-02).
+        // plan is released (owner decision 2026-11-02), and a doctor's name
+        // stays hidden until a linked visit has taken place (owner 2026-11-28).
+        let has_source_appointment = row
+            .try_get::<Option<Uuid>, _>("source_appointment_id")
+            .unwrap_or_default()
+            .is_some();
         let source_released = row
             .try_get::<Option<bool>, _>("source_appointment_released")
             .unwrap_or_default()
             .unwrap_or(false);
+        let source_visit_took_place = if has_source_appointment {
+            let status = row
+                .try_get::<Option<String>, _>("source_appointment_status")
+                .unwrap_or_default()
+                .unwrap_or_default();
+            let last_day = row
+                .try_get::<Option<chrono::NaiveDate>, _>("source_appointment_date")
+                .unwrap_or_default()
+                .map(|date| {
+                    let end = row
+                        .try_get::<Option<chrono::NaiveDate>, _>("source_appointment_end_date")
+                        .unwrap_or_default();
+                    end.filter(|e| *e >= date).unwrap_or(date)
+                });
+            status == "completed" || last_day.is_some_and(|day| day < crate::app_time::today())
+        } else {
+            true
+        };
         if !source_released {
             map.insert("source_appointment_id".to_string(), serde_json::Value::Null);
             map.insert(
                 "source_appointment_title".to_string(),
+                serde_json::Value::Null,
+            );
+        }
+        if has_source_appointment && (!source_released || !source_visit_took_place) {
+            map.insert("source_doctor_id".to_string(), serde_json::Value::Null);
+            map.insert("source_doctor_name".to_string(), serde_json::Value::Null);
+            map.insert("source_doctor_title".to_string(), serde_json::Value::Null);
+            map.insert(
+                "source_doctor_fachbereich".to_string(),
                 serde_json::Value::Null,
             );
         }
@@ -2033,6 +2068,35 @@ async fn notify_assigned_staff(
     body: &str,
     params: &Value,
 ) {
+    notify_assigned_staff_excluding(
+        state,
+        patient_id,
+        recommendation_id,
+        kind,
+        title,
+        body,
+        params,
+        None,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn notify_assigned_staff_excluding(
+    state: &AppState,
+    patient_id: Uuid,
+    recommendation_id: Uuid,
+    kind: &str,
+    title: &str,
+    body: &str,
+    params: &Value,
+    exclude_user_id: Option<Uuid>,
+) {
+    let mut enriched_params = params.clone();
+    if let Some(obj) = enriched_params.as_object_mut() {
+        obj.entry("patient_id")
+            .or_insert_with(|| json!(patient_id.to_string()));
+    }
     if let Ok(rows) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
            SELECT pa.user_id, $2, $3, $4, 'recommendation', $5, $6
@@ -2042,6 +2106,7 @@ async fn notify_assigned_staff(
              AND pa.revoked_at IS NULL
              AND u.is_active = true
              AND u.role IN ('patient_manager', 'ceo')
+             AND ($7::uuid IS NULL OR pa.user_id <> $7)
            RETURNING id, user_id"#,
     )
     .bind(patient_id)
@@ -2049,7 +2114,8 @@ async fn notify_assigned_staff(
     .bind(title)
     .bind(body)
     .bind(recommendation_id)
-    .bind(params.clone())
+    .bind(enriched_params)
+    .bind(exclude_user_id)
     .fetch_all(&state.db)
     .await
     {
@@ -2671,6 +2737,11 @@ async fn send_recommendation_reminder(
     //     patient's assigned managers/CEO. source_doctor_id references
     //     provider_doctors, which has no linked login account, so there
     //     is no staff user to resolve from it.
+    let mut staff_params = params.clone();
+    if let Some(obj) = staff_params.as_object_mut() {
+        obj.entry("patient_id")
+            .or_insert_with(|| json!(target.patient_id.to_string()));
+    }
     if let Some(author) = target.created_by {
         notify_staff_user(
             state,
@@ -2679,18 +2750,19 @@ async fn send_recommendation_reminder(
             kind,
             title,
             body,
-            params,
+            &staff_params,
         )
         .await;
     }
-    notify_assigned_staff(
+    notify_assigned_staff_excluding(
         state,
         target.patient_id,
         target.recommendation_id,
         kind,
         title,
         body,
-        params,
+        &staff_params,
+        target.created_by,
     )
     .await;
 }

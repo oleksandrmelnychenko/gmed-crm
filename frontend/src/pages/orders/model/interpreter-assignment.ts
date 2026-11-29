@@ -14,22 +14,33 @@ export type InterpreterAssignmentCounters = Pick<
   | "interpreter_confirmed"
   | "interpreter_missing"
   | "interpreter_unconfirmed"
->;
+> &
+  Partial<Pick<OrderPlanningPreparation, "interpreter_needed">>;
 
 /**
  * Where the order's interpreter assignment stands, from the planning counters.
- * Every open medical appointment needs its own interpreter, so one booking
- * among several visits is still "unassigned".
+ * Every open medical appointment that needs an interpreter requires its own
+ * accepted booking; if explicit medical visits all mark `interpreter_needed =
+ * false` (`interpreter_needed === 0`), nothing is missing or unconfirmed.
  */
 export function interpreterAssignmentState(
   planning: InterpreterAssignmentCounters,
 ): InterpreterAssignmentState {
   if (!planning.interpreter_required) return "not_required";
+  if (
+    planning.interpreter_needed === 0 &&
+    (planning.interpreter_missing ?? 0) === 0 &&
+    (planning.interpreter_unconfirmed ?? 0) === 0
+  ) {
+    return planning.interpreter_assigned > 0 ? "accepted" : "not_required";
+  }
   if (planning.interpreter_assigned <= 0 || (planning.interpreter_missing ?? 0) > 0) {
     return "unassigned";
   }
-  return planning.interpreter_confirmed >= planning.interpreter_assigned &&
-    (planning.interpreter_unconfirmed ?? 0) === 0
+  if (typeof planning.interpreter_unconfirmed === "number") {
+    return planning.interpreter_unconfirmed === 0 ? "accepted" : "awaiting_acceptance";
+  }
+  return planning.interpreter_confirmed >= planning.interpreter_assigned
     ? "accepted"
     : "awaiting_acceptance";
 }

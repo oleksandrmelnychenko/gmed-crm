@@ -35179,7 +35179,7 @@ async fn list_document_translation_request_queue(
                   d.auto_name AS document_name,
                   d.art AS document_art,
                   d.category AS document_category,
-                  d.lead_id, d.visibility, d.is_medical, d.art, d.category,
+                  d.lead_id, d.visibility, d.is_medical, d.access_category, d.art, d.category,
                   d.generated_template_id, d.compliance_kind,
                   d.ursprung, d.uploaded_by, d.appointment_id,
                   a.interpreter_id AS appointment_interpreter_id,
@@ -35743,6 +35743,9 @@ async fn update_document_translation_request(
         );
     }
 
+    let previous_assigned_to = request_row
+        .try_get::<Option<Uuid>, _>("assigned_to")
+        .unwrap_or_default();
     let assigned_to_update = match &body.assigned_to {
         NullableJsonField::Null => Some(None),
         NullableJsonField::Value(serde_json::Value::String(raw_user_id))
@@ -36002,7 +36005,55 @@ async fn update_document_translation_request(
         }),
     )
     .await;
-    // The task of a request the patient sent from the portal ends with it.
+    // Notify a newly assigned translator so the assignment shows up in their bell.
+    if let Some(assignee_id) = assigned_to
+        && assigned_to != previous_assigned_to
+        && assignee_id != auth.user_id
+    {
+        let doc_label = document_row
+            .try_get::<Option<String>, _>("auto_name")
+            .ok()
+            .flatten()
+            .or_else(|| {
+                document_row
+                    .try_get::<Option<String>, _>("original_filename")
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_else(|| "Document".to_string());
+        if let Ok(Some(notification_id)) = sqlx::query_scalar::<_, Uuid>(
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+               SELECT u.id, 'translation_request_assigned', $2, $3, 'translation_request', $4
+               FROM users u
+               WHERE u.id = $1 AND u.is_active = true
+               RETURNING id"#,
+        )
+        .bind(assignee_id)
+        .bind(format!(
+            "Translation assigned ({})",
+            requested_language.to_uppercase()
+        ))
+        .bind(format!(
+            "You were assigned a translation request for {} ({}).",
+            doc_label,
+            requested_language.to_uppercase()
+        ))
+        .bind(request_id)
+        .fetch_optional(&state.db)
+        .await
+        {
+            crate::realtime::publish_notification_event(
+                &state,
+                assignee_id,
+                "notification.created",
+                Some(notification_id),
+                json!({ "entity_type": "translation_request", "entity_id": request_id }),
+            )
+            .await;
+        }
+    }
+    // The task of a request the patient sent from the portal follows its status
+    // (closes on completion/cancellation and reopens if the request reopens).
     crate::routes::patient_document_requests::close_translation_request_task(
         &state,
         request_id,
@@ -40473,18 +40524,33 @@ pub(crate) async fn purge_document_derived_content_in_tx(
     .execute(&mut **tx)
     .await?
     .rows_affected();
-    let translation_requests = sqlx::query(
+    let cancelled_translation_request_ids: Vec<Uuid> = sqlx::query_scalar(
         r#"UPDATE document_translation_requests
            SET source_text = NULL,
                translated_text = NULL,
                status = CASE WHEN status IN ('pending', 'in_progress') THEN 'cancelled'
                              ELSE status END
-           WHERE document_id = ANY($1) OR translated_document_id = ANY($1)"#,
+           WHERE document_id = ANY($1) OR translated_document_id = ANY($1)
+           RETURNING id"#,
     )
     .bind(document_ids)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
+    .fetch_all(&mut **tx)
+    .await?;
+    let translation_requests = cancelled_translation_request_ids.len() as u64;
+    if !cancelled_translation_request_ids.is_empty() {
+        sqlx::query(
+            r#"UPDATE tasks
+               SET status = 'cancelled',
+                   completed_at = NULL,
+                   updated_at = now()
+               WHERE source_translation_request_id = ANY($1)
+                 AND deleted_at IS NULL
+                 AND status NOT IN ('completed', 'cancelled')"#,
+        )
+        .bind(&cancelled_translation_request_ids)
+        .execute(&mut **tx)
+        .await?;
+    }
     let translations = sqlx::query(
         r#"UPDATE document_translations
            SET source_text = NULL,

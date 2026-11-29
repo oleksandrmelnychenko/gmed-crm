@@ -343,7 +343,8 @@ struct AppointmentUpdateTarget {
 
 #[derive(Deserialize)]
 struct AssignInterpreter {
-    interpreter_id: Uuid,
+    #[serde(default)]
+    interpreter_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -426,6 +427,7 @@ struct ListAppointmentsQuery {
     care_path_kind: Option<String>,
     status: Option<String>,
     patient_id: Option<Uuid>,
+    order_id: Option<Uuid>,
     provider_id: Option<Uuid>,
     provider_taxonomy_node_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
@@ -641,6 +643,25 @@ fn build_portal_appointment_request_json(row: &sqlx::postgres::PgRow) -> serde_j
     if let Some(map) = value.as_object_mut() {
         map.remove("reviewed_by");
         map.remove("reviewed_by_name");
+        let converted_released = row
+            .try_get::<Option<bool>, _>("converted_appointment_released")
+            .ok()
+            .flatten()
+            .unwrap_or(true);
+        if !converted_released {
+            map.insert(
+                "converted_appointment_id".to_string(),
+                serde_json::Value::Null,
+            );
+            map.insert(
+                "converted_appointment_title".to_string(),
+                serde_json::Value::Null,
+            );
+            map.insert(
+                "converted_appointment_date".to_string(),
+                serde_json::Value::Null,
+            );
+        }
     }
     value
 }
@@ -664,7 +685,8 @@ async fn load_appointment_request_row(
                   doctor.name AS requested_doctor_name,
                   reviewer.name AS reviewed_by_name,
                   converted.title AS converted_appointment_title,
-                  converted.date AS converted_appointment_date
+                  converted.date AS converted_appointment_date,
+                  (converted.portal_released_at IS NOT NULL) AS converted_appointment_released
            FROM patient_appointment_requests par
            JOIN patients p ON p.id = par.patient_id
            LEFT JOIN orders o ON o.id = par.order_id
@@ -757,7 +779,8 @@ async fn list_my_appointment_requests(
                   par.preferred_date_from, par.preferred_date_to, par.preferred_time_of_day,
                   par.requested_provider_id, par.requested_doctor_id, par.specialty, par.location,
                   par.reason, par.notes, par.status, par.review_note, par.reviewed_by,
-                  par.reviewed_at, par.requested_at, par.converted_appointment_id,
+                  par.reviewed_at, par.requested_at,
+                  CASE WHEN converted.portal_released_at IS NOT NULL THEN par.converted_appointment_id ELSE NULL END AS converted_appointment_id,
                   par.cancelled_at, par.cancellation_reason, par.cancelled_by_patient,
                   p.patient_id AS patient_pid,
                   trim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name,
@@ -765,8 +788,8 @@ async fn list_my_appointment_requests(
                   provider.name AS requested_provider_name,
                   doctor.name AS requested_doctor_name,
                   reviewer.name AS reviewed_by_name,
-                  converted.title AS converted_appointment_title,
-                  converted.date AS converted_appointment_date
+                  CASE WHEN converted.portal_released_at IS NOT NULL THEN converted.title ELSE NULL END AS converted_appointment_title,
+                  CASE WHEN converted.portal_released_at IS NOT NULL THEN converted.date ELSE NULL END AS converted_appointment_date
            FROM patient_appointment_requests par
            JOIN patients p ON p.id = par.patient_id
            LEFT JOIN orders o ON o.id = par.order_id
@@ -1809,9 +1832,13 @@ async fn convert_appointment_request(
         return resp;
     }
 
+    // Standalone converted visits (`order_id IS NULL`) have no order-level
+    // plan-release step, so release them to the portal immediately (matching
+    // `create_appointment`). Order-linked visits stay hidden until the order
+    // plan is released.
     let inserted = match sqlx::query(
-        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response, end_date)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+        "INSERT INTO appointments (patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, created_by, interpreter_response, end_date, portal_released_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,CASE WHEN $6::uuid IS NULL THEN now() ELSE NULL END)
          RETURNING id, created_at",
     )
     .bind(patient_id)
@@ -2153,6 +2180,7 @@ async fn list_appointments(
              AND ($3::text IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.care_path_kind = $3))
              AND ($4::text IS NULL OR a.status = $4)
              AND ($5::uuid IS NULL OR a.patient_id = $5)
+             AND ($25::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.order_id = $25))
              AND ($6::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
              AND ($7::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
              AND ($8::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
@@ -2247,6 +2275,7 @@ async fn list_appointments(
     .bind(deny_all_patients)
     .bind(&allowed_record_ids)
     .bind(mask_medical_slots)
+    .bind(query.order_id)
     .fetch_all(&state.db)
     .await
     {
@@ -2480,6 +2509,7 @@ async fn list_attention_items(
              AND ($3::text IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.care_path_kind = $3))
              AND ($4::text IS NULL OR a.status = $4)
              AND ($5::uuid IS NULL OR a.patient_id = $5)
+             AND ($27::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.order_id = $27))
              AND ($6::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
              AND ($7::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
              AND ($8::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
@@ -2573,12 +2603,22 @@ async fn list_attention_items(
     .bind(deny_all_patients)
     .bind(&allowed_record_ids)
     .bind(mask_medical_slots)
+    .bind(query.order_id)
     .fetch_all(&state.db)
     .await
     {
         Ok(rows) => {
             let mut items = Vec::new();
             for row in rows {
+                let appointment_type: String = row
+                    .try_get("appointment_type")
+                    .unwrap_or_else(|_| "medical".to_string());
+                // Blocked medical slots must never expose clinical workflow
+                // reasons, interpreter booking status, or reminder/task counts
+                // to non-clinical roles (e.g. Concierge).
+                if is_blocked_slot(&auth, &appointment_type) {
+                    continue;
+                }
                 let appointment_id: Uuid = match row.try_get("id") {
                     Ok(value) => value,
                     Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
@@ -2892,7 +2932,40 @@ async fn get_conflicts(
         return e;
     }
 
-    if let Err(resp) = ensure_patient_access(&state, &auth, query.patient_id).await
+    if auth.role == Role::TeamleadInterpreter {
+        match patient_denied_by_explicit_rule(&state, &auth, query.patient_id, false).await {
+            Ok(true) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+            Ok(false) => {}
+            Err(resp) => return resp,
+        }
+        let has_patient_scope = match ensure_patient_access(&state, &auth, query.patient_id).await {
+            Ok(()) => true,
+            Err(_) => {
+                let team_sql = format!(
+                    r#"SELECT EXISTS(
+                           SELECT 1 FROM appointments a
+                           WHERE a.patient_id = $1
+                             AND (
+                                 a.interpreter_id IS NOT NULL
+                                 OR a.owner_user_id = $2
+                                 OR EXISTS (SELECT 1 FROM interpreter_reports r WHERE r.appointment_id = a.id)
+                                 OR {awaits}
+                             )
+                       )"#,
+                    awaits = crate::access::APPOINTMENT_AWAITS_FIRST_INTERPRETER_SQL
+                );
+                sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe::<&str>(&team_sql))
+                    .bind(query.patient_id)
+                    .bind(auth.user_id)
+                    .fetch_one(&state.db)
+                    .await
+                    .unwrap_or(false)
+            }
+        };
+        if !has_patient_scope {
+            return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+        }
+    } else if let Err(resp) = ensure_patient_access(&state, &auth, query.patient_id).await
         && !matches!(auth.role, Role::Ceo)
     {
         return resp;
@@ -4119,27 +4192,108 @@ fn ensure_report_not_before_appointment_date(
     ))
 }
 
+#[derive(Default)]
+struct ClosedAppointmentArtifacts {
+    checklist_changes: Vec<crate::routes::workflow_checklists::ChecklistItemSync>,
+    cancelled_tasks: Vec<(Uuid, Uuid, String, Option<Uuid>)>,
+    task_notifications: Vec<(Uuid, Uuid, Uuid)>,
+    booking_decision_notifications:
+        Vec<crate::services::concierge_service_tasks::PendingBookingDecisionNotification>,
+}
+
+impl ClosedAppointmentArtifacts {
+    fn extend(&mut self, other: Self) {
+        self.checklist_changes.extend(other.checklist_changes);
+        self.cancelled_tasks.extend(other.cancelled_tasks);
+        self.task_notifications.extend(other.task_notifications);
+        self.booking_decision_notifications
+            .extend(other.booking_decision_notifications);
+    }
+
+    async fn publish(self, state: &AppState, actor_id: Uuid, reason: &str) {
+        crate::routes::workflow_checklists::publish_checklist_item_changes(
+            state,
+            actor_id,
+            &self.checklist_changes,
+        )
+        .await;
+        for (task_id, assigned_to, previous_status, appointment_id) in self.cancelled_tasks {
+            crate::realtime::publish_task_event(
+                state,
+                Some(actor_id),
+                "task.status_changed",
+                task_id,
+                serde_json::json!({
+                    "assigned_to": assigned_to,
+                    "status": "cancelled",
+                    "previous_status": previous_status,
+                    "reason": reason,
+                    "appointment_id": appointment_id,
+                }),
+            )
+            .await;
+            crate::realtime::publish_concierge_operational_task_event(
+                state,
+                Some(actor_id),
+                "concierge_operational_item.updated",
+                task_id,
+                assigned_to,
+                serde_json::json!({
+                    "assigned_to": assigned_to,
+                    "status": "cancelled",
+                    "previous_status": previous_status,
+                    "reason": reason,
+                    "appointment_id": appointment_id,
+                }),
+            )
+            .await;
+        }
+        for (notification_id, user_id, task_id) in self.task_notifications {
+            if notification_id == Uuid::nil() || user_id == Uuid::nil() {
+                continue;
+            }
+            crate::realtime::publish_notification_event(
+                state,
+                user_id,
+                "notification.created",
+                Some(notification_id),
+                serde_json::json!({
+                    "entity_type": "concierge_task",
+                    "entity_id": task_id,
+                }),
+            )
+            .await;
+        }
+        crate::services::concierge_service_tasks::publish_booking_decision_notifications(
+            state,
+            &self.booking_decision_notifications,
+        )
+        .await;
+    }
+}
+
 /// Cancels the open tasks of appointments that no longer take place, together
 /// with their open sub-tasks at any depth (work-center sub-tasks carry no
 /// appointment of their own). Like the work center's "close sub-tasks" answer,
 /// every cancelled task gets a history entry and its linked workflow checklist
 /// items follow it ("not required"). `title_prefixes` limits the cancelled
 /// appointment tasks to the automatic concierge tasks. Returns the changed
-/// checklist items, which the caller publishes after commit.
+/// checklist items, cancelled tasks, and assignee notifications for publishing
+/// after commit.
 async fn cancel_open_appointment_tasks_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     appointment_ids: &[Uuid],
     title_prefixes: Option<&[&str]>,
     actor_id: Uuid,
     reason: &str,
-) -> Result<Vec<crate::routes::workflow_checklists::ChecklistItemSync>, axum::response::Response> {
+) -> Result<ClosedAppointmentArtifacts, axum::response::Response> {
     let failed = |e: sqlx::Error| {
         tracing::error!(error = %e, reason, "cancel open tasks of closed appointments");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     };
     let prefixes: Option<Vec<String>> =
         title_prefixes.map(|values| values.iter().map(|value| format!("{value}%")).collect());
-    let open_tasks = sqlx::query_as::<_, (Uuid, String, Uuid, Option<Uuid>)>(
+    let open_tasks = sqlx::query_as::<_, (Uuid, String, Uuid, Option<Uuid>, String)>(
         r#"WITH RECURSIVE branch AS (
                SELECT id, ARRAY[id] AS path
                FROM tasks
@@ -4155,9 +4309,10 @@ async fn cancel_open_appointment_tasks_in_tx(
                FROM tasks child
                JOIN branch ON child.parent_task_id = branch.id
                WHERE child.deleted_at IS NULL
+                 AND child.concierge_service_id IS NULL
                  AND NOT child.id = ANY(branch.path)
            )
-           SELECT task.id, task.status, task.assigned_to, task.appointment_id
+           SELECT task.id, task.status, task.assigned_to, task.appointment_id, task.title
            FROM tasks task
            WHERE task.id IN (SELECT id FROM branch)
              AND task.status NOT IN ('completed', 'cancelled')
@@ -4171,8 +4326,8 @@ async fn cancel_open_appointment_tasks_in_tx(
     .await
     .map_err(failed)?;
 
-    let mut checklist_changes = Vec::new();
-    for (task_id, previous_status, assigned_to, appointment_id) in open_tasks {
+    let mut artifacts = ClosedAppointmentArtifacts::default();
+    for (task_id, previous_status, assigned_to, appointment_id, title) in open_tasks {
         sqlx::query(
             r#"UPDATE tasks
                SET status = 'cancelled',
@@ -4200,7 +4355,27 @@ async fn cancel_open_appointment_tasks_in_tx(
         .execute(&mut **tx)
         .await
         .map_err(failed)?;
-        checklist_changes.extend(
+        if assigned_to != actor_id {
+            let notification_id = sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+                   VALUES ($1, 'operational_task_updated', 'Task cancelled', $2, 'concierge_task', $3, $4)
+                   RETURNING id"#,
+            )
+            .bind(assigned_to)
+            .bind(&title)
+            .bind(task_id)
+            .bind(serde_json::json!({
+                "previous_status": previous_status,
+                "status": "cancelled",
+            }))
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(failed)?;
+            artifacts
+                .task_notifications
+                .push((notification_id, assigned_to, task_id));
+        }
+        artifacts.checklist_changes.extend(
             crate::routes::workflow_checklists::sync_checklist_items_for_task_status(
                 tx,
                 task_id,
@@ -4211,15 +4386,18 @@ async fn cancel_open_appointment_tasks_in_tx(
             .await
             .map_err(failed)?,
         );
+        artifacts
+            .cancelled_tasks
+            .push((task_id, assigned_to, previous_status, appointment_id));
     }
-    Ok(checklist_changes)
+    Ok(artifacts)
 }
 
 async fn close_terminal_appointment_artifacts_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     appointment_ids: &[Uuid],
     completed_by: Uuid,
-) -> Result<Vec<crate::routes::workflow_checklists::ChecklistItemSync>, axum::response::Response> {
+) -> Result<ClosedAppointmentArtifacts, axum::response::Response> {
     sqlx::query(
         r#"UPDATE appointment_checklists
            SET is_completed = true,
@@ -4238,7 +4416,7 @@ async fn close_terminal_appointment_artifacts_in_tx(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     })?;
 
-    let checklist_changes = cancel_open_appointment_tasks_in_tx(
+    let artifacts = cancel_open_appointment_tasks_in_tx(
         tx,
         appointment_ids,
         None,
@@ -4263,7 +4441,7 @@ async fn close_terminal_appointment_artifacts_in_tx(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     })?;
 
-    Ok(checklist_changes)
+    Ok(artifacts)
 }
 
 async fn reject_pending_reports_for_cancelled_appointments_in_tx(
@@ -4516,7 +4694,7 @@ pub(crate) async fn cancel_open_appointments_in_tx(
         r#"UPDATE appointments
            SET status = 'cancelled', updated_at = now()
            WHERE id = ANY($1)
-             AND status IN ('planned', 'confirmed')
+             AND status IN ('planned', 'confirmed', 'in_progress')
            RETURNING id"#,
     )
     .bind(appointment_ids)
@@ -4661,6 +4839,108 @@ pub(crate) async fn publish_cancelled_order_appointments(
             }
             Err(error) => {
                 tracing::error!(error = %error, %order_id, "load interpreter notifications of a cancelled order");
+            }
+        }
+        // Also broadcast concierge booking-decision and task-cancellation
+        // notices created in the same transaction (H35 + M18).
+        if let Ok(decision_rows) = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
+            r#"SELECT n.id, n.user_id, n.entity_id
+               FROM user_notifications n
+               JOIN concierge_services cs ON cs.id = n.entity_id
+               WHERE n.entity_type = 'concierge_service'
+                 AND n.kind = 'concierge_booking_decision'
+                 AND cs.appointment_id = ANY($1)
+                 AND NOT n.is_read
+                 AND n.created_at >= now() - interval '10 minutes'"#,
+        )
+        .bind(appointment_ids)
+        .fetch_all(&state.db)
+        .await
+        {
+            let decision_notices: Vec<_> = decision_rows
+                .into_iter()
+                .map(|(id, user_id, service_id)| {
+                    crate::services::concierge_service_tasks::PendingBookingDecisionNotification {
+                        id,
+                        user_id,
+                        service_id,
+                    }
+                })
+                .collect();
+            crate::services::concierge_service_tasks::publish_booking_decision_notifications(
+                state,
+                &decision_notices,
+            )
+            .await;
+        }
+        if let Ok(task_rows) = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>)>(
+            r#"SELECT t.id, t.assigned_to, t.appointment_id
+               FROM tasks t
+               WHERE t.appointment_id = ANY($1)
+                 AND t.status = 'cancelled'
+                 AND t.deleted_at IS NULL
+                 AND t.updated_at >= now() - interval '10 minutes'"#,
+        )
+        .bind(appointment_ids)
+        .fetch_all(&state.db)
+        .await
+        {
+            for (task_id, assigned_to, appointment_id) in task_rows {
+                crate::realtime::publish_task_event(
+                    state,
+                    Some(actor_user_id),
+                    "task.status_changed",
+                    task_id,
+                    serde_json::json!({
+                        "assigned_to": assigned_to,
+                        "status": "cancelled",
+                        "reason": reason,
+                        "appointment_id": appointment_id,
+                    }),
+                )
+                .await;
+                crate::realtime::publish_concierge_operational_task_event(
+                    state,
+                    Some(actor_user_id),
+                    "concierge_operational_item.updated",
+                    task_id,
+                    assigned_to,
+                    serde_json::json!({
+                        "assigned_to": assigned_to,
+                        "status": "cancelled",
+                        "reason": reason,
+                        "appointment_id": appointment_id,
+                    }),
+                )
+                .await;
+            }
+        }
+        if let Ok(task_notice_rows) = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
+            r#"SELECT n.id, n.user_id, n.entity_id
+               FROM user_notifications n
+               JOIN tasks t ON t.id = n.entity_id
+               WHERE n.entity_type = 'concierge_task'
+                 AND n.kind = 'operational_task_updated'
+                 AND t.appointment_id = ANY($1)
+                 AND NOT n.is_read
+                 AND n.created_at >= now() - interval '10 minutes'"#,
+        )
+        .bind(appointment_ids)
+        .fetch_all(&state.db)
+        .await
+        {
+            for (notification_id, user_id, task_id) in task_notice_rows {
+                crate::realtime::publish_notification_event(
+                    state,
+                    user_id,
+                    "notification.created",
+                    Some(notification_id),
+                    serde_json::json!({
+                        "entity_type": "concierge_task",
+                        "entity_id": task_id,
+                    }),
+                )
+                .await;
             }
         }
     }
@@ -5743,7 +6023,7 @@ async fn delete_appointment(
     };
 
     let current = match sqlx::query(
-        r#"SELECT patient_id, owner_user_id, interpreter_id, title, date, status,
+        r#"SELECT patient_id, owner_user_id, interpreter_id, order_id, title, date, status,
                   recurrence_series_id, recurrence_index
            FROM appointments
            WHERE id = $1
@@ -5775,6 +6055,7 @@ async fn delete_appointment(
     };
     let owner_user_id: Option<Uuid> = current.try_get("owner_user_id").unwrap_or_default();
     let interpreter_id: Option<Uuid> = current.try_get("interpreter_id").unwrap_or_default();
+    let order_id: Option<Uuid> = current.try_get("order_id").unwrap_or_default();
     let title: String = current.try_get("title").unwrap_or_default();
     let date: chrono::NaiveDate = match current.try_get("date") {
         Ok(value) => value,
@@ -6007,14 +6288,56 @@ async fn delete_appointment(
         }
     };
 
-    let detached_concierge_services = match sqlx::query(
-        "UPDATE concierge_services SET appointment_id = NULL WHERE appointment_id = $1",
+    // Refuse to delete an appointment that has billed or settled concierge
+    // services attached, and preserve order_id + flag active partner bookings
+    // for concierge decision when detaching remaining services.
+    let has_billed_concierge_service = match sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1 FROM concierge_services
+               WHERE appointment_id = $1
+                 AND billing_status IN ('billed', 'settled')
+           )"#,
     )
     .bind(apt_id)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     {
-        Ok(result) => result.rows_affected(),
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, appointment_id = %apt_id, "check billed concierge services before appointment delete");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete appointment",
+            );
+        }
+    };
+    if has_billed_concierge_service {
+        return err(
+            StatusCode::CONFLICT,
+            "Cannot delete an appointment linked to a billed or settled concierge service",
+        );
+    }
+
+    let flagged_concierge_services = match sqlx::query(
+        r#"UPDATE concierge_services
+           SET appointment_id = NULL,
+               order_id = COALESCE(order_id, $2),
+               booking_decision_required_at = CASE
+                   WHEN status IN ('booked', 'confirmed', 'in_service')
+                     THEN COALESCE(booking_decision_required_at, now())
+                   ELSE booking_decision_required_at
+               END,
+               updated_at = now()
+           WHERE appointment_id = $1
+           RETURNING id, patient_id, title, assigned_concierge_id,
+                     (status IN ('booked', 'confirmed', 'in_service')) AS needs_decision"#,
+    )
+    .bind(apt_id)
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    {
+        Ok(rows) => rows,
         Err(error) => {
             tracing::error!(error = %error, appointment_id = %apt_id, "detach concierge services before appointment delete");
             return err(
@@ -6023,6 +6346,40 @@ async fn delete_appointment(
             );
         }
     };
+    let detached_concierge_services = flagged_concierge_services.len() as u64;
+    let mut booking_decision_notifications = Vec::new();
+    for svc in &flagged_concierge_services {
+        if svc.try_get::<bool, _>("needs_decision").unwrap_or(false)
+            && let Some(concierge_id) = svc
+                .try_get::<Option<Uuid>, _>("assigned_concierge_id")
+                .unwrap_or_default()
+        {
+            let svc_id: Uuid = svc.try_get("id").unwrap_or_default();
+            let svc_title: String = svc.try_get("title").unwrap_or_default();
+            if let Ok(notification_id) = sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+                   VALUES ($1, 'concierge_booking_decision', $2, $3, 'concierge_service', $4)
+                   RETURNING id"#,
+            )
+            .bind(concierge_id)
+            .bind(format!("Booking decision needed: {svc_title}"))
+            .bind(format!(
+                "The linked appointment \"{title}\" was deleted. Confirm whether partner booking \"{svc_title}\" should remain or be cancelled."
+            ))
+            .bind(svc_id)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                booking_decision_notifications.push(
+                    crate::services::concierge_service_tasks::PendingBookingDecisionNotification {
+                        id: notification_id,
+                        user_id: concierge_id,
+                        service_id: svc_id,
+                    },
+                );
+            }
+        }
+    }
 
     // A booked interpreter learns that the visit is gone (a cancelled one was
     // announced when it was cancelled). The notification has no link.
@@ -6129,6 +6486,11 @@ async fn delete_appointment(
         );
     }
     publish_appointment_notifications(&state, &booking_notifications).await;
+    crate::services::concierge_service_tasks::publish_booking_decision_notifications(
+        &state,
+        &booking_decision_notifications,
+    )
+    .await;
 
     state.audit_sender.try_send(audit::domain_event(
         "delete_appointment",
@@ -7286,7 +7648,7 @@ async fn update_appointment(
             }
         }
     }
-    let mut checklist_changes = Vec::new();
+    let mut closed_artifacts = ClosedAppointmentArtifacts::default();
     if !cancelled_target_ids.is_empty() {
         match reject_pending_reports_for_cancelled_appointments_in_tx(
             &mut tx,
@@ -7315,13 +7677,13 @@ async fn update_appointment(
         )
         .await
         {
-            Ok(changes) => checklist_changes.extend(changes),
+            Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
         match close_auto_concierge_artifacts_in_tx(&mut tx, &cancelled_target_ids, auth.user_id)
             .await
         {
-            Ok(changes) => checklist_changes.extend(changes),
+            Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
     }
@@ -7329,7 +7691,7 @@ async fn update_appointment(
     if current_type == "non_medical" && appointment_type != "non_medical" {
         match close_auto_concierge_artifacts_in_tx(&mut tx, &updated_target_ids, auth.user_id).await
         {
-            Ok(changes) => checklist_changes.extend(changes),
+            Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
     } else if appointment_type == "non_medical" {
@@ -7501,12 +7863,9 @@ async fn update_appointment(
         tracing::error!(error = %e, appointment_id = %apt_id, "update appointment: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    crate::routes::workflow_checklists::publish_checklist_item_changes(
-        &state,
-        auth.user_id,
-        &checklist_changes,
-    )
-    .await;
+    closed_artifacts
+        .publish(&state, auth.user_id, "appointment_updated")
+        .await;
     publish_appointment_notifications(&state, &notifications).await;
     if appointment_type == "non_medical" {
         let created_ids: HashSet<Uuid> = created_targets.iter().map(|(id, _, _)| *id).collect();
@@ -8027,14 +8386,14 @@ async fn update_status(
             }
         }
     }
-    let mut checklist_changes = Vec::new();
+    let mut closed_artifacts = ClosedAppointmentArtifacts::default();
     if body.status == "cancelled" {
         match close_terminal_appointment_artifacts_in_tx(&mut tx, &target_ids, auth.user_id).await {
-            Ok(changes) => checklist_changes.extend(changes),
+            Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
         match close_auto_concierge_artifacts_in_tx(&mut tx, &target_ids, auth.user_id).await {
-            Ok(changes) => checklist_changes.extend(changes),
+            Ok(artifacts) => closed_artifacts.extend(artifacts),
             Err(resp) => return resp,
         }
         if let Err(resp) =
@@ -8061,6 +8420,17 @@ async fn update_status(
             Ok(value) => billing_reversals = value,
             Err(resp) => return resp,
         }
+        let mut synced_orders = std::collections::BTreeSet::new();
+        for reversal in &billing_reversals {
+            if synced_orders.insert(reversal.order_id)
+                && let Err(error) =
+                    crate::routes::orders::sync_order_total_estimated(&mut tx, reversal.order_id)
+                        .await
+            {
+                tracing::error!(error = %error, order_id = %reversal.order_id, "sync order total after report billing reversal");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
     }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, appointment_id = %apt_id, "update appointment status: commit");
@@ -8072,12 +8442,9 @@ async fn update_status(
     for reversal in &billing_reversals {
         reversal.publish(&state, auth.user_id).await;
     }
-    crate::routes::workflow_checklists::publish_checklist_item_changes(
-        &state,
-        auth.user_id,
-        &checklist_changes,
-    )
-    .await;
+    closed_artifacts
+        .publish(&state, auth.user_id, "appointment_cancelled")
+        .await;
     publish_appointment_notifications(&state, &notifications).await;
 
     if body.status == "completed" {
@@ -8255,16 +8622,18 @@ async fn assign_interpreter(
         Err(resp) => return resp,
     }
 
-    let _interpreter_role = match load_active_interpreter_role(&state, body.interpreter_id).await {
-        Ok(Some(role)) => role,
-        Ok(None) => {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Interpreter must be an active interpreter or teamlead interpreter",
-            );
+    if let Some(target_interpreter_id) = body.interpreter_id {
+        match load_active_interpreter_role(&state, target_interpreter_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Interpreter must be an active interpreter or teamlead interpreter",
+                );
+            }
+            Err(resp) => return resp,
         }
-        Err(resp) => return resp,
-    };
+    }
 
     let mut tx = match state.db.begin().await {
         Ok(value) => value,
@@ -8320,7 +8689,7 @@ async fn assign_interpreter(
         .try_get("interpreter_response")
         .unwrap_or_default();
 
-    if previous_interpreter_id.is_some_and(|prev| prev != body.interpreter_id) {
+    if previous_interpreter_id.is_some() && previous_interpreter_id != body.interpreter_id {
         match sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS(
                    SELECT 1 FROM interpreter_reports r
@@ -8347,48 +8716,57 @@ async fn assign_interpreter(
         }
     }
 
-    if let Err(resp) = acquire_appointment_schedule_locks(
-        &mut tx,
-        patient_id,
-        Some(body.interpreter_id),
-        doctor_id,
-        date,
-        end_date,
-    )
-    .await
-    {
-        return resp;
-    }
-    if let Err(resp) = ensure_no_overlapping_appointments_in_tx(
-        &mut tx,
-        &auth,
-        patient_id,
-        Some(body.interpreter_id),
-        doctor_id,
-        date,
-        end_date,
-        time_start,
-        time_end,
-        &[apt_id],
-    )
-    .await
-    {
-        return resp;
+    if body.interpreter_id.is_some() {
+        if let Err(resp) = acquire_appointment_schedule_locks(
+            &mut tx,
+            patient_id,
+            body.interpreter_id,
+            doctor_id,
+            date,
+            end_date,
+        )
+        .await
+        {
+            return resp;
+        }
+        if let Err(resp) = ensure_no_overlapping_appointments_in_tx(
+            &mut tx,
+            &auth,
+            patient_id,
+            body.interpreter_id,
+            doctor_id,
+            date,
+            end_date,
+            time_start,
+            time_end,
+            &[apt_id],
+        )
+        .await
+        {
+            return resp;
+        }
     }
 
     // Booking another interpreter, or booking again the interpreter who
     // declined, asks for a new answer; re-assigning an interpreter who has
-    // accepted or asked for clarification keeps that answer.
+    // accepted or asked for clarification keeps that answer. Unbooking
+    // (`interpreter_id = NULL`) clears response and comment.
     let result = sqlx::query(
         "UPDATE appointments
             SET interpreter_id = $2,
+                interpreter_needed = CASE
+                    WHEN $2::uuid IS NOT NULL THEN true
+                    ELSE interpreter_needed
+                END,
                 interpreter_response = CASE
+                    WHEN $2::uuid IS NULL THEN NULL
                     WHEN interpreter_id IS DISTINCT FROM $2
                       OR interpreter_response IS NULL
                       OR interpreter_response = 'declined' THEN 'pending'
                     ELSE interpreter_response
                 END,
                 interpreter_response_comment = CASE
+                    WHEN $2::uuid IS NULL THEN NULL
                     WHEN interpreter_id IS DISTINCT FROM $2
                       OR interpreter_response = 'declined' THEN NULL
                     ELSE interpreter_response_comment
@@ -8413,7 +8791,7 @@ async fn assign_interpreter(
     }
     let mut notifications = Vec::new();
     if let Some(previous_interpreter_id) = previous_interpreter_id
-        && previous_interpreter_id != body.interpreter_id
+        && Some(previous_interpreter_id) != body.interpreter_id
     {
         match reject_pending_reports_in_tx(
             &mut tx,
@@ -8453,37 +8831,39 @@ async fn assign_interpreter(
     }
     // A new booking (also of an interpreter who declined before) is news for
     // the interpreter; re-confirming a standing booking is not.
-    let newly_booked = previous_interpreter_id != Some(body.interpreter_id)
-        || matches!(previous_response.as_deref(), None | Some("declined"));
-    if newly_booked {
-        match insert_interpreter_booking_notifications(
+    if let Some(target_interpreter_id) = body.interpreter_id {
+        let newly_booked = previous_interpreter_id != Some(target_interpreter_id)
+            || matches!(previous_response.as_deref(), None | Some("declined"));
+        if newly_booked {
+            match insert_interpreter_booking_notifications(
+                &mut tx,
+                InterpreterBookingNotice::Booked,
+                &[BookingNoticeTarget::new(apt_id, target_interpreter_id)],
+                auth.user_id,
+            )
+            .await
+            {
+                Ok(value) => notifications.extend(value),
+                Err(e) => {
+                    tracing::error!(error = %e, appointment_id = %apt_id, "assign interpreter: notify booked interpreter");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        }
+        if let Err(e) = booking_links::grant_in_tx(
             &mut tx,
-            InterpreterBookingNotice::Booked,
-            &[BookingNoticeTarget::new(apt_id, body.interpreter_id)],
+            &[(patient_id, target_interpreter_id)],
             auth.user_id,
+            "assign_interpreter",
         )
         .await
         {
-            Ok(value) => notifications.extend(value),
-            Err(e) => {
-                tracing::error!(error = %e, appointment_id = %apt_id, "assign interpreter: notify booked interpreter");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-            }
+            tracing::error!(error = %e, appointment_id = %apt_id, interpreter_id = %target_interpreter_id, "assign interpreter: link interpreter to patient");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     }
-    if let Err(e) = booking_links::grant_in_tx(
-        &mut tx,
-        &[(patient_id, body.interpreter_id)],
-        auth.user_id,
-        "assign_interpreter",
-    )
-    .await
-    {
-        tracing::error!(error = %e, appointment_id = %apt_id, interpreter_id = %body.interpreter_id, "assign interpreter: link interpreter to patient");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-    }
     if let Some(previous_interpreter_id) = previous_interpreter_id
-        && previous_interpreter_id != body.interpreter_id
+        && Some(previous_interpreter_id) != body.interpreter_id
         && let Err(e) = booking_links::end_unbooked_in_tx(
             &mut tx,
             &[(patient_id, previous_interpreter_id)],
@@ -8677,6 +9057,11 @@ async fn interpreter_response(
     };
     let pair = [(patient_id, interpreter_id)];
     let link_change = if body.response == "declined" {
+        if let Err(resp) =
+            close_unbooked_interpreter_reminders_in_tx(&mut tx, apt_id, interpreter_id).await
+        {
+            return resp;
+        }
         booking_links::end_unbooked_in_tx(
             &mut tx,
             &pair,
@@ -11326,6 +11711,7 @@ async fn sync_interpreter_report_billing_candidate(
         .bind(notes)
         .execute(&mut *tx)
         .await?;
+        crate::routes::orders::sync_order_total_estimated(&mut tx, order_id).await?;
         tx.commit().await?;
         return Ok(InterpreterReportBillingOutcome::ConsumedPlanned {
             leistung_id,
@@ -11555,22 +11941,29 @@ async fn load_interpreter_report_billing_projection(
     order_id: Option<Uuid>,
     appointment_date: chrono::NaiveDate,
     approval_status: &str,
+    billing_reversed: bool,
 ) -> Result<(Option<Uuid>, Option<String>, Option<String>), sqlx::Error> {
     if approval_status != "approved" {
         return Ok((None, None, None));
+    }
+    if billing_reversed {
+        return Ok((None, Some("reversed".to_string()), None));
     }
 
     let existing = sqlx::query(
         r#"SELECT ol.id, catalog.service_key
            FROM order_leistungen ol
            LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
-           WHERE ol.source_interpreter_report_id = $1
-              OR EXISTS (
-                  SELECT 1
-                  FROM interpreter_report_invoiced_line_consumptions c
-                  WHERE c.report_id = $1
-                    AND c.order_leistung_id = ol.id
-              )
+           WHERE ol.status <> 'cancelled'
+             AND (
+                 ol.source_interpreter_report_id = $1
+                 OR EXISTS (
+                     SELECT 1
+                     FROM interpreter_report_invoiced_line_consumptions c
+                     WHERE c.report_id = $1
+                       AND c.order_leistung_id = ol.id
+                 )
+             )
            ORDER BY (ol.source_interpreter_report_id = $1) DESC, ol.created_at, ol.id
            LIMIT 1"#,
     )
@@ -11711,6 +12104,7 @@ pub async fn run_appointment_reminder_delivery_once(state: &AppState) -> i64 {
     let mut delivered = 0_i64;
     for row in candidates {
         let reminder_id: Uuid = row.try_get("id").unwrap_or_default();
+        let appointment_id: Uuid = row.try_get("appointment_id").unwrap_or_default();
         let user_id: Uuid = row.try_get("user_id").unwrap_or_default();
         let role: String = row.try_get("recipient_role").unwrap_or_default();
         let appointment = ReminderAppointment {
@@ -11732,7 +12126,10 @@ pub async fn run_appointment_reminder_delivery_once(state: &AppState) -> i64 {
                     None,
                     "reminder.sent",
                     reminder_id,
-                    serde_json::json!({ "reminder_id": reminder_id }),
+                    serde_json::json!({
+                        "reminder_id": reminder_id,
+                        "appointment_id": appointment_id,
+                    }),
                 )
                 .await;
             }
@@ -11991,7 +12388,7 @@ async fn get_report(
     match sqlx::query(
         r#"SELECT ir.id, ir.interpreter_id, ir.hours, ir.report_text, ir.approval_status,
                   ir.notes,
-                  ir.approved_at, ir.created_at,
+                  ir.approved_at, ir.billing_reversed_at, ir.created_at,
                   u.name AS interpreter_name,
                   approver.name AS approved_by_name
            FROM interpreter_reports ir
@@ -12012,6 +12409,9 @@ async fn get_report(
             let report_id = row.try_get::<Uuid, _>("id").unwrap_or(apt_id);
             let approval_status = row
                 .try_get::<String, _>("approval_status")
+                .unwrap_or_default();
+            let billing_reversed_at = row
+                .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("billing_reversed_at")
                 .unwrap_or_default();
             let appointment_meta = sqlx::query(
                 r#"SELECT order_id, date
@@ -12043,6 +12443,7 @@ async fn get_report(
                     order_id,
                     appointment_date,
                     &approval_status,
+                    billing_reversed_at.is_some(),
                 )
                 .await
                 {
@@ -12055,6 +12456,7 @@ async fn get_report(
 
             Json(serde_json::json!({
                 "id": report_id,
+                "billing_reversed_at": billing_reversed_at.map(|value| value.to_rfc3339()),
                 "interpreter_id": row.try_get::<Uuid, _>("interpreter_id").unwrap_or(auth.user_id),
                 "interpreter_name": row.try_get::<String, _>("interpreter_name").unwrap_or_default(),
                 "hours": row.try_get::<rust_decimal::Decimal, _>("hours").map(|value| value.to_string()).unwrap_or_default(),
@@ -12926,7 +13328,7 @@ async fn close_auto_concierge_artifacts_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     appointment_ids: &[Uuid],
     completed_by: Uuid,
-) -> Result<Vec<crate::routes::workflow_checklists::ChecklistItemSync>, axum::response::Response> {
+) -> Result<ClosedAppointmentArtifacts, axum::response::Response> {
     let checklist_texts: Vec<String> = CONCIERGE_CHECKLIST_ITEMS
         .iter()
         .map(|(_, text)| (*text).to_string())
@@ -12951,7 +13353,7 @@ async fn close_auto_concierge_artifacts_in_tx(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     })?;
 
-    let checklist_changes = cancel_open_appointment_tasks_in_tx(
+    let mut artifacts = cancel_open_appointment_tasks_in_tx(
         tx,
         appointment_ids,
         Some(&[
@@ -12984,8 +13386,7 @@ async fn close_auto_concierge_artifacts_in_tx(
     // Q4 (owner decision 2026-09-28): staff and portal services survive,
     // automatic ones are cancelled through their task, partner bookings are
     // flagged for a decision and their concierge is notified.
-    let mut checklist_changes = checklist_changes;
-    checklist_changes.extend(
+    let closed_services =
         crate::services::concierge_service_tasks::close_services_of_closed_appointments_in_tx(
             tx,
             appointment_ids,
@@ -12995,10 +13396,15 @@ async fn close_auto_concierge_artifacts_in_tx(
         .map_err(|e| {
             tracing::error!(error = %e, "close autogenerated concierge services");
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-        })?,
-    );
+        })?;
+    artifacts
+        .checklist_changes
+        .extend(closed_services.checklist_changes);
+    artifacts
+        .booking_decision_notifications
+        .extend(closed_services.decision_notifications);
 
-    Ok(checklist_changes)
+    Ok(artifacts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -13032,8 +13438,16 @@ async fn reconcile_auto_concierge_schedule_in_tx(
                    WHEN title LIKE ($2 || '%') THEN $6
                    ELSE $7
                END,
+               starts_at = CASE
+                   WHEN starts_at IS NOT NULL
+                    AND CASE WHEN title LIKE ($2 || '%') THEN $6 ELSE $7 END IS NOT NULL
+                    AND starts_at >= CASE WHEN title LIKE ($2 || '%') THEN $6 ELSE $7 END
+                   THEN NULL
+                   ELSE starts_at
+               END,
                updated_at = now()
            WHERE appointment_id = $1
+             AND task_kind = 'task'
              AND status NOT IN ('completed', 'cancelled')
              AND (
                     title LIKE ($2 || '%')
@@ -13058,6 +13472,7 @@ async fn reconcile_auto_concierge_schedule_in_tx(
         r#"UPDATE reminders
            SET title = $3,
                remind_at = $4,
+               sent_at = CASE WHEN $4 > now() THEN NULL ELSE sent_at END,
                description = $5
            WHERE appointment_id = $1
              AND NOT is_completed
@@ -14464,7 +14879,8 @@ async fn create_reminder_record(
            updated AS (
                UPDATE reminders r
                SET remind_at = $3,
-                   description = $5
+                   description = $5,
+                   sent_at = CASE WHEN $3 > now() THEN NULL ELSE r.sent_at END
                FROM open_duplicates d
                WHERE r.id = d.id
                  AND d.duplicate_rank = 1
@@ -14501,7 +14917,9 @@ async fn create_reminder_record(
         "INSERT INTO reminders (appointment_id, user_id, remind_at, title, description)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (appointment_id, user_id, title) WHERE is_completed = false
-         DO UPDATE SET remind_at = EXCLUDED.remind_at, description = EXCLUDED.description
+         DO UPDATE SET remind_at = EXCLUDED.remind_at,
+                       description = EXCLUDED.description,
+                       sent_at = CASE WHEN EXCLUDED.remind_at > now() THEN NULL ELSE reminders.sent_at END
          RETURNING id",
     )
     .bind(appointment_id)

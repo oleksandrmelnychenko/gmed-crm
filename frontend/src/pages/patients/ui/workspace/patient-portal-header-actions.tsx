@@ -60,6 +60,7 @@ export function PatientPortalHeaderActions({
   assignments,
   servicePackages,
   lang,
+  reloadKey = 0,
   onActivated,
 }: {
   patientId: string;
@@ -67,6 +68,7 @@ export function PatientPortalHeaderActions({
   assignments: PatientAssignment[];
   servicePackages: PatientServicePackageItem[];
   lang: Lang;
+  reloadKey?: number;
   onActivated: () => void;
 }) {
   const { user } = useAuth();
@@ -121,13 +123,14 @@ export function PatientPortalHeaderActions({
       !patientId ||
       !canManagePortalAccount ||
       portalAccountIsActive ||
-      servicePackages.length > 0
+      (servicePackages.length > 0 && reloadKey === 0)
     ) {
       return;
     }
     let cancelled = false;
     apiFetch<PatientServicePackageItem[]>(
       `/patients/${patientId}/service-packages`,
+      { forceFresh: reloadKey > 0 },
     )
       .then((rows) => {
         if (!cancelled) setLoadedPackages(Array.isArray(rows) ? rows : []);
@@ -138,10 +141,10 @@ export function PatientPortalHeaderActions({
     return () => {
       cancelled = true;
     };
-  }, [canManagePortalAccount, patientId, portalAccountIsActive, servicePackages.length]);
+  }, [canManagePortalAccount, patientId, portalAccountIsActive, reloadKey, servicePackages.length]);
 
   const effectivePackages =
-    servicePackages.length > 0 ? servicePackages : (loadedPackages ?? []);
+    loadedPackages !== null ? loadedPackages : servicePackages;
   const hasEligiblePortalPackage = effectivePackages.some((item) =>
     ["draft", "active", "paused"].includes(item.status),
   );

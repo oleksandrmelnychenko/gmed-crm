@@ -5011,9 +5011,27 @@ async fn create_repeat_intake(
     let id: Option<Uuid> = sqlx::query_scalar(
         // The citizenships the conversion carried to the record come back
         // (scenario test 2026-10-23: the repeat request asked them again).
-        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships)
-         SELECT first_name,last_name,email,phone_primary,'manual',$4::text,languages[1],birth_date,gender,address_street,address_city,address_zip,$2,'staff_wizard','patient_first',$3,id,id,citizenships
-         FROM patients WHERE id=$1 AND lifecycle_status IN ('active','inactive') RETURNING id")
+        // Returning adult patients also carry over their active own portal
+        // login so the repeat intake appears in their cabinet immediately and
+        // never deadlocks with `409 portal_email_taken`.
+        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships,portal_user_id)
+         SELECT p.first_name,p.last_name,p.email,p.phone_primary,'manual',$4::text,p.languages[1],p.birth_date,p.gender,p.address_street,p.address_city,p.address_zip,$2,'staff_wizard','patient_first',$3,p.id,p.id,p.citizenships,
+                CASE
+                    WHEN p.birth_date IS NULL OR p.birth_date <= (CURRENT_DATE - INTERVAL '18 years') THEN (
+                        SELECT pa.user_id
+                        FROM patient_assignments pa
+                        JOIN users u ON u.id = pa.user_id
+                        WHERE pa.patient_id = p.id
+                          AND pa.revoked_at IS NULL
+                          AND pa.source <> 'lead_guardian'
+                          AND u.role = 'patient'
+                          AND u.is_active
+                        ORDER BY pa.assigned_at DESC, pa.user_id DESC
+                        LIMIT 1
+                    )
+                    ELSE NULL
+                END
+         FROM patients p WHERE p.id=$1 AND p.lifecycle_status IN ('active','inactive') RETURNING id")
         .bind(patient).bind(auth.user_id).bind(key).bind(country).fetch_optional(&mut *tx).await.map_err(failed)?;
     let id = id.ok_or_else(|| {
         err(
@@ -7598,6 +7616,16 @@ async fn update_lead(
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, lead_id = %lead_id, "commit lead update");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    // If `date_of_birth` was updated to 18+, immediately revoke active guardian
+    // portal accesses synchronously instead of waiting for the daily job.
+    let today = crate::app_time::today();
+    if body.date_of_birth.is_some()
+        && !is_minor_on(effective_birth_date, today)
+        && let Err(error) =
+            crate::services::coming_of_age::process_lead_and_notify(&state, lead_id, today).await
+    {
+        tracing::warn!(%error, %lead_id, "coming-of-age revocation after lead date_of_birth update failed");
     }
     crate::document_signatures::withdraw_invalidated_consents(&state, &representative_invites)
         .await;

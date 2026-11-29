@@ -12,6 +12,9 @@ import { appDateKey } from "@/lib/app-time-zone";
 import { formatMoneyAmount } from "@/lib/money";
 import { appointmentSelectControlClassName } from "@/pages/appointments/appearance/surface-appearance";
 import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-mutations";
+import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
+import { isAppointmentCompletionTooEarly } from "@/pages/appointments/model/completion-rules";
+import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { updateDocument, uploadDocument } from "@/pages/documents/data/document-api";
 
 import {
@@ -91,6 +94,7 @@ export function OrderAfterVisits({
 }: OrderAfterVisitsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
+  const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [localNonce, setLocalNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +166,7 @@ export function OrderAfterVisits({
     return null;
   }
 
-  const run = (key: string, action: () => Promise<unknown>) => {
+  const run = (key: string, action: () => Promise<unknown>, fallbackError?: string) => {
     if (busyKey) return;
     setBusyKey(key);
     setError(null);
@@ -171,12 +175,24 @@ export function OrderAfterVisits({
         setLocalNonce((value) => value + 1);
         onChanged?.();
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+      .catch((reason: unknown) =>
+        setError(
+          fallbackError
+            ? appointmentActionErrorMessage(reason, fallbackError)
+            : reason instanceof Error
+              ? reason.message
+              : String(reason),
+        ),
+      )
       .finally(() => setBusyKey(null));
   };
 
   const completeVisit = (visitId: string) =>
-    run(`complete:${visitId}`, () => updateAppointmentStatus(visitId, "completed"));
+    run(
+      `complete:${visitId}`,
+      () => updateAppointmentStatus(visitId, "completed"),
+      tx("Не удалось завершить визит.", "Termin konnte nicht abgeschlossen werden."),
+    );
 
   const startUpload = (appointmentId: string) => {
     uploadTarget.current = appointmentId;
@@ -324,7 +340,8 @@ export function OrderAfterVisits({
             canCompleteVisits &&
             !visit.is_blocked &&
             visit.status !== "completed" &&
-            visit.status !== "cancelled";
+            visit.status !== "cancelled" &&
+            !isAppointmentCompletionTooEarly(appointmentLastDay(visit));
           return (
             <article key={visit.id} data-testid="order-after-visit-row" className="min-w-0 overflow-hidden rounded-lg border border-border">
               <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border/70 bg-muted/20 px-3 py-2.5">

@@ -4,6 +4,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   type FormEvent,
   type SetStateAction,
 } from "react";
@@ -93,6 +94,16 @@ import {
   ConflictPanel,
   ScheduleWarningsPanel,
 } from "@/pages/appointments/ui/shared/schedule-panels";
+import {
+  localizePipelineAppointments,
+  type OrderPipeline,
+} from "@/pages/orders/model/order-pipeline";
+import {
+  buildPlannerEstimateItems,
+  minutesToTime,
+  timeToMinutes,
+  visitDurationLabel,
+} from "@/pages/orders/model/order-visit-planner";
 
 const createSheetInputClassName = inputClass;
 const createSheetSelectClassName = selectClass;
@@ -491,6 +502,53 @@ function useCreateAppointmentSheetContent({
     };
   }, [debouncedConflictQuery]);
 
+  const [orderPipeline, setOrderPipeline] = useState<{
+    orderId: string;
+    pipeline: OrderPipeline;
+  } | null>(null);
+  useEffect(() => {
+    if (!open || !form.orderId || form.appointmentType !== "medical") return;
+    let active = true;
+    apiFetch<OrderPipeline>(`/orders/${encodeURIComponent(form.orderId)}/pipeline`)
+      .then((pipeline) => {
+        if (active) setOrderPipeline({ orderId: form.orderId, pipeline });
+      })
+      .catch(() => {
+        if (active) setOrderPipeline(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, form.orderId, form.appointmentType, savedCount]);
+
+  const estimateItems = useMemo(() => {
+    if (!form.orderId || form.appointmentType !== "medical") return [];
+    if (!orderPipeline || orderPipeline.orderId !== form.orderId) return [];
+    const { pipeline } = orderPipeline;
+    if (!pipeline.medical?.visible) return [];
+    return buildPlannerEstimateItems({
+      workTypes: pipeline.medical.work_types ?? [],
+      estimateServices: pipeline.medical.estimate_services ?? [],
+      appointments: localizePipelineAppointments(pipeline).appointments,
+      lang,
+    });
+  }, [form.orderId, form.appointmentType, orderPipeline, lang]);
+  const pendingEstimateCount = useMemo(
+    () => estimateItems.filter((item) => item.state === "pending").length,
+    [estimateItems],
+  );
+  const selectedEstimateKey = useMemo(() => {
+    const normalizedTitle = form.title.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!normalizedTitle) return "";
+    return (
+      estimateItems.find((item) =>
+        item.matchTitles.some(
+          (alias) => alias === normalizedTitle || (alias.length >= 6 && normalizedTitle.includes(alias)),
+        ),
+      )?.key ?? ""
+    );
+  }, [estimateItems, form.title]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -720,6 +778,86 @@ function useCreateAppointmentSheetContent({
                     </NativeComboboxSelect>
                   </Field>
                 </div>
+                {estimateItems.length > 0 ? (
+                  <Field
+                    compact
+                    label={
+                      lang === "de"
+                        ? pendingEstimateCount > 0
+                          ? `Aus dem Kostenvoranschlag (${pendingEstimateCount} offen)`
+                          : "Aus dem Kostenvoranschlag"
+                        : pendingEstimateCount > 0
+                          ? `Из сметы заказа (осталось ${pendingEstimateCount})`
+                          : "Из сметы заказа"
+                    }
+                  >
+                    <NativeComboboxSelect
+                      data-testid="create-appointment-estimate-select"
+                      value={selectedEstimateKey}
+                      onChange={(event) => {
+                        const picked = estimateItems.find((item) => item.key === event.target.value);
+                        if (!picked) return;
+                        setForm((current) => {
+                          let nextTimeEnd = current.timeEnd;
+                          if (picked.durationMinutes && current.timeStart && !current.endDate) {
+                            const startMinutes = timeToMinutes(current.timeStart);
+                            if (startMinutes !== null) {
+                              const endMinutes = Math.min(24 * 60 - 1, startMinutes + picked.durationMinutes);
+                              if (endMinutes > startMinutes) nextTimeEnd = minutesToTime(endMinutes);
+                            }
+                          }
+                          const matchedProvider = picked.doctor
+                            ? providers.find(
+                                (provider) =>
+                                  provider.id === picked.doctor!.providerId &&
+                                  provider.provider_type === "medical",
+                              )
+                            : undefined;
+                          const previousProvider = providers.find((item) => item.id === current.providerId);
+                          const autoFilledLocation =
+                            !current.location.trim() ||
+                            (previousProvider !== undefined &&
+                              current.location === providerLabel(previousProvider));
+                          return {
+                            ...current,
+                            title: picked.visitTitle,
+                            timeEnd: nextTimeEnd,
+                            ...(matchedProvider
+                              ? {
+                                  providerTaxonomyNodeId: "",
+                                  providerId: matchedProvider.id,
+                                  doctorId: picked.doctor?.doctorId ?? "",
+                                  skipMedicalProviderBinding: false,
+                                  location: autoFilledLocation
+                                    ? providerLabel(matchedProvider)
+                                    : current.location,
+                                }
+                              : {}),
+                          };
+                        });
+                      }}
+                      className={createSheetSelectClassName}
+                    >
+                      <option value="">
+                        {lang === "de"
+                          ? "Leistung aus dem KV wählen (oder frei eingeben)…"
+                          : "Выбрать услугу из сметы (или ввести вручную)…"}
+                      </option>
+                      {estimateItems.map((item) => {
+                        const prefix = item.state === "pending" ? "" : "✓ ";
+                        const base = item.subtitle ? `${item.subtitle}: ${item.label}` : item.label;
+                        const dur = item.durationMinutes
+                          ? ` (${visitDurationLabel(item.durationMinutes, lang === "de")})`
+                          : "";
+                        return (
+                          <option key={item.key} value={item.key}>
+                            {`${prefix}${base}${dur}`}
+                          </option>
+                        );
+                      })}
+                    </NativeComboboxSelect>
+                  </Field>
+                ) : null}
                 <Field compact required label={t.appointments_title_col}>
                   <Input
                     value={form.title}

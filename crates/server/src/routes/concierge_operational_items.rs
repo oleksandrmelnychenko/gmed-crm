@@ -771,10 +771,14 @@ async fn list_all_attachments(
         rows.iter()
             .filter_map(|row| {
                 // The patient's name is shown, and searched, only for a
-                // patient the caller may open.
+                // patient the caller may open. An explicit DENY rule on the
+                // patient hides its task attachments completely (H29).
                 let patient_id = row
                     .try_get::<Option<Uuid>, _>("patient_id")
                     .unwrap_or_default();
+                if patient_id.is_some_and(|id| visibility.is_explicitly_denied(id)) {
+                    return None;
+                }
                 let patient_visible = patient_id.is_some_and(|id| visibility.allows(id));
                 if !patient_visible
                     && row
@@ -1851,6 +1855,9 @@ async fn update_item(
         Ok(result) if result.rows_affected() == 1 => {}
         Ok(_) => return err(StatusCode::NOT_FOUND, "Operational item not found"),
         Err(error) => {
+            if let Some(response) = recommendation_task_conflict_response(&error) {
+                return response;
+            }
             if let Some(response) =
                 crate::services::concierge_service_tasks::service_state_error_response(&error)
             {
@@ -2013,12 +2020,13 @@ async fn update_item(
             "concierge_service_id": fields.concierge_service_id,
         }),
     ));
-    publish_operational_event(
+    publish_operational_event_with_previous_assignee(
         &state,
         &auth,
         "concierge_operational_item.updated",
         item_id,
         assigned_to,
+        (existing_assignee != assigned_to).then_some(existing_assignee),
         &fields,
         &body.status,
     )
@@ -2156,6 +2164,38 @@ pub(crate) async fn update_item_status(
             Err(response) => response,
         };
     }
+    // A portal translation request task must be fulfilled or cancelled via
+    // `/documents/translation-requests`, never closed directly in Work Center
+    // while the linked translation request is still open.
+    if matches!(body.status.as_str(), "completed" | "cancelled") {
+        let open_translation_request: bool = match sqlx::query_scalar(
+            r#"SELECT EXISTS (
+                   SELECT 1
+                   FROM tasks t
+                   JOIN document_translation_requests dtr
+                     ON dtr.id = t.source_translation_request_id
+                   WHERE t.id = $1
+                     AND dtr.status IN ('pending', 'in_progress')
+               )"#,
+        )
+        .bind(item_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, item_id = %item_id, "check linked translation request status");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        if open_translation_request {
+            return err_with_code(
+                StatusCode::CONFLICT,
+                "translation_request_open",
+                "Complete or cancel the linked translation request under /documents/translation-requests instead of closing this task directly",
+            );
+        }
+    }
     // A billed service stays completed (concierge QA B S2-2).
     if let Err(response) =
         ensure_billed_service_stays_completed(&mut tx, item_id, &previous_status, &body.status)
@@ -2199,6 +2239,9 @@ pub(crate) async fn update_item_status(
     .execute(&mut *tx)
     .await
     {
+        if let Some(response) = recommendation_task_conflict_response(&error) {
+            return response;
+        }
         if let Some(response) =
             crate::services::concierge_service_tasks::service_state_error_response(&error)
         {
@@ -2885,6 +2928,14 @@ async fn delete_item(
                   EXISTS(SELECT 1 FROM concierge_operational_task_attachments attachment WHERE attachment.task_id = task.id AND attachment.deleted_at IS NULL) AS has_attachments,
                   EXISTS(SELECT 1 FROM tasks child WHERE child.parent_task_id = task.id AND child.deleted_at IS NULL) AS has_children,
                   EXISTS(SELECT 1 FROM workflow_checklist_items checklist_link WHERE checklist_link.linked_task_id = task.id) AS workflow_checklist_task,
+                  EXISTS(SELECT 1 FROM concierge_expense_submissions exp WHERE exp.task_id = task.id) AS has_expenses,
+                  EXISTS(SELECT 1 FROM concierge_service_partner_interactions pi WHERE pi.task_id = task.id)
+                      OR EXISTS(SELECT 1 FROM concierge_service_key_events ke WHERE ke.task_id = task.id) AS has_service_history,
+                  EXISTS(
+                      SELECT 1 FROM concierge_services cs
+                      WHERE cs.id = task.concierge_service_id
+                        AND cs.billing_status IN ('billed', 'settled')
+                  ) AS has_billed_service,
                   creator.role AS assigned_by_role
            FROM tasks task
            JOIN users creator ON creator.id = task.assigned_by
@@ -2906,6 +2957,30 @@ async fn delete_item(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    if task.try_get::<bool, _>("has_expenses").unwrap_or(false) {
+        return err(
+            StatusCode::CONFLICT,
+            "Tasks with submitted concierge expenses cannot be deleted; cancel or archive instead",
+        );
+    }
+    if task
+        .try_get::<bool, _>("has_service_history")
+        .unwrap_or(false)
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "Tasks with partner interaction or key custody history cannot be deleted; cancel or archive instead",
+        );
+    }
+    if task
+        .try_get::<bool, _>("has_billed_service")
+        .unwrap_or(false)
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "Tasks linked to a billed or settled concierge service cannot be deleted",
+        );
+    }
     let assigned_to = task
         .try_get::<Uuid, _>("assigned_to")
         .unwrap_or_else(|_| Uuid::nil());
@@ -4186,6 +4261,7 @@ async fn lock_item_access(
 ) -> Result<Uuid, axum::response::Response> {
     let query = if for_update {
         r#"SELECT task.assigned_to, task.assigned_by, creator.role AS assigned_by_role,
+                  task.patient_id,
                   task.patient_id IS NOT NULL AS has_patient,
                   task.archived_at IS NOT NULL AS archived,
                   EXISTS (
@@ -4218,6 +4294,7 @@ async fn lock_item_access(
            FOR UPDATE OF task"#
     } else {
         r#"SELECT task.assigned_to, task.assigned_by, creator.role AS assigned_by_role,
+                  task.patient_id,
                   task.patient_id IS NOT NULL AS has_patient,
                   EXISTS (
                       SELECT 1
@@ -4268,7 +4345,11 @@ async fn lock_item_access(
     let assigned_by_role = row
         .try_get::<String, _>("assigned_by_role")
         .unwrap_or_default();
-    let scope = TaskScope::from_row(&row);
+    let patient_id = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    let patient_denied = is_patient_explicitly_denied(&mut **tx, auth, patient_id).await?;
+    let scope = TaskScope::from_row(&row).with_patient_denied(patient_denied);
     let allowed = if for_update {
         can_collaborate_on_operational_item(
             auth,
@@ -4309,6 +4390,7 @@ async fn ensure_operational_view_access(
 ) -> Result<(), axum::response::Response> {
     let row = sqlx::query(
         r#"SELECT task.assigned_to, task.assigned_by, creator.role AS assigned_by_role,
+                  task.patient_id,
                   task.patient_id IS NOT NULL AS has_patient,
                   EXISTS (
                       SELECT 1
@@ -4357,13 +4439,12 @@ async fn ensure_operational_view_access(
     let assigned_by_role = row
         .try_get::<String, _>("assigned_by_role")
         .unwrap_or_default();
-    if !can_view_operational_item(
-        auth,
-        assigned_to,
-        assigned_by,
-        &assigned_by_role,
-        TaskScope::from_row(&row),
-    ) {
+    let patient_id = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    let patient_denied = is_patient_explicitly_denied(&state.db, auth, patient_id).await?;
+    let scope = TaskScope::from_row(&row).with_patient_denied(patient_denied);
+    if !can_view_operational_item(auth, assigned_to, assigned_by, &assigned_by_role, scope) {
         return Err(err(StatusCode::FORBIDDEN, "Forbidden"));
     }
     Ok(())
@@ -4744,6 +4825,22 @@ async fn ensure_service_assignment_in_transaction(
         return Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "concierge_service_id must reference an assigned non-medical service",
+        ));
+    }
+    let assignee_is_concierge = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND is_active = true AND role = 'concierge')",
+    )
+    .bind(assigned_to)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, service_id = %service_id, assigned_to = %assigned_to, "check concierge role for linked service task");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    if !assignee_is_concierge {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A task linked to a concierge service must be assigned to an active concierge",
         ));
     }
     sqlx::query(
@@ -5128,6 +5225,9 @@ fn build_item_json(
     let patient_id = row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
+    if patient_id.is_some_and(|id| visibility.is_explicitly_denied(id)) {
+        return None;
+    }
     let patient_visible = patient_id.is_some_and(|id| visibility.allows(id));
     let assigned_by_role = row
         .try_get::<String, _>("assigned_by_role")
@@ -5241,27 +5341,69 @@ async fn publish_operational_event(
     fields: &ValidatedItemFields,
     status: &str,
 ) {
+    publish_operational_event_with_previous_assignee(
+        state,
+        auth,
+        event_type,
+        item_id,
+        assigned_to,
+        None,
+        fields,
+        status,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_operational_event_with_previous_assignee(
+    state: &AppState,
+    auth: &AuthUser,
+    event_type: &str,
+    item_id: Uuid,
+    assigned_to: Uuid,
+    previous_assigned_to: Option<Uuid>,
+    fields: &ValidatedItemFields,
+    status: &str,
+) {
+    let mut payload = serde_json::json!({
+        "assigned_to": assigned_to,
+        "kind": fields.kind.as_str(),
+        "status": status,
+        "concierge_service_id": fields.concierge_service_id,
+        "due_at": fields.due_at.as_ref().map(|value| value.to_rfc3339()),
+        "starts_at": fields.starts_at.as_ref().map(|value| value.to_rfc3339()),
+        "ends_at": fields.ends_at.as_ref().map(|value| value.to_rfc3339()),
+        "task_audience": fields.task_audience.as_str(),
+        "patient_id": fields.patient_id,
+        "provider_id": fields.provider_id,
+        "project_id": fields.project_id,
+    });
+    if let Some(prev) = previous_assigned_to {
+        payload["previous_assigned_to"] = serde_json::json!(prev);
+    }
     crate::realtime::publish_concierge_operational_task_event(
         state,
         Some(auth.user_id),
         event_type,
         item_id,
         assigned_to,
-        serde_json::json!({
-            "assigned_to": assigned_to,
-            "kind": fields.kind.as_str(),
-            "status": status,
-            "concierge_service_id": fields.concierge_service_id,
-            "due_at": fields.due_at.as_ref().map(|value| value.to_rfc3339()),
-            "starts_at": fields.starts_at.as_ref().map(|value| value.to_rfc3339()),
-            "ends_at": fields.ends_at.as_ref().map(|value| value.to_rfc3339()),
-            "task_audience": fields.task_audience.as_str(),
-            "patient_id": fields.patient_id,
-            "provider_id": fields.provider_id,
-            "project_id": fields.project_id,
-        }),
+        payload,
     )
     .await;
+}
+
+fn recommendation_task_conflict_response(error: &sqlx::Error) -> Option<axum::response::Response> {
+    if let sqlx::Error::Database(db_err) = error
+        && db_err.code().as_deref() == Some("23505")
+        && db_err.constraint() == Some("uq_tasks_live_source_recommendation")
+    {
+        return Some(err_with_code(
+            StatusCode::CONFLICT,
+            "recommendation_active_task_exists",
+            "Another active task already exists for this clinical recommendation",
+        ));
+    }
+    None
 }
 
 /// Order and patient checklist items follow their linked task when it is
@@ -5677,6 +5819,8 @@ pub(crate) struct TaskScope {
     patient_access: bool,
     /// The task names a patient.
     has_patient: bool,
+    /// An explicit access rule denies the caller access to the task's patient.
+    patient_denied: bool,
 }
 
 impl TaskScope {
@@ -5685,6 +5829,7 @@ impl TaskScope {
         project_access: false,
         patient_access: false,
         has_patient: true,
+        patient_denied: false,
     };
 
     /// The caller already holds access to the task's patient through the
@@ -5694,16 +5839,28 @@ impl TaskScope {
         project_access: false,
         patient_access: true,
         has_patient: true,
+        patient_denied: false,
     };
 
-    /// Reads the `project_access`, `patient_access` and `has_patient`
-    /// columns of a task row.
+    /// Reads the `project_access`, `patient_access`, `has_patient` and
+    /// optional `patient_denied` columns of a task row.
     fn from_row(row: &sqlx::postgres::PgRow) -> Self {
+        let patient_denied = row.try_get::<bool, _>("patient_denied").unwrap_or(false);
         Self {
             project_access: row.try_get::<bool, _>("project_access").unwrap_or(false),
-            patient_access: row.try_get::<bool, _>("patient_access").unwrap_or(false),
+            patient_access: !patient_denied
+                && row.try_get::<bool, _>("patient_access").unwrap_or(false),
             has_patient: row.try_get::<bool, _>("has_patient").unwrap_or(true),
+            patient_denied,
         }
+    }
+
+    fn with_patient_denied(mut self, denied: bool) -> Self {
+        if denied {
+            self.patient_access = false;
+            self.patient_denied = true;
+        }
+        self
     }
 }
 
@@ -5768,6 +5925,87 @@ impl TaskPatientVisibility {
             .decision(patient_id)
             .unwrap_or_else(|| self.baseline_every || self.baseline.contains(&patient_id))
     }
+
+    fn is_explicitly_denied(&self, patient_id: Uuid) -> bool {
+        !self.every && self.rules.decision(patient_id) == Some(false)
+    }
+}
+
+async fn is_patient_explicitly_denied<'e, E>(
+    executor: E,
+    auth: &AuthUser,
+    patient_id: Option<Uuid>,
+) -> Result<bool, axum::response::Response>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let Some(patient_id) = patient_id else {
+        return Ok(false);
+    };
+    if auth.role == Role::Ceo {
+        return Ok(false);
+    }
+    let effect: Option<String> = sqlx::query_scalar(
+        r#"WITH candidates AS (
+               SELECT direct.effect,
+                      2::int AS source_priority,
+                      CASE direct.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+               FROM staff_user_access_rules direct
+               WHERE direct.user_id = $1
+                 AND direct.granted_for_role = $2
+                 AND direct.resource_type = 'patient'
+                 AND direct.capability = 'view'
+                 AND direct.revoked_at IS NULL
+                 AND direct.valid_from <= now()
+                 AND (direct.valid_until IS NULL OR direct.valid_until > now())
+                 AND (
+                      direct.scope_type = 'all'
+                      OR (direct.scope_type = 'record' AND direct.resource_id = $3)
+                 )
+
+               UNION ALL
+
+               SELECT rule.effect,
+                      1::int AS source_priority,
+                      CASE rule.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+               FROM staff_access_profile_assignments assignment
+               JOIN staff_access_profiles profile
+                 ON profile.id = assignment.profile_id
+                AND profile.is_active = true
+               JOIN staff_access_profile_roles profile_role
+                 ON profile_role.profile_id = profile.id
+                AND profile_role.role = $2
+               JOIN staff_access_profile_rules rule
+                 ON rule.profile_id = profile.id
+               WHERE assignment.user_id = $1
+                 AND assignment.assigned_for_role = $2
+                 AND assignment.revoked_at IS NULL
+                 AND assignment.valid_from <= now()
+                 AND (assignment.valid_until IS NULL OR assignment.valid_until > now())
+                 AND rule.resource_type = 'patient'
+                 AND rule.capability = 'view'
+                 AND (
+                      rule.scope_type = 'all'
+                      OR (rule.scope_type = 'record' AND rule.resource_id = $3)
+                 )
+           )
+           SELECT effect
+           FROM candidates
+           ORDER BY source_priority DESC,
+                    specificity DESC,
+                    CASE effect WHEN 'deny' THEN 1 ELSE 0 END DESC
+           LIMIT 1"#,
+    )
+    .bind(auth.user_id)
+    .bind(auth.role.as_str())
+    .bind(patient_id)
+    .fetch_optional(executor)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, user_id = %auth.user_id, patient_id = %patient_id, "evaluate patient deny rule for operational task");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    Ok(effect.as_deref() == Some("deny"))
 }
 
 /// A task names only a patient its author may open (`patients.view` and the
@@ -5806,9 +6044,10 @@ async fn ensure_task_patient_access(
     }
 }
 
-/// The caller's scope for one task: the project that shares it and the
-/// assignment to its patient.
-const TASK_SCOPE_QUERY: &str = r#"SELECT task.patient_id IS NOT NULL AS has_patient,
+/// The caller's scope for one task: the project that shares it, the
+/// assignment to its patient, and any explicit patient DENY rule (H29).
+const TASK_SCOPE_QUERY: &str = r#"SELECT task.patient_id,
+          task.patient_id IS NOT NULL AS has_patient,
           EXISTS (
               SELECT 1
               FROM crm_projects visible_project
@@ -5829,7 +6068,57 @@ const TASK_SCOPE_QUERY: &str = r#"SELECT task.patient_id IS NOT NULL AS has_pati
               WHERE visible_assignment.patient_id = task.patient_id
                 AND visible_assignment.user_id = $2
                 AND visible_assignment.revoked_at IS NULL
-          ) AS patient_access
+          ) AS patient_access,
+          (task.patient_id IS NOT NULL
+           AND $3::text <> 'ceo'
+           AND COALESCE((
+               SELECT candidate.effect = 'deny'
+               FROM (
+                   SELECT direct.effect,
+                          2::int AS source_priority,
+                          CASE direct.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+                   FROM staff_user_access_rules direct
+                   WHERE direct.user_id = $2
+                     AND direct.granted_for_role = $3
+                     AND direct.resource_type = 'patient'
+                     AND direct.capability = 'view'
+                     AND direct.revoked_at IS NULL
+                     AND direct.valid_from <= now()
+                     AND (direct.valid_until IS NULL OR direct.valid_until > now())
+                     AND (
+                          direct.scope_type = 'all'
+                          OR (direct.scope_type = 'record' AND direct.resource_id = task.patient_id)
+                     )
+                   UNION ALL
+                   SELECT rule.effect,
+                          1::int AS source_priority,
+                          CASE rule.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+                   FROM staff_access_profile_assignments assignment
+                   JOIN staff_access_profiles profile
+                     ON profile.id = assignment.profile_id
+                    AND profile.is_active = true
+                   JOIN staff_access_profile_roles profile_role
+                     ON profile_role.profile_id = profile.id
+                    AND profile_role.role = $3
+                   JOIN staff_access_profile_rules rule
+                     ON rule.profile_id = profile.id
+                   WHERE assignment.user_id = $2
+                     AND assignment.assigned_for_role = $3
+                     AND assignment.revoked_at IS NULL
+                     AND assignment.valid_from <= now()
+                     AND (assignment.valid_until IS NULL OR assignment.valid_until > now())
+                     AND rule.resource_type = 'patient'
+                     AND rule.capability = 'view'
+                     AND (
+                          rule.scope_type = 'all'
+                          OR (rule.scope_type = 'record' AND rule.resource_id = task.patient_id)
+                     )
+               ) candidate
+               ORDER BY candidate.source_priority DESC,
+                        candidate.specificity DESC,
+                        CASE candidate.effect WHEN 'deny' THEN 1 ELSE 0 END DESC
+               LIMIT 1
+           ), false)) AS patient_denied
    FROM tasks task
    WHERE task.id = $1"#;
 
@@ -5844,6 +6133,7 @@ where
     let row = sqlx::query(TASK_SCOPE_QUERY)
         .bind(item_id)
         .bind(auth.user_id)
+        .bind(auth.role.as_str())
         .fetch_optional(executor)
         .await
         .map_err(|error| {
@@ -5862,6 +6152,9 @@ pub(crate) fn can_mutate_operational_item(
     assigned_by_role: &str,
     scope: TaskScope,
 ) -> bool {
+    if scope.patient_denied {
+        return false;
+    }
     if auth.user_id == assigned_by {
         return true;
     }
@@ -5940,7 +6233,7 @@ fn operational_role_name(role: Role) -> Option<&'static str> {
 /// `rank_reaches_task`). The CEO assistant is read-only (owner decision
 /// 2026-09-28): it reads every task and may create tasks and change the ones
 /// it created, but has no higher-role rights over the tasks of others.
-fn can_manage_operational_role(actor_role: Role, creator_role: &str) -> bool {
+pub(crate) fn can_manage_operational_role(actor_role: Role, creator_role: &str) -> bool {
     match actor_role {
         Role::Ceo => true,
         Role::Billing | Role::PatientManager | Role::Sales => creator_role == "concierge",
@@ -6011,6 +6304,9 @@ fn can_collaborate_on_operational_item(
     assigned_by_role: &str,
     scope: TaskScope,
 ) -> bool {
+    if scope.patient_denied {
+        return false;
+    }
     auth.user_id == assigned_to
         || can_mutate_operational_item(auth, assigned_by, assigned_by_role, scope)
 }
@@ -6024,6 +6320,9 @@ fn can_view_operational_item(
     assigned_by_role: &str,
     scope: TaskScope,
 ) -> bool {
+    if scope.patient_denied {
+        return false;
+    }
     sees_every_operational_item(auth.role)
         || can_collaborate_on_operational_item(
             auth,
@@ -6140,6 +6439,18 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         status,
         Json(serde_json::json!({
             "error": status.canonical_reason().unwrap_or("error"),
+            "message": message,
+        })),
+    )
+        .into_response()
+}
+
+fn err_with_code(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
+    (
+        status,
+        Json(serde_json::json!({
+            "error": status.canonical_reason().unwrap_or("error"),
+            "code": code,
             "message": message,
         })),
     )
@@ -6302,6 +6613,7 @@ mod work_center_tests {
             project_access: true,
             patient_access: false,
             has_patient: false,
+            patient_denied: false,
         };
         let unshared_without_patient = TaskScope {
             has_patient: false,
@@ -6534,6 +6846,7 @@ mod work_center_tests {
             project_access: true,
             patient_access: false,
             has_patient: false,
+            patient_denied: false,
         };
         for (role, scope) in [
             (Role::PatientManager, TaskScope::PATIENT_OPENED),
@@ -6620,5 +6933,41 @@ mod work_center_tests {
         assert!(!valid_schedule("event", None, late, None));
         assert!(!valid_schedule("event", late, early, None));
         assert!(!valid_schedule("event", early, late, late));
+    }
+
+    #[test]
+    fn explicit_patient_deny_blocks_view_collaboration_and_mutation() {
+        let creator = Uuid::new_v4();
+        let assignee = Uuid::new_v4();
+        let denied_scope = TaskScope::PATIENT_OPENED.with_patient_denied(true);
+        assert!(!denied_scope.patient_access);
+        assert!(denied_scope.patient_denied);
+        for role in [
+            Role::CeoAssistant,
+            Role::PatientManager,
+            Role::TeamleadInterpreter,
+        ] {
+            let user = actor(Uuid::new_v4(), role);
+            assert!(!can_view_operational_item(
+                &user,
+                assignee,
+                creator,
+                "concierge",
+                denied_scope,
+            ));
+            assert!(!can_collaborate_on_operational_item(
+                &user,
+                assignee,
+                creator,
+                "concierge",
+                denied_scope,
+            ));
+            assert!(!can_mutate_operational_item(
+                &user,
+                creator,
+                "concierge",
+                denied_scope,
+            ));
+        }
     }
 }

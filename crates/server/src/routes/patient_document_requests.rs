@@ -504,36 +504,54 @@ async fn create_translation_request_task(
     Ok(Some((task_id, assigned_to)))
 }
 
-/// Closes the task of a translation request that was fulfilled or cancelled
-/// and tells the work center. A request without a task (asked by staff, or
-/// older than the tasks) changes nothing.
+/// Syncs the Work Center task of a portal translation request when the request
+/// is fulfilled, cancelled, or reopened. A request without a task (asked by
+/// staff, or older than the tasks) changes nothing.
 pub(crate) async fn close_translation_request_task(
     state: &AppState,
     request_id: Uuid,
     request_status: &str,
     actor: Uuid,
 ) {
-    let task_status = match request_status {
-        "completed" => "completed",
-        "cancelled" => "cancelled",
+    let (task_status, reopen) = match request_status {
+        "completed" => ("completed", false),
+        "cancelled" => ("cancelled", false),
+        "pending" | "in_progress" => ("open", true),
         _ => return,
     };
-    let closed = async {
+    let updated = async {
         let mut tx = state.db.begin().await?;
-        let row = sqlx::query(
-            r#"UPDATE tasks
-               SET status = $2,
-                   completed_at = CASE WHEN $2 = 'completed' THEN COALESCE(completed_at, now()) END,
-                   updated_at = now()
-               WHERE source_translation_request_id = $1
-                 AND deleted_at IS NULL
-                 AND status NOT IN ('completed', 'cancelled')
-               RETURNING id, assigned_to"#,
-        )
-        .bind(request_id)
-        .bind(task_status)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let row = if reopen {
+            sqlx::query(
+                r#"UPDATE tasks
+                   SET status = $2,
+                       completed_at = NULL,
+                       updated_at = now()
+                   WHERE source_translation_request_id = $1
+                     AND deleted_at IS NULL
+                     AND status IN ('completed', 'cancelled')
+                   RETURNING id, assigned_to"#,
+            )
+            .bind(request_id)
+            .bind(task_status)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            sqlx::query(
+                r#"UPDATE tasks
+                   SET status = $2,
+                       completed_at = CASE WHEN $2 = 'completed' THEN COALESCE(completed_at, now()) END,
+                       updated_at = now()
+                   WHERE source_translation_request_id = $1
+                     AND deleted_at IS NULL
+                     AND status NOT IN ('completed', 'cancelled')
+                   RETURNING id, assigned_to"#,
+            )
+            .bind(request_id)
+            .bind(task_status)
+            .fetch_optional(&mut *tx)
+            .await?
+        };
         let Some(row) = row else {
             return Ok::<_, sqlx::Error>(None);
         };
@@ -556,7 +574,11 @@ pub(crate) async fn close_translation_request_task(
         audit::write_in_transaction(
             &mut tx,
             &audit::domain_event(
-                "translation_request_task_closed",
+                if reopen {
+                    "translation_request_task_reopened"
+                } else {
+                    "translation_request_task_closed"
+                },
                 Some(actor),
                 "task",
                 Some(task_id),
@@ -568,7 +590,7 @@ pub(crate) async fn close_translation_request_task(
         Ok(Some((task_id, assigned_to)))
     }
     .await;
-    match closed {
+    match updated {
         Ok(Some((task_id, assigned_to))) => {
             crate::realtime::publish_task_event(
                 state,
@@ -581,7 +603,7 @@ pub(crate) async fn close_translation_request_task(
         }
         Ok(None) => {}
         Err(e) => {
-            tracing::error!(error = %e, request_id = %request_id, "close the task of a translation request");
+            tracing::error!(error = %e, request_id = %request_id, "sync the task of a translation request");
         }
     }
 }
@@ -616,6 +638,27 @@ async fn notify_assigned_staff(
                  AND u.is_active = true
                UNION
                SELECT $6::uuid WHERE $6::uuid IS NOT NULL
+               UNION
+               -- The interpreter team lead distributes portal translation
+               -- requests across all patients without needing a manual
+               -- `patient_assignments` row (honoring explicit patient DENY rules).
+               SELECT tl.id AS user_id
+               FROM users tl
+               WHERE tl.is_active = true
+                 AND tl.role = 'teamlead_interpreter'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM staff_user_access_rules rar
+                     WHERE rar.user_id = tl.id
+                       AND rar.granted_for_role = 'teamlead_interpreter'
+                       AND rar.resource_type = 'patient'
+                       AND rar.capability = 'view'
+                       AND rar.effect = 'deny'
+                       AND rar.revoked_at IS NULL
+                       AND rar.valid_from <= now()
+                       AND (rar.valid_until IS NULL OR rar.valid_until > now())
+                       AND (rar.scope_type = 'all' OR (rar.scope_type = 'record' AND rar.resource_id = $1))
+                 )
                UNION
                -- A patient without a manager: every CEO hears about it.
                SELECT ceo.id

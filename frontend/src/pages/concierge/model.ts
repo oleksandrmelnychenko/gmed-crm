@@ -541,6 +541,21 @@ export function conciergeTaskErrorMessage(
       ? "Задача в архиве. Восстановите её, чтобы вносить изменения."
       : "Die Aufgabe ist archiviert. Stellen Sie sie wieder her, um sie zu ändern.";
   }
+  if (code === "order_checklist_closed") {
+    return lang === "ru"
+      ? "Чек-лист завершённого или отменённого заказа закрыт: открыть эту задачу повторно нельзя."
+      : "Die Checkliste eines abgeschlossenen oder stornierten Auftrags ist geschlossen; diese Aufgabe kann nicht erneut geöffnet werden.";
+  }
+  if (code === "translation_request_open") {
+    return lang === "ru"
+      ? "Сначала завершите или отмените связанный запрос на перевод в разделе «Запросы на перевод»."
+      : "Schließen oder stornieren Sie zuerst die verknüpfte Übersetzungsanfrage unter „Übersetzungsanfragen“.";
+  }
+  if (code === "recommendation_active_task_exists") {
+    return lang === "ru"
+      ? "Для этой клинической рекомендации уже есть другая активная задача."
+      : "Für diese klinische Empfehlung existiert bereits eine andere aktive Aufgabe.";
+  }
   if (message === CHECKLIST_STEP_AUTHOR_ONLY_ERROR) {
     return lang === "ru"
       ? "Изменять и удалять этот пункт чек-листа может только его автор, автор задачи или сотрудник с более высокой ролью. Отметить пункт выполненным можно."

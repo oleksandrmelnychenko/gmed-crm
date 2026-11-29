@@ -127,6 +127,7 @@ export type Leistung = {
   source_interpreter_report_id?: string | null;
   source_medical_appointment_id?: string | null;
   source_order_amendment_id?: string | null;
+  source_service_group_id?: string | null;
   /** The visit the line was charged from (title only for medical readers, QA C3-11). */
   source_appointment_title?: string | null;
   source_appointment_date?: string | null;

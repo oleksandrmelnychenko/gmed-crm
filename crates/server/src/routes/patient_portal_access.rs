@@ -55,10 +55,12 @@ pub(crate) const PATIENT_PORTAL_LOGIN_SQL: &str = r#"
            (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = u.id)
                AS last_login_at,
            (SELECT max(e.created_at) FROM portal_login_emails e
-             WHERE e.patient_id = p.id AND e.user_id = u.id AND e.status = 'sent')
+             WHERE (e.patient_id = p.id OR e.lead_id IN (SELECT l.id FROM leads l WHERE l.converted_patient_id = p.id))
+               AND e.user_id = u.id AND e.status = 'sent')
                AS login_emailed_at,
            (SELECT e.delivery_status FROM portal_login_emails e
-             WHERE e.patient_id = p.id AND e.user_id = u.id AND e.status = 'sent'
+             WHERE (e.patient_id = p.id OR e.lead_id IN (SELECT l.id FROM leads l WHERE l.converted_patient_id = p.id))
+               AND e.user_id = u.id AND e.status = 'sent'
              ORDER BY e.created_at DESC
              LIMIT 1)
                AS login_email_delivery
@@ -293,7 +295,7 @@ async fn issue_patient_portal_access(
         Ok(tx) => tx,
         Err(error) => return internal(error, patient_id, "begin"),
     };
-    let reused_user = match super::lead_portal_account::reusable_guardian_in_tx(
+    let reused_guardian = match super::lead_portal_account::reusable_guardian_scoped_in_tx(
         &mut tx,
         &email,
         &name,
@@ -303,13 +305,45 @@ async fn issue_patient_portal_access(
             .flatten(),
         None,
         Some(patient_id),
+        true,
     )
     .await
     {
-        Ok(user_id) => user_id,
+        Ok(guardian) => guardian,
         Err(error) => return internal(error, patient_id, "check guardian identity"),
     };
-    if let Some(user_id) = reused_user {
+    if let Some(guardian) = reused_guardian {
+        let user_id = guardian.user_id;
+        if guardian.deactivated_by_coming_of_age {
+            if let Err(error) = sqlx::query(
+                "UPDATE users SET is_active = true, updated_at = now()
+                 WHERE id = $1 AND role = 'patient' AND NOT is_active",
+            )
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            {
+                return internal(error, patient_id, "reactivate coming-of-age guardian login");
+            }
+            if let Err(error) = audit::write_in_transaction(
+                &mut tx,
+                &audit::domain_event(
+                    "reactivate_guardian_for_own_patient",
+                    Some(auth.user_id),
+                    "patient",
+                    Some(patient_id),
+                    json!({
+                        "portal_user_id": user_id,
+                        "deactivated_reason": crate::services::coming_of_age::REVOKE_REASON,
+                        "password_changed": false,
+                    }),
+                ),
+            )
+            .await
+            {
+                return internal(error, patient_id, "audit guardian reactivation");
+            }
+        }
         if let Err(error) = sqlx::query(
             "INSERT INTO patient_assignments(patient_id,user_id,assigned_by) VALUES($1,$2,$3) ON CONFLICT(patient_id,user_id) DO UPDATE SET revoked_at=NULL,source='manual'",
         ).bind(patient_id).bind(user_id).bind(auth.user_id).execute(&mut *tx).await {
@@ -445,9 +479,9 @@ async fn link_converted_request_login(
         .await
         .map_err(|error| internal(error, patient_id, "begin request login"))?;
     let candidate = sqlx::query(
-        r#"SELECT l.id AS lead_id, u.id AS user_id
+        r#"SELECT l.id AS lead_id, u.id AS user_id, u.is_active
            FROM leads l
-           JOIN users u ON u.id = l.portal_user_id AND u.role = 'patient' AND u.is_active
+           JOIN users u ON u.id = l.portal_user_id AND u.role = 'patient'
            WHERE l.converted_patient_id = $1
              AND lower(btrim(u.email)) = $2
              AND NOT EXISTS (
@@ -476,6 +510,16 @@ async fn link_converted_request_login(
     let user_id: Uuid = candidate
         .try_get("user_id")
         .map_err(|error| internal(error, patient_id, "decode request login"))?;
+    let is_active: bool = candidate.try_get("is_active").unwrap_or(false);
+    if !is_active {
+        sqlx::query(
+            "UPDATE users SET is_active = true, updated_at = now() WHERE id = $1 AND role = 'patient'",
+        )
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| internal(error, patient_id, "reactivate request login"))?;
+    }
     sqlx::query(
         r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
            VALUES ($1, $2, $3)
@@ -497,6 +541,14 @@ async fn link_converted_request_login(
     .execute(&mut *tx)
     .await
     .map_err(|error| internal(error, patient_id, "link request consents"))?;
+    sqlx::query(
+        "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
+    )
+    .bind(lead_id)
+    .bind(patient_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| internal(error, patient_id, "link request login emails"))?;
     audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(

@@ -3591,7 +3591,7 @@ async fn reverse_expense_for_scope(
            JOIN invoices patient_invoice ON patient_invoice.id = allocation.patient_invoice_id
            WHERE allocation.external_invoice_id = $1
              AND allocation.reversed_at IS NULL
-             AND patient_invoice.status NOT IN ('draft', 'cancelled')"#,
+             AND patient_invoice.status <> 'cancelled'"#,
     )
     .bind(external_invoice_id)
     .fetch_one(&mut *transaction)

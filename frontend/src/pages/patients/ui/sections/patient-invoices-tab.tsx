@@ -314,6 +314,7 @@ type PatientInvoicesTabProps = {
   assignments: PatientAssignment[];
   canManageInvoices: boolean;
   onBalanceChanged?: () => void;
+  onReload?: () => void;
   onOpenInvoice: (invoiceId: string) => void;
   onManageInvoice: (invoice: InvoiceItem) => void;
   statusColors: Record<string, string>;
@@ -742,6 +743,7 @@ function usePatientInvoicesTabContent({
   assignments,
   canManageInvoices,
   onBalanceChanged,
+  onReload,
   onOpenInvoice,
   onManageInvoice,
   statusColors,
@@ -1144,6 +1146,7 @@ function usePatientInvoicesTabContent({
       setAssignForm(BLANK_ASSIGN_PACKAGE_FORM);
       setAssignOpen(false);
       await refreshPackages();
+      onReload?.();
     } catch (error) {
       setAssignError(packageErrorMessage(error, lang, t.patient_invoices_error_assign_package));
     } finally {
@@ -1208,6 +1211,7 @@ function usePatientInvoicesTabContent({
         },
       );
       setActivatedPortalAccount(response);
+      onReload?.();
     } catch (error) {
       setPortalAccountError(
         error instanceof Error

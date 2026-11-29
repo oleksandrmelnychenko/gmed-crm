@@ -70,4 +70,14 @@ describe("futureCompletionTargets", () => {
       futureCompletionTargets(targets, "2026-09-25").map((item) => item.id),
     ).toEqual(["future"]);
   });
+
+  it("blocks multi-day visits until their end_date is reached", () => {
+    const targets = [
+      { id: "multi-still-open", date: "2026-09-25", end_date: "2026-09-27", status: "confirmed" },
+      { id: "multi-ending-today", date: "2026-09-23", end_date: "2026-09-25", status: "confirmed" },
+    ];
+    expect(
+      futureCompletionTargets(targets, "2026-09-25").map((item) => item.id),
+    ).toEqual(["multi-still-open"]);
+  });
 });

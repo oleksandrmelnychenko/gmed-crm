@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
+import { WritableScope } from "@/components/read-only-scope";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui-shell";
 import { Button } from "@/components/ui/button";
@@ -793,7 +794,23 @@ function usePatientProfileTabContent({
   return (
     <div className="space-y-5 mt-4 min-h-[400px]">
       {/* The CEO assistant reads every task: it sees the patient's tasks without creating any here (concierge QA A F6). */}
-      {(canCreateTasks || readsLinkedTasksOnly) && id ? <LinkedTasksSection patientId={id} patientName={[detail.first_name, detail.last_name].filter(Boolean).join(" ")} readOnly={!canCreateTasks} /> : null}
+      {(canCreateTasks || readsLinkedTasksOnly) && id ? (
+        canCreateTasks ? (
+          <WritableScope>
+            <LinkedTasksSection
+              patientId={id}
+              patientName={[detail.first_name, detail.last_name].filter(Boolean).join(" ")}
+              readOnly={false}
+            />
+          </WritableScope>
+        ) : (
+          <LinkedTasksSection
+            patientId={id}
+            patientName={[detail.first_name, detail.last_name].filter(Boolean).join(" ")}
+            readOnly
+          />
+        )
+      ) : null}
 
       <div className="space-y-3">
         <ProfileSummaryCard
@@ -1276,7 +1293,7 @@ function usePatientProfileTabContent({
         accessory={legalStatusHidden ? null : (
           <div className="flex flex-wrap items-center gap-2">
             <LegalStatusPill status={legalStatus} />
-            {canEditPatientProfile ? (
+            {canEditPatientProfile && !profileLocked ? (
               <Button type="button" size="sm" className="h-8 rounded-lg gap-1.5" onClick={() => handleLegalStatusSheetOpenChange(true)}>
                 <Pencil className="size-3.5" />
                 {t.patient_profile_update_status}
@@ -1497,7 +1514,7 @@ function usePatientProfileTabContent({
         className="overflow-hidden shadow-xs"
         title={t.patients_notes}
         accessory={
-          canEditPatientProfile ? (
+          canEditPatientProfile && !profileLocked ? (
             <Button
               type="button"
               size="sm"

@@ -12,6 +12,7 @@ import {
 import { CalendarClock, ContactRound, IdCard, LoaderCircle, Mail, Phone, Save, UserRoundCheck } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
+import { WritableScope } from "@/components/read-only-scope";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { normalizeCitizenships } from "@/components/ui/citizenship-multi-select";
@@ -308,31 +309,33 @@ function AssignmentsSection({
       )}
 
       {canManage ? (
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] pt-1">
-          <div className="space-y-1">
-            <div className="text-[12px] font-medium text-muted-foreground">{t.patients_assign_owner}</div>
-            <NativeComboboxSelect value={selectedAssignee} hidePlaceholderOption aria-label={t.patients_assign_owner}
-              onChange={(event) => onAssigneeChange(event.target.value ?? "")} className={cn("w-full", formInputClassName)}>
-                <option value="">{t.uiText.patients_curator_not_selected ?? ""}</option>
-                {assignableStaff.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {getPatientRoleLabel(item.role, tr)}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
+        <WritableScope>
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] pt-1">
+            <div className="space-y-1">
+              <div className="text-[12px] font-medium text-muted-foreground">{t.patients_assign_owner}</div>
+              <NativeComboboxSelect value={selectedAssignee} hidePlaceholderOption aria-label={t.patients_assign_owner}
+                onChange={(event) => onAssigneeChange(event.target.value ?? "")} className={cn("w-full", formInputClassName)}>
+                  <option value="">{t.uiText.patients_curator_not_selected ?? ""}</option>
+                  {assignableStaff.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {getPatientRoleLabel(item.role, tr)}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+            </div>
+            <div className="flex items-end">
+              <Button
+                type="button"
+                className="h-9 rounded-lg gap-1.5 px-3.5"
+                disabled={assignmentBusy || !selectedAssignee}
+                onClick={onAssign}
+              >
+                {assignmentBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                {t.patients_assign_owner}
+              </Button>
+            </div>
           </div>
-          <div className="flex items-end">
-            <Button
-              type="button"
-              className="h-9 rounded-lg gap-1.5 px-3.5"
-              disabled={assignmentBusy || !selectedAssignee}
-              onClick={onAssign}
-            >
-              {assignmentBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-              {t.patients_assign_owner}
-            </Button>
-          </div>
-        </div>
+        </WritableScope>
       ) : null}
     </section>
   );

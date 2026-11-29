@@ -305,8 +305,20 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
         .and_then(|value| value.get("status_text"))
         .cloned()
         .unwrap_or(Value::Null);
+    let mut diagnoses = pick_list(data, "diagnoses", DIAGNOSIS_FIELDS);
+    for row in &mut diagnoses {
+        let is_future = row
+            .get("diagnosed_on")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|day| !day.is_empty() && day.get(..10).unwrap_or(day) > today);
+        if is_future {
+            row["doctor_name"] = Value::Null;
+            row["doctor_title"] = Value::Null;
+        }
+    }
     json!({
-        "diagnoses": pick_list(data, "diagnoses", DIAGNOSIS_FIELDS),
+        "diagnoses": diagnoses,
         "allergies": allergies,
         "medications": pick_list(data, "medications", MEDICATION_FIELDS),
         "procedures": dated_list(data, "procedures", PROCEDURE_FIELDS, today),

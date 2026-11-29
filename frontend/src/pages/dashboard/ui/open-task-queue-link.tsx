@@ -18,6 +18,13 @@ const TASK_EVENTS = [
   "concierge_operational_item.created",
   "concierge_operational_item.updated",
   "concierge_operational_item.deleted",
+  "concierge_operational_item.archived",
+  "concierge_operational_item.restored",
+  "task.created",
+  "task.status_changed",
+  "workflow_checklist_item.created",
+  "workflow_checklist_item.completed",
+  "workflow_checklist_item.updated",
 ] as const;
 
 export function openAssignedTaskCount(tasks: ConciergeTask[]) {
