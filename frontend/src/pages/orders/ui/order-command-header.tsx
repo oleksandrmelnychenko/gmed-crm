@@ -24,7 +24,6 @@ import { cn } from "@/lib/utils";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 
 import {
-  orderAccentClass,
   orderPhaseTone,
   orderStatusTone,
 } from "../appearance/status-appearance";
@@ -162,13 +161,15 @@ export function OrderCommandHeader({
       className="relative rounded-xl border border-border/70 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
       <div className="relative px-4 py-3">
-        <span
-          className={cn(
-            "absolute bottom-3 left-0 top-3 w-1 rounded-r-full",
-            orderAccentClass(orderDetail.phase, orderDetail.status),
-          )}
-        />
-        <div className="min-w-0 pl-2">
+        {orderDetail.status === "paused" || orderDetail.status === "cancelled" ? (
+          <span
+            className={cn(
+              "absolute bottom-3 left-0 top-3 w-1 rounded-r-full",
+              orderDetail.status === "cancelled" ? "bg-rose-500" : "bg-amber-500",
+            )}
+          />
+        ) : null}
+        <div className={cn("min-w-0", (orderDetail.status === "paused" || orderDetail.status === "cancelled") && "pl-2")}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <span className="text-[11px] font-semibold text-muted-foreground">
               {tx("Заказ", "Auftrag")}
@@ -344,20 +345,20 @@ export function OrderCommandHeader({
                     className={cn(
                       "flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isCurrent
-                        ? "border-primary/40 bg-primary/8 text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                        ? "border-foreground/30 bg-card text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
                         : isCompleted
-                          ? "border-emerald-200/80 bg-emerald-50/50 text-emerald-800 hover:bg-emerald-50 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
-                          : "border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40",
+                          ? "border-border/60 bg-background text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                          : "border-border/50 bg-muted/20 text-muted-foreground hover:bg-muted/40",
                     )}
                   >
                     <span
                       className={cn(
                         "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
                         isCurrent
-                          ? "bg-primary text-primary-foreground"
+                          ? "bg-foreground text-background"
                           : isCompleted
-                            ? "bg-emerald-600 text-white"
-                            : "bg-muted text-muted-foreground",
+                            ? "bg-muted text-emerald-600 dark:text-emerald-400"
+                            : "bg-muted/80 text-muted-foreground",
                       )}
                     >
                       {isCompleted && !isCurrent ? (
@@ -395,31 +396,34 @@ export function OrderCommandHeader({
                 </span>
               ) : (
                 <>
-                  <StatusChip tone={orderNextStepBlocked ? "warning" : "success"}>
-                    {orderNextStepBlocked ? (
+                  {orderNextStepBlocked ? (
+                    <StatusChip tone="warning">
                       <AlertTriangle className="size-3.5" />
-                    ) : (
-                      <CheckCircle2 className="size-3.5" />
-                    )}
-                    <span>
-                      {orderNextStep?.kind === "completion"
-                        ? orderNextStepBlocked
+                      <span>
+                        {orderNextStep?.kind === "completion"
                           ? tx(
                               `До завершения: ${orderNextStepReasons.length}`,
                               `Bis zum Abschluss: ${orderNextStepReasons.length}`,
                             )
-                          : tx("Готово к завершению заказа", "Bereit zum Abschließen")
-                        : orderNextStepBlocked
-                          ? tx(
+                          : tx(
                               `Сейчас сделать: ${orderNextStepReasons.length}`,
                               `Jetzt erledigen: ${orderNextStepReasons.length}`,
-                            )
+                            )}
+                      </span>
+                    </StatusChip>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>
+                        {orderNextStep?.kind === "completion"
+                          ? tx("Готово к завершению заказа", "Bereit zum Abschließen")
                           : tx(
                               "Готово к переходу на следующий этап",
                               "Bereit für die nächste Phase",
                             )}
+                      </span>
                     </span>
-                  </StatusChip>
+                  )}
 
                   {orderNextStepBlocked && visibleBlockers.length > 0 ? (
                     <div

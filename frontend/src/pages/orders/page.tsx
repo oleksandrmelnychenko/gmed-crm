@@ -535,14 +535,14 @@ function MiniMetric({
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-1 flex-col items-start justify-between gap-1.5 rounded-lg border border-border/70 bg-card px-3 py-2.5",
+        "flex min-w-0 flex-1 flex-col items-start justify-between gap-0.5 rounded-lg border border-border/70 bg-card px-2.5 py-1.5",
         className,
       )}
     >
-      <span className="min-w-0 break-words text-xs font-medium text-muted-foreground">
+      <span className="min-w-0 break-words text-[11px] font-medium leading-4 text-muted-foreground">
         {label}
       </span>
-      <span className="min-w-0 max-w-full break-words text-sm font-semibold leading-snug text-foreground">
+      <span className="min-w-0 max-w-full break-words text-sm font-semibold leading-snug tabular-nums text-foreground">
         {value}
       </span>
     </div>
@@ -553,8 +553,8 @@ function MiniMetric({
 function LineFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
-      <div className="break-words text-xs text-muted-foreground">{label}</div>
-      <div className="mt-0.5 min-w-0 break-words text-sm font-medium leading-snug text-foreground">
+      <div className="break-words text-[11px] leading-4 text-muted-foreground">{label}</div>
+      <div className="mt-0.5 min-w-0 break-words text-xs font-medium leading-snug text-foreground">
         {value}
       </div>
     </div>
@@ -1263,6 +1263,7 @@ function useOrdersPageContent() {
   const workspaceLoadedAtRef = useRef(Date.now());
   // «Переводчики по дням» hides itself while the order has no appointment.
   const [interpreterDaysEmpty, setInterpreterDaysEmpty] = useState(false);
+  const [expandedLeistungIds, setExpandedLeistungIds] = useState<Record<string, boolean>>({});
   // The catalogue name is edited in German, as documents print it (QA 2026-11-19).
   const [serviceDescriptionFocused, setServiceDescriptionFocused] = useState(false);
   const [statusSaving, setStatusSaving] = useState<OrderStatus | null>(null);
@@ -5795,7 +5796,7 @@ function useOrdersPageContent() {
                         ) : undefined
                       }
                     >
-                      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                         <MiniMetric
                           label={tx.providers_services}
                           value={String(leistungMetrics.total)}
@@ -5811,32 +5812,36 @@ function useOrdersPageContent() {
                         <MiniMetric
                           label={lang === "de" ? "Auftragssumme (brutto)" : "Сумма заказа (с НДС)"}
                           value={
-                            <>
-                              {formatMoney(orderDetail.total_estimated ?? leistungMetrics.gross)}
-                              <span className="block text-xs font-normal text-muted-foreground">
+                            <span className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                              <span>{formatMoney(orderDetail.total_estimated ?? leistungMetrics.gross)}</span>
+                              <span className="text-[11px] font-normal text-muted-foreground">
                                 {lang === "de" ? "netto " : "нетто "}
                                 {formatMoney(leistungMetrics.net)}
                               </span>
-                            </>
+                            </span>
                           }
                         />
-                        <MiniMetric
-                          label={t.orders_service_group_split_title}
-                          value={String(serviceGroupMetrics.total)}
-                        />
-                        <MiniMetric
-                          label={t.orders_service_group_participants}
-                          value={String(serviceGroupMetrics.participants)}
-                        />
-                        <MiniMetric
-                          label={t.orders_service_group_generated}
-                          value={String(serviceGroupMetrics.generated)}
-                        />
+                        {serviceGroupMetrics.total > 0 ? (
+                          <>
+                            <MiniMetric
+                              label={t.orders_service_group_split_title}
+                              value={String(serviceGroupMetrics.total)}
+                            />
+                            <MiniMetric
+                              label={t.orders_service_group_participants}
+                              value={String(serviceGroupMetrics.participants)}
+                            />
+                            <MiniMetric
+                              label={t.orders_service_group_generated}
+                              value={String(serviceGroupMetrics.generated)}
+                            />
+                          </>
+                        ) : null}
                       </div>
                     </SectionCard>
 
                     <SectionCard icon={BriefcaseMedical} title={tx.providers_services}>
-                      <div className="space-y-3">
+                      <div className="space-y-2">
                         {orderDetail.leistungen.length === 0 ? (
                           <EmptyState
                             title={tx.common_not_set}
@@ -5847,6 +5852,10 @@ function useOrdersPageContent() {
                             const taxonomyLabel = providerTaxonomyLabel(
                               leistung,
                               lang,
+                            );
+                            const hasProvider = Boolean(leistung.provider_id || leistung.provider_name);
+                            const hasDoctor = Boolean(
+                              (leistung.provider_id && leistung.doctor_id) || leistung.doctor_name,
                             );
                             const providerValue = leistung.provider_id ? (
                               <StaffLink
@@ -5872,7 +5881,7 @@ function useOrdersPageContent() {
                               );
                             const supportingDocumentValue =
                               leistung.external_document_id ? (
-                                <div className="flex flex-wrap items-center gap-1">
+                                <div className="inline-flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
                                   className="min-w-0 max-w-full break-words text-left font-semibold text-sky-700 hover:text-sky-800"
@@ -5913,41 +5922,53 @@ function useOrdersPageContent() {
                               t,
                               lang,
                             );
+                            const showDistinctAgencyBadge =
+                              Boolean(leistung.agency_service_name || leistung.agency_service_key) &&
+                              agencyServiceValue.trim().toLowerCase() !==
+                                leistungTitle.trim().toLowerCase();
                             const billingStatus =
                               leistung.billing_status ?? "not_invoiced";
                             const invoiceReferences =
                               leistung.invoice_references ?? [];
                             const cancellation =
                               leistungCancellationNote(leistung);
+                            const discountPercent = Number(leistung.discount_percent ?? 0);
+                            const plannedPartnerCostGross =
+                              numberFromUnknown(leistung.planned_partner_cost_gross) ?? 0;
+                            const hasDelivered = Boolean(leistung.service_date || leistung.delivered_at);
+                            const canEditServiceDate =
+                              permissions.canApproveLeistung &&
+                              Boolean(leistung.delivered_at) &&
+                              (leistung.status === "delivered" || leistung.status === "approved") &&
+                              !leistung.source_interpreter_report_id &&
+                              !leistung.source_medical_appointment_id &&
+                              invoiceReferences.length === 0;
+                            const deliveredDisplay = leistung.service_date
+                              ? formatAppDate(leistung.service_date) || leistung.service_date
+                              : formatDateTimeLabel(leistung.delivered_at);
+                            const detailsExpanded = Boolean(expandedLeistungIds[leistung.id]);
+                            const lineNotes = readableServiceLineNotes(leistung.notes, lang);
 
                             return (
                               <article
                                 key={leistung.id}
-                                className="overflow-hidden rounded-2xl border border-border bg-card"
+                                className="overflow-hidden rounded-xl border border-border/80 bg-card"
                               >
-                                {/* Title and amount in one line, the actions as a row of
-                                    one-line buttons under them (owner 2026-11-28: the narrow
-                                    side column broke every label into three lines). */}
-                                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-start sm:justify-between">
                                   <div className="min-w-0 flex-1">
-                                    <div className="flex items-start gap-3">
-                                      <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted/30 text-xs font-semibold text-muted-foreground">
+                                    <div className="flex items-start gap-2.5">
+                                      <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted/40 text-[11px] font-semibold text-muted-foreground tabular-nums">
                                         {index + 1}
                                       </div>
-                                      <div className="min-w-0">
-                                        <h3 className="min-w-0 max-w-full break-words text-sm font-semibold leading-snug text-foreground">
-                                          {leistungTitle}
-                                        </h3>
-                                        {catalogDescription?.trim() ? (
-                                          <p className="mt-1 max-w-3xl whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-                                            {catalogDescription.trim()}
-                                          </p>
-                                        ) : null}
-                                        <div className="mt-2 flex flex-wrap gap-1.5">
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <h3 className="min-w-0 max-w-full break-words text-[13.5px] font-semibold leading-snug text-foreground">
+                                            {leistungTitle}
+                                          </h3>
                                           <Badge
                                             variant="outline"
                                             className={cn(
-                                              "rounded-full",
+                                              "rounded-full px-2 py-0 text-[11px] leading-5",
                                               statusClassName(leistung.status),
                                             )}
                                           >
@@ -5956,37 +5977,16 @@ function useOrdersPageContent() {
                                           <Badge
                                             variant="outline"
                                             className={cn(
-                                              "rounded-full",
+                                              "rounded-full px-2 py-0 text-[11px] leading-5",
                                               leistungBillingStatusClass(billingStatus),
                                             )}
                                           >
                                             {leistungBillingStatusLabel(billingStatus)}
                                           </Badge>
-                                        </div>
-                                        {cancellation ? (
-                                          <div
-                                            className="mt-2 max-w-3xl rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-800"
-                                            data-testid="leistung-cancellation-note"
-                                          >
-                                            <p className="font-semibold">
-                                              {lang === "de" ? "Storniert" : "Отменено"}
-                                              {cancellation.cancelledAt
-                                                ? ` · ${formatDateTimeLabel(cancellation.cancelledAt)}`
-                                                : ""}
-                                            </p>
-                                            {cancellation.reason ? (
-                                              <p className="mt-0.5 whitespace-pre-wrap break-words">
-                                                {lang === "de" ? "Grund" : "Причина"}:{" "}
-                                                {cancellation.reason}
-                                              </p>
-                                            ) : null}
-                                          </div>
-                                        ) : null}
-                                        <div className="mt-2 flex flex-wrap gap-1.5">
                                           {leistung.is_cost_passthrough ? (
                                             <Badge
                                               variant="outline"
-                                              className="rounded-full border-violet-200 bg-violet-100 text-violet-700"
+                                              className="rounded-full border-violet-200 bg-violet-100 px-2 py-0 text-[11px] leading-5 text-violet-700"
                                             >
                                               {t.orders_cost_pass_through_badge}
                                             </Badge>
@@ -5994,7 +5994,7 @@ function useOrdersPageContent() {
                                           {leistung.source_interpreter_report_id ? (
                                             <Badge
                                               variant="outline"
-                                              className="rounded-full border-emerald-200 bg-emerald-100 text-emerald-700"
+                                              className="rounded-full border-emerald-200 bg-emerald-100 px-2 py-0 text-[11px] leading-5 text-emerald-700"
                                             >
                                               {
                                                 t.orders_auto_billed_from_interpreter_report
@@ -6004,7 +6004,7 @@ function useOrdersPageContent() {
                                           {leistung.source_medical_appointment_id ? (
                                             <Badge
                                               variant="outline"
-                                              className="rounded-full border-amber-200 bg-amber-100 text-amber-700"
+                                              className="rounded-full border-amber-200 bg-amber-100 px-2 py-0 text-[11px] leading-5 text-amber-700"
                                             >
                                               {
                                                 t.orders_auto_billed_from_completed_appointment
@@ -6014,28 +6014,54 @@ function useOrdersPageContent() {
                                           {leistung.source_order_amendment_id ? (
                                             <Badge
                                               variant="outline"
-                                              className="rounded-full border-orange-200 bg-orange-100 text-orange-800"
+                                              className="rounded-full border-orange-200 bg-orange-100 px-2 py-0 text-[11px] leading-5 text-orange-800"
                                             >
                                               {lang === "de"
                                                 ? "Genehmigte Betragsänderung"
                                                 : "Одобренное изменение суммы"}
                                             </Badge>
                                           ) : null}
-                                          {leistung.agency_service_name ||
-                                          leistung.agency_service_key ? (
+                                          {showDistinctAgencyBadge ? (
                                             <Badge
                                               variant="outline"
-                                              className="rounded-full border-sky-200 bg-sky-100 text-sky-700"
+                                              className="rounded-full border-sky-200 bg-sky-100 px-2 py-0 text-[11px] leading-5 text-sky-700"
                                             >
                                               {agencyServiceValue}
                                             </Badge>
                                           ) : null}
                                           {taxonomyLabel ? (
-                                            <Badge variant="outline" className="rounded-full">
+                                            <Badge variant="outline" className="rounded-full px-2 py-0 text-[11px] leading-5">
                                               {taxonomyLabel}
                                             </Badge>
                                           ) : null}
                                         </div>
+                                        {catalogDescription?.trim() && !detailsExpanded ? (
+                                          <p
+                                            title={catalogDescription.trim()}
+                                            className="mt-1 line-clamp-1 max-w-3xl text-[11.5px] leading-4 text-muted-foreground"
+                                          >
+                                            {catalogDescription.trim().replace(/\s+/g, " ")}
+                                          </p>
+                                        ) : null}
+                                        {cancellation ? (
+                                          <div
+                                            className="mt-1.5 max-w-3xl rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs leading-snug text-rose-800"
+                                            data-testid="leistung-cancellation-note"
+                                          >
+                                            <span className="font-semibold">
+                                              {lang === "de" ? "Storniert" : "Отменено"}
+                                              {cancellation.cancelledAt
+                                                ? ` · ${formatDateTimeLabel(cancellation.cancelledAt)}`
+                                                : ""}
+                                            </span>
+                                            {cancellation.reason ? (
+                                              <span className="ml-1.5 whitespace-pre-wrap break-words">
+                                                · {lang === "de" ? "Grund" : "Причина"}:{" "}
+                                                {cancellation.reason}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                        ) : null}
                                       </div>
                                     </div>
                                   </div>
@@ -6052,28 +6078,130 @@ function useOrdersPageContent() {
                                           : "Отменена — не входит в сумму заказа."}
                                       </div>
                                     ) : (
-                                      <>
-                                    <div className="text-xs text-muted-foreground">
-                                      {lang === "de" ? "Summe brutto" : "Сумма с НДС"}
-                                    </div>
-                                    <div className="mt-1 text-xl font-semibold leading-none text-foreground">
-                                      {formatMoney(lineAmounts.gross, leistung.currency)}
-                                    </div>
-                                    <div className="mt-1 text-[11px] text-muted-foreground">
-                                      {lang === "de" ? "netto " : "нетто "}
-                                      {formatMoney(lineAmounts.net, leistung.currency)}
-                                    </div>
-                                      </>
+                                      <div className="tabular-nums">
+                                        <div className="text-base font-semibold leading-tight text-foreground">
+                                          {formatMoney(lineAmounts.gross, leistung.currency)}
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                                          {formatNumber(leistung.quantity, locale)} ×{" "}
+                                          {formatMoney(leistung.unit_price, leistung.currency)}
+                                          {discountPercent > 0
+                                            ? ` · −${formatNumber(leistung.discount_percent, locale)}%`
+                                            : ""}
+                                          {" · "}
+                                          {leistungVatLabel(leistung, locale, lang)}
+                                          {" · "}
+                                          {lang === "de" ? "netto " : "нетто "}
+                                          {formatMoney(lineAmounts.net, leistung.currency)}
+                                        </div>
+                                      </div>
                                     )}
                                   </div>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-2 px-4 pb-4 empty:hidden sm:pl-16" data-testid="leistung-actions">
+
+                                <div
+                                  className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 bg-muted/15 px-3.5 py-1.5 text-xs"
+                                  data-testid="leistung-facts"
+                                >
+                                  <span className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
+                                    <span>{lang === "de" ? "Abgerechnet" : "Выставлено"}:</span>
+                                    <span className="font-medium text-foreground">
+                                      {formatNumber(leistung.invoiced_quantity ?? 0, locale)} /{" "}
+                                      {formatNumber(leistung.quantity, locale)}
+                                    </span>
+                                  </span>
+                                  {invoiceReferences.length > 0 ? (
+                                    <span className="inline-flex flex-wrap items-center gap-1">
+                                      <span className="text-muted-foreground">
+                                        {lang === "de" ? "Rechnungen" : "Счета"}:
+                                      </span>
+                                      {invoiceReferences.map((invoice) => (
+                                        <button
+                                          key={invoice.invoice_id}
+                                          type="button"
+                                          className={cn(
+                                            "rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:border-sky-300 hover:text-sky-800",
+                                            invoice.line_credited && "text-muted-foreground line-through",
+                                          )}
+                                          onClick={() =>
+                                            staffGo(`/invoices?invoice=${invoice.invoice_id}`)
+                                          }
+                                          title={`${formatMoney(invoice.line_gross, leistung.currency)} · ${leistungBillingStatusLabel(invoice.line_credited ? "credited" : billingStatus)}`}
+                                        >
+                                          {invoice.invoice_number ||
+                                            (lang === "de" ? "Rechnung" : "Счёт")}
+                                        </button>
+                                      ))}
+                                    </span>
+                                  ) : null}
+                                  {hasProvider ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{t.common_provider}:</span>
+                                      <span className="text-foreground">{providerValue}</span>
+                                    </span>
+                                  ) : null}
+                                  {hasDoctor ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{t.common_doctor}:</span>
+                                      <span className="text-foreground">{doctorValue}</span>
+                                    </span>
+                                  ) : null}
+                                  {hasDelivered ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{l("orders_erbracht")}:</span>
+                                      <span className="font-medium text-foreground">{deliveredDisplay}</span>
+                                      {canEditServiceDate ? (
+                                        <button
+                                          type="button"
+                                          data-testid="leistung-service-date-edit"
+                                          aria-label={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                          title={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
+                                          className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                          onClick={() =>
+                                            setDeliverLeistungTarget({
+                                              id: leistung.id,
+                                              name: normalizeLeistungDescription(leistung.description),
+                                              correctDate: leistung.service_date ?? "",
+                                            })
+                                          }
+                                        >
+                                          <Pencil aria-hidden="true" className="size-3" />
+                                        </button>
+                                      ) : null}
+                                    </span>
+                                  ) : null}
+                                  {leistung.approved_at ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{l("orders_freigegeben_2")}:</span>
+                                      <span className="font-medium text-foreground">
+                                        {formatDateTimeLabel(leistung.approved_at)}
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                  {permissions.canManagePartnerCosts && plannedPartnerCostGross > 0 ? (
+                                    <span className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
+                                      <span>{lang === "de" ? "Partnerkosten" : "Затраты на партнёра"}:</span>
+                                      <span className="font-medium text-foreground">
+                                        {formatMoney(leistung.planned_partner_cost_gross, leistung.currency)}
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                  {leistung.external_document_id || leistung.is_cost_passthrough ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{t.orders_supporting_document}:</span>
+                                      <span className="text-foreground">{supportingDocumentValue}</span>
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-3.5 py-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 empty:hidden" data-testid="leistung-actions">
                                     {permissions.canManagePartnerCosts && leistung.status !== "cancelled" ? (
                                       <Button
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        className="h-8 rounded-lg px-3"
+                                        className="h-7 rounded-md px-2.5 text-xs"
                                         onClick={() => {
                                           setPlannedCostError(null);
                                           setPlannedCostEditor({
@@ -6101,7 +6229,7 @@ function useOrdersPageContent() {
                                       <Button
                                         variant="outline"
                                         size="sm"
-                                        className="h-8 rounded-lg px-3"
+                                        className="h-7 rounded-md px-2.5 text-xs"
                                         onClick={() =>
                                           void handleDeliverLeistung(leistung.id)
                                         }
@@ -6110,11 +6238,31 @@ function useOrdersPageContent() {
                                         }
                                       >
                                         {approvingLeistungId === leistung.id ? (
-                                          <LoaderCircle className="size-4 animate-spin" />
+                                          <LoaderCircle className="size-3.5 animate-spin" />
                                         ) : (
-                                          <CheckCircle2 className="size-4" />
+                                          <CheckCircle2 className="size-3.5" />
                                         )}
                                         {lang === "de" ? "Als erbracht markieren" : "Отметить как оказанную"}
+                                      </Button>
+                                    ) : null}
+                                    {permissions.canApproveLeistung &&
+                                    leistung.status === "delivered" ? (
+                                      <Button
+                                        size="sm"
+                                        className="h-7 rounded-md px-2.5 text-xs"
+                                        onClick={() =>
+                                          void handleApproveLeistung(leistung.id)
+                                        }
+                                        disabled={
+                                          approvingLeistungId === leistung.id
+                                        }
+                                      >
+                                        {approvingLeistungId === leistung.id ? (
+                                          <LoaderCircle className="size-3.5 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="size-3.5" />
+                                        )}
+                                        {t.orders_approve}
                                       </Button>
                                     ) : null}
                                     {canCancelLeistung(
@@ -6125,7 +6273,7 @@ function useOrdersPageContent() {
                                         type="button"
                                         variant="destructive"
                                         size="sm"
-                                        className="h-8 rounded-lg px-3"
+                                        className="h-7 rounded-md px-2.5 text-xs"
                                         onClick={() =>
                                           setCancelLeistungTarget({
                                             id: leistung.id,
@@ -6138,166 +6286,70 @@ function useOrdersPageContent() {
                                           approvingLeistungId === leistung.id
                                         }
                                       >
-                                        <Ban className="size-4" />
+                                        <Ban className="size-3.5" />
                                         {lang === "de" ? "Leistung stornieren" : "Отменить услугу"}
                                       </Button>
                                     ) : null}
-                                    {permissions.canApproveLeistung &&
-                                    leistung.status === "delivered" ? (
-                                      <Button
-                                        size="sm"
-                                        className="h-8 rounded-lg px-3"
-                                        onClick={() =>
-                                          void handleApproveLeistung(leistung.id)
-                                        }
-                                        disabled={
-                                          approvingLeistungId === leistung.id
-                                        }
-                                      >
-                                        {approvingLeistungId === leistung.id ? (
-                                          <LoaderCircle className="size-4 animate-spin" />
-                                        ) : (
-                                          <CheckCircle2 className="size-4" />
-                                        )}
-                                        {t.orders_approve}
-                                      </Button>
-                                    ) : null}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-expanded={detailsExpanded}
+                                    onClick={() =>
+                                      setExpandedLeistungIds((current) => ({
+                                        ...current,
+                                        [leistung.id]: !current[leistung.id],
+                                      }))
+                                    }
+                                    className="ml-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                  >
+                                    <span>{lang === "de" ? "Details" : "Подробности"}</span>
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className={cn(
+                                        "size-3.5 transition-transform",
+                                        detailsExpanded && "rotate-180",
+                                      )}
+                                    />
+                                  </button>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border px-4 py-3 md:grid-cols-3 xl:grid-cols-4" data-testid="leistung-facts">
-                                  <LineFact
-                                    label={t.common_provider}
-                                    value={providerValue}
-                                  />
-                                  <LineFact
-                                    label={t.common_doctor}
-                                    value={doctorValue}
-                                  />
-                                  <LineFact
-                                    label={l("orders_menge")}
-                                    value={formatNumber(leistung.quantity, locale)}
-                                  />
-                                  <LineFact
-                                    label={l("orders_einzelpreis")}
-                                    value={formatMoney(
-                                      leistung.unit_price,
-                                      leistung.currency,
-                                    )}
-                                  />
-                                  {Number(leistung.discount_percent ?? 0) > 0 ? <LineFact
-                                    label={lang === "de" ? "Rabatt" : "Скидка"}
-                                    value={`${formatNumber(leistung.discount_percent, locale)} % · −${formatMoney(
-                                      moneyLineDiscount(
-                                        Number(leistung.quantity ?? 0),
-                                        Number(leistung.unit_price_snapshot ?? leistung.unit_price ?? 0),
-                                        Number(leistung.discount_percent ?? 0),
-                                      ),
-                                      leistung.currency,
-                                    )}`}
-                                  /> : null}
-                                  <LineFact
-                                    label={l("orders_mwst")}
-                                    value={leistungVatLabel(leistung, locale, lang)}
-                                  />
-                                  {permissions.canManagePartnerCosts ? <LineFact
-                                    label={lang === "de" ? "Geplante Partnerkosten mit Mehrwertsteuer" : "Плановые затраты на партнёра с налогом"}
-                                    value={formatMoney(
-                                      leistung.planned_partner_cost_gross,
-                                      leistung.currency,
-                                    )}
-                                  /> : null}
-                                  <LineFact
-                                    label={l("orders_erbracht")}
-                                    // The day stated at «Отметить как оказанную»,
-                                    // else the moment it was marked.
-                                    value={
-                                      <span className="inline-flex flex-wrap items-center gap-1.5">
-                                        <span>
-                                          {leistung.service_date
-                                            ? formatAppDate(leistung.service_date) || leistung.service_date
-                                            : formatDateTimeLabel(leistung.delivered_at)}
-                                        </span>
-                                        {/* The day can be corrected (or stated for a service
-                                            delivered before the field existed) until an
-                                            invoice is issued; a visit or a report dates
-                                            its service itself. */}
-                                        {permissions.canApproveLeistung
-                                        && leistung.delivered_at
-                                        && (leistung.status === "delivered" || leistung.status === "approved")
-                                        && !leistung.source_interpreter_report_id
-                                        && !leistung.source_medical_appointment_id
-                                        && invoiceReferences.length === 0 ? (
-                                          <button
-                                            type="button"
-                                            data-testid="leistung-service-date-edit"
-                                            aria-label={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
-                                            title={lang === "de" ? "Leistungsdatum ändern" : "Изменить дату оказания"}
-                                            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                            onClick={() =>
-                                              setDeliverLeistungTarget({
-                                                id: leistung.id,
-                                                name: normalizeLeistungDescription(leistung.description),
-                                                correctDate: leistung.service_date ?? "",
-                                              })
-                                            }
-                                          >
-                                            <Pencil aria-hidden="true" className="size-3.5" />
-                                          </button>
-                                        ) : null}
-                                      </span>
-                                    }
-                                  />
-                                  <LineFact
-                                    label={l("orders_freigegeben_2")}
-                                    value={formatDateTimeLabel(
-                                      leistung.approved_at,
-                                    )}
-                                  />
-                                  <LineFact
-                                    label={t.orders_supporting_document}
-                                    value={supportingDocumentValue}
-                                  />
-                                  <LineFact
-                                    label={t.orders_agency_service}
-                                    value={agencyServiceValue}
-                                  />
-                                  <LineFact
-                                    label={t.orders_billing_source}
-                                    value={billingSourceLabel(leistung, lang)}
-                                  />
-                                  <LineFact
-                                    label={lang === "de" ? "Abrechnung" : "Расчёты"}
-                                    value={
-                                      invoiceReferences.length > 0 ? (
-                                        <span className="flex min-w-0 flex-wrap gap-1.5">
-                                          {invoiceReferences.map((invoice) => (
-                                            <button
-                                              key={invoice.invoice_id}
-                                              type="button"
-                                              className={cn(
-                                                "rounded-full border border-border bg-background px-2 py-1 text-xs font-semibold text-sky-700 hover:border-sky-300 hover:text-sky-800",
-                                                invoice.line_credited && "text-muted-foreground line-through",
-                                              )}
-                                              onClick={() =>
-                                                staffGo(`/invoices?invoice=${invoice.invoice_id}`)
-                                              }
-                                              title={`${formatMoney(invoice.line_gross, leistung.currency)} · ${leistungBillingStatusLabel(invoice.line_credited ? "credited" : billingStatus)}`}
-                                            >
-                                              {invoice.invoice_number ||
-                                                (lang === "de" ? "Rechnung" : "Счёт")}
-                                            </button>
-                                          ))}
-                                        </span>
-                                      ) : (
-                                        leistungBillingStatusLabel("not_invoiced")
-                                      )
-                                    }
-                                  />
-                                  <LineFact
-                                    label={lang === "de" ? "Abgerechnete Menge" : "Выставленное количество"}
-                                    value={`${formatNumber(leistung.invoiced_quantity ?? 0, locale)} / ${formatNumber(leistung.quantity, locale)}`}
-                                  />
-                                </div>
+                                {detailsExpanded ? (
+                                  <div className="space-y-2.5 border-t border-border/60 bg-muted/10 px-3.5 py-2.5">
+                                    {catalogDescription?.trim() ? (
+                                      <p className="max-w-3xl whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                                        {catalogDescription.trim()}
+                                      </p>
+                                    ) : null}
+                                    <div className="grid grid-cols-2 gap-x-5 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
+                                      <LineFact label={t.common_provider} value={providerValue} />
+                                      <LineFact label={t.common_doctor} value={doctorValue} />
+                                      <LineFact label={t.orders_agency_service} value={agencyServiceValue} />
+                                      <LineFact label={t.orders_billing_source} value={billingSourceLabel(leistung, lang)} />
+                                      <LineFact label={t.orders_supporting_document} value={supportingDocumentValue} />
+                                      {permissions.canManagePartnerCosts ? (
+                                        <LineFact
+                                          label={lang === "de" ? "Geplante Partnerkosten (brutto)" : "Плановые затраты на партнёра"}
+                                          value={formatMoney(leistung.planned_partner_cost_gross, leistung.currency)}
+                                        />
+                                      ) : null}
+                                      {discountPercent > 0 ? (
+                                        <LineFact
+                                          label={lang === "de" ? "Rabatt" : "Скидка"}
+                                          value={`${formatNumber(leistung.discount_percent, locale)} % · −${formatMoney(
+                                            moneyLineDiscount(
+                                              Number(leistung.quantity ?? 0),
+                                              Number(leistung.unit_price_snapshot ?? leistung.unit_price ?? 0),
+                                              discountPercent,
+                                            ),
+                                            leistung.currency,
+                                          )}`}
+                                        />
+                                      ) : null}
+                                      <LineFact label={l("orders_erbracht")} value={deliveredDisplay} />
+                                      <LineFact label={l("orders_freigegeben_2")} value={formatDateTimeLabel(leistung.approved_at)} />
+                                    </div>
+                                  </div>
+                                ) : null}
 
                                 {permissions.canAddLeistung && !orderStepsLocked
                                   && leistung.status !== "cancelled" && leistung.status !== "invoiced"
@@ -6321,9 +6373,9 @@ function useOrdersPageContent() {
                                     }}
                                   />
                                 ) : null}
-                                {readableServiceLineNotes(leistung.notes, lang) ? (
-                                  <div className="whitespace-pre-line border-t border-border px-4 py-3 text-sm leading-snug text-muted-foreground">
-                                    {readableServiceLineNotes(leistung.notes, lang)}
+                                {lineNotes ? (
+                                  <div className="whitespace-pre-line border-t border-border/60 px-3.5 py-2 text-xs leading-snug text-muted-foreground">
+                                    {lineNotes}
                                   </div>
                                 ) : null}
                               </article>
@@ -6481,7 +6533,7 @@ function useOrdersPageContent() {
                         ) : undefined
                       }
                     >
-                      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-7">
                         <MiniMetric
                           label={t.orders_external_invoices_count_label}
                           value={String(externalInvoiceMetrics.total)}
@@ -6499,15 +6551,15 @@ function useOrdersPageContent() {
                           value={formatMoney(externalInvoiceMetrics.gross, orderDetail.currency)}
                         />
                         <MiniMetric
-                          label={lang === "de" ? "Noch nicht zugeordnet" : "Ещё не распределено"}
+                          label={lang === "de" ? "Nicht zugeordnet" : "Не распределено"}
                           value={formatMoney(externalInvoiceMetrics.receivable, orderDetail.currency)}
                         />
                         <MiniMetric
-                          label={lang === "de" ? "Patientenrechnungen zugeordnet" : "Распределено по счетам пациента"}
+                          label={lang === "de" ? "Zugeordnet" : "Распределено"}
                           value={formatMoney(externalInvoiceMetrics.allocated, orderDetail.currency)}
                         />
                         <MiniMetric
-                          label={lang === "de" ? "Noch an Partner oder Leistungserbringer zu zahlen" : "Осталось выплатить партнёру или исполнителю"}
+                          label={lang === "de" ? "Offen an Partner" : "К выплате партнёру"}
                           value={formatMoney(externalInvoiceMetrics.liability, orderDetail.currency)}
                         />
                       </div>
@@ -6532,7 +6584,7 @@ function useOrdersPageContent() {
                           }
                         />
                       ) : (
-                        <div className="space-y-3">
+                        <div className="space-y-2">
                           {(orderDetail.external_invoices ?? []).map((invoice, index) => {
                             const invoiceUpdating =
                               externalInvoiceUpdatingId === invoice.id;
@@ -6561,43 +6613,33 @@ function useOrdersPageContent() {
                             return (
                               <article
                                 key={invoice.id}
-                                className="overflow-hidden rounded-2xl border border-border bg-card"
+                                className="overflow-hidden rounded-xl border border-border/80 bg-card"
                               >
-                                <div className="grid lg:grid-cols-[minmax(0,1fr)_230px]">
-                                  <div className="p-4">
-                                    <div className="flex items-start gap-3">
-                                      <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted/30 text-xs font-semibold text-muted-foreground">
-                                        {index + 1}
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                          <h3 className="min-w-0 break-words text-sm font-semibold leading-snug text-foreground">
-                                            {invoice.external_invoice_number}
-                                          </h3>
-                                          {invoice.source_document_id ? (
-                                            <>
-                                            <Button type="button" variant="outline" size="sm" onClick={() => staffGo(`/documents?document=${encodeURIComponent(invoice.source_document_id!)}`)}>
-                                              <FileText className="size-3.5" />
-                                              {lang === "de" ? "Original öffnen" : "Открыть оригинал"}
-                                            </Button>
-                                            <DocumentSignatureAction documentId={invoice.source_document_id} title={invoice.external_invoice_number || t.orders_open_linked_document} iconOnly />
-                                            </>
-                                          ) : null}
-                                          <Badge
-                                            variant="outline"
-                                            className={cn(
-                                              "rounded-full",
-                                              statusClassName(invoice.status),
-                                            )}
-                                          >
-                                            {externalInvoiceStatusLabel(invoice.status)}
-                                          </Badge>
-                                          <Badge variant="outline" className="rounded-full">
-                                            {invoice.provider_settlement_status === "partial"
-                                              ? lang === "de"
-                                                ? "Teilweise von GMED bezahlt"
-                                                : "Частично оплачено GMED"
-                                              : invoice.paid_by === "agency"
+                                <div className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-start sm:justify-between">
+                                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                    <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted/40 text-[11px] font-semibold text-muted-foreground tabular-nums">
+                                      {index + 1}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                        <h3 className="min-w-0 break-words text-[13.5px] font-semibold leading-snug text-foreground">
+                                          {invoice.external_invoice_number}
+                                        </h3>
+                                        <Badge
+                                          variant="outline"
+                                          className={cn(
+                                            "rounded-full px-2 py-0 text-[11px] leading-5",
+                                            statusClassName(invoice.status),
+                                          )}
+                                        >
+                                          {externalInvoiceStatusLabel(invoice.status)}
+                                        </Badge>
+                                        <Badge variant="outline" className="rounded-full px-2 py-0 text-[11px] leading-5">
+                                          {invoice.provider_settlement_status === "partial"
+                                            ? lang === "de"
+                                              ? "Teilweise von GMED bezahlt"
+                                              : "Частично оплачено GMED"
+                                            : invoice.paid_by === "agency"
                                               ? lang === "de"
                                                 ? "Bezahlt: GMED"
                                                 : "Плательщик: GMED"
@@ -6608,276 +6650,245 @@ function useOrdersPageContent() {
                                                 : lang === "de"
                                                   ? "Noch unbezahlt"
                                                   : "Не оплачено"}
+                                        </Badge>
+                                        {invoice.service_delivered ? (
+                                          <Badge variant="outline" className="rounded-full border-emerald-300 px-2 py-0 text-[11px] leading-5 text-emerald-700">
+                                            {lang === "de" ? "Leistung erbracht" : "Услуга оказана"}
                                           </Badge>
-                                          {invoice.service_delivered ? (
-                                            <Badge variant="outline" className="rounded-full border-emerald-300 text-emerald-700">
-                                              {lang === "de" ? "Leistung erbracht" : "Услуга оказана"}
-                                            </Badge>
-                                          ) : null}
-                                        </div>
-                                        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                          {providerValue}
-                                          {taxonomyLabel ? (
-                                            <Badge variant="outline" className="rounded-full">
-                                              {taxonomyLabel}
-                                            </Badge>
-                                          ) : null}
-                                          <Badge variant="outline" className="rounded-full">
-                                            {linkedService
-                                              ? `${lang === "de" ? "Leistung" : "Услуга"}: ${normalizeLeistungDescription(linkedService.description)}`
-                                              : lang === "de"
-                                                ? "Keine Leistung zugeordnet"
-                                                : "Услуга не привязана"}
+                                        ) : null}
+                                        {invoice.source_document_id ? (
+                                          <>
+                                            <Button
+                                              type="button"
+                                              variant="outline"
+                                              size="sm"
+                                              className="h-6 rounded-md px-2 text-[11px]"
+                                              onClick={() => staffGo(`/documents?document=${encodeURIComponent(invoice.source_document_id!)}`)}
+                                            >
+                                              <FileText className="size-3" />
+                                              {lang === "de" ? "Original öffnen" : "Открыть оригинал"}
+                                            </Button>
+                                            <DocumentSignatureAction documentId={invoice.source_document_id} title={invoice.external_invoice_number || t.orders_open_linked_document} iconOnly />
+                                          </>
+                                        ) : null}
+                                      </div>
+                                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                        <span>{providerValue}</span>
+                                        {taxonomyLabel ? (
+                                          <Badge variant="outline" className="rounded-full px-2 py-0 text-[10.5px]">
+                                            {taxonomyLabel}
                                           </Badge>
-                                        </div>
-                                        <p className="mt-2 max-w-2xl text-xs leading-snug text-muted-foreground">
-                                          {t.orders_external_invoice_date}:{" "}
-                                          {formatDateLabel(invoice.invoice_date)}
+                                        ) : null}
+                                        <span>·</span>
+                                        <span>
+                                          {linkedService
+                                            ? `${lang === "de" ? "Leistung" : "Услуга"}: ${normalizeLeistungDescription(linkedService.description)}`
+                                            : lang === "de"
+                                              ? "Keine Leistung zugeordnet"
+                                              : "Услуга не привязана"}
+                                        </span>
+                                        <span>·</span>
+                                        <span className="tabular-nums">
+                                          {t.orders_external_invoice_date}: {formatDateLabel(invoice.invoice_date)}
                                           {" · "}
-                                          {t.orders_external_invoice_due_date}:{" "}
-                                          {formatDateLabel(invoice.due_date)}
-                                        </p>
+                                          {t.orders_external_invoice_due_date}: {formatDateLabel(invoice.due_date)}
+                                        </span>
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="relative border-t border-border p-4 lg:border-t-0 lg:pl-5 lg:before:absolute lg:before:bottom-4 lg:before:left-0 lg:before:top-4 lg:before:border-l lg:before:border-dashed lg:before:border-border">
-                                    <div className="space-y-3">
-                                      {permissions.canManageExternalInvoices ? (
-                                        <div className="flex flex-col gap-2">
-                                          <NativeComboboxSelect
-                                            value={invoice.order_leistung_id ?? ""}
-                                            onChange={(event) =>
-                                              void handleExternalInvoiceServiceChange(
+                                  <div className="shrink-0 tabular-nums sm:pl-4 sm:text-right">
+                                    <div className="text-base font-semibold leading-tight text-foreground">
+                                      {formatMoney(invoice.amount_gross, invoice.currency)}
+                                    </div>
+                                    <div className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                                      {t.orders_external_invoice_net}:{" "}
+                                      {formatMoney(invoice.amount_net, invoice.currency)}
+                                      {" · "}
+                                      {t.orders_external_invoice_vat}:{" "}
+                                      {formatMoney(invoice.amount_vat, invoice.currency)}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border/60 bg-muted/15 px-3.5 py-1.5 text-xs tabular-nums">
+                                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                    <span>{lang === "de" ? "Forderung Patient" : "Долг пациента"}:</span>
+                                    <span className="font-medium text-foreground">
+                                      {formatMoney(invoice.patient_receivable_gross, invoice.currency)}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                    <span>{lang === "de" ? "Zugeordnet" : "Распределено"}:</span>
+                                    <span className="font-medium text-foreground">
+                                      {formatMoney(invoice.allocated_receivable_gross, invoice.currency)}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                    <span>{lang === "de" ? "Noch zuzuordnen" : "Осталось распределить"}:</span>
+                                    <span className="font-medium text-foreground">
+                                      {formatMoney(invoice.remaining_receivable_gross, invoice.currency)}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                    <span>{lang === "de" ? "Offen an Partner" : "К выплате партнёру"}:</span>
+                                    <span className="font-medium text-foreground">
+                                      {formatMoney(invoice.provider_liability_gross, invoice.currency)}
+                                    </span>
+                                  </span>
+                                  {invoice.received_at ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{t.orders_external_invoice_received}:</span>
+                                      <span className="font-medium text-foreground">
+                                        {formatDateTimeLabel(invoice.received_at)}
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                  {invoice.paid_at ? (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <span>{t.orders_external_invoice_paid}:</span>
+                                      <span className="font-medium text-foreground">
+                                        {/* A supplier payment has a payment day only (stored at 12:00 UTC); a time would be invented. */}
+                                        {formatDateOnlyLabel(invoice.paid_at)}
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                {permissions.canManageExternalInvoices ? (
+                                  <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 px-3.5 py-1.5">
+                                    <NativeComboboxSelect
+                                      value={invoice.order_leistung_id ?? ""}
+                                      onChange={(event) =>
+                                        void handleExternalInvoiceServiceChange(
+                                          invoice.id,
+                                          event.target.value,
+                                        )
+                                      }
+                                      className={cn(selectClassName, "h-7 min-h-7 w-60 max-w-full py-0 text-xs")}
+                                      disabled={invoiceUpdating}
+                                      aria-label={lang === "de" ? "Zugeordnete Leistung" : "Связанная услуга"}
+                                    >
+                                      <option value="">
+                                        {lang === "de" ? "Keine Leistung zugeordnet" : "Услуга не привязана"}
+                                      </option>
+                                      {supplierInvoiceServiceOptions(orderDetail.leistungen, invoice.order_leistung_id).map((leistung) => (
+                                        <option key={leistung.id} value={leistung.id}>
+                                          {normalizeLeistungDescription(leistung.description)}
+                                        </option>
+                                      ))}
+                                    </NativeComboboxSelect>
+                                    {(numberFromUnknown(invoice.patient_receivable_gross) ?? 0) > 0 ||
+                                    (numberFromUnknown(invoice.allocated_receivable_gross) ?? 0) > 0 ? (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 rounded-md px-2.5 text-xs"
+                                        onClick={() => setExternalInvoiceAllocationId(invoice.id)}
+                                        disabled={invoiceUpdating}
+                                      >
+                                        {lang === "de"
+                                          ? "Patientenrechnung zuordnen"
+                                          : "Связать со счётом пациента"}
+                                      </Button>
+                                    ) : null}
+                                    {!invoice.service_delivered &&
+                                    invoice.status !== "cancelled" ? (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-7 rounded-md px-2.5 text-xs"
+                                        onClick={() =>
+                                          void handleMarkExternalInvoiceDelivered(
+                                            invoice.id,
+                                          )
+                                        }
+                                        disabled={invoiceUpdating}
+                                      >
+                                        {lang === "de"
+                                          ? "Leistung als erbracht markieren"
+                                          : "Отметить услугу оказанной"}
+                                      </Button>
+                                    ) : null}
+                                    {externalInvoiceStatusTransitions(
+                                      invoice.status,
+                                      permissions.canDecideExternalInvoicePayment,
+                                    ).map((nextStatus) =>
+                                      nextStatus === "paid" ? (
+                                        <div key={nextStatus} className="inline-flex flex-wrap items-center gap-1.5">
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 rounded-md px-2.5 text-xs"
+                                            onClick={() =>
+                                              void handleUpdateExternalInvoiceStatus(
                                                 invoice.id,
-                                                event.target.value,
+                                                nextStatus,
+                                                "patient",
                                               )
                                             }
-                                            className={selectClassName}
                                             disabled={invoiceUpdating}
-                                            aria-label={lang === "de" ? "Zugeordnete Leistung" : "Связанная услуга"}
                                           >
-                                            <option value="">
-                                              {lang === "de" ? "Keine Leistung zugeordnet" : "Услуга не привязана"}
-                                            </option>
-                                            {supplierInvoiceServiceOptions(orderDetail.leistungen, invoice.order_leistung_id).map((leistung) => (
-                                              <option key={leistung.id} value={leistung.id}>
-                                                {normalizeLeistungDescription(leistung.description)}
-                                              </option>
-                                            ))}
-                                          </NativeComboboxSelect>
-                                          {(numberFromUnknown(invoice.patient_receivable_gross) ?? 0) > 0 ||
-                                          (numberFromUnknown(invoice.allocated_receivable_gross) ?? 0) > 0 ? (
-                                            <Button
-                                              type="button"
-                                              variant="outline"
-                                              size="sm"
-                                              className="h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
-                                              onClick={() => setExternalInvoiceAllocationId(invoice.id)}
-                                              disabled={invoiceUpdating}
-                                            >
-                                              {lang === "de"
-                                                ? "Patientenrechnung zuordnen"
-                                                : "Связать со счётом пациента"}
-                                            </Button>
-                                          ) : null}
-                                          {!invoice.service_delivered &&
-                                          invoice.status !== "cancelled" ? (
-                                            <Button
-                                              type="button"
-                                              variant="outline"
-                                              size="sm"
-                                              className="h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
-                                              onClick={() =>
-                                                void handleMarkExternalInvoiceDelivered(
-                                                  invoice.id,
-                                                )
-                                              }
-                                              disabled={invoiceUpdating}
-                                            >
-                                              {lang === "de"
-                                                ? "Leistung als erbracht markieren"
-                                                : "Отметить услугу оказанной"}
-                                            </Button>
-                                          ) : null}
-                                          {externalInvoiceStatusTransitions(
-                                            invoice.status,
-                                            permissions.canDecideExternalInvoicePayment,
-                                          ).map(
-                                            (nextStatus) =>
-                                              nextStatus === "paid" ? (
-                                                <div key={nextStatus} className="grid gap-2">
-                                                  <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
-                                                    onClick={() =>
-                                                      void handleUpdateExternalInvoiceStatus(
-                                                        invoice.id,
-                                                        nextStatus,
-                                                        "patient",
-                                                      )
-                                                    }
-                                                    disabled={invoiceUpdating}
-                                                  >
-                                                    {lang === "de"
-                                                      ? "Vom Patienten bezahlt"
-                                                      : "Оплачено пациентом"}
-                                                  </Button>
-                                                  <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    className="h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
-                                                    onClick={() => window.location.assign(`/company-finance?provider_invoice=${invoice.id}`)}
-                                                    disabled={invoiceUpdating}
-                                                  >
-                                                    {invoiceUpdating ? (
-                                                      <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                                    ) : null}
-                                                    {lang === "de"
-                                                      ? "Zahlung über Unternehmenssaldo erfassen"
-                                                      : "Записать выплату в балансе компании"}
-                                                  </Button>
-                                                </div>
-                                              ) : (
-                                                <Button
-                                                  key={nextStatus}
-                                                  type="button"
-                                                  variant={
-                                                    nextStatus === "cancelled"
-                                                      ? "destructive"
-                                                      : "outline"
-                                                  }
-                                                  size="sm"
-                                                  className="h-auto min-h-8 w-full whitespace-normal rounded-lg px-3 text-center"
-                                                  onClick={() =>
-                                                    void handleUpdateExternalInvoiceStatus(
-                                                      invoice.id,
-                                                      nextStatus,
-                                                    )
-                                                  }
-                                                  disabled={invoiceUpdating}
-                                                >
-                                                  {invoiceUpdating ? (
-                                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                                  ) : null}
-                                                  {nextStatus === "received"
-                                                    ? lang === "de"
-                                                      ? "Als eingegangen markieren"
-                                                      : "Отметить как полученный"
-                                                    : nextStatus === "approved"
-                                                      ? t.orders_external_invoice_mark_approved
-                                                      : t.orders_external_invoice_cancel}
-                                                </Button>
-                                              ),
-                                          )}
+                                            {lang === "de"
+                                              ? "Vom Patienten bezahlt"
+                                              : "Оплачено пациентом"}
+                                          </Button>
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 rounded-md px-2.5 text-xs"
+                                            onClick={() => window.location.assign(`/company-finance?provider_invoice=${invoice.id}`)}
+                                            disabled={invoiceUpdating}
+                                          >
+                                            {invoiceUpdating ? (
+                                              <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
+                                            ) : null}
+                                            {lang === "de"
+                                              ? "Zahlung über Unternehmenssaldo erfassen"
+                                              : "Записать выплату в балансе компании"}
+                                          </Button>
                                         </div>
-                                      ) : null}
-                                    </div>
+                                      ) : (
+                                        <Button
+                                          key={nextStatus}
+                                          type="button"
+                                          variant={
+                                            nextStatus === "cancelled"
+                                              ? "destructive"
+                                              : "outline"
+                                          }
+                                          size="sm"
+                                          className="h-7 rounded-md px-2.5 text-xs"
+                                          onClick={() =>
+                                            void handleUpdateExternalInvoiceStatus(
+                                              invoice.id,
+                                              nextStatus,
+                                            )
+                                          }
+                                          disabled={invoiceUpdating}
+                                        >
+                                          {invoiceUpdating ? (
+                                            <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
+                                          ) : null}
+                                          {nextStatus === "received"
+                                            ? lang === "de"
+                                              ? "Als eingegangen markieren"
+                                              : "Отметить как полученный"
+                                            : nextStatus === "approved"
+                                              ? t.orders_external_invoice_mark_approved
+                                              : t.orders_external_invoice_cancel}
+                                        </Button>
+                                      ),
+                                    )}
                                   </div>
-                                </div>
-
-                                <div className="grid border-t border-border bg-muted/15 sm:grid-cols-2 xl:grid-cols-9">
-                                  <div className="px-4 py-3">
-                                    <div className="text-xs text-muted-foreground">
-                                      {t.orders_external_invoice_net}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.amount_net,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 sm:border-l sm:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {t.orders_external_invoice_vat}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.amount_vat,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 xl:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {t.orders_external_invoice_gross}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.amount_gross,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 sm:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {lang === "de" ? "Forderung Patient" : "Долг пациента"}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.patient_receivable_gross,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 xl:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {lang === "de" ? "Zugeordnet" : "Распределено"}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.allocated_receivable_gross,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 sm:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {lang === "de" ? "Noch zuzuordnen" : "Осталось распределить"}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.remaining_receivable_gross,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 xl:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {lang === "de" ? "Noch an Partner oder Leistungserbringer zu zahlen" : "Осталось выплатить партнёру или исполнителю"}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatMoney(
-                                        invoice.provider_liability_gross,
-                                        invoice.currency,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 sm:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {t.orders_external_invoice_received}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {formatDateTimeLabel(invoice.received_at)}
-                                    </div>
-                                  </div>
-                                  <div className="border-t border-border px-4 py-3 xl:border-l xl:border-t-0">
-                                    <div className="text-xs text-muted-foreground">
-                                      {t.orders_external_invoice_paid}
-                                    </div>
-                                    <div className="mt-1 text-sm font-semibold text-foreground">
-                                      {/* A supplier payment has a payment day only (stored at 12:00 UTC); a time would be invented. */}
-                                      {formatDateOnlyLabel(invoice.paid_at)}
-                                    </div>
-                                  </div>
-                                </div>
+                                ) : null}
 
                                 {invoice.notes ? (
-                                  <div className="border-t border-border px-4 py-3 text-sm leading-snug text-muted-foreground">
+                                  <div className="border-t border-border/60 px-3.5 py-2 text-xs leading-snug text-muted-foreground">
                                     {invoice.notes}
                                   </div>
                                 ) : null}

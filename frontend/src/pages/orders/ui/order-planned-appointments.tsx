@@ -114,7 +114,15 @@ export function PlanReleaseButton({
         data-testid="order-plan-release"
         disabled={busy || held}
         onClick={onRelease}
-        data-slot="button" data-variant="default" data-size="sm" className={buttonVariants({ size: "sm" })}
+        data-slot="button"
+        data-variant="outline"
+        data-size="sm"
+        className={buttonVariants({
+          variant: "outline",
+          size: "sm",
+          className:
+            "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background disabled:border-border disabled:bg-muted disabled:text-muted-foreground",
+        })}
       >
         {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
         {count > 0 ? `${label} (${count})` : label}

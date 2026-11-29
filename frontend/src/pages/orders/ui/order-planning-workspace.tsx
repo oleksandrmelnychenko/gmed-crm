@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   CalendarRange,
+  Check,
   CheckCircle2,
   Eye,
   FileText,
@@ -114,7 +115,6 @@ export function OrderPlanningWorkspace({
   planningBusy,
   planningError,
   selectClassName,
-  checkboxClass,
   l,
   treatmentPlanStatusLabel,
   preparationDocumentStatusLabel,
@@ -330,14 +330,17 @@ export function OrderPlanningWorkspace({
           <Badge
             variant="outline"
             className={cn(
-              "rounded-full",
+              "inline-flex items-center gap-1 rounded-full",
               !planningReadinessApplicable
                 ? "border-border bg-muted/50 text-muted-foreground"
                 : planning.planning_ready
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  ? "border-border bg-muted/40 text-muted-foreground"
                   : "border-amber-200 bg-amber-50 text-amber-700",
             )}
           >
+            {planningReadinessApplicable && planning.planning_ready ? (
+              <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
+            ) : null}
             {!planningReadinessApplicable
               ? l("orders_nicht_verfugbar")
               : planning.planning_ready
@@ -365,11 +368,11 @@ export function OrderPlanningWorkspace({
             <StaffLink
               to={detailNewAppointmentHref}
               data-slot="button"
-              data-variant="default"
+              data-variant="outline"
               data-size="sm"
-              className={buttonVariants({ size: "sm" })}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
             >
-              <Plus className="size-4" />
+              <Plus className="size-3.5" />
               {newAppointmentLabel}
             </StaffLink>
           ) : null}
@@ -379,49 +382,69 @@ export function OrderPlanningWorkspace({
       {/* Slim 1-row Scope Toggle Bar */}
       <div
         data-testid="order-planning-scope-bar"
-        className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-lg border border-border/70 bg-muted/20 px-3 py-1.5 text-xs"
       >
-        <span className="font-semibold text-muted-foreground">
+        <span className="font-medium text-muted-foreground">
           {tx("Состав плана:", "Planumfang:")}
         </span>
         {canEditScope ? (
           <>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
-              <input
-                type="checkbox"
-                className={checkboxClass}
-                checked={medicalRequired}
-                disabled={scopeSaving}
-                onChange={(event) =>
-                  void toggleScope({ medical_required: event.target.checked })
-                }
-              />
-              {tx("Мед. приёмы", "Med. Termine")}
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
-              <input
-                type="checkbox"
-                className={checkboxClass}
-                checked={planning.non_medical_required}
-                disabled={scopeSaving}
-                onChange={(event) =>
-                  void toggleScope({ non_medical_required: event.target.checked })
-                }
-              />
-              {tx("Немед. услуги", "Nicht-med. Services")}
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
-              <input
-                type="checkbox"
-                className={checkboxClass}
-                checked={planning.interpreter_required}
-                disabled={scopeSaving}
-                onChange={(event) =>
-                  void toggleScope({ interpreter_required: event.target.checked })
-                }
-              />
-              {tx("Переводчик", "Dolmetscher")}
-            </label>
+            {(
+              [
+                {
+                  key: "medical",
+                  checked: medicalRequired,
+                  label: tx("Мед. приёмы", "Med. Termine"),
+                  onToggle: (checked: boolean) =>
+                    void toggleScope({ medical_required: checked }),
+                },
+                {
+                  key: "non_medical",
+                  checked: planning.non_medical_required,
+                  label: tx("Немед. услуги", "Nicht-med. Services"),
+                  onToggle: (checked: boolean) =>
+                    void toggleScope({ non_medical_required: checked }),
+                },
+                {
+                  key: "interpreter",
+                  checked: planning.interpreter_required,
+                  label: tx("Переводчик", "Dolmetscher"),
+                  onToggle: (checked: boolean) =>
+                    void toggleScope({ interpreter_required: checked }),
+                },
+              ] as const
+            ).map((item) => (
+              <label
+                key={item.key}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium transition-colors select-none focus-within:ring-2 focus-within:ring-ring",
+                  item.checked
+                    ? "border-border bg-background text-foreground shadow-[0_1px_1px_rgba(15,23,42,0.03)]"
+                    : "border-dashed border-border/70 bg-transparent text-muted-foreground hover:text-foreground",
+                  scopeSaving && "cursor-not-allowed opacity-60",
+                )}
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={item.checked}
+                  disabled={scopeSaving}
+                  onChange={(event) => item.onToggle(event.target.checked)}
+                />
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex size-3.5 items-center justify-center rounded-sm border",
+                    item.checked
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-muted-foreground/40 bg-background",
+                  )}
+                >
+                  {item.checked ? <Check className="size-2.5 stroke-[3]" /> : null}
+                </span>
+                <span>{item.label}</span>
+              </label>
+            ))}
             {scopeSaving ? (
               <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" />
             ) : null}
@@ -499,11 +522,6 @@ export function OrderPlanningWorkspace({
             })}
           </div>
         </div>
-      ) : planningReadinessApplicable ? (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
-          <CheckCircle2 className="size-4 shrink-0" />
-          {l("orders_planung_und_vorbereitung_sind_fur_die_durchfuhrung_volls")}
-        </div>
       ) : null}
 
       {/* 3 Numbered Sub-Step Tabs */}
@@ -552,10 +570,10 @@ export function OrderPlanningWorkspace({
               data-testid={`order-planning-step-tab-${step.key}`}
               onClick={() => onStepChange(step.key)}
               className={cn(
-                "flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isActive
-                  ? "border-primary bg-primary/5 shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                  : "border-border/70 bg-background hover:border-border hover:bg-muted/30",
+                  ? "border-foreground/35 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                  : "border-border/70 bg-muted/15 hover:border-border hover:bg-muted/35",
               )}
             >
               <div className="flex min-w-0 items-center gap-2.5">
@@ -563,14 +581,14 @@ export function OrderPlanningWorkspace({
                   className={cn(
                     "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
                     isActive
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-foreground text-background"
                       : step.ready
-                        ? "bg-emerald-100 text-emerald-800"
+                        ? "bg-muted text-emerald-600 dark:text-emerald-400"
                         : "bg-muted text-muted-foreground",
                   )}
                 >
                   {step.ready && !isActive ? (
-                    <CheckCircle2 className="size-3.5" />
+                    <Check aria-hidden className="size-3.5" />
                   ) : (
                     step.number
                   )}
@@ -584,7 +602,7 @@ export function OrderPlanningWorkspace({
                     className={cn(
                       "mt-0.5 truncate text-[11px] font-medium",
                       step.ready
-                        ? "text-emerald-700 dark:text-emerald-400"
+                        ? "text-muted-foreground"
                         : "text-amber-700 dark:text-amber-400",
                     )}
                   >
@@ -769,9 +787,10 @@ export function OrderPlanningWorkspace({
 
               <div className="flex flex-wrap items-center gap-2">
                 {portalState.unreleased === 0 && portalState.pendingDrafts === 0 ? (
-                  <StatusBadge tone="success">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                    <CheckCircle2 aria-hidden className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     {tx("Опубликовано в портале", "Im Portal freigegeben")}
-                  </StatusBadge>
+                  </span>
                 ) : null}
                 {canReleaseOrderPlan ? (
                   <PlanReleaseButton

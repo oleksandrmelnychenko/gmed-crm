@@ -233,27 +233,27 @@ export function OrderServiceGroupPanel({
   const previewLines = preview?.lines ?? [];
 
   return (
-    <article className="rounded-lg border border-border/70 bg-card p-3.5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+    <article className="rounded-xl border border-border/70 bg-card p-3">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h3 className="min-w-0 max-w-full break-words text-base font-semibold text-foreground">
+            <h3 className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground">
               {group.group_title || t.orders_service_group_split_title}
             </h3>
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {formatCountMessage(t.orders_service_group_summary, previewCount)}
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2 lg:justify-end">
-          <Badge variant="outline" className="rounded-full bg-background">
+        <div className="flex flex-wrap gap-1.5 lg:justify-end">
+          <Badge variant="outline" className="rounded-full bg-background text-[11px]">
             {serviceGroupStatusLabel(group.status, t)}
           </Badge>
           {duplicateCount > 0 ? (
             <Badge
               variant="outline"
-              className="rounded-full border-amber-200 bg-amber-50 text-amber-700"
+              className="rounded-full border-amber-200 bg-amber-50 text-[11px] text-amber-700"
             >
               {duplicateCount} {t.orders_service_group_duplicate_safe}
             </Badge>
@@ -261,7 +261,7 @@ export function OrderServiceGroupPanel({
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-x-8 gap-y-1">
+      <div className="mt-2.5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-x-6 gap-y-1">
         <PanelSummaryLine
           label={t.orders_service_group_quantity}
           value={`${group.quantity} x ${group.unit_price} ${group.currency}`}
