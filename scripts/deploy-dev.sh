@@ -112,9 +112,15 @@ compose_args=(
   -f docker-compose.dev-hetzner.yml
 )
 
+# The backend service drops every capability (security hardening). This
+# one-off step runs as root to create the upload folders and hand them to the
+# runtime user, so it gets back exactly what that needs: enter and write a
+# folder of another owner (DAC_OVERRIDE), change the owner (CHOWN) and the
+# mode (FOWNER). Nothing else of the service changes.
 prepare_upload_volume() {
   docker compose "${compose_args[@]}" "$@" run --rm --no-deps \
     --user 0:0 \
+    --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
     --entrypoint /usr/local/bin/gmed-prepare-uploads \
     backend
 }
