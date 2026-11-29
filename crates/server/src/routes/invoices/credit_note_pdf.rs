@@ -130,20 +130,6 @@ fn setting(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn pdf_language(languages: &[String]) -> String {
-    languages
-        .iter()
-        .find_map(|value| match value.trim().to_ascii_lowercase().as_str() {
-            "de" | "de-de" | "de_at" | "de-at" => Some("de"),
-            "uk" | "ua" | "uk-ua" | "ua-ua" => Some("uk"),
-            "ru" | "ru-ru" => Some("ru"),
-            "en" | "en-gb" | "en-us" => Some("en"),
-            _ => None,
-        })
-        .unwrap_or("de")
-        .to_string()
-}
-
 pub(crate) async fn load_credit_note_pdf_context(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -239,7 +225,7 @@ pub(crate) async fn load_credit_note_pdf_context(
         order_number: row.try_get("order_number")?,
         patient_pid: row.try_get("patient_pid")?,
         patient_name: name,
-        language: pdf_language(
+        language: super::resolve_invoice_pdf_language(
             &row.try_get::<Vec<String>, _>("languages")
                 .unwrap_or_default(),
         ),
@@ -386,7 +372,7 @@ pub(crate) async fn load_storno_pdf_context(
         order_number: row.try_get("order_number")?,
         patient_pid: row.try_get("patient_pid")?,
         patient_name: patient_name(&row),
-        language: pdf_language(
+        language: super::resolve_invoice_pdf_language(
             &row.try_get::<Vec<String>, _>("languages")
                 .unwrap_or_default(),
         ),
@@ -2248,5 +2234,20 @@ mod tests {
             credit_note_pdf_filename("CN-2026/000001"),
             "RECHNUNGSKORREKTUR-CN-2026-000001.pdf"
         );
+    }
+
+    #[test]
+    fn corrections_and_stornos_always_use_german_pdf_language() {
+        for langs in [vec!["en"], vec!["uk"], vec!["ru"], vec!["en-GB", "ru-RU"]] {
+            let owned: Vec<String> = langs.into_iter().map(str::to_string).collect();
+            let resolved = super::super::resolve_invoice_pdf_language(&owned);
+            assert_eq!(resolved, "de");
+            assert_eq!(label(&resolved, "storno_title"), "Stornorechnung");
+            assert_eq!(label(&resolved, "title"), "Rechnungskorrektur (Gutschrift)");
+            assert_eq!(
+                label(&resolved, "reversal_title"),
+                "Storno der Rechnungskorrektur"
+            );
+        }
     }
 }
