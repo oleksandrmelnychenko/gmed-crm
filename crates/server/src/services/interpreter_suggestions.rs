@@ -123,8 +123,7 @@ pub async fn load_appointment_interpreter_suggestions(
              AND {assignable}
            ORDER BY COALESCE(history.previous_appointment_count, 0) DESC,
                     feedback.average_feedback_score DESC NULLS LAST,
-                    u.name
-           LIMIT 50"#,
+                    u.name"#,
         assignable = crate::services::assignment_eligibility::INTERPRETER_ASSIGNABLE_SQL
     )))
     .bind(appointment_id)
@@ -203,6 +202,7 @@ pub async fn load_appointment_interpreter_suggestions(
             .then_with(|| right.score.cmp(&left.score))
             .then_with(|| left.interpreter_name.cmp(&right.interpreter_name))
     });
+    suggestions.truncate(50);
     Ok(suggestions)
 }
 

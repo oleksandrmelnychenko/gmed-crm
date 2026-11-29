@@ -10830,6 +10830,26 @@ async fn a_parents_own_login_is_reset_on_the_own_request_and_the_refusal_names_i
     .execute(pool)
     .await
     .unwrap();
+    // Without access to the parent's own patient record, the refusal hides the
+    // unassigned patient_id to prevent cross-patient IDOR disclosure (CAB-04).
+    let (status, refused) = json_request(router, "POST", &reset_path, &pm, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "use_patient_access", "{refused}");
+    assert_eq!(refused["own_lead_id"], Value::Null, "{refused}");
+    assert_eq!(refused["patient_id"], Value::Null, "{refused}");
+
+    // Once the patient manager is assigned to the parent's own record, the
+    // refusal names that patient record.
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
+         VALUES ($1, $2, $3, 'manual')",
+    )
+    .bind(own_patient)
+    .bind(app.patient_manager_id)
+    .bind(app.suite.admin_id)
+    .execute(pool)
+    .await
+    .unwrap();
     let (status, refused) = json_request(router, "POST", &reset_path, &pm, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["code"], "use_patient_access", "{refused}");
@@ -11093,6 +11113,34 @@ async fn parents_keep_their_place_by_their_own_answers_and_get_access_after_the_
     .bind(lead)
     .bind(patient)
     .bind(json!([{"id": aunt,"name":"Vera Qa","relation":"legal_guardian","email":"vera.qa1031@example.com","birth_date":"1975-03-03"}]))
+    .execute(pool)
+    .await
+    .unwrap();
+    // Without assignment to the converted patient, a patient manager cannot
+    // issue guardian access to that patient record (CAB-04).
+    let (unassigned_status, unassigned_body) = json_request(
+        router,
+        "POST",
+        &issue_path,
+        &pm,
+        Some(json!({ "trusted_contact_id": aunt })),
+    )
+    .await;
+    assert_eq!(
+        unassigned_status,
+        StatusCode::FORBIDDEN,
+        "{unassigned_body}"
+    );
+
+    // Once assigned to the converted patient (as real conversion does), the
+    // patient manager can issue guardian access for the new contact.
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
+         VALUES ($1, $2, $3, 'manual')",
+    )
+    .bind(patient)
+    .bind(app.patient_manager_id)
+    .bind(app.suite.admin_id)
     .execute(pool)
     .await
     .unwrap();

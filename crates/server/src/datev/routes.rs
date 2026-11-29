@@ -87,14 +87,28 @@ fn output(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
+fn datev_crypto_scope(purpose: &str) -> (crate::crypto::Domain, String) {
+    let domain = if purpose == "datev-pending-v1" {
+        crate::crypto::Domain::DatevOauthPending
+    } else {
+        crate::crypto::Domain::DatevCredentials
+    };
+    (domain, format!("datev:{purpose}"))
+}
+
 fn seal<T: Serialize>(
     state: &AppState,
     purpose: &str,
     value: &T,
 ) -> Result<(Vec<u8>, Vec<u8>, String)> {
+    let (domain, aad) = datev_crypto_scope(purpose);
     state
         .message_keys
-        .encrypt_str(&json!({"purpose":purpose,"value":value}).to_string())
+        .encrypt_str_aad(
+            domain,
+            aad.as_bytes(),
+            &json!({"purpose":purpose,"value":value}).to_string(),
+        )
         .map_err(|_| err("datev_encryption_failed"))
 }
 fn unseal<T: DeserializeOwned>(
@@ -103,10 +117,13 @@ fn unseal<T: DeserializeOwned>(
     prefix: &str,
     purpose: &str,
 ) -> Result<T> {
+    let (domain, aad) = datev_crypto_scope(purpose);
     let value = state
         .message_keys
-        .decrypt_to_string(
+        .decrypt_to_string_aad(
             &row.get::<String, _>(format!("{prefix}key_id").as_str()),
+            domain,
+            aad.as_bytes(),
             &row.get::<Vec<u8>, _>(format!("{prefix}ciphertext").as_str()),
             &row.get::<Vec<u8>, _>(format!("{prefix}nonce").as_str()),
         )
@@ -190,9 +207,10 @@ struct Save {
 async fn configure(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(request): Json<Save>,
+    request: std::result::Result<Json<Save>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
     admin(&auth)?;
+    let Json(request) = request.map_err(IntoResponse::into_response)?;
     if request.revision.is_some() != request.generation.is_some() {
         return Err(err("datev_confirmation_required"));
     }
@@ -256,7 +274,14 @@ async fn authorize(
     if request.force {
         return Err(err("datev_confirmation_required"));
     }
-    let result = authorize_inner(&state, auth.user_id, &request.expected, request.long_term).await;
+    let result = authorize_inner(
+        &state,
+        auth.user_id,
+        auth.family_id,
+        &request.expected,
+        request.long_term,
+    )
+    .await;
     event(
         &state,
         auth.user_id,
@@ -274,6 +299,7 @@ async fn authorize(
 async fn authorize_inner(
     state: &AppState,
     actor: Uuid,
+    family_id: Uuid,
     expected: &ConnectionTarget,
     long_term: bool,
 ) -> Result<Response> {
@@ -328,8 +354,8 @@ async fn authorize_inner(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    sqlx::query("INSERT INTO datev_oauth_pending (state_hash,browser_hash,actor_id,revision,generation,ciphertext,nonce,key_id,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '10 minutes')")
-        .bind(provider::challenge(&state_value)).bind(provider::challenge(&browser)).bind(actor).bind(row.get::<Uuid,_>("revision")).bind(row.get::<Uuid,_>("generation"))
+    sqlx::query("INSERT INTO datev_oauth_pending (state_hash,browser_hash,actor_id,family_id,revision,generation,ciphertext,nonce,key_id,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '10 minutes')")
+        .bind(provider::challenge(&state_value)).bind(provider::challenge(&browser)).bind(actor).bind(family_id).bind(row.get::<Uuid,_>("revision")).bind(row.get::<Uuid,_>("generation"))
         .bind(ct).bind(nonce).bind(key).execute(&mut *tx).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
     let secure = if c.redirect_uri.starts_with("https:") {
@@ -375,7 +401,30 @@ async fn callback(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("gmed_datev_oauth=; Path=/api/v1/datev/oauth/callback; HttpOnly; SameSite=Lax; Max-Age=0"));
+    let secure = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+        || sqlx::query_scalar::<_, String>(
+            "SELECT redirect_uri FROM datev_read_connection WHERE singleton",
+        )
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|uri| uri.starts_with("https:"));
+    let clear_cookie = if secure {
+        HeaderValue::from_static(
+            "gmed_datev_oauth=; Path=/api/v1/datev/oauth/callback; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+        )
+    } else {
+        HeaderValue::from_static(
+            "gmed_datev_oauth=; Path=/api/v1/datev/oauth/callback; HttpOnly; SameSite=Lax; Max-Age=0",
+        )
+    };
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, clear_cookie);
     response
 }
 async fn finish_callback(state: &AppState, headers: &HeaderMap, query: Callback) -> Result<()> {
@@ -418,8 +467,42 @@ async fn finish_exchange(
     actor: Uuid,
     query: Callback,
 ) -> Result<()> {
-    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND is_active AND NOT password_reset_required AND role::text IN ('ceo','it_admin'))").bind(actor).fetch_one(&state.db).await.map_err(db)?;
-    if !allowed || query.error.is_some() {
+    let user = sqlx::query(
+        "SELECT password_reset_required, password_changed_at FROM users WHERE id=$1 AND is_active AND role::text IN ('ceo','it_admin')",
+    )
+    .bind(actor)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db)?;
+    let Some(user) = user else {
+        return Err(err("datev_access_denied"));
+    };
+    let settings = state.settings.get().await;
+    let password_reset_required: bool = user.try_get("password_reset_required").map_err(db)?;
+    let password_changed_at: Option<DateTime<Utc>> =
+        user.try_get("password_changed_at").map_err(db)?;
+    if crate::auth::middleware::password_change_required(
+        password_reset_required,
+        password_changed_at,
+        settings.password_expire_days,
+    ) {
+        return Err(err("datev_access_denied"));
+    }
+    let family_id: Option<Uuid> = pending.try_get("family_id").map_err(db)?;
+    if let Some(family_id) = family_id {
+        let session_active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM token_families WHERE id=$1 AND user_id=$2 AND NOT is_revoked)",
+        )
+        .bind(family_id)
+        .bind(actor)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db)?;
+        if !session_active {
+            return Err(err("datev_access_denied"));
+        }
+    }
+    if query.error.is_some() {
         return Err(err("datev_access_denied"));
     }
     let code = query
@@ -530,7 +613,15 @@ async fn access(state: &AppState, row: &PgRow) -> Result<(Credentials, String, U
                 .bind(Uuid::new_v4()).bind(claimed).execute(&state.db).await;
             return Err(err("datev_unavailable"));
         }
-        Err(error) => return Err(err(error)),
+        Err(error) => {
+            let _ = sqlx::query(
+                "UPDATE datev_read_connection SET long_term=false, bound_consultant=NULL, bound_client=NULL, connected_at=NULL, expires_at=NULL, updated_at=now() WHERE singleton AND generation=$1",
+            )
+            .bind(claimed)
+            .execute(&state.db)
+            .await;
+            return Err(err(error));
+        }
     };
     renewed.id_token = None;
     let next = match store_tokens(state, row, claimed, &renewed, None).await {
@@ -573,7 +664,7 @@ async fn disconnect_inner(
     // Forcing is the way out only after a normal disconnect already failed.
     let force = force && row.get::<String, _>("status") == "revocation_pending";
     let generation = Uuid::new_v4();
-    let count = sqlx::query("UPDATE datev_read_connection SET generation=$1,status='revocation_pending',checked_at=NULL WHERE singleton AND generation=$2")
+    let count = sqlx::query("UPDATE datev_read_connection SET generation=$1,status='revocation_pending' WHERE singleton AND generation=$2")
         .bind(generation).bind(row.get::<Uuid,_>("generation")).execute(&state.db).await.map_err(db)?.rows_affected();
     if count != 1 {
         return Err(err("datev_connection_changed"));
@@ -745,6 +836,9 @@ async fn read(
 async fn read_inner(state: &AppState, request: &Read) -> Result<Value> {
     let expected = &request.expected;
     let row = confirmed_connection(state, expected, expected.generation).await?;
+    if !row.get::<bool, _>("exchange_enabled") {
+        return Err(err("datev_scope_missing"));
+    }
     let selected = (expected.consultant_number, expected.client_number);
     let (c, token, generation) = access(state, &row).await?;
     if !c.exchange_enabled {

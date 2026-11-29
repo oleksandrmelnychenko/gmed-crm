@@ -4,6 +4,8 @@
 use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
 use sha1::Sha1;
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 pub const STEP_SECONDS: u64 = 30;
 pub const DIGITS: u32 = 6;
@@ -13,9 +15,9 @@ const WINDOW: i64 = 1;
 
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-pub fn generate_secret() -> [u8; SECRET_LEN] {
-    let mut secret = [0u8; SECRET_LEN];
-    rand::rng().fill(&mut secret);
+pub fn generate_secret() -> Zeroizing<[u8; SECRET_LEN]> {
+    let mut secret = Zeroizing::new([0u8; SECRET_LEN]);
+    rand::rng().fill(&mut *secret);
     secret
 }
 
@@ -84,11 +86,7 @@ pub fn verify(
 }
 
 fn constant_time_eq(a: u32, b: u32) -> bool {
-    let mut diff = 0u8;
-    for (x, y) in a.to_be_bytes().iter().zip(b.to_be_bytes()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    bool::from(a.to_be_bytes().ct_eq(&b.to_be_bytes()))
 }
 
 pub fn otpauth_uri(issuer: &str, account: &str, secret: &[u8]) -> String {

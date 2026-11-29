@@ -253,6 +253,7 @@ impl Gmed {
     pub fn new(paths: Paths) -> Result<Self> {
         let http = Client::builder()
             .user_agent(user_agent())
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(180))
             .build()

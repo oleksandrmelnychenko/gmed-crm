@@ -182,10 +182,10 @@ export function pipelineStageSection(key: OrderPipelineStageKey): OrderSectionKe
     case "appointments":
       return "planning";
     case "care_team":
-      return "services";
+      return "commercial";
     case "execution":
       return "execution";
     case "closure":
-      return "invoices";
+      return "commercial";
   }
 }

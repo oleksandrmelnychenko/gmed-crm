@@ -149,6 +149,43 @@ pub const SOON_EVENT: &str = "patient.coming_of_age_soon";
 /// Realtime event to staff with the advance notice of an open request.
 pub const LEAD_SOON_EVENT: &str = "lead.coming_of_age_soon";
 
+/// Immediately revokes guardian access and publishes notifications/events for
+/// a single patient who has reached 18 (e.g. when `birth_date` is updated via
+/// `PUT /patients/{id}`, CAB-07).
+pub(crate) async fn process_patient_and_notify(
+    state: &AppState,
+    patient_id: Uuid,
+    today: NaiveDate,
+) -> Result<(), sqlx::Error> {
+    let outcome = process_patient(state, patient_id, today).await?;
+    for (notification_id, user_id) in outcome.notifications {
+        crate::realtime::publish_notification_event(
+            state,
+            user_id,
+            "notification.created",
+            Some(notification_id),
+            json!({ "entity_type": "patient", "entity_id": patient_id }),
+        )
+        .await;
+    }
+    if outcome.assignments_revoked + outcome.lead_accesses_revoked > 0 {
+        crate::realtime::publish_patient_event(
+            state,
+            None,
+            CAME_OF_AGE_EVENT,
+            patient_id,
+            json!({
+                "reason": REVOKE_REASON,
+                "assignments_revoked": outcome.assignments_revoked,
+                "lead_accesses_revoked": outcome.lead_accesses_revoked,
+            }),
+        )
+        .await;
+    }
+    publish_ended_lead_accesses(state, outcome.ended_lead_accesses).await;
+    Ok(())
+}
+
 /// Runs the job for the German calendar day `today`.
 pub async fn run_on(state: &AppState, today: NaiveDate) -> Result<ComingOfAgeReport, sqlx::Error> {
     let candidates: Vec<Uuid> = sqlx::query_scalar(CANDIDATES_SQL)
@@ -843,14 +880,7 @@ async fn process_patient(
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        sqlx::query(
-            "UPDATE token_families SET is_revoked = true, revoked_reason = $2
-             WHERE user_id = $1 AND NOT is_revoked",
-        )
-        .bind(user_id)
-        .bind(REVOKE_REASON)
-        .execute(&mut *tx)
-        .await?;
+        crate::auth::tokens::revoke_all_families_in_tx(&mut tx, *user_id, REVOKE_REASON).await?;
         sqlx::query(
             "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
              WHERE user_id = $1 AND status IN ('pending', 'approved')",
@@ -978,9 +1008,8 @@ pub fn spawn_scheduler(state: AppState) {
             if last_run == Some(today) {
                 continue;
             }
-            match run_on(&state, today).await {
+            let main_ok = match run_on(&state, today).await {
                 Ok(report) => {
-                    last_run = Some(today);
                     if report != ComingOfAgeReport::default() {
                         tracing::info!(
                             patients = report.patients,
@@ -992,21 +1021,35 @@ pub fn spawn_scheduler(state: AppState) {
                             "Parents' access of patients who turned 18 ended"
                         );
                     }
+                    true
                 }
-                Err(error) => tracing::warn!(%error, "Coming-of-age sweep failed"),
-            }
-            // The advance notice, once per day with the job above. It is once
-            // per person and covers the whole window, so a failed run is
-            // caught up the next day.
-            match run_advance_notices_on(&state, today).await {
-                Ok(report) if report != AdvanceNoticeReport::default() => tracing::info!(
-                    patients = report.patients,
-                    leads = report.leads,
-                    notifications = report.notifications,
-                    "Staff told of an 18th birthday within {ADVANCE_NOTICE_DAYS} days"
-                ),
-                Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "Coming-of-age advance notice failed"),
+                Err(error) => {
+                    tracing::warn!(%error, "Coming-of-age sweep failed");
+                    false
+                }
+            };
+            // The advance notice, once per day with the job above. Only mark
+            // `last_run` when BOTH sweeps succeed so transient errors retry
+            // on the next hourly tick (CAB-07).
+            let advance_ok = match run_advance_notices_on(&state, today).await {
+                Ok(report) => {
+                    if report != AdvanceNoticeReport::default() {
+                        tracing::info!(
+                            patients = report.patients,
+                            leads = report.leads,
+                            notifications = report.notifications,
+                            "Staff told of an 18th birthday within {ADVANCE_NOTICE_DAYS} days"
+                        );
+                    }
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Coming-of-age advance notice failed");
+                    false
+                }
+            };
+            if main_ok && advance_ok {
+                last_run = Some(today);
             }
         }
     });

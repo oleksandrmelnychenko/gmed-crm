@@ -58,10 +58,14 @@ async fn main() {
     );
     let settings_cache = settings::SettingsCache::new(token_settings);
 
-    let audit_sender = audit::spawn_writer(pool.clone(), cfg.audit_ip_salt);
+    use secrecy::ExposeSecret;
+    let (audit_sender, audit_writer_handle) = audit::spawn_writer_with_handle(
+        pool.clone(),
+        cfg.audit_ip_salt.expose_secret().to_string(),
+    );
     let app_state = state::AppState::new_with_keys(
         pool,
-        cfg.jwt_secret,
+        cfg.jwt_secret.expose_secret().to_string(),
         settings_cache,
         cfg.message_key_registry,
     )
@@ -69,6 +73,7 @@ async fn main() {
     .with_medication_ai(cfg.medication_ai)
     .with_machine_translation(cfg.machine_translation)
     .with_mailer(cfg.mail)
+    .with_cors_origin(cfg.cors_origin.clone())
     .with_dev_demo_onboarding(cfg.dev_demo_onboarding)
     .with_mollie_api_url(std::env::var("GMED_MOLLIE_API_URL").ok())
     .with_document_signatures(signature_provider);
@@ -76,6 +81,7 @@ async fn main() {
     gmed_server::mail::delivery::spawn_scheduler(app_state.clone());
     gmed_server::routes::invoices::spawn_auto_dunning_scheduler(app_state.clone());
     gmed_server::services::order_payment_tracking::spawn_scheduler(app_state.clone());
+    gmed_server::payments::mollie_payments::spawn_reconciler(app_state.clone());
     gmed_server::routes::cases::spawn_medication_expiry_scheduler(app_state.clone());
     gmed_server::routes::orders::spawn_external_invoice_deadline_scheduler(app_state.clone());
     gmed_server::routes::contracts::spawn_quote_expiry_scheduler(app_state.clone());
@@ -105,6 +111,7 @@ async fn main() {
     spawn_message_rewrap_sweeper(app_state.clone());
     spawn_document_blob_sweeper(app_state.clone());
     spawn_expired_message_sweeper(app_state.clone());
+    gmed_server::realtime::spawn_realtime_events_purger(app_state.clone());
     spawn_lead_purger(app_state.clone());
     spawn_patient_retention_sweeper(app_state.clone());
     gmed_server::routes::personnel::integrity::spawn_scheduler(app_state.clone());
@@ -247,6 +254,7 @@ async fn main() {
         std::process::exit(1);
     });
 
+    audit_writer_handle.shutdown().await;
     tracing::info!("Server shut down gracefully");
 }
 

@@ -139,12 +139,16 @@ async fn change_block(
     state: AppState,
     auth: AuthUser,
     invoice_id: Uuid,
-    body: DunningBlockRequest,
+    body: super::JsonBody<DunningBlockRequest>,
     set: bool,
 ) -> axum::response::Response {
     if !can_manage_invoice_finance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let Some(reason) = normalize_block_reason(Some(&body.reason)) else {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -238,7 +242,7 @@ pub(super) async fn set_dunning_block(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<DunningBlockRequest>,
+    body: super::JsonBody<DunningBlockRequest>,
 ) -> axum::response::Response {
     change_block(state, auth, invoice_id, body, true).await
 }
@@ -247,7 +251,7 @@ pub(super) async fn clear_dunning_block(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<DunningBlockRequest>,
+    body: super::JsonBody<DunningBlockRequest>,
 ) -> axum::response::Response {
     change_block(state, auth, invoice_id, body, false).await
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { t } from "@/lib/i18n";
 
 import {
+  portalInvoiceHasStornoDocument,
   portalInvoiceNeedsNoPaymentProof,
   feedbackStatusLabel,
   formatPortalAverage,
@@ -130,22 +131,42 @@ describe("portal services (concierge QA 2026-11-12 D-8, D-9)", () => {
 });
 
 describe("payment proof of a settled invoice (QA 2026-11-15, A-7)", () => {
-  it("asks for none on paid, cancelled or fully credited invoices", () => {
+  it("asks for none on paid, cancelled, fully credited, or zero-due / advance-covered invoices", () => {
     expect(portalInvoiceNeedsNoPaymentProof({ status: "paid" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "cancelled" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", display_status: "credited" })).toBe(true);
+    expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", balance_due: "500.00", amount_to_pay: "0.00" })).toBe(true);
+    expect(portalInvoiceNeedsNoPaymentProof({ status: "overdue", balance_due: "0.00" })).toBe(true);
     expect(portalInvoiceNeedsNoPaymentProof({ status: "sent", display_status: "sent" })).toBe(false);
-    expect(portalInvoiceNeedsNoPaymentProof({ status: "overdue" })).toBe(false);
+    expect(portalInvoiceNeedsNoPaymentProof({ status: "overdue", balance_due: "120.00", amount_to_pay: "120.00" })).toBe(false);
+  });
+});
+
+describe("portalInvoiceHasStornoDocument", () => {
+  it("requires a non-null storno_document on detail payloads or has_storno_document === true on list payloads", () => {
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled", storno_document: { id: "s1" } })).toBe(true);
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled", storno_document: null })).toBe(false);
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled", storno_document: null, has_storno_document: true })).toBe(false);
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled", has_storno_document: true })).toBe(true);
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled", has_storno_document: false })).toBe(false);
+    expect(portalInvoiceHasStornoDocument({ status: "cancelled" })).toBe(false);
+    expect(portalInvoiceHasStornoDocument({ status: "sent", storno_document: { id: "s1" } })).toBe(false);
   });
 });
 
 describe("portalMollieReturnNotice", () => {
-  it("tells paid, still processing and not paid apart", async () => {
+  it("tells paid, still processing, not paid and polling error apart", async () => {
     const { portalMollieReturnNotice } = await import("./portal-shared");
     expect(portalMollieReturnNotice("paid", "de")).toEqual({ tone: "success", text: "Zahlung erhalten. Vielen Dank!" });
     expect(portalMollieReturnNotice("open", "ru").tone).toBe("info");
     expect(portalMollieReturnNotice("pending", "ru").tone).toBe("info");
     expect(portalMollieReturnNotice("canceled", "ru")).toEqual({ tone: "error", text: "Оплата не завершена." });
     expect(portalMollieReturnNotice("expired", "de").tone).toBe("error");
+    expect(portalMollieReturnNotice("error", "ru").tone).toBe("error");
+    expect(portalMollieReturnNotice("error", "de").tone).toBe("error");
+    expect(portalMollieReturnNotice("error", "ru").text).not.toEqual(portalMollieReturnNotice("pending", "ru").text);
+    expect(portalMollieReturnNotice("paid", "ru", "invoice_closed").tone).toBe("error");
+    expect(portalMollieReturnNotice("paid", "de", "invoice_closed").text).toContain("Buchhaltung");
+    expect(portalMollieReturnNotice("authorized", "de", "authorized_capture_required").tone).toBe("info");
   });
 });

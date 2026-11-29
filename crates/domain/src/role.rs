@@ -77,6 +77,37 @@ impl Role {
         }
     }
 
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Role::Ceo => "ceo",
+            Role::CeoAssistant => "ceo_assistant",
+            Role::PatientManager => "patient_manager",
+            Role::TeamleadInterpreter => "teamlead_interpreter",
+            Role::Interpreter => "interpreter",
+            Role::Concierge => "concierge",
+            Role::Billing => "billing",
+            Role::Sales => "sales",
+            Role::ItAdmin => "it_admin",
+            Role::Patient => "patient",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "ceo" => Some(Role::Ceo),
+            "ceo_assistant" => Some(Role::CeoAssistant),
+            "patient_manager" => Some(Role::PatientManager),
+            "teamlead_interpreter" => Some(Role::TeamleadInterpreter),
+            "interpreter" => Some(Role::Interpreter),
+            "concierge" => Some(Role::Concierge),
+            "billing" => Some(Role::Billing),
+            "sales" => Some(Role::Sales),
+            "it_admin" => Some(Role::ItAdmin),
+            "patient" => Some(Role::Patient),
+            _ => None,
+        }
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             Role::Ceo => "CEO",

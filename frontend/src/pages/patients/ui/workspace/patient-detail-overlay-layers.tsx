@@ -53,6 +53,7 @@ type PatientDetailOverlayLayersProps = {
   canManageInvoices: boolean;
   canManageRelations: boolean;
   contractBusy: boolean;
+  contractError?: string;
   contractCreateForm: ContractFormState & { validFrom: string };
   contractCreateOpen: boolean;
   contractStatusForm: ContractFormState;
@@ -64,6 +65,7 @@ type PatientDetailOverlayLayersProps = {
   /** «Загрузить новый»: the upload dialog starts as the next version of a document. */
   documentUploadInitialForm?: DocumentUploadFormState | null;
   dunningBusy: boolean;
+  dunningError?: string;
   dunningEvents: DunningEvent[];
   dunningNote: string;
   editingRelation: RelationItem | null;
@@ -74,8 +76,10 @@ type PatientDetailOverlayLayersProps = {
   invoiceManageId: string;
   invoiceNotesAreReason: boolean;
   invoiceNotesLocked: boolean;
+  invoiceStatusError?: string;
   invoiceStatusForm: InvoiceStatusFormState;
   invoiceStatusOptions: readonly string[];
+  managedInvoiceCurrency?: string | null;
   lang: string;
   l: LocalizeFn;
   nextDunningLevel: (events: DunningEvent[]) => string | null;
@@ -117,6 +121,7 @@ export function PatientDetailOverlayLayers({
   canManageInvoices,
   canManageRelations,
   contractBusy,
+  contractError,
   contractCreateForm,
   contractCreateOpen,
   contractStatusForm,
@@ -127,6 +132,7 @@ export function PatientDetailOverlayLayers({
   documentUploadOpen,
   documentUploadInitialForm,
   dunningBusy,
+  dunningError,
   dunningEvents,
   dunningNote,
   editingRelation,
@@ -137,8 +143,10 @@ export function PatientDetailOverlayLayers({
   invoiceManageId,
   invoiceNotesAreReason,
   invoiceNotesLocked,
+  invoiceStatusError,
   invoiceStatusForm,
   invoiceStatusOptions,
+  managedInvoiceCurrency,
   lang,
   l,
   nextDunningLevel,
@@ -239,12 +247,14 @@ export function PatientDetailOverlayLayers({
             canManageInvoices={canManageInvoices}
             cancelLabel={dictionary.common_cancel}
             contractBusy={contractBusy}
+            contractError={contractError}
             contractCreateForm={contractCreateForm}
             contractCreateOpen={contractCreateOpen}
             contractStatusForm={contractStatusForm}
             contractStatusId={contractStatusId}
             contractStatusOptions={contractStatusOptions}
             dunningBusy={dunningBusy}
+            dunningError={dunningError}
             dunningEvents={dunningEvents}
             dunningNote={dunningNote}
             formatDateTime={formatDateTime}
@@ -253,8 +263,10 @@ export function PatientDetailOverlayLayers({
             invoiceManageId={invoiceManageId}
             invoiceNotesAreReason={invoiceNotesAreReason}
             invoiceNotesLocked={invoiceNotesLocked}
+            invoiceStatusError={invoiceStatusError}
             invoiceStatusForm={invoiceStatusForm}
             invoiceStatusOptions={invoiceStatusOptions}
+            managedInvoiceCurrency={managedInvoiceCurrency}
             l={l}
             nextDunningLevel={nextDunningLevel}
             onCloseContractStatus={onCloseContractStatus}

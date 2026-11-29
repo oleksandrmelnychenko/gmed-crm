@@ -54,9 +54,9 @@ const PHASE_LABEL_KEY: Record<OrderPhase, string> = {
 
 // Sections whose work starts in a later phase. They stay in the rail so the
 // menu keeps its shape, marked as not reached until the order gets there.
+// `followup` also hosts order tasks across all phases, so it stays accessible.
 const SECTION_PHASE: Partial<Record<OrderSectionKey, OrderPhase>> = {
   execution: "execution",
-  followup: "closure",
 };
 
 export type OrderWorkspaceNavContext = {

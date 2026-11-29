@@ -122,6 +122,137 @@ pub(crate) fn email_taken_response(owner: Value) -> axum::response::Response {
         .into_response()
 }
 
+/// Redacts patient/lead/staff identifying fields from an `email_owner` conflict
+/// payload when the caller does not have access to that record (CAB-04).
+pub(crate) async fn email_taken_response_for_caller(
+    state: &AppState,
+    auth: &AuthUser,
+    mut owner: Value,
+) -> axum::response::Response {
+    if !auth.role.has_full_access()
+        && let Some(map) = owner.as_object_mut()
+    {
+        let mut hide_patient = false;
+        if let Some(pid) = map
+            .get("patient_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        {
+            let allowed = auth.role.can(Capability::PatientsView)
+                && matches!(
+                    crate::routes::patients::has_patient_access(state, auth, pid).await,
+                    Ok(true)
+                );
+            if !allowed {
+                hide_patient = true;
+                map.insert("patient_id".to_string(), Value::Null);
+                map.insert("patient_code".to_string(), Value::Null);
+                map.insert("patient_name".to_string(), Value::Null);
+            }
+        }
+        if !auth.role.can(Capability::LeadsView) {
+            map.insert("lead_id".to_string(), Value::Null);
+            map.insert("lead_name".to_string(), Value::Null);
+        }
+        let owner_role = map.get("role").and_then(Value::as_str).unwrap_or("");
+        let is_internal_staff = auth.role != Role::Patient;
+        if hide_patient
+            || (owner_role == "patient"
+                && !auth.role.can(Capability::LeadsView)
+                && !auth.role.can(Capability::PatientsView))
+            || (owner_role != "patient" && !is_internal_staff)
+        {
+            map.insert("user_id".to_string(), Value::Null);
+            map.insert("name".to_string(), Value::Null);
+        }
+    }
+    email_taken_response(owner)
+}
+
+/// Centralized scope guard for any credential-mutating or credential-sending
+/// operation on a portal login (password reset, OTP issuance/emailing, account
+/// deactivation/revocation). Verifies the target is a `patient` login and that
+/// the caller has `has_patient_edit_access` for EVERY active patient record
+/// reachable by that login — including `source = 'lead_guardian'` assignments
+/// and converted leads (CAB-02).
+#[allow(clippy::result_large_err)]
+pub(crate) async fn require_credential_management_scope(
+    state: &AppState,
+    auth: &AuthUser,
+    target_user_id: Uuid,
+    current_patient_id: Option<Uuid>,
+) -> Result<(), axum::response::Response> {
+    let target_role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(target_user_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %target_user_id, "verify portal account role");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        })?;
+    if target_role.as_deref() != Some("patient") {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    if auth.role.has_full_access() {
+        return Ok(());
+    }
+    let linked_patients: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT DISTINCT patient_id FROM (
+               SELECT pa.patient_id
+               FROM patient_assignments pa
+               WHERE pa.user_id = $1 AND pa.revoked_at IS NULL
+               UNION
+               SELECT l.converted_patient_id AS patient_id
+               FROM leads l
+               WHERE l.portal_user_id = $1 AND l.converted_patient_id IS NOT NULL
+               UNION
+               SELECT l.converted_patient_id AS patient_id
+               FROM lead_portal_access a
+               JOIN leads l ON l.id = a.lead_id
+               WHERE a.user_id = $1 AND a.revoked_at IS NULL AND l.converted_patient_id IS NOT NULL
+           ) scope
+           WHERE patient_id IS NOT NULL"#,
+    )
+    .bind(target_user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %target_user_id, "load portal account patient scope");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    let mut to_check = linked_patients;
+    if let Some(pid) = current_patient_id
+        && !to_check.contains(&pid)
+    {
+        to_check.push(pid);
+    }
+    for patient_id in to_check {
+        match crate::routes::patients::has_patient_edit_access(state, auth, patient_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(err(
+                    StatusCode::FORBIDDEN,
+                    "This portal account is linked to a patient outside your access scope",
+                ));
+            }
+            Err(response) => return Err(response),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn with_no_store(mut response: axum::response::Response) -> axum::response::Response {
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response.headers_mut().insert(
+        axum::http::header::PRAGMA,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
+    response
+}
+
 /// A freshly created login and its one-time password.
 pub(crate) struct NewPortalAccount {
     pub user_id: Uuid,
@@ -465,7 +596,8 @@ pub(crate) async fn create_for_lead_in_tx(
         });
     }
     let one_time_password = password_policy::generate_one_time_password();
-    let hash = password::hash_password(&one_time_password)
+    let hash = password::hash_password_async(one_time_password.clone())
+        .await
         .map_err(|error| sqlx::Error::Protocol(format!("hash portal password: {error}")))?;
     let user_id: Uuid = sqlx::query_scalar(
         // No forced change at the first sign-in: the lead keeps the issued
@@ -518,18 +650,26 @@ pub(crate) fn new_account_payload(account: &NewPortalAccount, viewer: Role) -> V
 }
 
 /// Keeps the login address in step with a corrected lead e-mail. The caller
-/// has checked that the new address is free.
+/// has checked that the new address is free. Never mutates an account that is
+/// shared with another lead or patient record (CAB-03).
 pub(crate) async fn sync_email_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
     email: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
+    let Some(user_id) = portal_user_of_lead(&mut **tx, lead_id).await? else {
+        return Ok(None);
+    };
+    if crate::routes::lead_portal_guardians::has_other_active_links(tx, user_id, lead_id).await? {
+        return Ok(None);
+    }
     sqlx::query_scalar(
         r#"UPDATE users u
            SET email = $2, updated_at = now()
            FROM leads l
            WHERE l.id = $1
              AND u.id = l.portal_user_id
+             AND u.role = 'patient'
              AND lower(btrim(u.email)) <> $2
            RETURNING u.id"#,
     )
@@ -546,12 +686,19 @@ pub(crate) async fn sync_email_in_tx(
 /// name was written, in the same transaction. Returns the login when its name
 /// changed.
 ///
-/// A converted lead is left alone: its login is the patient's account now and
-/// the patient record owns the name. A deleted lead holds placeholders only.
+/// A converted lead or a login shared with another lead/patient is left alone:
+/// its login is shared or owned by the patient record. A deleted lead holds
+/// placeholders only.
 pub(crate) async fn sync_name_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lead_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
+    let Some(user_id) = portal_user_of_lead(&mut **tx, lead_id).await? else {
+        return Ok(None);
+    };
+    if crate::routes::lead_portal_guardians::has_other_active_links(tx, user_id, lead_id).await? {
+        return Ok(None);
+    }
     sqlx::query_scalar(
         r#"WITH lead_name AS (
                SELECT portal_user_id AS user_id,
@@ -644,8 +791,10 @@ pub(crate) async fn anonymize_and_disable_in_tx(
 ) -> Result<(), sqlx::Error> {
     // The row stays (audit rows and documents refer to it) without anything
     // that identifies the person; the random hash makes the login unusable.
-    let unusable_hash = password::hash_password(&password_policy::generate_one_time_password())
-        .map_err(|error| sqlx::Error::Protocol(format!("hash portal password: {error}")))?;
+    let unusable_hash =
+        password::hash_password_async(password_policy::generate_one_time_password())
+            .await
+            .map_err(|error| sqlx::Error::Protocol(format!("hash portal password: {error}")))?;
     sqlx::query(
         r#"UPDATE users
            SET email = 'deleted-lead-' || id::text || '@invalid',
@@ -662,13 +811,7 @@ pub(crate) async fn anonymize_and_disable_in_tx(
     .bind(&unusable_hash)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "UPDATE token_families SET is_revoked = true, revoked_reason = 'lead_purged'
-         WHERE user_id = $1 AND NOT is_revoked",
-    )
-    .bind(user_id)
-    .execute(&mut **tx)
-    .await?;
+    crate::auth::tokens::revoke_all_families_in_tx(tx, user_id, "lead_purged").await?;
     sqlx::query(
         "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
          WHERE user_id = $1 AND status IN ('pending', 'approved')",
@@ -710,7 +853,8 @@ pub async fn link_to_patient_in_tx(
            JOIN users u ON u.id = l.portal_user_id AND u.role = 'patient' AND u.is_active
            WHERE l.id = $1 AND NOT {OWN_LOGIN_CLOSED_SQL}
            ON CONFLICT (patient_id, user_id)
-           DO UPDATE SET revoked_at = NULL, source = 'manual'"#,
+           DO UPDATE SET revoked_at = NULL, source = 'manual'
+           WHERE patient_assignments.manually_revoked_at IS NULL"#,
     )))
     .bind(lead_id)
     .bind(patient_id)
@@ -725,7 +869,9 @@ pub async fn link_to_patient_in_tx(
            JOIN users u ON u.id = a.user_id AND u.role = 'patient' AND u.is_active
            WHERE l.id = $1 AND {OWN_LOGIN_CLOSED_SQL}
              AND a.kind = 'guardian' AND a.revoked_at IS NULL
-           ON CONFLICT (patient_id, user_id) DO UPDATE SET revoked_at = NULL, source = 'lead_guardian'
+           ON CONFLICT (patient_id, user_id)
+           DO UPDATE SET revoked_at = NULL, source = 'lead_guardian'
+           WHERE patient_assignments.manually_revoked_at IS NULL
            RETURNING user_id"#,
     )))
     .bind(lead_id)
@@ -1525,25 +1671,16 @@ async fn issue_lead_portal_access(
     }
 
     let portal_user: Option<Uuid> = lead.try_get("portal_user_id").ok().flatten();
-    // A login that reaches a patient record is that record's: replacing its
-    // password needs the same access as the patient's own route (leads have no
-    // pool, and the password goes to the member of staff; QA 2026-10-30).
-    let own_patients: Vec<Uuid> = match portal_user {
-        Some(user_id) => match sqlx::query_scalar(
-            r#"SELECT patient_id FROM patient_assignments
-               WHERE user_id = $1 AND revoked_at IS NULL AND source <> 'lead_guardian'"#,
-        )
-        .bind(user_id)
-        .fetch_all(&mut *tx)
-        .await
-        {
-            Ok(ids) => ids,
-            Err(error) => return internal(error, lead_id, "load own patient records"),
-        },
-        None => Vec::new(),
-    };
     let converted_patient: Option<Uuid> = lead.try_get("converted_patient_id").ok().flatten();
-    for patient_id in own_patients.into_iter().chain(converted_patient) {
+    // Enforce centralized credential-management scope across ALL active patient
+    // links (including `source = 'lead_guardian'` and converted leads; CAB-02).
+    if let Some(user_id) = portal_user {
+        if let Err(response) =
+            require_credential_management_scope(&state, &auth, user_id, converted_patient).await
+        {
+            return response;
+        }
+    } else if let Some(patient_id) = converted_patient {
         match crate::routes::patients::has_patient_edit_access(&state, &auth, patient_id).await {
             Ok(true) => {}
             Ok(false) => {
@@ -1643,13 +1780,15 @@ async fn issue_lead_portal_access(
             .await
             .ok()
             .flatten();
-        return Json(json!({
-            "user_id": user_id,
-            "email": email,
-            "created": false,
-            "one_time_password": one_time_password,
-        }))
-        .into_response();
+        return with_no_store(
+            Json(json!({
+                "user_id": user_id,
+                "email": email,
+                "created": false,
+                "one_time_password": one_time_password,
+            }))
+            .into_response(),
+        );
     }
 
     if crate::routes::leads::is_minor_on(
@@ -1685,7 +1824,7 @@ async fn issue_lead_portal_access(
         Ok(account) => account,
         Err(error) if is_unique_violation(&error) => {
             return match email_owner(&state.db, &email, None).await {
-                Ok(Some(owner)) => email_taken_response(owner),
+                Ok(Some(owner)) => email_taken_response_for_caller(&state, &auth, owner).await,
                 _ => err(StatusCode::CONFLICT, "Email already belongs to an account"),
             };
         }
@@ -1702,11 +1841,13 @@ async fn issue_lead_portal_access(
     if let Err(error) = tx.commit().await {
         return internal(error, lead_id, "commit create");
     }
-    (
-        StatusCode::CREATED,
-        Json(new_account_payload(&account, auth.role)),
+    with_no_store(
+        (
+            StatusCode::CREATED,
+            Json(new_account_payload(&account, auth.role)),
+        )
+            .into_response(),
     )
-        .into_response()
 }
 
 pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {

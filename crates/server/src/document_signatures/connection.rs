@@ -54,8 +54,10 @@ pub async fn current_provider(state: &AppState) -> Result<Option<Arc<Provider>>,
     }
     let plaintext = state
         .message_keys
-        .decrypt_to_string(
+        .decrypt_to_string_aad(
             &row.get::<String, _>("key_id"),
+            crate::crypto::Domain::SignatureCredentials,
+            b"signature_provider_connection:singleton",
             &row.get::<Vec<u8>, _>("ciphertext"),
             &row.get::<Vec<u8>, _>("nonce"),
         )
@@ -161,7 +163,11 @@ async fn persist_connection(
     let plaintext = json!({"service":"document-signatures-DE-v1","username":body.username,"api_key":body.api_key.expose_secret(),"mode":body.mode});
     let (ciphertext, nonce, key_id) = state
         .message_keys
-        .encrypt_str(&plaintext.to_string())
+        .encrypt_str_aad(
+            crate::crypto::Domain::SignatureCredentials,
+            b"signature_provider_connection:singleton",
+            &plaintext.to_string(),
+        )
         .map_err(|_| {
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,

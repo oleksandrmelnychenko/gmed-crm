@@ -15,6 +15,14 @@ export function orderPhaseTone(phase: string): StatusTone {
   }
 }
 
+export function orderAccentClass(phase: string, status: string) {
+  if (status === "completed") return "bg-emerald-500";
+  if (status === "cancelled") return "bg-rose-500";
+  if (status === "paused") return "bg-amber-500";
+  if (phase === "execution" || phase === "closure") return "bg-sky-500";
+  return "bg-primary";
+}
+
 export function orderStatusTone(status: string): StatusTone {
   switch (status) {
     case "active":

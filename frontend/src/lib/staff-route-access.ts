@@ -151,7 +151,6 @@ const ROLES_PATIENTS = [
   "teamlead_interpreter",
   "interpreter",
   "concierge",
-  "it_admin",
 ] as const satisfies readonly StaffRole[];
 
 /** `crates/server/src/routes/providers.rs:132` (`list_providers`) */

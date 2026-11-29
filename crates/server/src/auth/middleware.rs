@@ -1,7 +1,9 @@
+use std::net::SocketAddr;
+
 use axum::{
     Json,
     extract::{
-        Request, State,
+        ConnectInfo, Request, State,
         ws::{Message as WsMessage, WebSocket},
     },
     http::StatusCode,
@@ -130,6 +132,44 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
         Ok(value) => value,
         Err(response) => return response,
     };
+
+    let settings = state.settings.get().await;
+    if settings.ip_whitelist_enabled {
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        let ip = crate::rate_limit::client_ip(req.headers(), peer);
+        if crate::routes::auth::blocked_by_ip_whitelist(&state, ip.as_deref()).await {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "ip_blocked",
+                    "message": "Access denied from this IP address"
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    if settings.maintenance_mode
+        && !matches!(auth_user.role, Role::Ceo | Role::ItAdmin)
+        && !is_maintenance_allowed_path(req.uri().path())
+    {
+        let message = if settings.maintenance_message.trim().is_empty() {
+            "System is currently under maintenance. Please try again later.".to_string()
+        } else {
+            settings.maintenance_message.clone()
+        };
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "maintenance_mode",
+                "message": message
+            })),
+        )
+            .into_response();
+    }
 
     if auth_user.role == Role::Patient
         && let Some(value) = req.headers().get("x-patient-id")
@@ -285,6 +325,13 @@ pub fn password_change_required(
     password_reset_required || password_expired
 }
 
+/// Endpoints non-admin users may still call while maintenance mode is active
+/// (inspecting own status or signing out).
+fn is_maintenance_allowed_path(path: &str) -> bool {
+    let path = path.strip_prefix("/api/v1").unwrap_or(path);
+    matches!(path, "/me" | "/auth/logout" | "/auth/logout-all")
+}
+
 /// Endpoints a session may still call while a password change is pending:
 /// identity, the change itself, and leaving.
 pub(crate) fn is_password_change_allowed_path(path: &str) -> bool {
@@ -346,7 +393,7 @@ async fn revalidate_auth_user_status(
     }
 
     let row = sqlx::query(
-        "SELECT role, is_active, password_reset_required, password_changed_at
+        "SELECT email, role, is_active, locked_until, password_reset_required, password_changed_at
          FROM users WHERE id = $1",
     )
     .bind(auth.user_id)
@@ -361,6 +408,14 @@ async fn revalidate_auth_user_status(
     };
     use sqlx::Row as _;
     if !row.try_get::<bool, _>("is_active").unwrap_or(false) {
+        return Err(unauthorized());
+    }
+    let locked_until: Option<DateTime<Utc>> = row.try_get("locked_until").unwrap_or_default();
+    if locked_until.is_some_and(|until| until > Utc::now()) {
+        return Err(unauthorized());
+    }
+    let email: String = row.try_get("email").unwrap_or_default();
+    if crate::routes::users::email_is_blocked_external_staff(&state.db, &email).await {
         return Err(unauthorized());
     }
     let settings = state.settings.get().await;
@@ -439,30 +494,47 @@ pub(crate) fn release_workspace_allows_path(role: Role, path: &str) -> bool {
 
 /// Coarse realtime filter: an event class is delivered only to roles holding
 /// a capability for its module, so a technical admin never receives task,
-/// patient, finance or chat events even when it is targeted directly. Event
-/// classes without a mapping fall through to the per-event authorization.
+/// patient, finance or chat events even when it is targeted directly. Unknown
+/// event classes fail closed.
 pub(crate) fn release_workspace_allows_realtime_event(role: Role, event_type: &str) -> bool {
     if role == Role::Patient {
         return true;
     }
+    let module = event_type.split('.').next().unwrap_or_default();
+    if matches!(
+        module,
+        "notification" | "notifications" | "announcement" | "realtime"
+    ) {
+        return true;
+    }
     match realtime_event_capabilities(event_type) {
         Some(required) => role.can_any(required),
-        None => true,
+        None => false,
     }
 }
 
 fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]> {
     use Capability as C;
+    // Clinical and medication events require explicit medical view access so
+    // non-clinical roles with PatientsView (Billing, Concierge, Interpreter)
+    // never receive live clinical PHI notifications.
+    if matches!(
+        event_type,
+        "patient.clinical_updated" | "patient.bmp_import_confirmed"
+    ) || event_type.starts_with("patient.medication_")
+    {
+        return Some(&[C::PatientsMedicalView]);
+    }
     let module = event_type.split('.').next().unwrap_or_default();
     let required: &'static [Capability] = match module {
         "concierge_operational_item" | "task" | "crm_project" | "concierge_expense" => {
             &[C::TasksUse]
         }
+        "case" => &[C::PatientsMedicalView],
         "patient"
         | "recommendation"
         | "reminder"
         | "workflow_checklist_item"
-        | "case"
         | "consent"
         | "appointment_checklist"
         | "scan"
@@ -482,8 +554,9 @@ fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]
         "concierge_service" | "service_package" => &[C::ServicesView],
         "feedback" => &[C::FeedbackView],
         "messages" => &[C::ChatUse],
-        "privacy_request" => &[C::AdminCompliance, C::PatientsView],
+        "privacy_request" => &[C::AdminCompliance, C::ComplianceView],
         "user" => &[C::UsersView],
+        "session" | "pending_login" => &[C::AdminSecurity, C::AdminSessions, C::UsersManage],
         "security"
         | "access_policy"
         | "system_setting"
@@ -829,6 +902,52 @@ mod tests {
         assert!(release_workspace_allows_realtime_event(
             Role::ItAdmin,
             "announcement.created"
+        ));
+
+        // Clinical & medication events require PatientsMedicalView.
+        assert!(release_workspace_allows_realtime_event(
+            Role::PatientManager,
+            "patient.medication_expiry_flagged"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Billing,
+            "patient.medication_expiry_flagged"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Concierge,
+            "patient.clinical_updated"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Billing,
+            "case.updated"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Concierge,
+            "case.updated"
+        ));
+
+        // Privacy requests require compliance access, not generic PatientsView.
+        assert!(release_workspace_allows_realtime_event(
+            Role::Ceo,
+            "privacy_request.created"
+        ));
+        assert!(release_workspace_allows_realtime_event(
+            Role::ItAdmin,
+            "privacy_request.created"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Billing,
+            "privacy_request.created"
+        ));
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Concierge,
+            "privacy_request.created"
+        ));
+
+        // Unknown event modules fail closed.
+        assert!(!release_workspace_allows_realtime_event(
+            Role::PatientManager,
+            "unknown_future_module.created"
         ));
     }
 }

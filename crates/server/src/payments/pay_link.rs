@@ -7,7 +7,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     response::Response,
     routing::get,
@@ -20,15 +20,21 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::mollie_connection;
-use super::mollie_payments::{ReturnTo, SyncOutcome, start_invoice_payment, sync_mollie_payment};
+use super::mollie_payments::{
+    ReturnTo, SyncOutcome, SyncTrigger, start_invoice_payment, sync_mollie_payment_with,
+};
 use crate::mail::coded;
-use crate::routes::invoices::advance_application::invoice_amount_to_pay;
+use crate::routes::invoices::advance_application::{
+    invoice_amount_to_pay, invoice_amount_to_pay_on,
+};
 use crate::state::AppState;
 
 const TOKEN_BYTES: usize = 32;
 
 pub fn public_router() -> Router<AppState> {
-    Router::new().route("/public/pay/{token}", get(open).post(pay))
+    Router::new()
+        .route("/public/pay/{token}", get(open).post(pay))
+        .layer(DefaultBodyLimit::max(8 * 1024))
 }
 
 fn hash_token(token: &str) -> Vec<u8> {
@@ -40,7 +46,8 @@ fn is_token(value: &str) -> bool {
 }
 
 /// The URL to print on the invoice PDF being stored, or `None` when no QR
-/// belongs on it: Mollie off, nothing to pay, or a link issued before (its
+/// belongs on it: Mollie off, nothing to pay (including after unapplied paid
+/// advances of the same order and recipient), or a link issued before (its
 /// token cannot be read back). Runs inside the release transaction.
 pub async fn pay_link_for_pdf(
     conn: &mut sqlx::PgConnection,
@@ -53,13 +60,9 @@ pub async fn pay_link_for_pdf(
     if !mollie_connection::is_enabled_on(conn).await? {
         return Ok(None);
     }
-    let open = sqlx::query_scalar::<_, Decimal>(
-        r#"SELECT total_gross - credited_amount - paid_amount - prepayment_applied_amount
-           FROM invoices WHERE id = $1 AND status NOT IN ('draft', 'cancelled')"#,
-    )
-    .bind(invoice_id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let open = invoice_amount_to_pay_on(&mut *conn, invoice_id)
+        .await?
+        .map(crate::money::round_cents);
     if open.is_none_or(|open| open <= Decimal::ZERO) {
         return Ok(None);
     }
@@ -101,7 +104,9 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
                   invoice.total_gross, invoice.credited_amount
            FROM invoice_pay_links link
            JOIN invoices invoice ON invoice.id = link.invoice_id
-           WHERE link.token_hash = $1"#,
+           WHERE link.token_hash = $1
+             AND link.revoked_at IS NULL
+             AND (link.expires_at IS NULL OR link.expires_at > now())"#,
     )
     .bind(hash_token(token))
     .fetch_optional(&state.db)
@@ -109,58 +114,133 @@ async fn load(state: &AppState, token: &str, returned: bool) -> Result<(Uuid, Va
     .map_err(failed)?
     .ok_or_else(not_found)?;
     let invoice_id: Uuid = row.get("id");
-    // The latest checkout of this link still in the works: read it back from
-    // Mollie first (books it when paid; the webhook may be late or, on a local
-    // stack, never come).
-    let pending = sqlx::query_scalar::<_, String>(
-        r#"SELECT mollie_id FROM mollie_payments
-           WHERE invoice_id = $1 AND source = 'pay_link' AND payment_transaction_id IS NULL
-             AND booking_problem IS NULL
-             AND status IN ('open', 'pending', 'authorized')
-             AND created_at > now() - interval '1 day'
-           ORDER BY created_at DESC LIMIT 1"#,
-    )
-    .bind(invoice_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(failed)?;
+    let connected = mollie_connection::current(state).await.ok().flatten();
+
+    // Sync all unsettled payments for this invoice across all channels
+    // (portal or pay link, up to 14 days for SEPA transfers) when Mollie is
+    // connected, including `unverified` rows and any unbooked `paid` row.
+    // Debounce unauthenticated GET polls (when not returning from Mollie) so
+    // repeated page reloads cannot exhaust outbound Mollie API rate limits.
     let mut in_progress = false;
-    if let Some(mollie_id) = pending
-        && let Ok(SyncOutcome::Status(status)) = sync_mollie_payment(state, &mollie_id).await
-    {
-        // A started but unpaid checkout keeps the button (it reopens the
-        // same checkout) unless the payer just came back from it.
-        in_progress =
-            matches!(status.as_str(), "pending" | "authorized") || (returned && status == "open");
+    let mut sync_failed = false;
+    let mut booking_problem: Option<String> = None;
+    if let Some(ref conn) = connected {
+        let pending_rows = sqlx::query(
+            r#"SELECT mollie_id, source, status, booking_problem,
+                      (last_synced_at IS NULL OR last_synced_at < now() - interval '10 seconds') AS due_for_sync
+               FROM mollie_payments
+               WHERE invoice_id = $1
+                 AND mode = $2
+                 AND payment_transaction_id IS NULL
+                 AND (
+                     (status IN ('open', 'pending', 'authorized')
+                      AND created_at > now() - interval '14 days')
+                     OR status = 'paid'
+                 )
+               ORDER BY created_at DESC"#,
+        )
+        .bind(invoice_id)
+        .bind(conn.mode)
+        .fetch_all(&state.db)
+        .await
+        .map_err(failed)?;
+        for pending in pending_rows {
+            let mollie_id: String = pending.get("mollie_id");
+            let source: String = pending.get("source");
+            let cached_status: String = pending.get("status");
+            let cached_problem: Option<String> = pending.get("booking_problem");
+            let due_for_sync: bool = pending.get("due_for_sync");
+            if !returned && !due_for_sync {
+                if let Some(problem) = cached_problem {
+                    if booking_problem.is_none() {
+                        booking_problem = Some(problem);
+                    }
+                    if matches!(cached_status.as_str(), "pending" | "authorized") {
+                        in_progress = true;
+                    }
+                } else if matches!(cached_status.as_str(), "pending" | "authorized") {
+                    in_progress = true;
+                }
+                continue;
+            }
+            match sync_mollie_payment_with(state, &mollie_id, SyncTrigger::StatusPoll).await {
+                Ok(SyncOutcome::Status {
+                    status,
+                    booking_problem: Some(problem),
+                }) => {
+                    if booking_problem.is_none() {
+                        booking_problem = Some(problem);
+                    }
+                    if matches!(status.as_str(), "pending" | "authorized") {
+                        in_progress = true;
+                    }
+                }
+                Ok(SyncOutcome::Status {
+                    status,
+                    booking_problem: None,
+                }) => {
+                    // Pending/authorized blocks a second checkout from any channel;
+                    // an abandoned `open` checkout keeps the button unless the payer
+                    // just returned from this pay link's checkout.
+                    if matches!(status.as_str(), "pending" | "authorized")
+                        || (returned && source == "pay_link" && status == "open")
+                    {
+                        in_progress = true;
+                    }
+                }
+                Ok(SyncOutcome::Unknown) => {}
+                Err(_) => {
+                    // Mollie could not be reached to confirm whether the active
+                    // checkout succeeded: do not invite a duplicate payment.
+                    sync_failed = true;
+                }
+            }
+        }
+    } else {
+        booking_problem = sqlx::query_scalar::<_, String>(
+            r#"SELECT booking_problem
+               FROM mollie_payments
+               WHERE invoice_id = $1
+                 AND payment_transaction_id IS NULL
+                 AND booking_problem IS NOT NULL
+                 AND (status = 'paid' OR booking_problem = 'authorized_capture_required')
+               ORDER BY created_at DESC
+               LIMIT 1"#,
+        )
+        .bind(invoice_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(failed)?;
     }
+
     let to_pay = invoice_amount_to_pay(&state.db, invoice_id)
         .await
         .map_err(failed)?
         .map(|amount| crate::money::round_cents(amount).max(Decimal::ZERO));
     let closed = row.get::<String, _>("status") == "cancelled"
         || row.get::<Decimal, _>("credited_amount") >= row.get::<Decimal, _>("total_gross");
-    let connected = mollie_connection::current(state)
-        .await
-        .ok()
-        .flatten()
-        .is_some();
-    let link_state = match to_pay {
-        _ if closed => "closed",
-        None => "closed",
-        Some(amount) if amount.is_zero() => "paid",
-        Some(_) if in_progress => "processing",
-        Some(_) if !connected => "unavailable",
-        Some(_) => "payable",
+    let link_state = if booking_problem.is_some() {
+        "booking_problem"
+    } else {
+        match to_pay {
+            _ if closed => "closed",
+            None => "closed",
+            Some(amount) if amount.is_zero() => "paid",
+            Some(_) if in_progress => "processing",
+            Some(_) if connected.is_none() || sync_failed => "unavailable",
+            Some(_) => "payable",
+        }
     };
-    Ok((
-        invoice_id,
-        json!({
-            "invoice_number": row.get::<Option<String>, _>("invoice_number"),
-            "amount_to_pay": to_pay.map(super::mollie_client::mollie_amount),
-            "currency": row.get::<String, _>("currency"),
-            "state": link_state,
-        }),
-    ))
+    let mut payload = json!({
+        "invoice_number": row.get::<Option<String>, _>("invoice_number"),
+        "amount_to_pay": to_pay.map(super::mollie_client::mollie_amount),
+        "currency": row.get::<String, _>("currency"),
+        "state": link_state,
+    });
+    if let Some(problem) = booking_problem {
+        payload["booking_problem"] = json!(problem);
+    }
+    Ok((invoice_id, payload))
 }
 
 /// `GET /public/pay/{token}`: number, amount to pay, currency, state.

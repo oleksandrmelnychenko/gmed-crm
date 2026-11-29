@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { LoaderCircle, Trash2 } from "lucide-react";
+import { ArrowRight, CalendarClock, ClipboardList, FileSpreadsheet, LoaderCircle, ReceiptText, Trash2 } from "lucide-react";
 
+import { StaffLink } from "@/components/staff-link";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -19,8 +20,10 @@ import {
   EmptyCell,
   TabLoader,
 } from "@/components/ui-shell";
+import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
+import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 import { discardOrderDraft } from "../../data/repeat-intakes-api";
@@ -44,30 +47,38 @@ type PatientOrdersDictionary = {
 };
 
 type PatientOrdersTabProps = {
+  canCreateOrders?: boolean;
   emptyLabel: string;
   formatDate: (value?: string | null, fallback?: string) => string;
   onDraftDeleted: () => void;
   onOpenOrder: (orderId: string) => void;
   orderPhaseLabel: (value: string) => string;
   orders: OrderItem[];
+  patientId?: string;
   statusColors: Record<string, string>;
   statusLabel: (status: string) => string;
   t: PatientOrdersDictionary;
   tabLoading: boolean;
 };
 
+const ORDER_PHASE_STEPS = ["discovery", "intake", "execution", "closure", "followup"] as const;
+
 export function PatientOrdersTab({
+  canCreateOrders,
   emptyLabel,
   formatDate,
   onDraftDeleted,
   onOpenOrder,
   orderPhaseLabel,
   orders,
+  patientId,
   statusColors,
   statusLabel,
   tabLoading,
 }: PatientOrdersTabProps) {
+  const { user } = useAuth();
   const { t: dict, lang } = useLang();
+  const canDeleteDraft = canCreateOrders ?? hasCapability(user, "orders.edit");
   const labelLang = lang === "de" ? "de" : "ru";
   const orderNumberLabel = dict.uiText["orders_auftrag"] ?? "orders_auftrag";
   const [deleteTarget, setDeleteTarget] = useState<OrderItem | null>(null);
@@ -75,7 +86,7 @@ export function PatientOrdersTab({
   const [deleteError, setDeleteError] = useState("");
 
   async function deleteDraft() {
-    if (!deleteTarget) return;
+    if (!canDeleteDraft || !deleteTarget) return;
     setDeleteBusy(true);
     setDeleteError("");
     try {
@@ -242,6 +253,16 @@ export function PatientOrdersTab({
         : allColumns,
     [allColumns, readsOrderPart],
   );
+  const activeOrders = useMemo(
+    () =>
+      orders.filter(
+        (item) =>
+          item.status === "active" ||
+          item.status === "paused" ||
+          (item.intake_state === "draft" && item.status !== "cancelled"),
+      ),
+    [orders],
+  );
 
   return (
     <>
@@ -251,40 +272,193 @@ export function PatientOrdersTab({
         ) : orders.length === 0 ? (
           <EmptyCell>{emptyLabel}</EmptyCell>
         ) : (
-          <DataTableSurface
-            rows={orders}
-            pagination={{pageSize: 50, resetKey: orders.map((item) => item.id).join(":")}}
-            columns={visibleColumns}
-            rowId={(item) => item.id}
-            dictionary={dict as unknown as Record<string, string>}
-            emptyState={<EmptyCell>{emptyLabel}</EmptyCell>}
-            onRowClick={(item) => onOpenOrder(item.id)}
-            rowActions={(item) =>
-              item.intake_state === "draft" && item.status !== "cancelled" ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  aria-label={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
-                  title={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setDeleteError("");
-                    setDeleteTarget(item);
-                  }}
-                >
-                  <Trash2 aria-hidden="true" className="size-3.5" />
-                </Button>
-              ) : null
-            }
-            rowActionsWidth={52}
-          />
+          <>
+            {activeOrders.length > 0 ? (
+              <section
+                data-testid="patient-active-orders-spotlight"
+                className="space-y-2.5"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <ClipboardList className="size-3.5" />
+                  {labelLang === "de"
+                    ? `Aktive Aufträge & Entwürfe (${activeOrders.length})`
+                    : `Активные заказы и черновики (${activeOrders.length})`}
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {activeOrders.map((order) => {
+                    const phaseIdx = ORDER_PHASE_STEPS.indexOf(
+                      order.phase as (typeof ORDER_PHASE_STEPS)[number],
+                    );
+                    const amount = orderAmount(order);
+                    const isDraft =
+                      order.intake_state === "draft" && order.status !== "cancelled";
+                    const period = [
+                      order.date_from ? formatDate(order.date_from) : "",
+                      order.date_to ? formatDate(order.date_to) : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" – ");
+                    const concern = !readsOrderPart
+                      ? (order.needs_description ?? "")
+                          .split("\n")
+                          .map((line) => line.trim())
+                          .find((line) => line.length > 0 && !/^[^:]{1,40}:/.test(line)) ??
+                        (order.needs_description ?? "").split("\n")[0]?.trim()
+                      : "";
+
+                    return (
+                      <article
+                        key={order.id}
+                        className="flex flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-xs font-semibold text-foreground">
+                                {order.order_number}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "rounded-full text-[10px]",
+                                  statusColors[order.status] ?? "",
+                                )}
+                              >
+                                {isDraft
+                                  ? labelLang === "de"
+                                    ? "Entwurf"
+                                    : "Черновик"
+                                  : statusLabel(order.status)}
+                              </Badge>
+                              <Badge variant="secondary" className="rounded-full text-[10px]">
+                                {phaseIdx >= 0
+                                  ? `${phaseIdx + 1}/5 · ${orderPhaseLabel(order.phase)}`
+                                  : orderPhaseLabel(order.phase)}
+                              </Badge>
+                            </div>
+                            {!readsOrderPart && amount ? (
+                              <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                                {amount}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {phaseIdx >= 0 ? (
+                            <div className="grid grid-cols-5 gap-1" aria-hidden>
+                              {ORDER_PHASE_STEPS.map((step, index) => (
+                                <div
+                                  key={step}
+                                  className={cn(
+                                    "h-1.5 rounded-full",
+                                    index < phaseIdx
+                                      ? "bg-emerald-500"
+                                      : index === phaseIdx
+                                        ? "bg-primary"
+                                        : "bg-muted",
+                                  )}
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+
+                          {concern ? (
+                            <p className="line-clamp-2 text-xs text-foreground">{concern}</p>
+                          ) : null}
+                          {period ? (
+                            <p className="text-[11px] text-muted-foreground">
+                              {ORDER_TAB_LABELS.period[labelLang]}:{" "}
+                              <span className="font-mono text-foreground">{period}</span>
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-8 gap-1.5 rounded-lg text-xs"
+                            onClick={() => onOpenOrder(order.id)}
+                          >
+                            {isDraft
+                              ? labelLang === "de"
+                                ? "Entwurf fortsetzen"
+                                : "Продолжить"
+                              : labelLang === "de"
+                                ? "Öffnen"
+                                : "Открыть заказ"}
+                            <ArrowRight className="size-3.5" />
+                          </Button>
+                          {!isDraft && !readsOrderPart ? (
+                            <>
+                              <StaffLink
+                                to={`/orders/${order.id}${patientId ? `?patient=${encodeURIComponent(patientId)}&` : "?"}section=planning`}
+                                className={buttonVariants({ variant: "outline", size: "sm" })}
+                              >
+                                <CalendarClock className="size-3.5" />
+                                {labelLang === "de" ? "Plan" : "План"}
+                              </StaffLink>
+                              <StaffLink
+                                to={`/orders/${order.id}${patientId ? `?patient=${encodeURIComponent(patientId)}&` : "?"}section=commercial`}
+                                className={buttonVariants({ variant: "outline", size: "sm" })}
+                              >
+                                <FileSpreadsheet className="size-3.5" />
+                                {labelLang === "de" ? "KV" : "Смета"}
+                              </StaffLink>
+                              <StaffLink
+                                to={`/orders/${order.id}${patientId ? `?patient=${encodeURIComponent(patientId)}&` : "?"}section=commercial&sub=invoices`}
+                                className={buttonVariants({ variant: "outline", size: "sm" })}
+                              >
+                                <ReceiptText className="size-3.5" />
+                                {labelLang === "de" ? "Rechnungen" : "Счета"}
+                              </StaffLink>
+                            </>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
+            <DataTableSurface
+              rows={orders}
+              pagination={{pageSize: 50, resetKey: orders.map((item) => item.id).join(":")}}
+              columns={visibleColumns}
+              rowId={(item) => item.id}
+              dictionary={dict as unknown as Record<string, string>}
+              emptyState={<EmptyCell>{emptyLabel}</EmptyCell>}
+              onRowClick={(item) => onOpenOrder(item.id)}
+              rowActions={
+                canDeleteDraft
+                  ? (item) =>
+                      item.intake_state === "draft" && item.status !== "cancelled" ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
+                          title={labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setDeleteError("");
+                            setDeleteTarget(item);
+                          }}
+                        >
+                          <Trash2 aria-hidden="true" className="size-3.5" />
+                        </Button>
+                      ) : null
+                  : undefined
+              }
+              rowActionsWidth={52}
+            />
+          </>
         )}
       </TabsContent>
 
       <Dialog
-        open={Boolean(deleteTarget)}
+        open={canDeleteDraft && Boolean(deleteTarget)}
         onOpenChange={(open) => {
           if (!open && !deleteBusy) {
             setDeleteTarget(null);
@@ -308,7 +482,7 @@ export function PatientOrdersTab({
             <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
               {labelLang === "de" ? "Abbrechen" : "Отмена"}
             </Button>
-            <Button type="button" variant="destructive" disabled={deleteBusy} onClick={() => void deleteDraft()}>
+            <Button type="button" variant="destructive" data-action="write" disabled={deleteBusy} onClick={() => void deleteDraft()}>
               {deleteBusy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Trash2 aria-hidden="true" className="size-3.5" />}
               {labelLang === "de" ? "Entwurf löschen" : "Удалить черновик"}
             </Button>

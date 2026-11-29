@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, CreditCard, Globe, LoaderCircle, ReceiptText } from "lucide-react";
+import { AlertTriangle, CircleCheck, CreditCard, Globe, LoaderCircle, ReceiptText, RefreshCw } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { GmedWordmark } from "@/components/gmed-wordmark";
@@ -13,6 +13,7 @@ import {
   formatPayAmount,
   payLangFrom,
   payLinkMessage,
+  payLinkStartErrorMessage,
   startPayLinkPayment,
   type PayLinkInfo,
 } from "./pay-link-model";
@@ -29,16 +30,49 @@ export function PayLinkPage() {
   const [info, setInfo] = useState<PayLinkInfo | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [polling, setPolling] = useState(true);
+  const [checkingStatus, setCheckingStatus] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPayLink(token, returned)
-      .then((value) => {
-        if (!cancelled) setInfo(value);
-      })
-      .catch((error) => {
-        if (!cancelled) setProblem(error instanceof PayLinkError && error.status === 404 ? text.notFound : text.failed);
-      });
+    setPolling(true);
+    void (async () => {
+      try {
+        const attempts = returned ? 4 : 1;
+        for (let attempt = 0; attempt < attempts && !cancelled; attempt += 1) {
+          let latest: PayLinkInfo;
+          try {
+            latest = await fetchPayLink(token, returned);
+            if (!cancelled) setInfo(latest);
+          } catch (error) {
+            if (!cancelled) {
+              setProblem(error instanceof PayLinkError && error.status === 404 ? text.notFound : text.failed);
+            }
+            return;
+          }
+          if (latest.state !== "processing") break;
+          if (attempt + 1 < attempts) {
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+          }
+        }
+        // Drop `?done=1` once the return check finished so reloading after an
+        // abandoned checkout shows the pay button again instead of sticking in
+        // `processing` (real `pending`/`authorized` payments still report
+        // `processing` without `?done=1`).
+        if (!cancelled && returned && typeof window !== "undefined") {
+          const next = new URLSearchParams(window.location.search);
+          next.delete("done");
+          const rest = next.toString();
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${window.location.pathname}${rest ? `?${rest}` : ""}`,
+          );
+        }
+      } finally {
+        if (!cancelled) setPolling(false);
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -51,9 +85,31 @@ export function PayLinkPage() {
     try {
       const started = await startPayLinkPayment(token);
       window.location.assign(started.checkout_url);
-    } catch {
+    } catch (error) {
       setBusy(false);
-      setProblem(text.failed);
+      setProblem(payLinkStartErrorMessage(error, lang));
+      if (error instanceof PayLinkError && error.status === 409) {
+        try {
+          const refreshed = await fetchPayLink(token, false);
+          setInfo(refreshed);
+        } catch {
+          // Keep the localized 409 message if refreshing fails.
+        }
+      }
+    }
+  }
+
+  async function checkStatus() {
+    if (checkingStatus) return;
+    setCheckingStatus(true);
+    setProblem("");
+    try {
+      const latest = await fetchPayLink(token, true);
+      setInfo(latest);
+    } catch (error) {
+      setProblem(error instanceof PayLinkError && error.status === 404 ? text.notFound : text.failed);
+    } finally {
+      setCheckingStatus(false);
     }
   }
 
@@ -94,11 +150,37 @@ export function PayLinkPage() {
                 <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
                 {message}
               </p>
+            ) : info?.state === "booking_problem" ? (
+              <p
+                role="alert"
+                data-testid="pay-link-booking-problem"
+                className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm leading-6 font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+              >
+                <AlertTriangle aria-hidden="true" className="mt-1 size-4 shrink-0" />
+                <span>{message}</span>
+              </p>
             ) : (
               <p role="status" className="text-sm leading-6 text-muted-foreground">{message}</p>
             )
           ) : null}
           {problem ? <p role="alert" className="text-sm leading-6 text-destructive">{problem}</p> : null}
+          {info?.state === "processing" && !polling ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 w-full gap-2 sm:w-auto"
+              disabled={checkingStatus}
+              onClick={() => void checkStatus()}
+              data-testid="pay-link-check-status"
+            >
+              {checkingStatus ? (
+                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw aria-hidden="true" className="size-4" />
+              )}
+              {text.checkStatus}
+            </Button>
+          ) : null}
           {info?.state === "payable" ? (
             <Button type="button" className="h-10 w-full gap-2 sm:w-auto" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
               {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <CreditCard aria-hidden="true" className="size-4" />}

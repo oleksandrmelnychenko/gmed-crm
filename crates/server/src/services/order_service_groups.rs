@@ -245,7 +245,10 @@ pub async fn generate_order_service_group_lines_checked(
         let existing_id = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT id
                FROM order_leistungen
-               WHERE source_service_group_participant_id = $1"#,
+               WHERE source_service_group_participant_id = $1
+                 AND status <> 'cancelled'
+               ORDER BY created_at DESC, id DESC
+               LIMIT 1"#,
         )
         .bind(participant.id)
         .fetch_optional(&mut *tx)
@@ -464,12 +467,19 @@ pub async fn preview_order_service_group_lines(
                   participant.quantity_override,
                   participant.unit_price_override,
                   participant.description_override,
-                  leistung.id AS existing_leistung_id
+                  leistung.id AS existing_leistung_id,
+                  leistung.status AS existing_leistung_status
            FROM order_service_group_participants participant
            JOIN providers provider ON provider.id = participant.provider_id
            JOIN provider_doctors doctor ON doctor.id = participant.doctor_id
-           LEFT JOIN order_leistungen leistung
-                  ON leistung.source_service_group_participant_id = participant.id
+           LEFT JOIN LATERAL (
+               SELECT l.id, l.status
+               FROM order_leistungen l
+               WHERE l.source_service_group_participant_id = participant.id
+                 AND l.status <> 'cancelled'
+               ORDER BY l.created_at DESC, l.id DESC
+               LIMIT 1
+           ) leistung ON true
            WHERE participant.service_group_id = $1
              AND participant.is_active = true
            ORDER BY doctor.name"#,
@@ -500,7 +510,14 @@ pub async fn preview_order_service_group_lines(
         let existing_leistung_id = row
             .try_get::<Option<Uuid>, _>("existing_leistung_id")
             .unwrap_or_default();
-        let action = generation_action(existing_leistung_id, override_duplicates);
+        let existing_leistung_status = row
+            .try_get::<Option<String>, _>("existing_leistung_status")
+            .unwrap_or_default();
+        let action = generation_action(
+            existing_leistung_id,
+            existing_leistung_status.as_deref(),
+            override_duplicates,
+        );
         match action {
             "generate" => summary.generate_count += 1,
             "update" => summary.update_count += 1,
@@ -530,12 +547,17 @@ pub async fn preview_order_service_group_lines(
 
 fn generation_action(
     existing_leistung_id: Option<Uuid>,
+    existing_leistung_status: Option<&str>,
     override_duplicates: bool,
 ) -> &'static str {
-    match (existing_leistung_id, override_duplicates) {
-        (Some(_), true) => "update",
-        (Some(_), false) => "skip_duplicate",
-        (None, _) => "generate",
+    match (
+        existing_leistung_id,
+        existing_leistung_status,
+        override_duplicates,
+    ) {
+        (Some(_), Some("planned") | None, true) => "update",
+        (Some(_), _, _) => "skip_duplicate",
+        (None, _, _) => "generate",
     }
 }
 
@@ -570,11 +592,22 @@ mod tests {
         let existing_id = Uuid::new_v4();
 
         assert_eq!(
-            generation_action(Some(existing_id), false),
+            generation_action(Some(existing_id), Some("planned"), false),
             "skip_duplicate"
         );
-        assert_eq!(generation_action(Some(existing_id), true), "update");
-        assert_eq!(generation_action(None, false), "generate");
+        assert_eq!(
+            generation_action(Some(existing_id), Some("planned"), true),
+            "update"
+        );
+        assert_eq!(
+            generation_action(Some(existing_id), Some("delivered"), true),
+            "skip_duplicate"
+        );
+        assert_eq!(
+            generation_action(Some(existing_id), Some("invoiced"), true),
+            "skip_duplicate"
+        );
+        assert_eq!(generation_action(None, None, false), "generate");
     }
 
     #[test]

@@ -84,8 +84,10 @@ pub async fn current(state: &AppState) -> Result<Option<Connected>, &'static str
     }
     let plaintext = state
         .message_keys
-        .decrypt_to_string(
+        .decrypt_to_string_aad(
             &row.get::<String, _>("key_id"),
+            crate::crypto::Domain::MollieCredentials,
+            b"mollie_provider_connection:singleton",
             &row.get::<Vec<u8>, _>("ciphertext"),
             &row.get::<Vec<u8>, _>("nonce"),
         )
@@ -117,16 +119,18 @@ pub async fn is_enabled_on(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::
 }
 
 /// The production console: a Mollie test key is refused there and a test
-/// payment never becomes a receipt (review 2026-11-28).
+/// payment never becomes a receipt (review 2026-11-28). Conversely, non-PROD
+/// environments (DEV, local) take `test_` keys only.
 pub const PRODUCTION_CONSOLE_URL: &str = "https://console.gmed-health.com";
 
 pub fn is_production(state: &AppState) -> bool {
-    state
-        .mail_config
-        .console_url
-        .as_deref()
-        .map(|url| url.trim_end_matches('/'))
-        == Some(PRODUCTION_CONSOLE_URL)
+    crate::config::is_production_env_from_process()
+        || state
+            .mail_config
+            .console_url
+            .as_deref()
+            .map(|url| url.trim_end_matches('/'))
+            .is_some_and(|url| url.eq_ignore_ascii_case(PRODUCTION_CONSOLE_URL))
 }
 
 fn require_admin(auth: &AuthUser) -> Result<(), Response> {
@@ -200,9 +204,10 @@ fn key_error(error: MollieError) -> Response {
 async fn save(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(body): Json<SaveBody>,
+    body: crate::routes::invoices::JsonBody<SaveBody>,
 ) -> Result<Json<Value>, Response> {
     require_admin(&auth)?;
+    let body = crate::routes::invoices::read_json_body(body)?;
     let key = body.api_key.expose_secret().trim().to_string();
     let Some(mode) = key_mode(&key) else {
         return Err(coded(
@@ -218,18 +223,33 @@ async fn save(
             "The production system takes a live_ key only",
         ));
     }
+    if mode == "live" && !is_production(&state) {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "mollie_live_key_on_non_production",
+            "Only the production system may use a live_ key",
+        ));
+    }
     let client = MollieClient::new(&state.mollie_api_url, SecretString::from(key.clone()))
         .map_err(key_error)?;
     client.list_methods().await.map_err(key_error)?;
 
     let plaintext = json!({ "service": SERVICE, "api_key": key }).to_string();
-    let (ciphertext, nonce, key_id) = state.message_keys.encrypt_str(&plaintext).map_err(|_| {
-        coded(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "mollie_encryption_failed",
-            "Failed",
+    let (ciphertext, nonce, key_id) = state
+        .message_keys
+        .encrypt_str_aad(
+            crate::crypto::Domain::MollieCredentials,
+            b"mollie_provider_connection:singleton",
+            &plaintext,
         )
-    })?;
+        .map_err(|_| {
+            coded(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "mollie_encryption_failed",
+                "Failed",
+            )
+        })?;
+    let mut tx = state.db.begin().await.map_err(db_error)?;
     sqlx::query(
         r#"INSERT INTO mollie_provider_connection
                (singleton, revision, enabled, mode, ciphertext, nonce, key_id, updated_by)
@@ -246,19 +266,25 @@ async fn save(
     .bind(nonce)
     .bind(key_id)
     .bind(auth.user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(db_error)?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "mollie_connection_saved",
+            Some(auth.user_id),
+            "mollie_connection",
+            None,
+            json!({ "mode": mode }),
+        ),
+    )
+    .await
+    .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     if let Ok(mut cached) = state.mollie_connection_cache.lock() {
         *cached = None;
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "mollie_connection_saved",
-        Some(auth.user_id),
-        "mollie_connection",
-        None,
-        json!({ "mode": mode }),
-    ));
     Ok(Json(info(&state).await?))
 }
 
@@ -295,6 +321,7 @@ async fn disconnect(
     Extension(auth): Extension<AuthUser>,
 ) -> Result<Json<Value>, Response> {
     require_admin(&auth)?;
+    let mut tx = state.db.begin().await.map_err(db_error)?;
     sqlx::query(
         r#"INSERT INTO mollie_provider_connection (singleton, revision, enabled, updated_by)
            VALUES (true, $1, false, $2)
@@ -305,18 +332,24 @@ async fn disconnect(
     )
     .bind(Uuid::new_v4())
     .bind(auth.user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     .map_err(db_error)?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "mollie_connection_disconnected",
+            Some(auth.user_id),
+            "mollie_connection",
+            None,
+            json!({}),
+        ),
+    )
+    .await
+    .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
     if let Ok(mut cached) = state.mollie_connection_cache.lock() {
         *cached = None;
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "mollie_connection_disconnected",
-        Some(auth.user_id),
-        "mollie_connection",
-        None,
-        json!({}),
-    ));
     Ok(Json(info(&state).await?))
 }

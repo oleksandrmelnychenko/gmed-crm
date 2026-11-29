@@ -38,10 +38,24 @@ function asState(state: unknown): LoginRedirectState {
   return state && typeof state === "object" ? (state as LoginRedirectState) : {};
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** The page to open after `userId` signed in. */
 export function resolveLoginRedirect(state: unknown, userId: string | null | undefined): string {
   const { from, fromUserId } = asState(state);
-  if (typeof from !== "string" || !from.startsWith("/") || from.startsWith("//")) {
+  if (
+    typeof from !== "string" ||
+    !from.startsWith("/") ||
+    from.startsWith("//") ||
+    from.startsWith("/\\") ||
+    hasControlChar(from)
+  ) {
     return "/";
   }
   if (fromUserId && fromUserId !== userId) {

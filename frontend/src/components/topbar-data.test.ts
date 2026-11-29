@@ -20,6 +20,31 @@ const queueLead = (id: string, createdAt: string) => ({
   created_at: createdAt,
 });
 
+it("localizes Mollie attention notifications for billing and CEO in German and Russian", () => {
+  const notice = {
+    kind: "mollie_payment_attention",
+    title: "Mollie payment requires attention",
+    body: "chargeback_received: tr_123 (119.00 EUR)",
+    entity_type: "invoice",
+    entity_id: "inv-1",
+    params: {
+      invoice_number: "RE-2026-0042",
+      mollie_id: "tr_123",
+      problem: "chargeback_received",
+      amount_gross: "119.00",
+      currency: "EUR",
+    },
+  } as Notification;
+  const de = localizedNotificationCopy(notice, "de");
+  expect(de.title).toBe("Mollie · Rechnung RE-2026-0042");
+  expect(de.body).toContain("Chargeback");
+  expect(de.body).toContain("tr_123");
+  const ru = localizedNotificationCopy(notice, "ru");
+  expect(ru.title).toBe("Mollie · Счёт RE-2026-0042");
+  expect(ru.body).toContain("чарджбек");
+  expect(notificationHrefForRole(notice, "billing")).toBe("/invoices?invoice=inv-1");
+});
+
 it("renders payment deadlines as localized follow-up notices with the correct currency", () => {
   const notice = { kind: "order_payment_status", body: JSON.stringify({order_number:"A-1",payment_status:"overdue",received_amount:"40",remaining_amount:"60",currency:"USD"}) } as Notification;
   const copy = localizedNotificationCopy(notice,"de");

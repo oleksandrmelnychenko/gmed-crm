@@ -28,6 +28,12 @@ describe("third-party invoices in the patient's portal balance", () => {
     expect(
       portalOwnOpenBalances([{ ...own, portal_visibility: { visible_to_patient: true, amounts_visible_to_patient: false, line_items_visible_to_patient: true, pdf_visible_to_patient: true, redaction_reason: null } }]).size,
     ).toBe(0);
+    expect(
+      portalOwnOpenBalances([{ ...own, balance_due: "500.00", amount_to_pay: "100.00" }]).get("EUR"),
+    ).toBe(100);
+    expect(
+      portalOwnOpenBalances([{ ...own, balance_due: "500.00", amount_to_pay: "0.00" }]).get("EUR"),
+    ).toBe(0);
   });
 
   // QA 2026-11-13 F-x6: no payment proof asked for the payer's invoice;

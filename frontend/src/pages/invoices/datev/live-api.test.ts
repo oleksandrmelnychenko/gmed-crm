@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@/lib/api";
 import { datevRedirects, defaultRedirect, redirectOptions, safeAuthorizationUrl, sameSite } from "./live-api";
+import { liveDe, liveError, liveRu } from "./live-text";
 describe("DATEV authorization navigation", () => {
-  it("allows only the official authorization endpoints", () => {
+  it("allows only the official authorization endpoints and throws a coded ApiRequestError otherwise", () => {
     expect(safeAuthorizationUrl("https://login.datev.de/openidsandbox/authorize?state=test")).toContain("openidsandbox");
-    for (const url of ["https://login.datev.de.evil.test/openid/authorize", "javascript:alert(1)", "https://evil.test", "https://user:secret@login.datev.de/openid/authorize"]) expect(() => safeAuthorizationUrl(url)).toThrow();
+    for (const url of ["https://login.datev.de.evil.test/openid/authorize", "javascript:alert(1)", "https://evil.test", "https://user:secret@login.datev.de/openid/authorize", "not a url"]) {
+      let caught: unknown;
+      try {
+        safeAuthorizationUrl(url);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ApiRequestError);
+      expect((caught as ApiRequestError).code).toBe("datev_authorization_url_invalid");
+    }
+  });
+});
+describe("DATEV error localization", () => {
+  it("localizes disconnect_first, identity_invalid, code_invalid and authorization_url_invalid in RU and DE", () => {
+    for (const code of ["datev_disconnect_first", "datev_identity_invalid", "datev_code_invalid", "datev_authorization_url_invalid"]) {
+      expect(liveError(code, false)).not.toBe(liveRu.genericError);
+      expect(liveError(code, true)).not.toBe(liveDe.genericError);
+    }
   });
 });
 describe("DATEV redirect URL", () => {

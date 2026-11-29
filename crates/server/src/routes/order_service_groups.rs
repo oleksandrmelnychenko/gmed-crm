@@ -375,6 +375,28 @@ async fn create_order_service_group(
             }
         }
     } else {
+        let order_currency = match sqlx::query_scalar::<_, String>(
+            "SELECT UPPER(currency) FROM orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, order_id = %order_id, "load order currency for manual service group");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create service group",
+                );
+            }
+        };
+        if requested_currency != order_currency {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Service group currency must match order currency",
+            );
+        }
         (
             None,
             requested_unit_price,

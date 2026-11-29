@@ -266,7 +266,7 @@ async fn load_invoice_actions(
     viewer: Uuid,
 ) -> Result<Vec<Value>, axum::response::Response> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT i.id, i.invoice_number, i.status, i.due_date, i.total_gross,
+        r#"SELECT i.id, i.invoice_number, i.status, i.due_date, i.currency, i.total_gross,
                   i.credited_amount, i.paid_amount, i.prepayment_applied_amount,
                   i.portal_visible, i.hide_amounts_from_patient, i.pdf_visible_to_patient
            FROM invoices i
@@ -283,8 +283,7 @@ async fn load_invoice_actions(
                                 THEN i.payer_role ELSE o.payer_role END)
                           IS NOT DISTINCT FROM 'cost_bearer')
              AND NOT {other_representative}
-           ORDER BY i.due_date ASC NULLS LAST, i.issued_at DESC
-           LIMIT 10"#,
+           ORDER BY i.due_date ASC NULLS LAST, i.issued_at DESC"#,
         other_representative =
             crate::routes::invoices::payer::other_representative_payer_sql("i", "$2"),
     )))
@@ -300,9 +299,30 @@ async fn load_invoice_actions(
         )
     })?;
 
+    let invoice_ids = rows
+        .iter()
+        .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
+        .collect::<Vec<_>>();
+    let amounts_to_pay = if invoice_ids.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        crate::routes::invoices::advance_application::invoice_amounts_to_pay(
+            &state.db,
+            &invoice_ids,
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, patient_id = %patient_id, "net invoice next actions against advances");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load next actions",
+            )
+        })?
+    };
+
     Ok(rows
         .into_iter()
-        .map(|row| {
+        .filter_map(|row| {
             let id = row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil());
             let total = row
                 .try_get::<Decimal, _>("total_gross")
@@ -316,7 +336,21 @@ async fn load_invoice_actions(
             let prepayment = row
                 .try_get::<Decimal, _>("prepayment_applied_amount")
                 .unwrap_or(Decimal::ZERO);
-            let balance = (total - credited - paid - prepayment).max(Decimal::ZERO);
+            let raw_balance = (total - credited - paid - prepayment).max(Decimal::ZERO);
+            let balance = amounts_to_pay
+                .get(&id)
+                .copied()
+                .unwrap_or(raw_balance)
+                .max(Decimal::ZERO);
+            if balance <= Decimal::ZERO {
+                return None;
+            }
+            let currency = row
+                .try_get::<String, _>("currency")
+                .ok()
+                .map(|value| value.trim().to_uppercase())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "EUR".to_string());
             let due_date = row
                 .try_get::<Option<chrono::NaiveDate>, _>("due_date")
                 .unwrap_or_default()
@@ -330,7 +364,7 @@ async fn load_invoice_actions(
                 && row
                     .try_get::<bool, _>("pdf_visible_to_patient")
                     .unwrap_or(false);
-            json!({
+            Some(json!({
                 "id": format!("invoice:{id}"),
                 "kind": "invoice_payment",
                 "entity_type": "invoice",
@@ -343,12 +377,13 @@ async fn load_invoice_actions(
                 "action_label": "Open invoices",
                 "action_url": "/invoices",
                 "amount": balance.round_cents().normalize().to_string(),
-                "currency": "EUR",
+                "currency": currency,
                 "metadata": {
                     "pdf_action_visible": pdf_visible,
                 },
-            })
+            }))
         })
+        .take(10)
         .collect())
 }
 

@@ -394,25 +394,29 @@ export function isFinalDraft(payload: DraftEditorPayload): boolean {
   return payload.invoice_type === "final" && payload.quote_lines.some((line) => line.quantity_capped === false);
 }
 
-function keptServiceQuantity(payload: DraftEditorPayload, lineIndex: number): number {
-  return (payload.order_service_lines ?? [])
-    .filter((service) => service.selected_quantity !== null && service.quote_line_index === lineIndex)
-    .reduce((sum, service) => sum + Number(service.selected_quantity ?? 0), 0);
-}
-
 /** An estimate line against what the draft bills of it: «по смете X · фактически Y» and the difference. */
 export function draftFinalLineComparison(payload: DraftEditorPayload, line: DraftEditorQuoteLine, form: DraftForm) {
+  // A service added during the order is a line of its own: its quantity is not
+  // the estimate line's actual, matching `finalLineComparison` (QA 2026-11-19).
+  void payload;
   const entry = form.lines[line.line_index];
   const own = entry?.selected ? readQuantity(entry.quantity) : 0;
   const estimate = Number(line.quoted_quantity);
-  const actual = roundCents(Number(line.billed_quantity ?? 0) + (Number.isFinite(own) ? own : 0) + keptServiceQuantity(payload, line.line_index));
+  const actual = roundCents(Number(line.billed_quantity ?? 0) + (Number.isFinite(own) ? own : 0));
   const difference = roundCents(actual - estimate);
-  const unitGross = moneyLineAmounts(1, Number(line.unit_price ?? 0), line.is_cost_passthrough ? 0 : Number(line.vat_rate ?? 0), Number(line.discount_percent ?? 0)).gross;
+  // The difference priced as one line (VAT on its net), not Math.abs(difference) × rounded unit gross.
+  const differenceLineGross = moneyLineAmounts(
+    Math.abs(difference),
+    Number(line.unit_price ?? 0),
+    line.is_cost_passthrough ? 0 : Number(line.vat_rate ?? 0),
+    Number(line.discount_percent ?? 0),
+  ).gross;
+  const sign = difference < 0 ? -1 : 1;
   return {
     estimate,
     actual,
     difference,
-    differenceGross: (difference < 0 ? -1 : 1) * roundCents(Math.abs(difference) * unitGross),
+    differenceGross: sign * differenceLineGross,
     recorded: line.delivery_basis !== "estimate",
     notDelivered: actual <= 0,
     aboveEstimate: toCents(actual) > toCents(estimate),

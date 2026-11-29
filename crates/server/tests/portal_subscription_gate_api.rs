@@ -80,16 +80,21 @@ fn bearer(user: Uuid, role: &str) -> String {
     )
 }
 
-async fn patient(pool: &PgPool, actor: Uuid) -> Uuid {
+async fn patient_with_birth_date(pool: &PgPool, actor: Uuid, birth_date: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO patients(patient_id,first_name,last_name,birth_date,gender,created_by)
-        VALUES($1,'Synthetic','Subscriber','1990-01-01','diverse',$2) RETURNING id",
+        VALUES($1,'Synthetic','Subscriber',$2::date,'diverse',$3) RETURNING id",
     )
     .bind(format!("P-{}", Uuid::new_v4()))
+    .bind(birth_date)
     .bind(actor)
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+async fn patient(pool: &PgPool, actor: Uuid) -> Uuid {
+    patient_with_birth_date(pool, actor, "1990-01-01").await
 }
 
 async fn assign(pool: &PgPool, patient: Uuid, user: Uuid, actor: Uuid, source: &str) {
@@ -374,7 +379,11 @@ async fn a_family_login_cannot_share_a_subscription_between_patient_contexts() {
         return;
     };
     let parent = patient(&ctx.pool, ctx.admin_id).await;
-    let child = patient(&ctx.pool, ctx.admin_id).await;
+    // A minor child so the `lead_guardian` link stays active under CAB-07 coming-of-age rules.
+    let child_birth_date = (chrono::Utc::now().date_naive() - chrono::Days::new(365 * 10))
+        .format("%Y-%m-%d")
+        .to_string();
+    let child = patient_with_birth_date(&ctx.pool, ctx.admin_id, &child_birth_date).await;
     let user_id = user(&ctx.pool).await;
     assign(&ctx.pool, parent, user_id, ctx.admin_id, "manual").await;
     assign(&ctx.pool, child, user_id, ctx.admin_id, "lead_guardian").await;

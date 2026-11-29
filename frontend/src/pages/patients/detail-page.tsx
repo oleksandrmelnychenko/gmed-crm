@@ -38,6 +38,7 @@ import {
   isoToBerlinLocalInput,
 } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
+import { formatMoneyAmount } from "@/lib/money";
 import { hasCapability } from "@/lib/permissions";
 import { newRequestForPersonHref } from "@/pages/leads/model/lead-source-person";
 import { ReadOnlyScope } from "@/components/read-only-scope";
@@ -234,20 +235,6 @@ type WorkflowChecklistFormState = {
   dueDate: string;
 };
 
-// de-DE keeps the app-wide money pattern: amount first, currency sign after.
-const PATIENT_MONEY_FORMATTERS: Record<string, Intl.NumberFormat> = {
-  EUR: new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 2,
-  }),
-  USD: new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 2,
-  }),
-};
-
 function uniqueSortedNonEmpty(values: Iterable<string | null | undefined>) {
   const uniqueValues = new Set<string>();
   for (const value of values) {
@@ -292,7 +279,7 @@ function fmtMoney(v?: string | null, currency = "EUR") {
   const numeric = Number(v);
   if (Number.isNaN(numeric)) return `${v} ${currency}`;
   try {
-    return PATIENT_MONEY_FORMATTERS[currency]?.format(numeric) ?? `${numeric.toFixed(2)} ${currency}`;
+    return formatMoneyAmount(numeric, currency || "EUR");
   } catch {
     return `${v} ${currency}`;
   }
@@ -488,7 +475,7 @@ function invoiceToStatusForm(invoice: InvoiceItem): InvoiceStatusFormState {
     status: (invoice.status as InvoiceStatus) ?? "draft",
     dueDate: invoice.due_date ?? "",
     paidAmount: invoice.paid_amount ?? "",
-    notes: "",
+    notes: invoice.notes ?? "",
   };
 }
 
@@ -599,6 +586,10 @@ function patientDetailStatusLabel(status: string) {
       return patientDetailText("patients_detail_cancelled");
     case "credited":
       return patientDetailText("patients_detail_credited");
+    case "advance_covered":
+      return translateCatalog(getLang()).revenue_invoice_status_advance_covered;
+    case "advance_set_off":
+      return translateCatalog(getLang()).revenue_invoice_status_advance_set_off;
     case "planned":
       return patientDetailText("patients_detail_planned");
     case "confirmed":
@@ -783,6 +774,8 @@ const STATUS_COLORS: Record<string, string> = {
   terminated: "border-red-200 bg-red-50 text-red-700",
   cancelled: "border-red-200 bg-red-50 text-red-700",
   credited: "border-slate-200 bg-slate-50 text-slate-700",
+  advance_covered: "border-sky-200 bg-sky-50 text-sky-700",
+  advance_set_off: "border-sky-200 bg-sky-50 text-sky-700",
   planned: "border-sky-200 bg-sky-50 text-sky-700",
   confirmed: "border-sky-200 bg-sky-50 text-sky-700",
   granted: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -818,6 +811,8 @@ const PATIENT_DETAIL_REALTIME_EVENTS = [
   "patient.medication_ai_analysis_requested",
   "patient.medication_ai_analysis_ready",
   "patient.medication_ai_analysis_failed",
+  "patient.balance_adjustment_created",
+  "patient.balance_adjustment_reversed",
   "appointment.created",
   "appointment.updated",
   "appointment.status_changed",
@@ -1124,6 +1119,9 @@ function usePatientDetailPageContent() {
     setPageField("editingRelation", value);
   // «Загрузить новый»: the upload dialog starts as the next version of a document.
   const [documentUploadInitialForm, setDocumentUploadInitialForm] = useState<DocumentUploadFormState | null>(null);
+  const [contractError, setContractError] = useState("");
+  const [invoiceStatusError, setInvoiceStatusError] = useState("");
+  const [dunningError, setDunningError] = useState("");
   const setDocumentUploadOpen = (value: SetStateAction<boolean>) =>
     setPageField("documentUploadOpen", value);
   const setContractCreateOpen = (value: SetStateAction<boolean>) =>
@@ -1416,6 +1414,7 @@ function usePatientDetailPageContent() {
     const today = appDateKey();
     return invoices.filter((item) => {
       if (item.status === "overdue") return true;
+      if (item.status === "draft" || item.status === "cancelled") return false;
       if (moneyValueNumber(item.balance_due) <= 0 || !item.due_date) return false;
       const dueDate = appDateKeyOf(item.due_date);
       return Boolean(dueDate) && dueDate < today;
@@ -1779,10 +1778,11 @@ function usePatientDetailPageContent() {
       contractValidationMessages,
     );
     if (validationError) {
-      setTabActionError(validationError);
+      setContractError(validationError);
       return;
     }
     setContractBusy(true);
+    setContractError("");
     setTabActionError("");
     try {
       await createFrameworkContract({
@@ -1796,7 +1796,7 @@ function usePatientDetailPageContent() {
       setContractCreateForm(blankContractForm());
       reload();
     } catch (error) {
-      setTabActionError(
+      setContractError(
         contractActionErrorMessage(
           error,
           contractValidationMessages,
@@ -1810,12 +1810,14 @@ function usePatientDetailPageContent() {
 
   function openContractStatusEditor(contract: ContractItem) {
     preloadPatientDetailOverlayLayers();
+    setContractError("");
     setContractStatusId(contract.id);
     setContractStatusForm(contractToForm(contract));
   }
 
   function openCreateContract() {
     preloadPatientDetailOverlayLayers();
+    setContractError("");
     setContractCreateOpen(true);
   }
 
@@ -1827,10 +1829,11 @@ function usePatientDetailPageContent() {
       contractValidationMessages,
     );
     if (validationError) {
-      setTabActionError(validationError);
+      setContractError(validationError);
       return;
     }
     setContractBusy(true);
+    setContractError("");
     setTabActionError("");
     try {
       await updateFrameworkContractStatus(contractStatusId, {
@@ -1842,7 +1845,7 @@ function usePatientDetailPageContent() {
       setContractStatusForm(blankContractForm());
       reload();
     } catch (error) {
-      setTabActionError(
+      setContractError(
         contractActionErrorMessage(
           error,
           contractValidationMessages,
@@ -1856,6 +1859,8 @@ function usePatientDetailPageContent() {
 
   function openInvoiceManager(invoice: InvoiceItem) {
     preloadPatientDetailOverlayLayers();
+    setInvoiceStatusError("");
+    setDunningError("");
     setInvoiceManageId(invoice.id);
     setInvoiceStatusForm(invoiceToStatusForm(invoice));
     setDunningNote("");
@@ -1879,6 +1884,7 @@ function usePatientDetailPageContent() {
     event.preventDefault();
     if (!invoiceManageId) return;
     setInvoiceBusy(true);
+    setInvoiceStatusError("");
     setTabActionError("");
     try {
       // Payments go through the invoice payment journal, never through the
@@ -1905,9 +1911,12 @@ function usePatientDetailPageContent() {
         }
       }
       toast.success(t.common_active);
+      setInvoiceStatusError("");
+      setDunningError("");
+      setInvoiceManageId("");
       reload();
     } catch (error) {
-      setTabActionError(localizeInvoiceError(error, lang, t.common_failed_update));
+      setInvoiceStatusError(localizeInvoiceError(error, lang, t.common_failed_update));
     } finally {
       setInvoiceBusy(false);
     }
@@ -1917,6 +1926,7 @@ function usePatientDetailPageContent() {
     const nextLevel = nextDunningLevel(dunningEvents);
     if (!invoiceManageId || !nextLevel) return;
     setDunningBusy(true);
+    setDunningError("");
     setTabActionError("");
     try {
       const created = await createInvoiceDunningEvent<DunningEvent>(invoiceManageId, {
@@ -1929,7 +1939,7 @@ function usePatientDetailPageContent() {
       reload();
     } catch (error) {
       // E.g. the deadline of the previous letter still runs (QA D2-06).
-      setTabActionError(localizeInvoiceError(error, lang, t.common_failed_create));
+      setDunningError(localizeInvoiceError(error, lang, t.common_failed_create));
     } finally {
       setDunningBusy(false);
     }
@@ -2102,11 +2112,15 @@ function usePatientDetailPageContent() {
         canOpenDocumentsWorkspace={canOpenDocumentsWorkspace}
         canPrintPatientLabel={canPrintPatientLabel}
         canUseMedicationAi={canUseMedicationAi}
+        canViewAppointments={canViewAppointments}
+        canViewAssignments={canViewAssignments}
+        canViewCareHistory={canViewCareHistory}
         canViewClinical={canViewClinical}
         canViewContracts={canViewContracts}
         canViewDocuments={canViewDocuments}
         canViewInvoices={canViewInvoices}
         canViewFinance={canViewFinance}
+        canViewOperationalSurface={canViewOperationalSurface}
         complianceExportBusy={complianceExportBusy}
         contractPendingCount={contractPendingCount}
         contractSignedCount={contractSignedCount}
@@ -2285,6 +2299,7 @@ function usePatientDetailPageContent() {
             canManageInvoices={canManageInvoices}
             canManageRelations={canManageRelations}
             contractBusy={contractBusy}
+            contractError={contractError}
             contractCreateForm={contractCreateForm}
             contractCreateOpen={contractCreateOpen}
             contractStatusForm={contractStatusForm}
@@ -2295,6 +2310,7 @@ function usePatientDetailPageContent() {
             documentUploadOpen={documentUploadOpen}
             documentUploadInitialForm={documentUploadInitialForm}
             dunningBusy={dunningBusy}
+            dunningError={dunningError}
             dunningEvents={dunningEvents}
             dunningNote={dunningNote}
             editingRelation={editingRelation}
@@ -2305,6 +2321,7 @@ function usePatientDetailPageContent() {
             invoiceManageId={invoiceManageId}
             invoiceNotesAreReason={invoiceStatusNeedsReason}
             invoiceNotesLocked={managedInvoiceReleased && !invoiceStatusNeedsReason}
+            invoiceStatusError={invoiceStatusError}
             invoiceStatusForm={invoiceStatusForm}
             invoiceStatusOptions={INVOICE_STATUS_OPTIONS.filter((status) =>
               canPickInvoiceStatus(
@@ -2312,12 +2329,23 @@ function usePatientDetailPageContent() {
                 status,
               ),
             )}
+            managedInvoiceCurrency={managedInvoice?.currency ?? undefined}
             lang={lang}
             l={l}
             nextDunningLevel={nextDunningLevel}
-            onCloseContractStatus={() => setContractStatusId("")}
-            onCloseInvoiceManager={() => setInvoiceManageId("")}
-            onContractCreateOpenChange={setContractCreateOpen}
+            onCloseContractStatus={() => {
+              setContractError("");
+              setContractStatusId("");
+            }}
+            onCloseInvoiceManager={() => {
+              setInvoiceStatusError("");
+              setDunningError("");
+              setInvoiceManageId("");
+            }}
+            onContractCreateOpenChange={(open) => {
+              setContractError("");
+              setContractCreateOpen(open);
+            }}
             onContractCreateSignedAtChange={(value) => setContractCreateForm((current) => ({ ...current, signedAt: value }))}
             onContractCreateValidFromChange={(value) => setContractCreateForm((current) => ({ ...current, validFrom: value }))}
             onContractCreateStatusChange={(value) => setContractCreateForm((current) => ({ ...current, status: value as ContractStatus }))}
@@ -2332,11 +2360,32 @@ function usePatientDetailPageContent() {
             onInvoiceDueDateChange={(value) => setInvoiceStatusForm((current) => ({ ...current, dueDate: value }))}
             invoiceReleasingDraft={managedInvoice?.status === "draft" && invoiceStatusForm.status === "sent"}
             invoicePaymentTermDays={managedInvoice?.payment_term_days}
-            onInvoiceManageOpenChange={(open) => { if (!open) setInvoiceManageId(""); }}
+            onInvoiceManageOpenChange={(open) => {
+              if (!open) {
+                setInvoiceStatusError("");
+                setDunningError("");
+                setInvoiceManageId("");
+              }
+            }}
             onInvoiceNotesChange={(value) => setInvoiceStatusForm((current) => ({ ...current, notes: value }))}
             onInvoicePaidAmountChange={(value) => setInvoiceStatusForm((current) => ({ ...current, paidAmount: value }))}
             onInvoiceStatusSubmit={handleSaveInvoiceStatus}
-            onInvoiceStatusValueChange={(value) => setInvoiceStatusForm((current) => ({ ...current, status: value as InvoiceStatus }))}
+            onInvoiceStatusValueChange={(value) => {
+              const nextStatus = value as InvoiceStatus;
+              setInvoiceStatusForm((current) => {
+                if (managedInvoice && managedInvoiceReleased) {
+                  const wasReason = Boolean(statusChangeReasonKind(managedInvoice, current.status));
+                  const needsReason = Boolean(statusChangeReasonKind(managedInvoice, nextStatus));
+                  if (!wasReason && needsReason) {
+                    return { ...current, status: nextStatus, notes: "" };
+                  }
+                  if (wasReason && !needsReason) {
+                    return { ...current, status: nextStatus, notes: managedInvoice.notes ?? "" };
+                  }
+                }
+                return { ...current, status: nextStatus };
+              });
+            }}
             onProfileEditorOpenChange={handleProfileEditorOpenChange}
             onRelationEditorOpenChange={handleRelationEditorOpenChange}
             onSaved={reload}

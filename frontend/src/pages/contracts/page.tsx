@@ -956,6 +956,9 @@ function useContractsPageContent() {
   // URL in a transition, and the old value must not open it again (QA3: the
   // quote sheet did not close).
   const appliedParamsRef = useRef<string | null>(null);
+  const createContractInFlightRef = useRef(false);
+  const createQuoteInFlightRef = useRef(false);
+  const saveAgencyServiceInFlightRef = useRef(false);
   useEffect(() => {
     const params = contractParam + "|" + quoteParam;
     if (appliedParamsRef.current === params) return;
@@ -1097,7 +1100,7 @@ function useContractsPageContent() {
         sortable: true,
         width: 140,
         render: (row) => (
-          <span className="text-foreground">{formatCurrency(row.unit_price)}</span>
+          <span className="text-foreground">{formatCurrency(row.unit_price, row.currency)}</span>
         ),
       },
       {
@@ -1278,7 +1281,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 150,
-        render: (row) => formatCurrency(row.total_gross),
+        render: (row) => formatCurrency(row.total_gross, row.currency),
       },
       {
         id: "valid_until",
@@ -1295,7 +1298,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 150,
-        render: (row) => formatCurrency(row.paid_amount),
+        render: (row) => formatCurrency(row.paid_amount, row.currency),
       },
       {
         id: "updated_at",
@@ -1362,7 +1365,7 @@ function useContractsPageContent() {
         sortable: true,
         width: 140,
         render: (row) => (
-          <span className="text-foreground">{formatCurrency(row.unit_price)}</span>
+          <span className="text-foreground">{formatCurrency(row.unit_price, quoteDetail?.currency)}</span>
         ),
       },
       {
@@ -1392,7 +1395,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_net),
+        render: (row) => formatCurrency(row.line_net, quoteDetail?.currency),
       },
       {
         id: "line_vat",
@@ -1401,7 +1404,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_vat),
+        render: (row) => formatCurrency(row.line_vat, quoteDetail?.currency),
       },
       {
         id: "line_gross",
@@ -1410,7 +1413,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_gross),
+        render: (row) => formatCurrency(row.line_gross, quoteDetail?.currency),
       },
       {
         id: "passthrough",
@@ -1444,6 +1447,7 @@ function useContractsPageContent() {
       },
     ],
     [
+      quoteDetail?.currency,
       t.common_not_set,
       t.contracts_notes,
       t.invoices_vat,
@@ -1494,7 +1498,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.total_gross),
+        render: (row) => formatCurrency(row.total_gross, row.currency ?? quoteDetail?.currency),
       },
       {
         id: "paid_amount",
@@ -1503,7 +1507,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.paid_amount),
+        render: (row) => formatCurrency(row.paid_amount, row.currency ?? quoteDetail?.currency),
       },
       {
         id: "valid_until",
@@ -1565,6 +1569,7 @@ function useContractsPageContent() {
     ],
     [
       locale,
+      quoteDetail?.currency,
       t.common_not_set,
       t.contracts_notes,
       t.invoices_paid,
@@ -1655,15 +1660,18 @@ function useContractsPageContent() {
   const resetContractDetail = useCallback(() => {
     setContractDetail(null);
     setContractDetailError(null);
+    setContractStatusError(null);
   }, []);
 
   const startContractDetailLoad = useCallback(() => {
     setContractDetailLoading(true);
     setContractDetailError(null);
+    setContractStatusError(null);
   }, []);
 
   const applyContractDetail = useCallback((data: Awaited<ReturnType<typeof fetchContract>>) => {
     setContractDetail(data);
+    setContractStatusError(null);
     setContractStatusForm(contractToStatusForm(data));
   }, []);
 
@@ -1680,6 +1688,7 @@ function useContractsPageContent() {
     setQuoteVersions([]);
     setQuoteDetailError(null);
     setQuoteVersionsError(null);
+    setQuoteStatusError(null);
   }, []);
 
   const startQuoteDetailLoad = useCallback(() => {
@@ -1687,11 +1696,13 @@ function useContractsPageContent() {
     setQuoteVersionsLoading(true);
     setQuoteDetailError(null);
     setQuoteVersionsError(null);
+    setQuoteStatusError(null);
   }, []);
 
   const applyQuoteWorkspace = useCallback((workspace: Awaited<ReturnType<typeof fetchQuoteWorkspace>>) => {
     setQuoteDetail(workspace.quote);
     setQuoteVersions(workspace.versions);
+    setQuoteStatusError(null);
     setQuoteStatusForm(quoteToStatusForm(workspace.quote));
   }, []);
 
@@ -1842,6 +1853,7 @@ function useContractsPageContent() {
 
   async function handleCreateContract(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (createContractInFlightRef.current || createContractBusy) return;
     const validationError = validateCreateContractForm(
       createContractForm,
       createContractValidationMessages,
@@ -1850,6 +1862,7 @@ function useContractsPageContent() {
       setCreateContractError(validationError);
       return;
     }
+    createContractInFlightRef.current = true;
     setCreateContractBusy(true);
     setCreateContractError(null);
     try {
@@ -1877,16 +1890,19 @@ function useContractsPageContent() {
         ),
       );
     } finally {
+      createContractInFlightRef.current = false;
       setCreateContractBusy(false);
     }
   }
 
   async function handleCreateQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (createQuoteInFlightRef.current || createQuoteBusy) return;
     if (!createQuoteForm.orderId) {
       setCreateQuoteError(text.selectOrder);
       return;
     }
+    createQuoteInFlightRef.current = true;
     setCreateQuoteBusy(true);
     setCreateQuoteError(null);
     try {
@@ -1904,12 +1920,15 @@ function useContractsPageContent() {
     } catch (error) {
       setCreateQuoteError(error instanceof Error ? error.message : t.common_error);
     } finally {
+      createQuoteInFlightRef.current = false;
       setCreateQuoteBusy(false);
     }
   }
 
   async function handleSaveAgencyService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saveAgencyServiceInFlightRef.current || agencyServiceBusy) return;
+    saveAgencyServiceInFlightRef.current = true;
     setAgencyServiceBusy(true);
     setAgencyServiceFormError(null);
     try {
@@ -1942,6 +1961,7 @@ function useContractsPageContent() {
         error instanceof Error ? error.message : t.common_error,
       );
     } finally {
+      saveAgencyServiceInFlightRef.current = false;
       setAgencyServiceBusy(false);
     }
   }
@@ -2109,12 +2129,16 @@ function useContractsPageContent() {
   }
 
   function openContract(contractId: string) {
+    setContractStatusError(null);
+    setQuoteStatusError(null);
     setSelectedQuoteId("");
     setSelectedContractId(contractId);
     syncQuery({ contract: contractId, quote: null }, { replace: false });
   }
 
   function openQuote(quoteId: string) {
+    setContractStatusError(null);
+    setQuoteStatusError(null);
     setSelectedContractId("");
     setSelectedQuoteId(quoteId);
     syncQuery({ quote: quoteId, contract: null }, { replace: false });
@@ -2934,7 +2958,7 @@ function useContractsPageContent() {
                         className={cn(shellInputClassName, !selectedCreateOrder && "text-muted-foreground")}
                         value={
                           selectedCreateOrder
-                            ? `${selectedCreateOrder.order_number} - ${selectedCreateOrder.patient_pid} - ${formatCurrency(selectedCreateOrder.total_estimated)}`
+                            ? `${selectedCreateOrder.order_number} - ${selectedCreateOrder.patient_pid} - ${formatCurrency(selectedCreateOrder.total_estimated, selectedCreateOrder.currency)}`
                             : text.chooseOrder
                         }
                       />
@@ -2990,13 +3014,14 @@ function useContractsPageContent() {
       </Sheet>
 
       <Sheet
-        dirty={contractStatusDirty}
+        dirty={contractStatusDirty && !contractClosed && permissions.canManageContract}
         open={Boolean(selectedContractId)}
         onOpenChange={(open) => {
           if (!open) {
             setSelectedContractId("");
             setContractDetail(null);
             setContractDetailError(null);
+            setContractStatusError(null);
             syncQuery({ contract: null }, { replace: false });
           }
         }}
@@ -3072,7 +3097,7 @@ function useContractsPageContent() {
                         <Field label={t.users_status}>
                           <NativeComboboxSelect
                             value={contractStatusForm.status}
-                            disabled={contractClosed}
+                            disabled={contractClosed || !permissions.canManageContract}
                             onChange={(event) =>
                               setContractStatusForm((current) => ({
                                 ...current,
@@ -3095,6 +3120,7 @@ function useContractsPageContent() {
                           <Input
                             type="datetime-local"
                             className={shellInputClassName}
+                            disabled={contractClosed || !permissions.canManageContract}
                             value={contractStatusForm.signedAt}
                             onChange={(event) =>
                               setContractStatusForm((current) => ({ ...current, signedAt: event.target.value }))
@@ -3104,6 +3130,7 @@ function useContractsPageContent() {
                         <Field label={t.contracts_notes} className="sm:col-span-2">
                           <textarea
                             className={textareaClassName}
+                            disabled={contractClosed || !permissions.canManageContract}
                             value={contractStatusForm.conditionsText}
                             onChange={(event) =>
                               setContractStatusForm((current) => ({
@@ -3153,6 +3180,7 @@ function useContractsPageContent() {
             setSelectedQuoteId("");
             setQuoteDetail(null);
             setQuoteDetailError(null);
+            setQuoteStatusError(null);
             setAcceptedQuoteKeptId("");
             syncQuery({ quote: null }, { replace: false });
           }
@@ -3200,10 +3228,10 @@ function useContractsPageContent() {
                           label={t.invoices_paid_at}
                           value={formatDate(quoteDetail.paid_at, locale, t.common_not_set)}
                         />
-                        <ContractSummaryLine label={t.invoices_subtotal} value={formatCurrency(quoteDetail.total_net)} />
-                        <ContractSummaryLine label={text.vatTotal} value={formatCurrency(quoteDetail.total_vat)} />
-                        <ContractSummaryLine label={text.grossTotal} value={formatCurrency(quoteDetail.total_gross)} />
-                        <ContractSummaryLine label={t.invoices_paid} value={formatCurrency(quoteDetail.paid_amount)} />
+                        <ContractSummaryLine label={t.invoices_subtotal} value={formatCurrency(quoteDetail.total_net, quoteDetail.currency)} />
+                        <ContractSummaryLine label={text.vatTotal} value={formatCurrency(quoteDetail.total_vat, quoteDetail.currency)} />
+                        <ContractSummaryLine label={text.grossTotal} value={formatCurrency(quoteDetail.total_gross, quoteDetail.currency)} />
+                        <ContractSummaryLine label={t.invoices_paid} value={formatCurrency(quoteDetail.paid_amount, quoteDetail.currency)} />
                         <ContractSummaryLine
                           label={text.snapshotVersion}
                           value={
@@ -3293,7 +3321,7 @@ function useContractsPageContent() {
                           <Input
                             type="text"
                             className={shellInputClassName}
-                            value={formatCurrency(quoteDetail.paid_amount)}
+                            value={formatCurrency(quoteDetail.paid_amount, quoteDetail.currency)}
                             readOnly
                           />
                         </Field>

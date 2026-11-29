@@ -19,7 +19,10 @@ import {
   normalizePatientDetailTab,
 } from "../model/detail-model";
 
-import { patientWorkspaceNavigation } from "../model/patient-navigation";
+import {
+  patientNavItemMatchesTab,
+  patientWorkspaceNavigation,
+} from "../model/patient-navigation";
 import { usePatientDocumentValidityCount } from "@/pages/documents/data/use-document-validity-count";
 
 const icons = { profile: UserRound, clinical: Stethoscope, "medication-ai": AiMark, relations: UsersRound, orders: ClipboardList, appointments: CalendarClock, documents: FolderOpen, contracts: FileSignature, billing: FilePlus2, invoices: ReceiptText, finance: Wallet, workflow: BadgeCheck, curators: ShieldCheck, timeline: History };
@@ -88,7 +91,7 @@ export function PatientWorkspaceNav() {
             <h2 className="mb-1.5 px-3 text-[11px] font-medium text-muted-foreground">{label}</h2>
             <div className="flex flex-col gap-0.5">
               {items.filter(item => item.group === group).map((item) => {
-                const isActive = currentTab !== null && currentTab === item.key;
+                const isActive = patientNavItemMatchesTab(item, currentTab);
                 const Icon = icons[item.key as keyof typeof icons];
                 const to =
                   item.key === "profile" ? `/patients/${id}` : `/patients/${id}?tab=${item.key}`;

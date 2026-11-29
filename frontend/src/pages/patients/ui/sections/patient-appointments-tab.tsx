@@ -1,9 +1,11 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 
-import { Plus } from "lucide-react";
+import { ClipboardList, Plus } from "lucide-react";
 
+import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { TabsContent } from "@/components/ui/tabs";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import {
@@ -74,9 +76,26 @@ export function PatientAppointmentsTab({
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const de = lang === "de";
+  const [orderFilter, setOrderFilter] = useState("");
+  const orderOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of appointments) {
+      if (item.order_id && item.order_number && !item.is_blocked) {
+        map.set(item.order_id, item.order_number);
+      }
+    }
+    return [...map.entries()].sort((a, b) => b[1].localeCompare(a[1]));
+  }, [appointments]);
+  const visibleAppointments = useMemo(
+    () =>
+      orderFilter
+        ? appointments.filter((item) => item.order_id === orderFilter)
+        : appointments,
+    [appointments, orderFilter],
+  );
   const appointmentPagination = useDataTablePagination(
-    appointments,
-    patientId ?? "",
+    visibleAppointments,
+    `${patientId ?? ""}:${orderFilter}`,
   );
   const handleAppointmentSheetOpenChange = (open: boolean) => {
     if (open) {
@@ -196,6 +215,31 @@ export function PatientAppointmentsTab({
           );
         },
       },
+      ...(orderOptions.length > 0
+        ? [
+            {
+              id: "order",
+              label: de ? "Auftrag" : "Заказ",
+              accessor: (item: AppointmentItem) => item.order_number ?? "",
+              searchable: true,
+              sortable: true,
+              width: 150,
+              render: (item: AppointmentItem) =>
+                item.order_id && item.order_number && !item.is_blocked ? (
+                  <StaffLink
+                    to={`/orders/${item.order_id}${patientId ? `?patient=${encodeURIComponent(patientId)}` : ""}`}
+                    onClick={(event) => event.stopPropagation()}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] font-medium text-foreground hover:border-primary/50 hover:text-primary"
+                  >
+                    <ClipboardList className="size-3 shrink-0" />
+                    {item.order_number}
+                  </StaffLink>
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                ),
+            },
+          ]
+        : []),
       {
         id: "provider",
         label: dict.common_provider,
@@ -210,7 +254,7 @@ export function PatientAppointmentsTab({
         ),
       },
     ];
-  }, [appointmentCarePathKindLabel, appointmentStatusLabel, appointmentTypeLabel, de, dict, formatDate, userId]);
+  }, [appointmentCarePathKindLabel, appointmentStatusLabel, appointmentTypeLabel, de, dict, formatDate, orderOptions.length, patientId, userId]);
 
   return (
     <TabsContent value="appointments" className="space-y-4 mt-4 min-h-[400px]">
@@ -238,6 +282,24 @@ export function PatientAppointmentsTab({
                     <Plus className="size-3.5" />
                     {t.appointments_new}
                   </Button>
+                ) : null}
+                {orderOptions.length > 0 ? (
+                  <NativeComboboxSelect
+                    aria-label={de ? "Nach Auftrag filtern" : "Фильтр по заказу"}
+                    data-testid="patient-appointments-order-filter"
+                    value={orderFilter}
+                    onChange={(event) => setOrderFilter(event.target.value)}
+                    className="h-8 w-auto min-w-40 rounded-lg bg-field text-xs"
+                  >
+                    <option value="">
+                      {de ? "Alle Aufträge" : "Все заказы"}
+                    </option>
+                    {orderOptions.map(([oid, orderNumber]) => (
+                      <option key={oid} value={oid}>
+                        {orderNumber}
+                      </option>
+                    ))}
+                  </NativeComboboxSelect>
                 ) : null}
                 <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
               </>

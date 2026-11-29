@@ -652,6 +652,7 @@ async fn get_provider_financial_summary(
              ON settlement.external_invoice_id = external.id
            WHERE external.provider_id = $1
              AND external.status <> 'cancelled'
+             AND external.paid_by <> 'patient'
              AND external.amount_gross > 0
              AND UPPER(external.currency) = $2"#,
     )
@@ -925,11 +926,36 @@ async fn create_provider_payment(
         return err(StatusCode::CONFLICT, "Provider payment was rejected");
     }
 
-    let amount_vat = if context.amount_gross == Decimal::ZERO {
-        Decimal::ZERO
-    } else {
-        (input.amount_gross * context.amount_vat / context.amount_gross).round_cents()
+    let new_paid = (already_paid + input.amount_gross).round_cents();
+    // Cumulative VAT prevents 1-cent rounding drift across partial settlements.
+    let already_booked_vat: Decimal = match sqlx::query_scalar(
+        r#"SELECT COALESCE(SUM(
+                  CASE WHEN direction = 'expense' THEN amount_vat ELSE -amount_vat END
+              ), 0)
+           FROM accounting_entries
+           WHERE source_external_invoice_id = $1
+             AND source_external_provider_payment_transaction_id IS NOT NULL"#,
+    )
+    .bind(external_invoice_id)
+    .fetch_one(&mut *transaction)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, external_invoice_id = %external_invoice_id, "load already booked provider vat");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
     };
+    let target_total_vat = if context.amount_gross == Decimal::ZERO {
+        Decimal::ZERO
+    } else if new_paid == context.amount_gross {
+        context.amount_vat.round_cents()
+    } else {
+        (new_paid * context.amount_vat / context.amount_gross).round_cents()
+    };
+    let amount_vat = (target_total_vat - already_booked_vat)
+        .round_cents()
+        .clamp(Decimal::ZERO, input.amount_gross);
     let amount_net = input.amount_gross - amount_vat;
     if let Err(error) = sqlx::query(
         r#"INSERT INTO accounting_entries (
@@ -971,7 +997,6 @@ async fn create_provider_payment(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
 
-    let new_paid = (already_paid + input.amount_gross).round_cents();
     let base_status = context
         .provider_settlement_base_status
         .clone()

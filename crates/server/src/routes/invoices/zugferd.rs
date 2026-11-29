@@ -187,6 +187,9 @@ pub(super) struct EInvoice {
 pub(super) fn missing_requirements(invoice: &EInvoice) -> Vec<&'static str> {
     let blank = |value: &Option<String>| value.as_deref().is_none_or(|v| v.trim().is_empty());
     let mut missing = Vec::new();
+    if invoice.number.trim().is_empty() {
+        missing.push("invoice_number");
+    }
     if invoice.seller.name.trim().is_empty() {
         missing.push("seller_name");
     }
@@ -666,7 +669,8 @@ pub(super) fn build_cii_xml(invoice: &EInvoice) -> String {
         ));
         if let Some(code) = group.exemption_code() {
             xml.push_str(&format!(
-                "<ram:ExemptionReasonCode>{code}</ram:ExemptionReasonCode>"
+                "<ram:ExemptionReasonCode>{}</ram:ExemptionReasonCode>",
+                escape(code)
             ));
         }
         xml.push_str(&format!(

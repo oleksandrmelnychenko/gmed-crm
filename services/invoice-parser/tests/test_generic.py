@@ -383,3 +383,75 @@ zu überweisender GESAMTBETRAG EUR 1.650,26
     assert result["fields"]["amount_net"] is None
     assert result["fields"]["amount_vat"] is None
     assert "amount_vat_derived_from_totals" not in result["warnings"]
+
+
+def test_aggregate_vat_and_net_summaries_do_not_double_count_per_rate_lines():
+    result = parse("""Demo GmbH
+Rechnung Nr. R-2030-500
+Datum: 10.05.2030
+Nettosumme MwSt 7% 100,00 EUR
+Nettosumme MwSt 19% 100,00 EUR
+Nettobetrag 200,00 EUR
+7% MwSt. 7,00 EUR
+19% MwSt. 19,00 EUR
+MwSt-Summe 26,00 EUR
+Gesamtbetrag 226,00 EUR
+""")
+    assert result["fields"]["amount_net"] == "200.00"
+    assert result["fields"]["amount_vat"] == "26.00"
+    assert result["fields"]["amount_gross"] == "226.00"
+    assert "amount_net_aggregated_from_tax_breakdown" not in result["warnings"]
+    assert "amount_vat_aggregated_from_tax_breakdown" not in result["warnings"]
+    assert "totals_mismatch" not in result["warnings"]
+
+    steuer = parse("""Demo GmbH
+Rechnung Nr. R-2030-501
+Datum: 10.05.2030
+7% MwSt. 7,00 EUR
+19% MwSt. 19,00 EUR
+Steuerbetrag gesamt 26,00 EUR
+Gesamtbetrag 226,00 EUR
+""")
+    assert steuer["fields"]["amount_vat"] == "26.00"
+    assert steuer["fields"]["amount_net"] == "200.00"
+
+
+def test_equal_amounts_across_distinct_vat_rates_are_summed_not_collapsed():
+    result = parse("""Demo GmbH
+Rechnung Nr. R-2030-502
+Datum: 10.05.2030
+Nettosumme MwSt 7% 100,00 EUR
+Nettosumme MwSt 19% 100,00 EUR
+7% MwSt. 7,00 EUR
+19% MwSt. 7,00 EUR
+Gesamtbetrag 214,00 EUR
+""")
+    assert result["fields"]["amount_net"] == "200.00"
+    assert result["fields"]["amount_vat"] == "14.00"
+    assert result["fields"]["amount_gross"] == "214.00"
+    assert "amount_net_aggregated_from_tax_breakdown" in result["warnings"]
+    assert "amount_vat_aggregated_from_tax_breakdown" in result["warnings"]
+    assert "totals_mismatch" not in result["warnings"]
+
+
+def test_derived_net_never_becomes_negative_when_vat_exceeds_gross():
+    result = parse("""Demo GmbH
+Rechnung Nr. R-2030-503
+Datum: 10.05.2030
+MwSt-Summe 25,00 EUR
+Gesamtbetrag 10,00 EUR
+""")
+    assert result["fields"]["amount_gross"] == "10.00"
+    assert result["fields"]["amount_vat"] == "25.00"
+    assert result["fields"]["amount_net"] is None
+    assert "amount_net_derived_from_totals" not in result["warnings"]
+
+
+def test_negative_gross_total_after_equals_or_colon_preserves_minus_sign():
+    for line in ["Gesamtbetrag = -50,00 EUR", "Gesamtbetrag: -50,00 EUR", "Gesamtbetrag -50,00 EUR"]:
+        result = parse(f"""Demo GmbH
+Rechnung Nr. R-2030-504
+Datum: 10.05.2030
+{line}
+""")
+        assert result["fields"]["amount_gross"] == "-50.00", line

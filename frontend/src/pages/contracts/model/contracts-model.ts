@@ -519,8 +519,9 @@ export function enumLabel(
   return formatEnumLabel(value, labels, translations);
 }
 
-export function formatCurrency(value: unknown) {
-  return formatMoneyAmount(value);
+export function formatCurrency(value: unknown, currency?: string | null) {
+  const code = (currency ?? "").trim().toUpperCase();
+  return formatMoneyAmount(value, /^[A-Z]{3}$/.test(code) ? code : "EUR");
 }
 
 /** A line quantity as written in German ("2,5"; up to four decimals). */

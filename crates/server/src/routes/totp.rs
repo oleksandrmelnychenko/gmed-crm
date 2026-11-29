@@ -72,17 +72,27 @@ pub async fn has_confirmed_totp(state: &AppState, user_id: Uuid) -> Result<bool,
 }
 
 /// Opens a challenge after the password matched; the caller answers it on
-/// `/auth/totp`.
+/// `/auth/totp`. Invalidates any older unconsumed challenges for the same user
+/// and binds the challenge to the account's current password epoch and role.
 pub async fn open_challenge(
     state: &AppState,
     user_id: Uuid,
     ip: Option<&str>,
     user_agent: Option<&str>,
     device_info: Option<&Value>,
+    expected_password_changed_at: Option<chrono::DateTime<Utc>>,
+    expected_role: &str,
 ) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar::<_, Uuid>(
-        r#"INSERT INTO totp_login_challenges (user_id, ip_address, user_agent, device_info, expires_at)
-           VALUES ($1, $2, $3, $4, $5)
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM totp_login_challenges WHERE user_id = $1 AND consumed_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    let challenge_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO totp_login_challenges
+               (user_id, ip_address, user_agent, device_info, expires_at,
+                expected_password_changed_at, expected_role)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            RETURNING id"#,
     )
     .bind(user_id)
@@ -90,25 +100,40 @@ pub async fn open_challenge(
     .bind(user_agent)
     .bind(device_info)
     .bind(Utc::now() + Duration::minutes(CHALLENGE_TTL_MINUTES))
-    .fetch_one(&state.db)
-    .await
+    .bind(expected_password_changed_at)
+    .bind(expected_role)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(challenge_id)
 }
 
-async fn load_secret(
+async fn load_secret_with_executor<'e, E>(
     state: &AppState,
+    executor: E,
     user_id: Uuid,
     confirmed_only: bool,
-) -> Result<Option<(Vec<u8>, Option<i64>)>, String> {
-    let row = sqlx::query(
-        r#"SELECT secret_ciphertext, secret_nonce, secret_key_id, last_used_step
+    for_update: bool,
+) -> Result<Option<(Vec<u8>, Option<i64>, Option<chrono::DateTime<Utc>>)>, String>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let sql = if for_update {
+        r#"SELECT secret_ciphertext, secret_nonce, secret_key_id, last_used_step, confirmed_at
            FROM user_totp
-           WHERE user_id = $1 AND ($2::bool = false OR confirmed_at IS NOT NULL)"#,
-    )
-    .bind(user_id)
-    .bind(confirmed_only)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| format!("load totp secret: {e}"))?;
+           WHERE user_id = $1 AND ($2::bool = false OR confirmed_at IS NOT NULL)
+           FOR UPDATE"#
+    } else {
+        r#"SELECT secret_ciphertext, secret_nonce, secret_key_id, last_used_step, confirmed_at
+           FROM user_totp
+           WHERE user_id = $1 AND ($2::bool = false OR confirmed_at IS NOT NULL)"#
+    };
+    let row = sqlx::query(sql)
+        .bind(user_id)
+        .bind(confirmed_only)
+        .fetch_optional(executor)
+        .await
+        .map_err(|e| format!("load totp secret: {e}"))?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -116,22 +141,20 @@ async fn load_secret(
     let nonce: Vec<u8> = row.try_get("secret_nonce").unwrap_or_default();
     let key_id: String = row.try_get("secret_key_id").unwrap_or_default();
     let last_used: Option<i64> = row.try_get("last_used_step").unwrap_or_default();
+    let confirmed_at: Option<chrono::DateTime<Utc>> =
+        row.try_get("confirmed_at").unwrap_or_default();
+    let aad = format!("user_totp:{user_id}");
     let secret = state
         .message_keys
-        .decrypt(&key_id, &ciphertext, &nonce)
+        .decrypt_aad_zeroizing(
+            &key_id,
+            crate::crypto::Domain::Totp,
+            aad.as_bytes(),
+            &ciphertext,
+            &nonce,
+        )
         .map_err(|e| format!("open totp secret: {e}"))?;
-    Ok(Some((secret, last_used)))
-}
-
-async fn record_used_step(state: &AppState, user_id: Uuid, step: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE user_totp SET last_used_step = GREATEST(COALESCE(last_used_step, 0), $2), updated_at = now() WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .bind(step)
-    .execute(&state.db)
-    .await
-    .map(|_| ())
+    Ok(Some((secret.to_vec(), last_used, confirmed_at)))
 }
 
 /// One authenticator-code attempt, counted per account before the code is
@@ -237,22 +260,6 @@ async fn record_code_mismatch(
     }
 }
 
-/// The code matched: every failure count and lock of the account starts over.
-async fn clear_code_attempts(state: &AppState, user_id: Uuid) {
-    if let Err(e) = sqlx::query(
-        "UPDATE users
-         SET failed_login_attempts = 0, locked_until = NULL,
-             totp_failed_attempts = 0, totp_lock_level = 0
-         WHERE id = $1",
-    )
-    .bind(user_id)
-    .execute(&state.db)
-    .await
-    {
-        tracing::warn!(error = %e, "reset sign-in failure counts");
-    }
-}
-
 fn now_secs() -> u64 {
     u64::try_from(Utc::now().timestamp()).unwrap_or(0)
 }
@@ -318,16 +325,21 @@ async fn start_enrolment(
     }
 
     let secret = totp::generate_secret();
-    let (ciphertext, nonce, key_id) = match state.message_keys.encrypt(&secret) {
-        Ok(sealed) => sealed,
-        Err(e) => {
-            tracing::error!(error = %e, "seal totp secret");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to start enrolment",
-            );
-        }
-    };
+    let aad = format!("user_totp:{}", auth.user_id);
+    let (ciphertext, nonce, key_id) =
+        match state
+            .message_keys
+            .encrypt_aad(crate::crypto::Domain::Totp, aad.as_bytes(), &*secret)
+        {
+            Ok(sealed) => sealed,
+            Err(e) => {
+                tracing::error!(error = %e, "seal totp secret");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to start enrolment",
+                );
+            }
+        };
     let email: String = match sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(auth.user_id)
         .fetch_one(&state.db)
@@ -367,13 +379,15 @@ async fn start_enrolment(
         );
     }
 
-    Json(json!({
-        "secret": totp::base32_encode(&secret),
-        "otpauth_uri": totp::otpauth_uri(ISSUER, &email, &secret),
-        "issuer": ISSUER,
-        "account": email,
-    }))
-    .into_response()
+    with_no_store(
+        Json(json!({
+            "secret": totp::base32_encode(&*secret),
+            "otpauth_uri": totp::otpauth_uri(ISSUER, &email, &*secret),
+            "issuer": ISSUER,
+            "account": email,
+        }))
+        .into_response(),
+    )
 }
 
 async fn confirm_enrolment(
@@ -381,7 +395,39 @@ async fn confirm_enrolment(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CodeRequest>,
 ) -> axum::response::Response {
-    let pending = match load_secret(&state, auth.user_id, false).await {
+    // Throttle confirmation attempts per account so a hijacked session cannot
+    // brute-force a pending enrolment secret.
+    let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
+    let (count, lock_level) =
+        match begin_code_attempt(&state, auth.user_id, max_attempts, lockout_minutes).await {
+            Ok(CodeAttempt::Allowed { count, lock_level }) => (count, lock_level),
+            Ok(CodeAttempt::Locked) => {
+                return err(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Too many wrong codes. Try again later",
+                );
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "confirm totp throttle");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to confirm enrolment",
+                );
+            }
+        };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "confirm totp begin tx");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to confirm enrolment",
+            );
+        }
+    };
+    let pending = match load_secret_with_executor(&state, &mut *tx, auth.user_id, false, true).await
+    {
         Ok(Some(pending)) => pending,
         Ok(None) => return err(StatusCode::CONFLICT, "Start the enrolment first"),
         Err(e) => {
@@ -392,38 +438,117 @@ async fn confirm_enrolment(
             );
         }
     };
+    if pending.2.is_some() {
+        return err(
+            StatusCode::CONFLICT,
+            "Two-factor authentication is already active",
+        );
+    }
     let Some(step) = totp::verify(&pending.0, &body.code, now_secs(), pending.1) else {
+        drop(tx);
+        let _ = record_code_mismatch(
+            &state,
+            auth.user_id,
+            count,
+            lock_level,
+            max_attempts,
+            lockout_minutes,
+        )
+        .await;
         return err(StatusCode::UNPROCESSABLE_ENTITY, "The code does not match");
     };
-    if let Err(e) = sqlx::query(
-        "UPDATE user_totp SET confirmed_at = now(), last_used_step = $2, updated_at = now() WHERE user_id = $1",
+    let updated = match sqlx::query(
+        "UPDATE user_totp
+         SET confirmed_at = now(), last_used_step = $2, updated_at = now()
+         WHERE user_id = $1 AND confirmed_at IS NULL",
     )
     .bind(auth.user_id)
     .bind(step)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     {
-        tracing::error!(error = %e, "confirm totp");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to confirm enrolment");
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, "confirm totp");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to confirm enrolment",
+            );
+        }
+    };
+    if updated.rows_affected() != 1 {
+        return err(
+            StatusCode::CONFLICT,
+            "Two-factor authentication is already active",
+        );
     }
-    // Sessions opened before the factor existed end; the current one stays and
-    // is refreshed by the client, which lifts an enrolment-only confinement.
-    let other_sessions_ended =
-        tokens::revoke_other_families(&state.db, auth.user_id, auth.family_id, "totp_enrolled")
-            .await;
-    state.audit_sender.try_send(audit::domain_event(
+    // Reset failed-code counters and end older sessions atomically.
+    if let Err(e) = sqlx::query(
+        "UPDATE users
+         SET failed_login_attempts = 0, locked_until = NULL,
+             totp_failed_attempts = 0, totp_lock_level = 0
+         WHERE id = $1",
+    )
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %e, "confirm totp reset counters");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to confirm enrolment",
+        );
+    }
+    let other_sessions_ended = match tokens::revoke_other_families_in_tx(
+        &mut tx,
+        auth.user_id,
+        auth.family_id,
         "totp_enrolled",
-        Some(auth.user_id),
-        "user",
-        Some(auth.user_id),
-        json!({ "other_sessions_ended": other_sessions_ended }),
-    ));
-    Json(json!({
-        "enrolled": true,
-        "session_refresh_required": true,
-        "other_sessions_ended": other_sessions_ended,
-    }))
-    .into_response()
+    )
+    .await
+    {
+        Ok(count) => count,
+        Err(e) => {
+            tracing::error!(error = %e, "confirm totp revoke sessions");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to confirm enrolment",
+            );
+        }
+    };
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "totp_enrolled",
+            Some(auth.user_id),
+            "user",
+            Some(auth.user_id),
+            json!({ "other_sessions_ended": other_sessions_ended }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, "confirm totp audit");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to confirm enrolment",
+        );
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "confirm totp commit");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to confirm enrolment",
+        );
+    }
+    with_no_store(
+        Json(json!({
+            "enrolled": true,
+            "session_refresh_required": true,
+            "other_sessions_ended": other_sessions_ended,
+        }))
+        .into_response(),
+    )
 }
 
 async fn disable_totp(
@@ -431,19 +556,19 @@ async fn disable_totp(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CodeRequest>,
 ) -> axum::response::Response {
-    let current = match load_secret(&state, auth.user_id, true).await {
-        Ok(Some(current)) => current,
-        Ok(None) => {
-            return err(
-                StatusCode::CONFLICT,
-                "Two-factor authentication is not active",
-            );
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "disable totp");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
-        }
-    };
+    // Mandatory roles cannot self-disable their second factor (AUTH-02); only
+    // an administrator reset (which revokes all sessions and forces re-enrolment)
+    // may clear a lost device.
+    let role_str = auth.role.as_str();
+    let required =
+        crate::auth::mfa_policy::role_requires_totp(role_str, &required_roles(&state).await);
+    if required && !crate::auth::mfa_policy::dev_skip_totp() {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Two-factor authentication is mandatory for your role and cannot be disabled",
+        );
+    }
+
     // Wrong codes count per account, like at sign-in: a stolen session must
     // not guess its way to removing the second factor.
     let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
@@ -468,7 +593,30 @@ async fn disable_totp(
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
             }
         };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "disable totp begin tx");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
+        }
+    };
+    let current = match load_secret_with_executor(&state, &mut *tx, auth.user_id, true, true).await
+    {
+        Ok(Some(current)) => current,
+        Ok(None) => {
+            return err(
+                StatusCode::CONFLICT,
+                "Two-factor authentication is not active",
+            );
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "disable totp");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
+        }
+    };
     if totp::verify(&current.0, &body.code, now_secs(), current.1).is_none() {
+        drop(tx);
         let locked_until = record_code_mismatch(
             &state,
             auth.user_id,
@@ -487,23 +635,47 @@ async fn disable_totp(
         ));
         return err(StatusCode::UNPROCESSABLE_ENTITY, "The code does not match");
     }
-    clear_code_attempts(&state, auth.user_id).await;
     if let Err(e) = sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
         .bind(auth.user_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
     {
         tracing::error!(error = %e, "disable totp");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "totp_disabled",
-        Some(auth.user_id),
-        "user",
-        Some(auth.user_id),
-        json!({}),
-    ));
-    Json(json!({ "enrolled": false })).into_response()
+    let _ = sqlx::query(
+        "UPDATE users
+         SET failed_login_attempts = 0, locked_until = NULL,
+             totp_failed_attempts = 0, totp_lock_level = 0
+         WHERE id = $1",
+    )
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await;
+    let other_sessions_ended =
+        tokens::revoke_other_families_in_tx(&mut tx, auth.user_id, auth.family_id, "totp_disabled")
+            .await
+            .unwrap_or(0);
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "totp_disabled",
+            Some(auth.user_id),
+            "user",
+            Some(auth.user_id),
+            json!({ "other_sessions_ended": other_sessions_ended }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, "disable totp audit");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "disable totp commit");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to disable");
+    }
+    with_no_store(Json(json!({ "enrolled": false })).into_response())
 }
 
 /// Lost device: a user administrator removes the factor so the person can
@@ -514,12 +686,25 @@ async fn reset_user_totp(
     Extension(auth): Extension<AuthUser>,
     Path(user_id): Path<Uuid>,
 ) -> axum::response::Response {
+    if user_id == auth.user_id {
+        return err(
+            StatusCode::FORBIDDEN,
+            "You cannot reset your own two-factor authentication through the admin endpoint",
+        );
+    }
     if let Err(e) = super::users::ensure_can_manage_target(&state, &auth, user_id).await {
         return e;
     }
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "reset totp begin tx");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
+        }
+    };
     let removed = sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
         .bind(user_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await;
     match removed {
         Ok(result) if result.rows_affected() > 0 => {}
@@ -533,23 +718,38 @@ async fn reset_user_totp(
     if let Err(e) =
         sqlx::query("UPDATE users SET totp_failed_attempts = 0, totp_lock_level = 0 WHERE id = $1")
             .bind(user_id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await
     {
         tracing::warn!(error = %e, "reset wrong-code counts");
     }
+    if let Err(e) = tokens::revoke_all_families_in_tx(&mut tx, user_id, "totp_reset").await {
+        tracing::error!(error = %e, "reset totp revoke sessions");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
+    }
     let target_role = super::users::account_role(&state, user_id).await;
-    tokens::revoke_all_families(&state.db, user_id, "totp_reset").await;
-    state.audit_sender.try_send(audit::domain_event(
-        "totp_reset",
-        Some(auth.user_id),
-        "user",
-        Some(user_id),
-        json!({
-            "sessions_revoked": true,
-            "ceo_notified": super::users::account_change_needs_ceo_notice(&auth, &target_role),
-        }),
-    ));
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "totp_reset",
+            Some(auth.user_id),
+            "user",
+            Some(user_id),
+            json!({
+                "sessions_revoked": true,
+                "ceo_notified": super::users::account_change_needs_ceo_notice(&auth, &target_role),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, "reset totp audit");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "reset totp commit");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset");
+    }
     super::users::notify_ceos_of_account_change(&state, &auth, user_id, &target_role, "totp_reset")
         .await;
     Json(json!({ "ok": true })).into_response()
@@ -566,12 +766,23 @@ async fn complete_totp_login(
         .as_deref()
         .and_then(|raw| state.audit_sender.hash_ip_from_str(raw));
 
+    if super::auth::blocked_by_ip_whitelist(&state, ip.as_deref()).await {
+        state.audit_sender.try_send(audit::auth_event(
+            "login_blocked",
+            None,
+            ip_hash,
+            json!({ "reason": "ip_whitelist", "step": "totp" }),
+        ));
+        return err(StatusCode::FORBIDDEN, "Access denied from this IP address");
+    }
+
     // Count the attempt first, so a wrong code is never free.
     let challenge = sqlx::query(
         r#"UPDATE totp_login_challenges
            SET attempts = attempts + 1
            WHERE id = $1 AND consumed_at IS NULL AND expires_at > now()
-           RETURNING user_id, attempts, user_agent, device_info"#,
+           RETURNING user_id, attempts, user_agent, device_info,
+                     expected_password_changed_at, expected_role"#,
     )
     .bind(body.challenge_id)
     .fetch_optional(&state.db)
@@ -591,6 +802,10 @@ async fn complete_totp_login(
     let attempts: i32 = challenge.try_get("attempts").unwrap_or(0);
     let user_agent: Option<String> = challenge.try_get("user_agent").unwrap_or_default();
     let device_info: Option<Value> = challenge.try_get("device_info").unwrap_or_default();
+    let expected_password_changed_at: Option<chrono::DateTime<Utc>> = challenge
+        .try_get("expected_password_changed_at")
+        .unwrap_or_default();
+    let expected_role: Option<String> = challenge.try_get("expected_role").unwrap_or_default();
     if attempts > MAX_CHALLENGE_ATTEMPTS {
         state.audit_sender.try_send(audit::auth_event(
             "login_failure",
@@ -620,7 +835,7 @@ async fn complete_totp_login(
             );
         }
     };
-    let subject = login_throttle::subject_hash(&email);
+    let subject = state.audit_sender.hash_login_subject(&email);
     let ip_hash_value = ip_hash.clone().unwrap_or_default();
     let held = match login_throttle::is_held(&state.db, &subject, &ip_hash_value).await {
         Ok(held) => held,
@@ -660,7 +875,41 @@ async fn complete_totp_login(
         }
     };
 
-    let secret = match load_secret(&state, user_id, true).await {
+    // Lock the challenge, the user's TOTP row, and the user row inside a single
+    // transaction so concurrent requests cannot replay the same 6-digit TOTP
+    // code or double-consume a challenge (AUTH-03 / AUTH-04).
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "totp login begin tx");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "An internal error occurred",
+            );
+        }
+    };
+
+    let still_open = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM totp_login_challenges
+         WHERE id = $1 AND consumed_at IS NULL AND expires_at > now()
+         FOR UPDATE",
+    )
+    .bind(body.challenge_id)
+    .fetch_optional(&mut *tx)
+    .await;
+    match still_open {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::UNAUTHORIZED, "Sign in again"),
+        Err(e) => {
+            tracing::error!(error = %e, "lock totp challenge");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "An internal error occurred",
+            );
+        }
+    }
+
+    let secret = match load_secret_with_executor(&state, &mut *tx, user_id, true, true).await {
         Ok(Some(secret)) => secret,
         Ok(None) => return err(StatusCode::UNAUTHORIZED, "Sign in again"),
         Err(e) => {
@@ -671,7 +920,9 @@ async fn complete_totp_login(
             );
         }
     };
+
     let Some(step) = totp::verify(&secret.0, &body.code, now_secs(), secret.1) else {
+        drop(tx);
         let locked_until = record_code_mismatch(
             &state,
             user_id,
@@ -710,35 +961,12 @@ async fn complete_totp_login(
         return err(StatusCode::UNAUTHORIZED, "The code does not match");
     };
 
-    let consumed = sqlx::query(
-        "UPDATE totp_login_challenges SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL",
-    )
-    .bind(body.challenge_id)
-    .execute(&state.db)
-    .await;
-    match consumed {
-        Ok(result) if result.rows_affected() == 1 => {}
-        _ => return err(StatusCode::UNAUTHORIZED, "Sign in again"),
-    }
-    if let Err(e) = record_used_step(&state, user_id, step).await {
-        tracing::error!(error = %e, "record totp step");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "An internal error occurred",
-        );
-    }
-    // Password and code both proved: the failure counts kept since the
-    // password step start over.
-    clear_code_attempts(&state, user_id).await;
-    if let Err(e) = login_throttle::clear_pair(&state.db, &subject, &ip_hash_value).await {
-        tracing::warn!(error = %e, "clear the sign-in throttle");
-    }
-
     let user = sqlx::query(
-        "SELECT role, is_active, mfa_required, password_changed_at FROM users WHERE id = $1",
+        "SELECT email, role, is_active, locked_until, mfa_required, password_changed_at
+         FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(user_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await;
     let user = match user {
         Ok(Some(row)) if row.try_get::<bool, _>("is_active").unwrap_or(false) => row,
@@ -751,10 +979,81 @@ async fn complete_totp_login(
             );
         }
     };
+    let locked_until: Option<chrono::DateTime<Utc>> =
+        user.try_get("locked_until").unwrap_or_default();
+    if locked_until.is_some_and(|until| until > Utc::now()) {
+        return err(StatusCode::UNAUTHORIZED, "Sign in again");
+    }
+    let user_email: String = user.try_get("email").unwrap_or_default();
+    if super::users::email_is_blocked_external_staff(&mut *tx, &user_email).await {
+        return err(StatusCode::FORBIDDEN, "Account is not permitted to sign in");
+    }
     let role: String = user.try_get("role").unwrap_or_default();
     let password_changed_at = user
         .try_get::<Option<chrono::DateTime<Utc>>, _>("password_changed_at")
         .unwrap_or_default();
+
+    // Reject if password or role changed after the password-step challenge opened.
+    if expected_password_changed_at.is_some() && expected_password_changed_at != password_changed_at
+    {
+        return err(StatusCode::UNAUTHORIZED, "Sign in again");
+    }
+    if expected_role
+        .as_deref()
+        .is_some_and(|expected| expected != role)
+    {
+        return err(StatusCode::UNAUTHORIZED, "Sign in again");
+    }
+
+    let settings = state.settings.get().await;
+    if settings.maintenance_mode && !matches!(role.as_str(), "ceo" | "it_admin") {
+        let msg = if settings.maintenance_message.trim().is_empty() {
+            "System is currently under maintenance. Please try again later."
+        } else {
+            settings.maintenance_message.as_str()
+        };
+        return err(StatusCode::SERVICE_UNAVAILABLE, msg);
+    }
+
+    let consumed = sqlx::query(
+        "UPDATE totp_login_challenges SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL",
+    )
+    .bind(body.challenge_id)
+    .execute(&mut *tx)
+    .await;
+    match consumed {
+        Ok(result) if result.rows_affected() == 1 => {}
+        _ => return err(StatusCode::UNAUTHORIZED, "Sign in again"),
+    }
+    if let Err(e) = sqlx::query(
+        "UPDATE user_totp
+         SET last_used_step = GREATEST(COALESCE(last_used_step, 0), $2), updated_at = now()
+         WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .bind(step)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %e, "record totp step");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "An internal error occurred",
+        );
+    }
+    // Password and code both proved: clear account failure counters atomically.
+    if let Err(e) = sqlx::query(
+        "UPDATE users
+         SET failed_login_attempts = 0, locked_until = NULL,
+             totp_failed_attempts = 0, totp_lock_level = 0
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::warn!(error = %e, "reset sign-in failure counts");
+    }
 
     // The authenticator code does not replace the per-user admin approval:
     // an account flagged `mfa_required` still waits for an administrator after
@@ -763,7 +1062,7 @@ async fn complete_totp_login(
     if user.try_get::<bool, _>("mfa_required").unwrap_or(false) {
         // Only this client gets the secret that redeems the approved login.
         let (poll_secret, poll_secret_hash) = tokens::generate_pending_poll_secret();
-        return match sqlx::query_scalar::<_, Uuid>(
+        let pending_id = match sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO pending_logins (user_id, ip_address, user_agent, device_info, poll_secret_hash)
                VALUES ($1, $2, $3, $4, $5)
                RETURNING id"#,
@@ -773,41 +1072,50 @@ async fn complete_totp_login(
         .bind(user_agent.as_deref())
         .bind(device_info)
         .bind(poll_secret_hash)
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await
         {
-            Ok(pending_id) => {
-                state.audit_sender.try_send(audit::auth_event(
-                    "login_mfa_requested",
-                    Some(user_id),
-                    ip_hash,
-                    json!({ "pending_id": pending_id, "second_factor": "totp" }),
-                ));
-                Json(json!({
-                    "status": "mfa_pending",
-                    "pending_id": pending_id,
-                    "poll_secret": poll_secret,
-                    "message": "Login requires admin approval"
-                }))
-                .into_response()
-            }
+            Ok(id) => id,
             Err(e) => {
                 tracing::error!(error = %e, "create pending login after totp");
-                err(
+                return err(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "An internal error occurred",
-                )
+                );
             }
         };
+        if let Err(e) = tx.commit().await {
+            tracing::error!(error = %e, "commit pending login after totp");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "An internal error occurred",
+            );
+        }
+        if let Err(e) = login_throttle::clear_pair(&state.db, &subject, &ip_hash_value).await {
+            tracing::warn!(error = %e, "clear the sign-in throttle");
+        }
+        state.audit_sender.try_send(audit::auth_event(
+            "login_mfa_requested",
+            Some(user_id),
+            ip_hash,
+            json!({ "pending_id": pending_id, "second_factor": "totp" }),
+        ));
+        return with_no_store(
+            Json(json!({
+                "status": "mfa_pending",
+                "pending_id": pending_id,
+                "poll_secret": poll_secret,
+                "message": "Login requires admin approval"
+            }))
+            .into_response(),
+        );
     }
 
-    let settings = state.settings.get().await;
-    let pair = match tokens::create_session(
-        &state.db,
+    let pair = match tokens::create_session_in_transaction(
+        &mut tx,
         state.jwt_secret(),
         user_id,
         &role,
-        password_changed_at,
         None,
         ip.as_deref(),
         user_agent.as_deref(),
@@ -816,6 +1124,12 @@ async fn complete_totp_login(
     .await
     {
         Ok(pair) => pair,
+        Err(tokens::TokenError::FamilyRevoked) => {
+            return err(
+                StatusCode::FORBIDDEN,
+                "Account state changed before the session could be created",
+            );
+        }
         Err(e) => {
             tracing::error!(error = %e, "create session after totp");
             return err(
@@ -824,6 +1138,16 @@ async fn complete_totp_login(
             );
         }
     };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit session after totp");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "An internal error occurred",
+        );
+    }
+    if let Err(e) = login_throttle::clear_pair(&state.db, &subject, &ip_hash_value).await {
+        tracing::warn!(error = %e, "clear the sign-in throttle");
+    }
 
     state.audit_sender.try_send(audit::auth_event(
         "login_success",
@@ -832,15 +1156,29 @@ async fn complete_totp_login(
         json!({ "role": role, "second_factor": "totp" }),
     ));
 
-    Json(json!({
-        "access_token": pair.access_token,
-        "refresh_token": pair.refresh_token,
-        "token_type": "Bearer",
-        "expires_in": pair.expires_in,
-        "password_change_required": pair.password_change_required,
-        "totp_enrolment_required": pair.totp_enrolment_required,
-    }))
-    .into_response()
+    with_no_store(
+        Json(json!({
+            "access_token": pair.access_token,
+            "refresh_token": pair.refresh_token,
+            "token_type": "Bearer",
+            "expires_in": pair.expires_in,
+            "password_change_required": pair.password_change_required,
+            "totp_enrolment_required": pair.totp_enrolment_required,
+        }))
+        .into_response(),
+    )
+}
+
+fn with_no_store(mut response: axum::response::Response) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    response
+        .headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    response
 }
 
 fn err(status: StatusCode, message: &str) -> axum::response::Response {

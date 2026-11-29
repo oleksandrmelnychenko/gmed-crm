@@ -92,7 +92,18 @@ def parse_xml_invoice(data: bytes) -> dict:
     def money(path, key, parent=root, *, currency_required=False, decimals=2, select_currency=False):
         nodes = find(path, parent)
         if select_currency:
-            nodes = [node for node in nodes if node.get("currencyID") == fields["currency"]]
+            matched = (
+                [node for node in nodes if node.get("currencyID") == fields["currency"]]
+                if fields["currency"] is not None
+                else []
+            )
+            if matched:
+                nodes = matched
+            elif not currency_required:
+                untagged = [node for node in nodes if node.get("currencyID") is None]
+                nodes = untagged
+            else:
+                nodes = []
         node = single(nodes, key)
         if node is None:
             return None
@@ -148,7 +159,7 @@ def parse_xml_invoice(data: bytes) -> dict:
         total = "cac:LegalMonetaryTotal/"
         fields["amount_net"] = money(total + "cbc:TaxExclusiveAmount", "amount_net", currency_required=True)
         fields["amount_gross"] = money(total + "cbc:TaxInclusiveAmount", "amount_gross", currency_required=True)
-        fields["amount_vat"] = money("cac:TaxTotal/cbc:TaxAmount", "amount_vat", select_currency=True)
+        fields["amount_vat"] = money("cac:TaxTotal/cbc:TaxAmount", "amount_vat", currency_required=True, select_currency=True)
         amount_due = money(total + "cbc:PayableAmount", "amount_due", currency_required=True)
         prepaid = money(total + "cbc:PrepaidAmount", "prepaid", currency_required=True)
         rounding = money(total + "cbc:PayableRoundingAmount", "rounding", currency_required=True)
@@ -235,8 +246,16 @@ def parse_xml_invoice(data: bytes) -> dict:
     missing = [key for key in FIELD_NAMES if key != "due_date" and fields[key] is None]
     if missing:
         warnings.append("missing_required_fields")
-    import_allowed = document_type == "380" and not any(fields[key] and Decimal(fields[key]) < 0 for key in ("amount_net", "amount_vat", "amount_gross"))
-    if not import_allowed:
+    document_type_supported = document_type == "380" and not any(
+        fields[key] and Decimal(fields[key]) < 0 for key in ("amount_net", "amount_vat", "amount_gross")
+    )
+    required_import_fields = ("external_invoice_number", "invoice_date", "amount_gross", "currency")
+    import_allowed = (
+        document_type_supported
+        and all(fields[key] is not None for key in required_import_fields)
+        and "structured_currency_mismatch" not in warnings
+    )
+    if not document_type_supported:
         warnings.append("unsupported_document_type")
     terms = [" ".join(node.text.split())[:1000] for node in term_nodes if node.text][:5]
     text = "\n".join([f"{key}: {value}" for key, value in fields.items() if value is not None]

@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { ApiRequestError, apiFetch } from "@/lib/api";
 import { accessResponse, connectionResponse, eventsResponse, readResponse } from "./live-validation";
 
 export type Connection = {
@@ -33,8 +33,15 @@ export const readDatev = async (expected: ConfirmedTarget, kind: ReadKind, fisca
 export const loadDatevEvents = async () => eventsResponse(await apiFetch<unknown>(`${base}/events`, { forceFresh: true }));
 
 export function safeAuthorizationUrl(value: string) {
-  const url = new URL(value);
-  if (url.origin !== "https://login.datev.de" || !["/openid/authorize", "/openidsandbox/authorize"].includes(url.pathname) || url.username || url.password) throw new Error("datev_authorization_url_invalid");
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ApiRequestError("DATEV authorization URL invalid", { code: "datev_authorization_url_invalid" });
+  }
+  if (url.origin !== "https://login.datev.de" || !["/openid/authorize", "/openidsandbox/authorize"].includes(url.pathname) || url.username || url.password) {
+    throw new ApiRequestError("DATEV authorization URL invalid", { code: "datev_authorization_url_invalid" });
+  }
   return url.href;
 }
 export function downloadDatevResult(result: ReadResult) {

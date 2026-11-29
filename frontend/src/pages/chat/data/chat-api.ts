@@ -124,18 +124,27 @@ export async function uploadPeerAttachment(peerId: string, formData: FormData) {
   return { ...receipt, attachment_key: rawReceipt.attachment_key };
 }
 
-/** Hands the decrypted text of an old end-to-end message back to the server once. */
-export async function convertMessageFromE2E(messageId: string, text: string) {
+/** Hands the decrypted text of an old end-to-end message back to the server once,
+ * together with the per-message AES-256-GCM key (`e2eKey`) so the server can
+ * cryptographically verify the stored ciphertext before replacing it. */
+export async function convertMessageFromE2E(messageId: string, text: string, e2eKey: string) {
   await apiFetch(`/messages/${encodeURIComponent(messageId)}/convert-from-e2e`, {
     method: "POST",
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, e2e_key: e2eKey }),
   });
 }
 
-/** Hands the decrypted bytes of an old end-to-end attachment back to the server once. */
-export async function convertAttachmentFromE2E(messageId: string, bytes: Uint8Array, filename: string) {
+/** Hands the decrypted bytes of an old end-to-end attachment back to the server once,
+ * together with the per-message AES-256-GCM key (`e2eKey`) for cryptographic verification. */
+export async function convertAttachmentFromE2E(
+  messageId: string,
+  bytes: Uint8Array,
+  filename: string,
+  e2eKey: string,
+) {
   const formData = new FormData();
   formData.append("file", new Blob([Uint8Array.from(bytes)], { type: chatAttachmentMime(filename) }), filename);
+  formData.append("e2e_key", e2eKey);
   await apiFetch(`/messages/${encodeURIComponent(messageId)}/convert-attachment-from-e2e`, {
     method: "POST",
     body: formData,

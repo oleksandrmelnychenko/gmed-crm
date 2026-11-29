@@ -74,6 +74,10 @@ describe("interpreter days model", () => {
     // A declined booking counts as missing.
     expect(needsInterpreter(plan[5])).toBe(true);
     expect(days[2].missingCount).toBe(1);
+    // An explicit interpreter_needed: false suppresses missing count.
+    const noInterp = appointment("g", { date: "2026-11-13", interpreter_needed: false });
+    expect(needsInterpreter(noInterp)).toBe(false);
+    expect(interpreterDays([noInterp])[0].missingCount).toBe(0);
   });
 
   it("preselects the uncovered visits, or the whole day when every one is covered", () => {

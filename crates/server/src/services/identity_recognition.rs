@@ -121,6 +121,8 @@ async fn pdf_pages(
     command
         .arg("-r")
         .arg("300")
+        .arg("-scale-to")
+        .arg("3508")
         .arg("-gray")
         .arg("-png")
         .arg("-f")
@@ -309,6 +311,14 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The zone of the document in `bytes`: `Ok(None)` when no zone is found.
 /// A zone whose check digits do not all hold is returned as read, with the
 /// checks that failed; the caller warns and leaves the entry to staff.
@@ -325,22 +335,18 @@ pub(crate) async fn recognize(
 
     let work_dir = std::env::temp_dir().join(format!("gmed-id-ocr-{}", Uuid::new_v4()));
     create_private_dir(&work_dir).map_err(|_| RecognitionError::Failed)?;
-    let result = async {
-        let source = work_dir.join(format!("source.{extension}"));
-        create_private_ocr_temp_file(&source).map_err(|_| RecognitionError::Failed)?;
-        tokio::fs::write(&source, bytes)
-            .await
-            .map_err(|_| RecognitionError::Failed)?;
-        let images = if extension == "pdf" {
-            pdf_pages(&source, &work_dir, deadline).await?
-        } else {
-            vec![source]
-        };
-        read_images(&images, today, deadline).await
-    }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&work_dir).await;
-    result
+    let _cleanup = TempDirGuard(work_dir.clone());
+    let source = work_dir.join(format!("source.{extension}"));
+    create_private_ocr_temp_file(&source).map_err(|_| RecognitionError::Failed)?;
+    tokio::fs::write(&source, bytes)
+        .await
+        .map_err(|_| RecognitionError::Failed)?;
+    let images = if extension == "pdf" {
+        pdf_pages(&source, &work_dir, deadline).await?
+    } else {
+        vec![source]
+    };
+    read_images(&images, today, deadline).await
 }
 
 #[cfg(test)]

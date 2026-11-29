@@ -79,11 +79,28 @@ export function patientLabel(item: Pick<ConciergeBillingQueueItem, "patient_name
   return name || item.patient_pid || "—";
 }
 
+export type ConciergeQueuePatientOption = { id: string; label: string };
+
 /** The patients of the list for the filter, sorted by label, each once. */
-export function conciergeQueuePatients(items: ConciergeBillingQueueItem[]): { id: string; label: string }[] {
+export function conciergeQueuePatients(items: ConciergeBillingQueueItem[]): ConciergeQueuePatientOption[] {
   const byId = new Map<string, string>();
   for (const item of items) {
     if (!byId.has(item.patient_id)) byId.set(item.patient_id, patientLabel(item));
+  }
+  return [...byId.entries()]
+    .map(([id, label]) => ({ id, label }))
+    .sort((left, right) => left.label.localeCompare(right.label, "de"));
+}
+
+/** Keeps the initial unfiltered patient dropdown populated while adding any patient loaded by server filter. */
+export function mergeConciergeQueuePatients(
+  base: readonly ConciergeQueuePatientOption[],
+  extra: readonly ConciergeQueuePatientOption[],
+): ConciergeQueuePatientOption[] {
+  const byId = new Map<string, string>();
+  for (const option of base) byId.set(option.id, option.label);
+  for (const option of extra) {
+    if (!byId.has(option.id)) byId.set(option.id, option.label);
   }
   return [...byId.entries()]
     .map(([id, label]) => ({ id, label }))

@@ -1,19 +1,20 @@
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use axum::{
     Json, Router,
     body::Body,
     extract::{
-        DefaultBodyLimit, Extension, Multipart, Path, Query, State, WebSocketUpgrade,
+        ConnectInfo, DefaultBodyLimit, Extension, Multipart, Path, Query, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::Row;
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::access::has_active_patient_assignment;
@@ -25,21 +26,20 @@ use crate::file_scan::{FileScanOutcome, scan_upload_bytes};
 use crate::file_sniff::validate_upload_magic_bytes;
 use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
+use crate::websocket::{
+    MAX_WS_FRAME_BYTES, MAX_WS_MESSAGE_BYTES, PONG_TIMEOUT, is_allowed_ws_origin,
+    send_before_expiry,
+};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 const MAX_FILE_SIZE: usize = 20 * 1024 * 1024; // 20 MB
-const MAX_ENCRYPTED_FILE_SIZE: usize = MAX_FILE_SIZE + 32;
-const AES_GCM_TAG_SIZE: usize = 16;
 const E2E_NONCE_SIZE: usize = 12;
-const E2E_SALT_SIZE: usize = 16;
-const MAX_MESSAGE_PUBLIC_KEY_SIZE: usize = 512;
 const MAX_ATTACHMENT_FILENAME_BYTES: usize = 255;
 const MAX_ATTACHMENT_MIME_BYTES: usize = 255;
 const MAX_CHAT_ATTACHMENT_BYTES_PER_USER: i64 = 500 * 1024 * 1024;
 const MAX_CHAT_ATTACHMENT_BYTES_GLOBAL: i64 = 20 * 1024 * 1024 * 1024;
 const MAX_MESSAGE_CHARS: usize = 10_000;
-const MAX_ENCRYPTED_MESSAGE_SIZE: usize = 64 * 1024;
 const MIN_MESSAGE_EXPIRY_SECONDS: i64 = 60;
 const MAX_MESSAGE_EXPIRY_SECONDS: i64 = 30 * 24 * 60 * 60;
 const UPLOAD_DIR: &str = "uploads/chat";
@@ -47,7 +47,6 @@ const UPLOAD_DIR: &str = "uploads/chat";
 /// Public alias exposed so other modules (e.g. key rotation) can locate
 /// stored chat attachments without duplicating the constant.
 pub const CHAT_UPLOAD_DIR: &str = UPLOAD_DIR;
-const E2E_ALGORITHM: &str = "p256-hkdf-aes256gcm-v1";
 
 pub fn public_router() -> Router<AppState> {
     Router::new().route("/messages/ws", get(messages_ws))
@@ -96,16 +95,39 @@ pub fn router() -> Router<AppState> {
 async fn messages_ws(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
 ) -> axum::response::Response {
-    ws.on_upgrade(move |socket| handle_messages_ws(socket, state))
+    if !is_allowed_ws_origin(&headers, &state.cors_origin) {
+        return err(StatusCode::FORBIDDEN, "WebSocket origin not allowed");
+    }
+    let client_ip =
+        crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()));
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_messages_ws(socket, state, client_ip))
         .into_response()
 }
 
-async fn handle_messages_ws(mut socket: WebSocket, state: AppState) {
-    use crate::websocket::{PONG_TIMEOUT, send_before_expiry};
+async fn is_lead_only_ws_user(state: &AppState, auth: &AuthUser) -> bool {
+    if auth.role != Role::Patient {
+        return false;
+    }
+    super::lead_portal_intake::is_lead_only_login(&state.db, auth.user_id)
+        .await
+        .unwrap_or(true)
+}
 
-    let Some(mut connection_permit) = state.websocket_connections.try_acquire_handshake() else {
-        tracing::warn!("chat websocket global handshake quota exceeded");
+async fn handle_messages_ws(
+    mut socket: WebSocket,
+    state: AppState,
+    client_ip: Option<std::net::IpAddr>,
+) {
+    let Some(mut connection_permit) = state
+        .websocket_connections
+        .try_acquire_handshake_for_ip(client_ip)
+    else {
+        tracing::warn!("chat websocket handshake quota exceeded");
         return;
     };
     let mut auth = match authenticate_websocket(&mut socket, &state).await {
@@ -114,6 +136,7 @@ async fn handle_messages_ws(mut socket: WebSocket, state: AppState) {
     };
     if !release_workspace_allows_path(auth.role, "/messages/ws")
         || ensure_chat_workspace_role(&auth).is_err()
+        || is_lead_only_ws_user(&state, &auth).await
         // The chat stays open while a subscription is paused.
         || super::portal_subscription::require_subscription_or_pause(&state, &auth)
             .await
@@ -165,7 +188,9 @@ async fn handle_messages_ws(mut socket: WebSocket, state: AppState) {
                         if release_workspace_allows_path(current.role, "/messages/ws")
                             && ensure_chat_workspace_role(&current).is_ok() => {
                         auth = current;
-                        if super::portal_subscription::require_subscription_or_pause(&state, &auth).await.is_err() {
+                        if is_lead_only_ws_user(&state, &auth).await
+                            || super::portal_subscription::require_subscription_or_pause(&state, &auth).await.is_err()
+                        {
                             break;
                         }
                         if last_pong.elapsed() >= PONG_TIMEOUT
@@ -205,9 +230,10 @@ async fn handle_messages_ws(mut socket: WebSocket, state: AppState) {
             _ => break,
         };
 
-        if super::portal_subscription::require_subscription_or_pause(&state, &auth)
-            .await
-            .is_err()
+        if is_lead_only_ws_user(&state, &auth).await
+            || super::portal_subscription::require_subscription_or_pause(&state, &auth)
+                .await
+                .is_err()
         {
             break;
         }
@@ -254,7 +280,9 @@ struct MessageKeyQuery {
 
 #[derive(Deserialize)]
 struct UpsertMessageKeyRequest {
+    #[allow(dead_code)]
     algorithm: String,
+    #[allow(dead_code)]
     public_key: String,
 }
 
@@ -500,13 +528,36 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
     purged
 }
 
+pub fn message_body_aad(from_user: Uuid, to_user: Uuid) -> String {
+    format!("direct_messages:{from_user}:{to_user}:body")
+}
+
+pub(crate) fn message_attachment_aad(from_user: Uuid, to_user: Uuid) -> String {
+    format!("direct_messages:{from_user}:{to_user}:attachment")
+}
+
+async fn write_private_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await?;
+    Ok(())
+}
+
 /// Encrypts a bounded batch of pre-nonce attachment files in place by writing
-/// a new object, atomically switching the database reference, and only then
-/// removing the legacy object. Downloads fail closed while a row is still in
-/// the legacy state.
+/// a new object, atomically switching the database reference (and re-sealing
+/// any caption encrypted under an older key so the single `encryption_key_id`
+/// column stays consistent), and only then removing the legacy object.
 pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u64) {
-    let rows = match sqlx::query(
-        r#"SELECT id, attachment_key
+    let candidate_ids: Vec<Uuid> = match sqlx::query_scalar(
+        r#"SELECT id
            FROM direct_messages
            WHERE attachment_key IS NOT NULL
              AND attachment_nonce IS NULL
@@ -532,8 +583,46 @@ pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u6
         tracing::warn!(error = %error, "create legacy chat migration directory");
         return (0, 1);
     }
-    for row in rows {
-        let message_id = row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil());
+    let active_key_id = state.message_keys.active_id().to_string();
+
+    for message_id in candidate_ids {
+        let mut tx = match state.db.begin().await {
+            Ok(tx) => tx,
+            Err(error) => {
+                errors += 1;
+                tracing::warn!(error = %error, message_id = %message_id, "begin legacy chat migration tx");
+                continue;
+            }
+        };
+        let row = match sqlx::query(
+            r#"SELECT from_user, to_user, attachment_key,
+                      message_ciphertext, message_nonce, encryption_key_id
+               FROM direct_messages
+               WHERE id = $1
+                 AND attachment_key IS NOT NULL
+                 AND attachment_nonce IS NULL
+                 AND attachment_e2e_algorithm IS NULL
+                 AND deleted_at IS NULL
+               FOR UPDATE SKIP LOCKED"#,
+        )
+        .bind(message_id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(error) => {
+                errors += 1;
+                tracing::warn!(error = %error, message_id = %message_id, "lock legacy chat attachment row");
+                continue;
+            }
+        };
+        let from_user = row
+            .try_get::<Uuid, _>("from_user")
+            .unwrap_or_else(|_| Uuid::nil());
+        let to_user = row
+            .try_get::<Uuid, _>("to_user")
+            .unwrap_or_else(|_| Uuid::nil());
         let Some(old_key) = row
             .try_get::<Option<String>, _>("attachment_key")
             .ok()
@@ -552,7 +641,57 @@ pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u6
                 continue;
             }
         };
-        let (ciphertext, nonce, key_id) = match state.message_keys.encrypt(&plaintext) {
+
+        // Re-seal any caption encrypted under an older key (or legacy unscoped
+        // format) so the single `encryption_key_id` column stays consistent.
+        let mut resealed_caption: Option<(Vec<u8>, Vec<u8>)> = None;
+        if let (Some(caption_ct), Some(caption_nonce)) = (
+            row.try_get::<Option<Vec<u8>>, _>("message_ciphertext")
+                .ok()
+                .flatten(),
+            row.try_get::<Option<Vec<u8>>, _>("message_nonce")
+                .ok()
+                .flatten(),
+        ) {
+            let old_key_id = row
+                .try_get::<Option<String>, _>("encryption_key_id")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
+            if old_key_id != active_key_id || !crate::crypto::is_v2_ciphertext(&caption_ct) {
+                let body_aad = message_body_aad(from_user, to_user);
+                match state
+                    .message_keys
+                    .decrypt_aad(
+                        &old_key_id,
+                        crate::crypto::Domain::DirectMessages,
+                        body_aad.as_bytes(),
+                        &caption_ct,
+                        &caption_nonce,
+                    )
+                    .and_then(|pt| {
+                        state.message_keys.encrypt_aad(
+                            crate::crypto::Domain::DirectMessages,
+                            body_aad.as_bytes(),
+                            &pt,
+                        )
+                    }) {
+                    Ok((new_ct, new_nonce, _)) => resealed_caption = Some((new_ct, new_nonce)),
+                    Err(error) => {
+                        errors += 1;
+                        tracing::warn!(error = %error, message_id = %message_id, "reseal caption during legacy attachment migration");
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let att_aad = message_attachment_aad(from_user, to_user);
+        let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_aad(
+            crate::crypto::Domain::ChatAttachments,
+            att_aad.as_bytes(),
+            &plaintext,
+        ) {
             Ok(value) => value,
             Err(error) => {
                 errors += 1;
@@ -568,30 +707,24 @@ pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u6
             .unwrap_or_default();
         let new_key = format!("{}_migrated{extension}", Uuid::new_v4());
         let new_path = upload_dir.join(&new_key);
-        if let Err(error) = tokio::fs::write(&new_path, ciphertext).await {
+        if let Err(error) = write_private_file_atomic(&new_path, &ciphertext).await {
             errors += 1;
             tracing::warn!(error = %error, message_id = %message_id, "write migrated chat attachment");
+            let _ = tokio::fs::remove_file(&new_path).await;
             continue;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
 
-            if let Err(error) =
-                tokio::fs::set_permissions(&new_path, std::fs::Permissions::from_mode(0o600)).await
-            {
-                errors += 1;
-                tracing::warn!(error = %error, message_id = %message_id, "restrict migrated chat attachment permissions");
-                let _ = tokio::fs::remove_file(&new_path).await;
-                continue;
-            }
-        }
-
+        let (new_caption_ct, new_caption_nonce) = match resealed_caption {
+            Some((ct, n)) => (Some(ct), Some(n)),
+            None => (None, None),
+        };
         let updated = sqlx::query(
             r#"UPDATE direct_messages
                SET attachment_key = $2,
                    attachment_nonce = $3,
-                   encryption_key_id = $4
+                   encryption_key_id = $4,
+                   message_ciphertext = COALESCE($6, message_ciphertext),
+                   message_nonce = COALESCE($7, message_nonce)
                WHERE id = $1
                  AND attachment_key = $5
                  AND attachment_nonce IS NULL
@@ -602,10 +735,18 @@ pub async fn migrate_legacy_chat_attachments_batch(state: &AppState) -> (u64, u6
         .bind(&nonce)
         .bind(&key_id)
         .bind(&old_key)
-        .execute(&state.db)
+        .bind(new_caption_ct.as_deref())
+        .bind(new_caption_nonce.as_deref())
+        .execute(&mut *tx)
         .await;
         match updated {
             Ok(result) if result.rows_affected() == 1 => {
+                if let Err(error) = tx.commit().await {
+                    errors += 1;
+                    tracing::warn!(error = %error, message_id = %message_id, "commit migrated chat attachment");
+                    let _ = tokio::fs::remove_file(&new_path).await;
+                    continue;
+                }
                 migrated += 1;
                 if let Err(error) = tokio::fs::remove_file(&old_path).await
                     && error.kind() != std::io::ErrorKind::NotFound
@@ -766,16 +907,6 @@ async fn list_allowed_peers(
     Json(rows_to_peer_json(rows)).into_response()
 }
 
-fn is_valid_message_key_algorithm(value: &str) -> bool {
-    value.trim().eq_ignore_ascii_case(E2E_ALGORITHM)
-}
-
-fn compute_message_key_fingerprint(public_key: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(public_key);
-    hex::encode(hasher.finalize())
-}
-
 #[allow(clippy::result_large_err)]
 fn decode_base64_message_field(
     value: &str,
@@ -804,6 +935,7 @@ fn decode_fixed_base64_message_field(
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn is_valid_message_key_fingerprint(value: &str) -> bool {
     value.len() == 64
         && value
@@ -847,33 +979,6 @@ async fn load_message_key_row(
 
     row.map_err(|e| {
         tracing::error!(error = %e, user_id = %user_id, fingerprint = ?fingerprint, "load message key");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to load message key",
-        )
-    })
-}
-
-async fn load_active_message_key_row(
-    state: &AppState,
-    user_id: Uuid,
-    fingerprint: &str,
-) -> Result<Option<sqlx::postgres::PgRow>, axum::response::Response> {
-    sqlx::query(
-        r#"SELECT id, user_id, fingerprint, algorithm, public_key, is_active, created_at
-           FROM user_message_keys
-           WHERE user_id = $1
-             AND fingerprint = $2
-             AND is_active = true
-             AND revoked_at IS NULL
-           LIMIT 1"#,
-    )
-    .bind(user_id)
-    .bind(fingerprint)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, user_id = %user_id, fingerprint = %fingerprint, "load active message key");
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to load message key",
@@ -930,157 +1035,88 @@ async fn get_peer_e2e_key(
     }
 }
 
+const E2E_MESSAGE_KEY_SIZE: usize = 32;
+
+async fn write_new_private_chat_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await?;
+    Ok(())
+}
+
+fn is_safe_chat_file_key(file_key: &str) -> bool {
+    if file_key.is_empty() || file_key.contains('\0') {
+        return false;
+    }
+    let path = std::path::Path::new(file_key);
+    let mut comps = path.components();
+    matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+}
+
+fn verify_e2e_decryption_proof(
+    e2e_key_b64: Option<&str>,
+    stored_ciphertext: &[u8],
+    stored_nonce: &[u8],
+    expected_plaintext: &[u8],
+) -> Result<(), axum::response::Response> {
+    let Some(encoded_key) = e2e_key_b64.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A valid e2e_key proof is required to convert end-to-end messages",
+        ));
+    };
+    let key_bytes =
+        decode_fixed_base64_message_field(encoded_key, "Invalid e2e_key", E2E_MESSAGE_KEY_SIZE)?;
+    if stored_nonce.len() != E2E_NONCE_SIZE {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Stored end-to-end nonce is invalid",
+        ));
+    }
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+        .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_key"))?;
+    let nonce = Nonce::try_from(stored_nonce).map_err(|_| {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Stored end-to-end nonce is invalid",
+        )
+    })?;
+    let decrypted = cipher.decrypt(&nonce, stored_ciphertext).map_err(|_| {
+        err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Decryption proof does not match stored ciphertext",
+        )
+    })?;
+    if !bool::from(decrypted.as_slice().ct_eq(expected_plaintext)) {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Decryption proof does not match submitted plaintext",
+        ));
+    }
+    Ok(())
+}
+
 async fn upsert_my_e2e_key(
-    State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(body): Json<UpsertMessageKeyRequest>,
+    Json(_body): Json<UpsertMessageKeyRequest>,
 ) -> axum::response::Response {
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    if !is_valid_message_key_algorithm(&body.algorithm) {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Invalid message key algorithm",
-        );
-    }
-    let encoded_public_key = body.public_key.trim();
-    if encoded_public_key.len() > MAX_MESSAGE_PUBLIC_KEY_SIZE.div_ceil(3) * 4 {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid public_key");
-    }
-    let public_key = match decode_base64_message_field(encoded_public_key, "Invalid public_key") {
-        Ok(value) if !value.is_empty() && value.len() <= MAX_MESSAGE_PUBLIC_KEY_SIZE => value,
-        Ok(_) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid public_key"),
-        Err(resp) => return resp,
-    };
-    let fingerprint = compute_message_key_fingerprint(&public_key);
-
-    let mut tx = match state.db.begin().await {
-        Ok(value) => value,
-        Err(e) => {
-            tracing::error!(error = %e, user_id = %auth.user_id, "begin message key upsert tx");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to save message key",
-            );
-        }
-    };
-
-    if let Err(e) = sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(auth.user_id)
-        .execute(&mut *tx)
-        .await
-    {
-        tracing::error!(error = %e, user_id = %auth.user_id, "lock message key upsert");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save message key",
-        );
-    }
-
-    // Fingerprints remain globally unique so one public key cannot silently
-    // represent two accounts. Lock the fingerprint across users, then reject a
-    // cross-owner collision before changing either account's active-key state.
-    if let Err(e) = sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1))")
-        .bind(&fingerprint)
-        .execute(&mut *tx)
-        .await
-    {
-        tracing::error!(error = %e, user_id = %auth.user_id, fingerprint = %fingerprint, "lock message key fingerprint");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save message key",
-        );
-    }
-
-    let existing_owner = match sqlx::query_scalar::<_, Uuid>(
-        "SELECT user_id FROM user_message_keys WHERE fingerprint = $1",
+    // End-to-end encryption was retired by the owner's decision of 2026-10-07.
+    // New device keys are no longer accepted; historical keys stay readable for
+    // cryptographically verified rescue of legacy messages.
+    err(
+        StatusCode::GONE,
+        "End-to-end chat encryption has been retired",
     )
-    .bind(&fingerprint)
-    .fetch_optional(&mut *tx)
-    .await
-    {
-        Ok(value) => value,
-        Err(e) => {
-            tracing::error!(error = %e, user_id = %auth.user_id, fingerprint = %fingerprint, "load message key fingerprint owner");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to save message key",
-            );
-        }
-    };
-    if existing_owner.is_some_and(|owner| owner != auth.user_id) {
-        return err(
-            StatusCode::CONFLICT,
-            "Message key is already registered to another account",
-        );
-    }
-
-    if let Err(e) = sqlx::query(
-        "UPDATE user_message_keys
-         SET is_active = false
-         WHERE user_id = $1
-           AND revoked_at IS NULL
-           AND fingerprint <> $2",
-    )
-    .bind(auth.user_id)
-    .bind(&fingerprint)
-    .execute(&mut *tx)
-    .await
-    {
-        tracing::error!(error = %e, user_id = %auth.user_id, "deactivate older message keys");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save message key",
-        );
-    }
-
-    let row = match sqlx::query(
-        r#"INSERT INTO user_message_keys (user_id, fingerprint, algorithm, public_key, is_active, revoked_at)
-           VALUES ($1, $2, $3, $4, true, NULL)
-           ON CONFLICT (fingerprint)
-           DO UPDATE SET
-               algorithm = EXCLUDED.algorithm,
-               public_key = EXCLUDED.public_key,
-               is_active = true,
-               revoked_at = NULL
-           WHERE user_message_keys.user_id = EXCLUDED.user_id
-           RETURNING id, user_id, fingerprint, algorithm, public_key, is_active, created_at"#,
-    )
-    .bind(auth.user_id)
-    .bind(&fingerprint)
-    .bind(E2E_ALGORITHM)
-    .bind(&public_key)
-    .fetch_one(&mut *tx)
-    .await
-    {
-        Ok(value) => value,
-        Err(e) => {
-            tracing::error!(error = %e, user_id = %auth.user_id, "insert message key");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save message key");
-        }
-    };
-
-    let row_owner = row
-        .try_get::<Uuid, _>("user_id")
-        .unwrap_or_else(|_| Uuid::nil());
-    if row_owner != auth.user_id {
-        tracing::error!(user_id = %auth.user_id, row_owner = %row_owner, fingerprint = %fingerprint, "message key owner mismatch after upsert");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save message key",
-        );
-    }
-
-    if let Err(e) = tx.commit().await {
-        tracing::error!(error = %e, user_id = %auth.user_id, "commit message key upsert");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save message key",
-        );
-    }
-
-    Json(build_message_key_json(&row)).into_response()
 }
 
 async fn list_conversations(
@@ -1090,6 +1126,14 @@ async fn list_conversations(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
     match sqlx::query(
         r#"WITH latest AS (
@@ -1103,6 +1147,7 @@ async fn list_conversations(
                 attachment_filename
             FROM direct_messages
             WHERE (from_user = $1 OR to_user = $1)
+              AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
               AND deleted_at IS NULL
               AND (expires_at IS NULL OR expires_at > now())
            ORDER BY peer, created_at DESC
@@ -1125,6 +1170,7 @@ async fn list_conversations(
                   FROM direct_messages
                  WHERE from_user = l.peer
                    AND to_user = $1
+                   AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
                    AND NOT is_read
                    AND deleted_at IS NULL
                    AND (expires_at IS NULL OR expires_at > now())) AS unread
@@ -1133,6 +1179,7 @@ async fn list_conversations(
         ORDER BY l.created_at DESC"#,
     )
     .bind(auth.user_id)
+    .bind(patient_scope)
     .fetch_all(&state.db)
     .await
     {
@@ -1173,13 +1220,26 @@ async fn list_conversations(
                     .ok()
                     .flatten()
                     .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
+                let is_mine = r.try_get::<bool, _>("is_mine").unwrap_or(false);
+                let (from_user, to_user) = if is_mine {
+                    (auth.user_id, peer_id)
+                } else {
+                    (peer_id, auth.user_id)
+                };
+                let body_aad = message_body_aad(from_user, to_user);
                 let last_message = if is_e2e {
                     "[Encrypted message]".to_string()
                 } else {
                     match (ciphertext, nonce) {
                         (Some(ct), Some(n)) => state
                             .message_keys
-                            .decrypt_to_string(&key_id, &ct, &n)
+                            .decrypt_to_string_aad(
+                                &key_id,
+                                crate::crypto::Domain::DirectMessages,
+                                body_aad.as_bytes(),
+                                &ct,
+                                &n,
+                            )
                             .unwrap_or_default(),
                         _ => r
                             .try_get::<Option<String>, _>("legacy_message")
@@ -1250,6 +1310,14 @@ async fn get_conversation(
     if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
         return resp;
     }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
 
     match sqlx::query(
@@ -1259,9 +1327,11 @@ async fn get_conversation(
                   is_read, read_at, created_at, expires_at, client_message_id,
                   attachment_filename, attachment_mime, attachment_size, attachment_key,
                   attachment_e2e_algorithm, attachment_e2e_nonce, attachment_e2e_salt,
-                  converted_from_e2e_at, attachment_converted_from_e2e_at
+                  converted_from_e2e_at, converted_by,
+                  attachment_converted_from_e2e_at, attachment_converted_by
            FROM direct_messages
            WHERE ((from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1))
+             AND ($6::uuid IS NULL OR patient_id IS NULL OR patient_id = $6)
              AND deleted_at IS NULL
              AND redacted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())
@@ -1276,6 +1346,7 @@ async fn get_conversation(
     .bind(q.before_created_at)
     .bind(q.before_id)
     .bind(limit)
+    .bind(patient_scope)
     .fetch_all(&state.db)
     .await
     {
@@ -1308,6 +1379,9 @@ async fn get_conversation(
                     let key_id = r.try_get::<Option<String>, _>("encryption_key_id").ok().flatten()
                         .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
                     let legacy_plain = r.try_get::<Option<String>, _>("message").unwrap_or_default();
+                    let msg_from = r.try_get::<Uuid, _>("from_user").unwrap_or_else(|_| Uuid::nil());
+                    let msg_to = r.try_get::<Uuid, _>("to_user").unwrap_or_else(|_| Uuid::nil());
+                    let body_aad = message_body_aad(msg_from, msg_to);
                     let is_e2e = e2e_ciphertext.is_some();
                     let message_text = if is_e2e {
                         None::<String>
@@ -1315,7 +1389,13 @@ async fn get_conversation(
                         Some(match (ciphertext, nonce) {
                             (Some(ct), Some(n)) => state
                                 .message_keys
-                                .decrypt_to_string(&key_id, &ct, &n)
+                                .decrypt_to_string_aad(
+                                    &key_id,
+                                    crate::crypto::Domain::DirectMessages,
+                                    body_aad.as_bytes(),
+                                    &ct,
+                                    &n,
+                                )
                                 .unwrap_or_else(|_| "[decryption failed]".to_string()),
                             _ => legacy_plain.unwrap_or_default(),
                         })
@@ -1346,7 +1426,9 @@ async fn get_conversation(
                         "attachment_e2e_nonce": attachment_e2e_nonce.map(|value| BASE64.encode(value)),
                         "attachment_e2e_salt": attachment_e2e_salt.map(|value| BASE64.encode(value)),
                         "converted_from_e2e_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("converted_from_e2e_at").ok().flatten().map(|value| value.to_rfc3339()),
+                        "converted_by": r.try_get::<Option<Uuid>, _>("converted_by").ok().flatten(),
                         "attachment_converted_from_e2e_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("attachment_converted_from_e2e_at").ok().flatten().map(|value| value.to_rfc3339()),
+                        "attachment_converted_by": r.try_get::<Option<Uuid>, _>("attachment_converted_by").ok().flatten(),
                     })
                 })
                 .collect();
@@ -1446,9 +1528,16 @@ async fn send_message(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
-        return resp;
+    if has_any_e2e_fields(&body) {
+        return err(
+            StatusCode::GONE,
+            "End-to-end chat encryption has been retired",
+        );
     }
+    let chat_patient_id = match ensure_message_peer_write_access(&state, &auth, user_id).await {
+        Ok(pid) => pid,
+        Err(resp) => return resp,
+    };
 
     let trimmed_message = body
         .message
@@ -1461,306 +1550,118 @@ async fn send_message(
         Err(resp) => return resp,
     };
     let client_message_id = body.client_message_id;
-    let has_e2e_payload = has_any_e2e_fields(&body);
 
-    if has_e2e_payload {
-        if !trimmed_message.is_empty() {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Mixed plaintext and E2E payloads are not allowed",
-            );
-        }
-
-        let Some(algorithm) = body
-            .e2e_algorithm
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_algorithm");
-        };
-        if !is_valid_message_key_algorithm(algorithm) {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_algorithm");
-        }
-
-        let Some(sender_key_fingerprint) = body
-            .sender_key_fingerprint
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid sender_key_fingerprint",
-            );
-        };
-        let Some(recipient_key_fingerprint) = body
-            .recipient_key_fingerprint
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid recipient_key_fingerprint",
-            );
-        };
-        if !is_valid_message_key_fingerprint(sender_key_fingerprint)
-            || !is_valid_message_key_fingerprint(recipient_key_fingerprint)
-        {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid message key fingerprint",
-            );
-        }
-
-        let ciphertext = match body.e2e_ciphertext.as_deref() {
-            Some(value) => match decode_base64_message_field(value, "Invalid e2e_ciphertext") {
-                Ok(bytes) if !bytes.is_empty() && bytes.len() <= MAX_ENCRYPTED_MESSAGE_SIZE => {
-                    bytes
-                }
-                Ok(bytes) if bytes.len() > MAX_ENCRYPTED_MESSAGE_SIZE => {
-                    return err(StatusCode::PAYLOAD_TOO_LARGE, "Message is too long");
-                }
-                Ok(_) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_ciphertext"),
-                Err(resp) => return resp,
-            },
-            None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_ciphertext"),
-        };
-        let nonce = match body.e2e_nonce.as_deref() {
-            Some(value) => {
-                match decode_fixed_base64_message_field(value, "Invalid e2e_nonce", E2E_NONCE_SIZE)
-                {
-                    Ok(bytes) => bytes,
-                    Err(resp) => return resp,
-                }
-            }
-            None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_nonce"),
-        };
-        let salt = match body.e2e_salt.as_deref() {
-            Some(value) => {
-                match decode_fixed_base64_message_field(value, "Invalid e2e_salt", E2E_SALT_SIZE) {
-                    Ok(bytes) => bytes,
-                    Err(resp) => return resp,
-                }
-            }
-            None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_salt"),
-        };
-
-        match load_active_message_key_row(&state, auth.user_id, sender_key_fingerprint).await {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Sender message key is not active",
-                );
-            }
-            Err(resp) => return resp,
-        }
-        match load_active_message_key_row(&state, user_id, recipient_key_fingerprint).await {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Recipient message key is not active",
-                );
-            }
-            Err(resp) => return resp,
-        }
-
-        match sqlx::query(
-            r#"INSERT INTO direct_messages (
-                   from_user,
-                   to_user,
-                   e2e_algorithm,
-                   e2e_ciphertext,
-                   e2e_nonce,
-                   e2e_salt,
-                   sender_key_fingerprint,
-                   recipient_key_fingerprint,
-                   client_message_id,
-                   expires_at
-               )
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-               ON CONFLICT (from_user, to_user, client_message_id)
-                   WHERE client_message_id IS NOT NULL
-               DO UPDATE SET client_message_id = EXCLUDED.client_message_id
-               RETURNING id, created_at, (xmax = 0) AS inserted"#,
-        )
-        .bind(auth.user_id)
-        .bind(user_id)
-        .bind(E2E_ALGORITHM)
-        .bind(&ciphertext)
-        .bind(&nonce)
-        .bind(&salt)
-        .bind(sender_key_fingerprint)
-        .bind(recipient_key_fingerprint)
-        .bind(client_message_id)
-        .bind(expires_at)
-        .fetch_one(&state.db)
-        .await
-        {
-            Ok(row) => {
-                let id: Uuid = row.try_get("id").unwrap_or_else(|_| Uuid::nil());
-                let created_at: chrono::DateTime<chrono::Utc> = row
-                    .try_get("created_at")
-                    .unwrap_or_else(|_| chrono::Utc::now());
-                let inserted = row.try_get::<bool, _>("inserted").unwrap_or(true);
-                write_message_peer_audit(
-                    &state,
-                    auth.user_id,
-                    "send_message",
-                    user_id,
-                    json!({
-                        "message_id": id,
-                        "ciphertext_size": ciphertext.len(),
-                        "is_e2e": true,
-                        "sender_key_fingerprint": sender_key_fingerprint,
-                        "recipient_key_fingerprint": recipient_key_fingerprint,
-                        "is_ceo_access": matches!(auth.role, Role::Ceo | Role::CeoAssistant),
-                    }),
-                )
-                .await;
-                if inserted {
-                    metrics::counter!(
-                        crate::business_metrics::CHAT_MESSAGES_ACCEPTED_TOTAL,
-                        "kind" => "text",
-                        "e2e" => "true"
-                    )
-                    .increment(1);
-                    create_message_notification(&state, id, auth.user_id, user_id, false).await;
-                    publish_message_event(
-                        &state,
-                        auth.user_id,
-                        user_id,
-                        "message_created",
-                        Some(id),
-                    );
-                    publish_message_event(
-                        &state,
-                        user_id,
-                        auth.user_id,
-                        "message_created",
-                        Some(id),
-                    );
-                }
-                Json(serde_json::json!({
-                    "ok": true,
-                    "id": id,
-                    "created_at": created_at.to_rfc3339(),
-                    "expires_at": expires_at.map(|value| value.to_rfc3339()),
-                    "client_message_id": client_message_id,
-                    "duplicate": !inserted,
-                    "is_e2e": true,
-                }))
-                .into_response()
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "send e2e message");
-                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-            }
-        }
-    } else {
-        if trimmed_message.is_empty() {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, "Message is empty");
-        }
-        if trimmed_message.chars().count() > MAX_MESSAGE_CHARS {
-            return err(StatusCode::PAYLOAD_TOO_LARGE, "Message is too long");
-        }
-
-        // Plain messages are sealed with the server's message keys and are
-        // accepted in every conversation, including those of participants
-        // who once registered an end-to-end device key.
-        let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_str(&trimmed_message) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "encrypt outgoing message");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to encrypt message",
-                );
-            }
-        };
-
-        match sqlx::query(
-            "INSERT INTO direct_messages (
-                 from_user, to_user, message_ciphertext, message_nonce, encryption_key_id,
-                 client_message_id, expires_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (from_user, to_user, client_message_id)
-                 WHERE client_message_id IS NOT NULL
-             DO UPDATE SET client_message_id = EXCLUDED.client_message_id
-             RETURNING id, created_at, (xmax = 0) AS inserted",
-        )
-        .bind(auth.user_id)
-        .bind(user_id)
-        .bind(&ciphertext)
-        .bind(&nonce)
-        .bind(&key_id)
-        .bind(client_message_id)
-        .bind(expires_at)
-        .fetch_one(&state.db)
-        .await
-        {
-            Ok(row) => {
-                let id: Uuid = row.try_get("id").unwrap_or_else(|_| Uuid::nil());
-                let created_at: chrono::DateTime<chrono::Utc> = row
-                    .try_get("created_at")
-                    .unwrap_or_else(|_| chrono::Utc::now());
-                let inserted = row.try_get::<bool, _>("inserted").unwrap_or(true);
-                write_message_peer_audit(
-                    &state,
-                    auth.user_id,
-                    "send_message",
-                    user_id,
-                    json!({
-                        "message_id": id,
-                        "message_length": trimmed_message.chars().count(),
-                        "is_e2e": false,
-                        "is_ceo_access": matches!(auth.role, Role::Ceo | Role::CeoAssistant),
-                    }),
-                )
-                .await;
-                if inserted {
-                    metrics::counter!(
-                        crate::business_metrics::CHAT_MESSAGES_ACCEPTED_TOTAL,
-                        "kind" => "text",
-                        "e2e" => "false"
-                    )
-                    .increment(1);
-                    create_message_notification(&state, id, auth.user_id, user_id, false).await;
-                    publish_message_event(
-                        &state,
-                        auth.user_id,
-                        user_id,
-                        "message_created",
-                        Some(id),
-                    );
-                    publish_message_event(
-                        &state,
-                        user_id,
-                        auth.user_id,
-                        "message_created",
-                        Some(id),
-                    );
-                }
-                Json(serde_json::json!({
-                    "ok": true,
-                    "id": id,
-                    "created_at": created_at.to_rfc3339(),
-                    "expires_at": expires_at.map(|value| value.to_rfc3339()),
-                    "client_message_id": client_message_id,
-                    "duplicate": !inserted,
-                    "is_e2e": false,
-                }))
-                .into_response()
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "send message");
-                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-            }
-        }
+    if trimmed_message.is_empty() {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "Message is empty");
     }
+    if trimmed_message.chars().count() > MAX_MESSAGE_CHARS {
+        return err(StatusCode::PAYLOAD_TOO_LARGE, "Message is too long");
+    }
+
+    let body_aad = message_body_aad(auth.user_id, user_id);
+    let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_str_aad(
+        crate::crypto::Domain::DirectMessages,
+        body_aad.as_bytes(),
+        &trimmed_message,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "encrypt outgoing message");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to encrypt message",
+            );
+        }
+    };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin send message");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+
+    let row = match sqlx::query(
+        "INSERT INTO direct_messages (
+             from_user, to_user, patient_id, message_ciphertext, message_nonce, encryption_key_id,
+             client_message_id, expires_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (from_user, to_user, client_message_id)
+             WHERE client_message_id IS NOT NULL
+         DO UPDATE SET client_message_id = EXCLUDED.client_message_id
+         RETURNING id, created_at, (xmax = 0) AS inserted",
+    )
+    .bind(auth.user_id)
+    .bind(user_id)
+    .bind(chat_patient_id)
+    .bind(&ciphertext)
+    .bind(&nonce)
+    .bind(&key_id)
+    .bind(client_message_id)
+    .bind(expires_at)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(row) => row,
+        Err(e) => {
+            tracing::error!(error = %e, "send message");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+
+    let id: Uuid = row.try_get("id").unwrap_or_else(|_| Uuid::nil());
+    let created_at: chrono::DateTime<chrono::Utc> = row
+        .try_get("created_at")
+        .unwrap_or_else(|_| chrono::Utc::now());
+    let inserted = row.try_get::<bool, _>("inserted").unwrap_or(true);
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "send_message",
+            Some(auth.user_id),
+            "message_peer",
+            Some(user_id),
+            json!({
+                "message_id": id,
+                "patient_id": chat_patient_id,
+                "message_length": trimmed_message.chars().count(),
+                "is_e2e": false,
+                "is_ceo_access": matches!(auth.role, Role::Ceo | Role::CeoAssistant),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, message_id = %id, "audit send message");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, message_id = %id, "commit send message");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+
+    if inserted {
+        metrics::counter!(
+            crate::business_metrics::CHAT_MESSAGES_ACCEPTED_TOTAL,
+            "kind" => "text",
+            "e2e" => "false"
+        )
+        .increment(1);
+        create_message_notification(&state, id, auth.user_id, user_id, false).await;
+        publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
+        publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
+    }
+    Json(serde_json::json!({
+        "ok": true,
+        "id": id,
+        "created_at": created_at.to_rfc3339(),
+        "expires_at": expires_at.map(|value| value.to_rfc3339()),
+        "client_message_id": client_message_id,
+        "duplicate": !inserted,
+        "is_e2e": false,
+    }))
+    .into_response()
 }
 
 async fn delete_message(
@@ -1847,8 +1748,29 @@ async fn delete_message(
         }
     };
 
-    if let Err(error) = delete_message_notifications(&mut tx, message_id).await {
-        tracing::error!(error = %error, message_id = %message_id, "delete direct message notifications");
+    let deleted_notifications = match delete_message_notifications(&mut tx, message_id).await {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::error!(error = %error, message_id = %message_id, "delete direct message notifications");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete message",
+            );
+        }
+    };
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "delete_message",
+            Some(auth.user_id),
+            "message_peer",
+            Some(user_id),
+            json!({ "message_id": message_id }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, message_id = %message_id, "audit direct message deletion");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to delete message",
@@ -1866,7 +1788,7 @@ async fn delete_message(
         .try_get::<Option<String>, _>("attachment_key")
         .ok()
         .flatten()
-        .filter(|value| sanitize_filename(value) == *value)
+        .filter(|value| is_safe_chat_file_key(value))
     {
         let path = std::path::Path::new(UPLOAD_DIR).join(file_key);
         if let Err(error) = tokio::fs::remove_file(path).await
@@ -1876,14 +1798,20 @@ async fn delete_message(
         }
     }
 
-    write_message_peer_audit(
-        &state,
-        auth.user_id,
-        "delete_message",
-        user_id,
-        json!({ "message_id": message_id }),
-    )
-    .await;
+    if deleted_notifications > 0 {
+        crate::realtime::publish_notification_event(
+            &state,
+            user_id,
+            "notification.deleted",
+            None,
+            json!({
+                "entity_type": "message_peer",
+                "entity_id": auth.user_id,
+                "message_id": message_id,
+            }),
+        )
+        .await;
+    }
     publish_message_event(
         &state,
         auth.user_id,
@@ -1906,6 +1834,10 @@ async fn delete_message(
 struct ConvertFromE2eReq {
     text: Option<String>,
     caption: Option<String>,
+    /// Base64-encoded 32-byte per-message AES-256-GCM key (`K_msg`) derived from
+    /// ECDH + this message's unique `e2e_salt`. Verified against the stored
+    /// `e2e_ciphertext` + `e2e_nonce` tag so neither participant can forge text.
+    e2e_key: Option<String>,
 }
 
 /// Resolves the peer of a message the caller sent or received and applies the
@@ -1916,7 +1848,7 @@ async fn load_convertible_message_peer(
     state: &AppState,
     auth: &AuthUser,
     message_id: Uuid,
-) -> Result<Uuid, axum::response::Response> {
+) -> Result<(Uuid, Uuid, Uuid), axum::response::Response> {
     let row = sqlx::query(
         r#"SELECT from_user, to_user
              FROM direct_messages
@@ -1952,14 +1884,13 @@ async fn load_convertible_message_peer(
         from_user
     };
     ensure_message_peer_access(state, auth, peer_id).await?;
-    Ok(peer_id)
+    Ok((peer_id, from_user, to_user))
 }
 
 /// Rescues an old end-to-end message whose text a participant's browser can
-/// still decrypt: the text is stored server-encrypted like every new message,
-/// the end-to-end envelope is cleared and the original timestamps stay. Only
-/// the sender or the recipient may convert, and only while the message is
-/// still end-to-end encrypted. The audit row carries no text.
+/// still decrypt: the caller proves authenticity by presenting the per-message
+/// 32-byte AES-256-GCM key (`e2e_key`), which the server verifies against the
+/// stored `e2e_ciphertext` + `e2e_nonce` before re-sealing with server keys.
 async fn convert_message_from_e2e(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1985,21 +1916,11 @@ async fn convert_message_from_e2e(
     if text.chars().count() > MAX_MESSAGE_CHARS {
         return err(StatusCode::PAYLOAD_TOO_LARGE, "Message is too long");
     }
-    let peer_id = match load_convertible_message_peer(&state, &auth, message_id).await {
-        Ok(value) => value,
-        Err(resp) => return resp,
-    };
-
-    let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_str(text) {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::error!(error = %error, message_id = %message_id, "encrypt converted e2e message");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to encrypt message",
-            );
-        }
-    };
+    let (peer_id, from_user, to_user) =
+        match load_convertible_message_peer(&state, &auth, message_id).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -2011,6 +1932,70 @@ async fn convert_message_from_e2e(
             );
         }
     };
+    let locked = match sqlx::query(
+        r#"SELECT e2e_ciphertext, e2e_nonce
+             FROM direct_messages
+            WHERE id = $1
+              AND (from_user = $2 OR to_user = $2)
+              AND e2e_ciphertext IS NOT NULL
+              AND attachment_nonce IS NULL
+              AND deleted_at IS NULL
+              AND redacted_at IS NULL
+              AND (expires_at IS NULL OR expires_at > now())
+            FOR UPDATE"#,
+    )
+    .bind(message_id)
+    .bind(auth.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return err(StatusCode::CONFLICT, "Message is not end-to-end encrypted");
+        }
+        Err(error) => {
+            tracing::error!(error = %error, message_id = %message_id, "lock e2e message for conversion");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to convert message",
+            );
+        }
+    };
+    let stored_e2e_ct = locked
+        .try_get::<Option<Vec<u8>>, _>("e2e_ciphertext")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let stored_e2e_nonce = locked
+        .try_get::<Option<Vec<u8>>, _>("e2e_nonce")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if let Err(resp) = verify_e2e_decryption_proof(
+        body.e2e_key.as_deref(),
+        &stored_e2e_ct,
+        &stored_e2e_nonce,
+        text.as_bytes(),
+    ) {
+        return resp;
+    }
+
+    let body_aad = message_body_aad(from_user, to_user);
+    let (ciphertext, nonce, key_id) = match state.message_keys.encrypt_str_aad(
+        crate::crypto::Domain::DirectMessages,
+        body_aad.as_bytes(),
+        text,
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, message_id = %message_id, "encrypt converted e2e message");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to encrypt message",
+            );
+        }
+    };
+
     // An end-to-end attachment of the same row keeps its key fingerprints so
     // it stays decryptable until it is converted as well. A caption is always
     // converted before its attachment, so the row never mixes a server-sealed
@@ -2128,17 +2113,17 @@ async fn convert_message_from_e2e(
         "ok": true,
         "id": message_id,
         "converted_from_e2e_at": converted_at.map(|value| value.to_rfc3339()),
+        "converted_by": auth.user_id,
         "attachment_is_e2e": attachment_is_e2e,
     }))
     .into_response()
 }
 
 /// Rescues an old end-to-end attachment: a participant's browser that can
-/// still decrypt it uploads the decrypted bytes once. They must match the
-/// recorded plaintext size, pass the same content checks as a new upload and
-/// are then sealed with the server's message keys; the end-to-end envelope
-/// and the old ciphertext file are removed. An end-to-end caption must be
-/// converted first.
+/// still decrypt it uploads the decrypted bytes together with the per-message
+/// AES-256-GCM key (`e2e_key`). The server authenticates the stored ciphertext
+/// on disk against `e2e_key` + `attachment_e2e_nonce` and verifies exact byte
+/// equality before re-sealing with server keys.
 async fn convert_attachment_from_e2e(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -2150,24 +2135,28 @@ async fn convert_attachment_from_e2e(
     }
 
     let mut file_data: Option<Vec<u8>> = None;
+    let mut e2e_key: Option<String> = None;
     while let Some(field) = match multipart.next_field().await {
         Ok(field) => field,
         Err(error) => return err(error.status(), "Failed to read multipart upload"),
     } {
-        if field.name() != Some("file") {
-            continue;
-        }
-        match field.bytes().await {
-            Ok(bytes) => {
-                if bytes.len() > MAX_FILE_SIZE {
-                    return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 20MB)");
+        match field.name() {
+            Some("file") => match field.bytes().await {
+                Ok(bytes) => {
+                    if bytes.len() > MAX_FILE_SIZE {
+                        return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 20MB)");
+                    }
+                    file_data = Some(bytes.to_vec());
                 }
-                file_data = Some(bytes.to_vec());
+                Err(error) => {
+                    tracing::error!(error = %error, message_id = %message_id, "read converted attachment");
+                    return err(error.status(), "Failed to read file");
+                }
+            },
+            Some("e2e_key") => {
+                e2e_key = field.text().await.ok().map(|v| v.trim().to_string());
             }
-            Err(error) => {
-                tracing::error!(error = %error, message_id = %message_id, "read converted attachment");
-                return err(error.status(), "Failed to read file");
-            }
+            _ => {}
         }
     }
     let data = match file_data {
@@ -2175,13 +2164,14 @@ async fn convert_attachment_from_e2e(
         _ => return err(StatusCode::BAD_REQUEST, "No file uploaded"),
     };
 
-    let peer_id = match load_convertible_message_peer(&state, &auth, message_id).await {
-        Ok(value) => value,
-        Err(resp) => return resp,
-    };
+    let (peer_id, from_user, to_user) =
+        match load_convertible_message_peer(&state, &auth, message_id).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
     let current = match sqlx::query(
         r#"SELECT attachment_key, attachment_filename, attachment_mime, attachment_size,
-                  attachment_e2e_algorithm, e2e_ciphertext,
+                  attachment_e2e_algorithm, attachment_e2e_nonce, e2e_ciphertext,
                   message_ciphertext, message_nonce, encryption_key_id
              FROM direct_messages
             WHERE id = $1"#,
@@ -2209,7 +2199,7 @@ async fn convert_attachment_from_e2e(
         .try_get::<Option<String>, _>("attachment_key")
         .ok()
         .flatten()
-        .filter(|value| sanitize_filename(value) == *value)
+        .filter(|value| is_safe_chat_file_key(value))
     else {
         return err(
             StatusCode::CONFLICT,
@@ -2255,6 +2245,34 @@ async fn convert_attachment_from_e2e(
         );
     }
 
+    // Cryptographically authenticate the stored E2E attachment ciphertext on
+    // disk with the caller-provided per-message AES-GCM key before accepting
+    // the plaintext bytes.
+    let stored_att_nonce = current
+        .try_get::<Option<Vec<u8>>, _>("attachment_e2e_nonce")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let dir = std::path::Path::new(UPLOAD_DIR);
+    let stored_att_ciphertext = match tokio::fs::read(dir.join(&old_key)).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::error!(error = %error, message_id = %message_id, "read stored e2e attachment ciphertext");
+            return err(
+                StatusCode::NOT_FOUND,
+                "Stored attachment ciphertext not found",
+            );
+        }
+    };
+    if let Err(resp) = verify_e2e_decryption_proof(
+        e2e_key.as_deref(),
+        &stored_att_ciphertext,
+        &stored_att_nonce,
+        &data,
+    ) {
+        return resp;
+    }
+
     let mut mime_type = stored_mime;
     match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
         Ok(Some(validated_mime)) => mime_type = validated_mime,
@@ -2289,11 +2307,25 @@ async fn convert_attachment_from_e2e(
             .ok()
             .flatten()
             .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
-        if caption_key_id != active_key_id {
+        let body_aad = message_body_aad(from_user, to_user);
+        if caption_key_id != active_key_id || !crate::crypto::is_v2_ciphertext(&caption_ciphertext)
+        {
             let resealed = state
                 .message_keys
-                .decrypt(&caption_key_id, &caption_ciphertext, &caption_nonce)
-                .and_then(|plaintext| state.message_keys.encrypt(&plaintext));
+                .decrypt_aad(
+                    &caption_key_id,
+                    crate::crypto::Domain::DirectMessages,
+                    body_aad.as_bytes(),
+                    &caption_ciphertext,
+                    &caption_nonce,
+                )
+                .and_then(|plaintext| {
+                    state.message_keys.encrypt_aad(
+                        crate::crypto::Domain::DirectMessages,
+                        body_aad.as_bytes(),
+                        &plaintext,
+                    )
+                });
             match resealed {
                 Ok((ciphertext, nonce, _)) => resealed_caption = Some((ciphertext, nonce)),
                 Err(error) => {
@@ -2307,7 +2339,12 @@ async fn convert_attachment_from_e2e(
         }
     }
 
-    let (file_ciphertext, file_nonce, encryption_key_id) = match state.message_keys.encrypt(&data) {
+    let att_aad = message_attachment_aad(from_user, to_user);
+    let (file_ciphertext, file_nonce, encryption_key_id) = match state.message_keys.encrypt_aad(
+        crate::crypto::Domain::ChatAttachments,
+        att_aad.as_bytes(),
+        &data,
+    ) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, message_id = %message_id, "encrypt converted attachment");
@@ -2317,28 +2354,16 @@ async fn convert_attachment_from_e2e(
             );
         }
     };
-    let dir = std::path::Path::new(UPLOAD_DIR);
     if let Err(error) = tokio::fs::create_dir_all(dir).await {
         tracing::error!(error = %error, "create upload dir for converted attachment");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
     }
     let new_key = format!("{}_{}", Uuid::new_v4(), sanitize_filename(&file_name));
     let new_path = dir.join(&new_key);
-    if let Err(error) = tokio::fs::write(&new_path, &file_ciphertext).await {
+    if let Err(error) = write_new_private_chat_file(&new_path, &file_ciphertext).await {
         tracing::error!(error = %error, message_id = %message_id, "write converted attachment");
+        let _ = tokio::fs::remove_file(&new_path).await;
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        if let Err(error) =
-            tokio::fs::set_permissions(&new_path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            tracing::error!(error = %error, message_id = %message_id, "restrict converted attachment permissions");
-            let _ = tokio::fs::remove_file(&new_path).await;
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-        }
     }
 
     let mut tx = match state.db.begin().await {
@@ -2478,6 +2503,7 @@ async fn convert_attachment_from_e2e(
         "attachment_key": new_key,
         "attachment_mime": mime_type,
         "attachment_converted_from_e2e_at": converted_at.map(|value| value.to_rfc3339()),
+        "attachment_converted_by": auth.user_id,
     }))
     .into_response()
 }
@@ -2493,24 +2519,12 @@ async fn upload_file(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
-        return resp;
-    }
 
     let mut file_data: Option<Vec<u8>> = None;
     let mut file_name = String::new();
     let mut mime_type = String::from("application/octet-stream");
     let mut message_text: Option<String> = None;
-    let mut e2e_algorithm: Option<String> = None;
-    let mut e2e_ciphertext: Option<String> = None;
-    let mut e2e_nonce: Option<String> = None;
-    let mut e2e_salt: Option<String> = None;
-    let mut attachment_e2e_algorithm: Option<String> = None;
-    let mut attachment_e2e_nonce: Option<String> = None;
-    let mut attachment_e2e_salt: Option<String> = None;
-    let mut sender_key_fingerprint: Option<String> = None;
-    let mut recipient_key_fingerprint: Option<String> = None;
-    let mut attachment_plaintext_size: Option<i64> = None;
+    let mut has_any_e2e_upload_field = false;
     let mut client_message_id: Option<Uuid> = None;
     let mut expires_in_seconds: Option<i64> = None;
 
@@ -2527,7 +2541,7 @@ async fn upload_file(
                 }
                 match field.bytes().await {
                     Ok(bytes) => {
-                        if bytes.len() > MAX_ENCRYPTED_FILE_SIZE {
+                        if bytes.len() > MAX_FILE_SIZE {
                             return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 20MB)");
                         }
                         file_data = Some(bytes.to_vec());
@@ -2546,76 +2560,23 @@ async fn upload_file(
                     }
                 }
             }
-            "e2e_algorithm" => {
-                e2e_algorithm = field
+            "e2e_algorithm"
+            | "e2e_ciphertext"
+            | "e2e_nonce"
+            | "e2e_salt"
+            | "attachment_e2e_algorithm"
+            | "attachment_e2e_nonce"
+            | "attachment_e2e_salt"
+            | "sender_key_fingerprint"
+            | "recipient_key_fingerprint" => {
+                if field
                     .text()
                     .await
                     .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "e2e_ciphertext" => {
-                e2e_ciphertext = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "e2e_nonce" => {
-                e2e_nonce = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "e2e_salt" => {
-                e2e_salt = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "attachment_e2e_algorithm" => {
-                attachment_e2e_algorithm = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "attachment_e2e_nonce" => {
-                attachment_e2e_nonce = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "attachment_e2e_salt" => {
-                attachment_e2e_salt = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "sender_key_fingerprint" => {
-                sender_key_fingerprint = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "recipient_key_fingerprint" => {
-                recipient_key_fingerprint = field
-                    .text()
-                    .await
-                    .ok()
-                    .map(|value| value.trim().to_string())
-            }
-            "attachment_plaintext_size" => {
-                attachment_plaintext_size = field
-                    .text()
-                    .await
-                    .ok()
-                    .and_then(|value| value.trim().parse::<i64>().ok())
-                    .filter(|value| *value > 0);
+                    .is_some_and(|v| !v.trim().is_empty())
+                {
+                    has_any_e2e_upload_field = true;
+                }
             }
             "client_message_id" => {
                 client_message_id = field
@@ -2635,6 +2596,18 @@ async fn upload_file(
         }
     }
 
+    if has_any_e2e_upload_field {
+        return err(
+            StatusCode::GONE,
+            "End-to-end chat encryption has been retired",
+        );
+    }
+
+    let chat_patient_id = match ensure_message_peer_write_access(&state, &auth, user_id).await {
+        Ok(pid) => pid,
+        Err(resp) => return resp,
+    };
+
     let data = match file_data {
         Some(d) if !d.is_empty() => d,
         _ => return err(StatusCode::BAD_REQUEST, "No file uploaded"),
@@ -2649,6 +2622,12 @@ async fn upload_file(
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Attachment MIME type is too long",
+        );
+    }
+    if e2e_attachment_mime_type(&file_name).is_none() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Attachment file type is not allowed",
         );
     }
     if message_text
@@ -2702,303 +2681,60 @@ async fn upload_file(
             }
         }
     }
-    let has_attachment_e2e = attachment_e2e_algorithm
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|value| !value.is_empty())
-        || attachment_e2e_nonce
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty())
-        || attachment_e2e_salt
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty());
-    let has_caption_e2e = e2e_algorithm
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|value| !value.is_empty())
-        || e2e_ciphertext
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty())
-        || e2e_nonce
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty())
-        || e2e_salt
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|value| !value.is_empty());
-    let mut stored_file_bytes = data.clone();
-    let mut stored_attachment_nonce: Option<Vec<u8>> = None;
-    let mut stored_attachment_e2e_algorithm: Option<String> = None;
-    let mut stored_attachment_e2e_nonce: Option<Vec<u8>> = None;
-    let mut stored_attachment_e2e_salt: Option<Vec<u8>> = None;
-    let mut stored_encryption_key_id: Option<String> = None;
-    let mut msg_ciphertext: Option<Vec<u8>> = None;
-    let mut msg_nonce: Option<Vec<u8>> = None;
-    let mut msg_e2e_algorithm: Option<String> = None;
-    let mut msg_e2e_ciphertext: Option<Vec<u8>> = None;
-    let mut msg_e2e_nonce: Option<Vec<u8>> = None;
-    let mut msg_e2e_salt: Option<Vec<u8>> = None;
-    let mut stored_sender_key_fingerprint: Option<String> = None;
-    let mut stored_recipient_key_fingerprint: Option<String> = None;
 
-    if has_attachment_e2e {
-        if message_text.is_some() {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Mixed plaintext and E2E payloads are not allowed",
-            );
+    match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
+        Ok(Some(validated_mime)) => mime_type = validated_mime,
+        Ok(None) => {}
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    }
+    match scan_upload_bytes(Some(&file_name), &data).await {
+        Ok(FileScanOutcome::Clean) => {}
+        Ok(FileScanOutcome::Skipped) => {
+            tracing::warn!(user_id = %auth.user_id, "virus scanner unavailable; chat attachment scan skipped");
         }
-        let Some(plaintext_mime_type) = e2e_attachment_mime_type(&file_name) else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Encrypted attachment type is not allowed",
-            );
-        };
-        // The uploaded multipart body is ciphertext and therefore correctly
-        // uses application/octet-stream. Derive the post-decryption MIME from
-        // the already allowlisted filename instead of trusting client input.
-        mime_type = plaintext_mime_type.to_string();
-
-        let Some(attachment_algorithm) = attachment_e2e_algorithm
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid attachment_e2e_algorithm",
-            );
-        };
-        if !is_valid_message_key_algorithm(attachment_algorithm) {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid attachment_e2e_algorithm",
-            );
-        }
-        let Some(sender_fingerprint) = sender_key_fingerprint
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid sender_key_fingerprint",
-            );
-        };
-        let Some(recipient_fingerprint) = recipient_key_fingerprint
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid recipient_key_fingerprint",
-            );
-        };
-        if !is_valid_message_key_fingerprint(sender_fingerprint)
-            || !is_valid_message_key_fingerprint(recipient_fingerprint)
-        {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid message key fingerprint",
-            );
-        }
-        let attachment_nonce_bytes = match attachment_e2e_nonce.as_deref() {
-            Some(value) => match decode_fixed_base64_message_field(
-                value,
-                "Invalid attachment_e2e_nonce",
-                E2E_NONCE_SIZE,
-            ) {
-                Ok(bytes) => bytes,
-                Err(resp) => return resp,
-            },
-            None => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Invalid attachment_e2e_nonce",
-                );
-            }
-        };
-        let attachment_salt_bytes = match attachment_e2e_salt.as_deref() {
-            Some(value) => match decode_fixed_base64_message_field(
-                value,
-                "Invalid attachment_e2e_salt",
-                E2E_SALT_SIZE,
-            ) {
-                Ok(bytes) => bytes,
-                Err(resp) => return resp,
-            },
-            None => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Invalid attachment_e2e_salt",
-                );
-            }
-        };
-
-        match load_active_message_key_row(&state, auth.user_id, sender_fingerprint).await {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Sender message key is not active",
-                );
-            }
-            Err(resp) => return resp,
-        }
-        match load_active_message_key_row(&state, user_id, recipient_fingerprint).await {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Recipient message key is not active",
-                );
-            }
-            Err(resp) => return resp,
-        }
-
-        if has_caption_e2e {
-            let Some(caption_algorithm) = e2e_algorithm
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            else {
-                return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_algorithm");
-            };
-            if !is_valid_message_key_algorithm(caption_algorithm) {
-                return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_algorithm");
-            }
-            let caption_ciphertext = match e2e_ciphertext.as_deref() {
-                Some(value) => match decode_base64_message_field(value, "Invalid e2e_ciphertext") {
-                    Ok(bytes) if !bytes.is_empty() && bytes.len() <= MAX_ENCRYPTED_MESSAGE_SIZE => {
-                        bytes
-                    }
-                    Ok(bytes) if bytes.len() > MAX_ENCRYPTED_MESSAGE_SIZE => {
-                        return err(StatusCode::PAYLOAD_TOO_LARGE, "Message is too long");
-                    }
-                    Ok(_) => {
-                        return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_ciphertext");
-                    }
-                    Err(resp) => return resp,
-                },
-                None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_ciphertext"),
-            };
-            let caption_nonce = match e2e_nonce.as_deref() {
-                Some(value) => match decode_fixed_base64_message_field(
-                    value,
-                    "Invalid e2e_nonce",
-                    E2E_NONCE_SIZE,
-                ) {
-                    Ok(bytes) => bytes,
-                    Err(resp) => return resp,
-                },
-                None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_nonce"),
-            };
-            let caption_salt = match e2e_salt.as_deref() {
-                Some(value) => match decode_fixed_base64_message_field(
-                    value,
-                    "Invalid e2e_salt",
-                    E2E_SALT_SIZE,
-                ) {
-                    Ok(bytes) => bytes,
-                    Err(resp) => return resp,
-                },
-                None => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid e2e_salt"),
-            };
-            msg_e2e_algorithm = Some(E2E_ALGORITHM.to_string());
-            msg_e2e_ciphertext = Some(caption_ciphertext);
-            msg_e2e_nonce = Some(caption_nonce);
-            msg_e2e_salt = Some(caption_salt);
-        }
-
-        stored_attachment_e2e_algorithm = Some(E2E_ALGORITHM.to_string());
-        stored_attachment_e2e_nonce = Some(attachment_nonce_bytes);
-        stored_attachment_e2e_salt = Some(attachment_salt_bytes);
-        stored_sender_key_fingerprint = Some(sender_fingerprint.to_string());
-        stored_recipient_key_fingerprint = Some(recipient_fingerprint.to_string());
-    } else {
-        if has_caption_e2e {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "E2E caption requires an E2E attachment envelope",
-            );
-        }
-
-        match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
-            Ok(Some(validated_mime)) => mime_type = validated_mime,
-            Ok(None) => {}
-            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
-        }
-        match scan_upload_bytes(Some(&file_name), &data).await {
-            Ok(FileScanOutcome::Clean) => {}
-            Ok(FileScanOutcome::Skipped) => {
-                tracing::warn!(file_name = %file_name, "virus scanner unavailable; chat attachment scan skipped");
-            }
-            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
-        }
-
-        let (file_ciphertext, file_nonce, encryption_key_id) =
-            match state.message_keys.encrypt(&data) {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::error!(error = %e, "encrypt attachment");
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to encrypt attachment",
-                    );
-                }
-            };
-        stored_file_bytes = file_ciphertext;
-        stored_attachment_nonce = Some(file_nonce);
-        stored_encryption_key_id = Some(encryption_key_id);
-
-        if let Some(text) = message_text.as_deref().filter(|text| !text.is_empty()) {
-            let (caption_ciphertext, caption_nonce, key_id) =
-                match state.message_keys.encrypt_str(text) {
-                    Ok(value) => value,
-                    Err(e) => {
-                        tracing::error!(error = %e, "encrypt message caption");
-                        return err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Failed to encrypt caption",
-                        );
-                    }
-                };
-            msg_ciphertext = Some(caption_ciphertext);
-            msg_nonce = Some(caption_nonce);
-            stored_encryption_key_id.get_or_insert(key_id);
-        }
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }
 
-    let file_size = if has_attachment_e2e {
-        let Some(plaintext_size) = attachment_plaintext_size else {
+    let att_aad = message_attachment_aad(auth.user_id, user_id);
+    let (stored_file_bytes, file_nonce, encryption_key_id) = match state.message_keys.encrypt_aad(
+        crate::crypto::Domain::ChatAttachments,
+        att_aad.as_bytes(),
+        &data,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "encrypt attachment");
             return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Missing attachment_plaintext_size",
-            );
-        };
-        let expected_ciphertext_size = match usize::try_from(plaintext_size)
-            .ok()
-            .and_then(|value| value.checked_add(AES_GCM_TAG_SIZE))
-        {
-            Some(value) => value,
-            None => return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 20MB)"),
-        };
-        if expected_ciphertext_size != data.len() {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Encrypted attachment size does not match plaintext size",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to encrypt attachment",
             );
         }
-        plaintext_size
-    } else {
-        data.len() as i64
     };
-    if file_size > MAX_FILE_SIZE as i64 || data.len() > MAX_ENCRYPTED_FILE_SIZE {
+
+    let mut msg_ciphertext: Option<Vec<u8>> = None;
+    let mut msg_nonce: Option<Vec<u8>> = None;
+    if let Some(text) = message_text.as_deref().filter(|text| !text.is_empty()) {
+        let body_aad = message_body_aad(auth.user_id, user_id);
+        let (caption_ciphertext, caption_nonce, _) = match state.message_keys.encrypt_str_aad(
+            crate::crypto::Domain::DirectMessages,
+            body_aad.as_bytes(),
+            text,
+        ) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::error!(error = %e, "encrypt message caption");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to encrypt caption",
+                );
+            }
+        };
+        msg_ciphertext = Some(caption_ciphertext);
+        msg_nonce = Some(caption_nonce);
+    }
+
+    let file_size = data.len() as i64;
+    if file_size > MAX_FILE_SIZE as i64 {
         return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 20MB)");
     }
     let file_key = format!("{}_{}", Uuid::new_v4(), sanitize_filename(&file_name));
@@ -3079,62 +2815,35 @@ async fn upload_file(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
     }
 
-    // Write encrypted file
+    // Write encrypted file directly with 0o600 permissions (no write+chmod TOCTOU)
     let path = dir.join(&file_key);
-    if let Err(e) = tokio::fs::write(&path, &stored_file_bytes).await {
-        tracing::error!(error = %e, "write file");
+    if let Err(e) = write_new_private_chat_file(&path, &stored_file_bytes).await {
+        tracing::error!(error = %e, "write chat attachment file");
+        let _ = tokio::fs::remove_file(&path).await;
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
 
-        if let Err(e) =
-            tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            tracing::error!(error = %e, path = %path.display(), "restrict chat attachment permissions");
-            let _ = tokio::fs::remove_file(&path).await;
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error");
-        }
-    }
-
-    // Insert message row with encrypted attachment metadata. Legacy
-    // attachments use `attachment_nonce`; E2E attachments keep the encrypted
-    // payload opaque and store only the client envelope metadata.
     let inserted_row = sqlx::query(
         r#"INSERT INTO direct_messages (
-               from_user, to_user,
+               from_user, to_user, patient_id,
                message_ciphertext, message_nonce,
-               e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
-               sender_key_fingerprint, recipient_key_fingerprint,
                attachment_filename, attachment_mime, attachment_size, attachment_key,
-               attachment_nonce, attachment_e2e_algorithm, attachment_e2e_nonce, attachment_e2e_salt,
-               encryption_key_id, client_message_id, expires_at
+               attachment_nonce, encryption_key_id, client_message_id, expires_at
            )
-           VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-               $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
-           ) RETURNING id, created_at"#,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING id, created_at"#,
     )
     .bind(auth.user_id)
     .bind(user_id)
+    .bind(chat_patient_id)
     .bind(msg_ciphertext.as_deref())
     .bind(msg_nonce.as_deref())
-    .bind(msg_e2e_algorithm.as_deref())
-    .bind(msg_e2e_ciphertext.as_deref())
-    .bind(msg_e2e_nonce.as_deref())
-    .bind(msg_e2e_salt.as_deref())
-    .bind(stored_sender_key_fingerprint.as_deref())
-    .bind(stored_recipient_key_fingerprint.as_deref())
     .bind(file_name.as_str())
     .bind(mime_type.as_str())
     .bind(file_size)
     .bind(&file_key)
-    .bind(stored_attachment_nonce.as_deref())
-    .bind(stored_attachment_e2e_algorithm.as_deref())
-    .bind(stored_attachment_e2e_nonce.as_deref())
-    .bind(stored_attachment_e2e_salt.as_deref())
-    .bind(stored_encryption_key_id.as_deref())
+    .bind(file_nonce.as_slice())
+    .bind(encryption_key_id.as_str())
     .bind(client_message_id)
     .bind(expires_at)
     .fetch_one(&mut *storage_tx)
@@ -3147,6 +2856,35 @@ async fn upload_file(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    let id: Uuid = row.try_get("id").unwrap_or_else(|_| Uuid::nil());
+    let created_at: chrono::DateTime<chrono::Utc> = row
+        .try_get("created_at")
+        .unwrap_or_else(|_| chrono::Utc::now());
+    if let Err(error) = audit::write_in_transaction(
+        &mut storage_tx,
+        &audit::domain_event(
+            "upload_message_attachment",
+            Some(auth.user_id),
+            "message_peer",
+            Some(user_id),
+            json!({
+                "message_id": id,
+                "patient_id": chat_patient_id,
+                "attachment_mime": mime_type.as_str(),
+                "attachment_size": file_size,
+                "has_message_text": message_text.is_some(),
+                "is_e2e_attachment": false,
+                "has_e2e_caption": false,
+                "is_ceo_access": matches!(auth.role, Role::Ceo | Role::CeoAssistant),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, message_id = %id, "audit message attachment upload");
+        let _ = tokio::fs::remove_file(&path).await;
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     if let Err(error) = storage_tx.commit().await {
         tracing::error!(error = %error, "commit message with attachment");
         let _ = tokio::fs::remove_file(&path).await;
@@ -3157,45 +2895,23 @@ async fn upload_file(
     metrics::counter!(
         crate::business_metrics::CHAT_MESSAGES_ACCEPTED_TOTAL,
         "kind" => "attachment",
-        "e2e" => if has_attachment_e2e { "true" } else { "false" }
+        "e2e" => "false"
     )
     .increment(1);
 
-    {
-        let id: Uuid = row.try_get("id").unwrap_or_else(|_| Uuid::nil());
-        let created_at: chrono::DateTime<chrono::Utc> = row
-            .try_get("created_at")
-            .unwrap_or_else(|_| chrono::Utc::now());
-        write_message_peer_audit(
-            &state,
-            auth.user_id,
-            "upload_message_attachment",
-            user_id,
-            json!({
-                "message_id": id,
-                "attachment_mime": mime_type.as_str(),
-                "attachment_size": file_size,
-                "has_message_text": message_text.is_some() || msg_e2e_ciphertext.is_some(),
-                "is_e2e_attachment": has_attachment_e2e,
-                "has_e2e_caption": msg_e2e_ciphertext.is_some(),
-                "is_ceo_access": matches!(auth.role, Role::Ceo | Role::CeoAssistant),
-            }),
-        )
-        .await;
-        create_message_notification(&state, id, auth.user_id, user_id, true).await;
-        publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
-        publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
-        Json(serde_json::json!({
-            "ok": true, "id": id, "created_at": created_at.to_rfc3339(),
-            "expires_at": expires_at.map(|value| value.to_rfc3339()),
-            "client_message_id": client_message_id,
-            "duplicate": false,
-            "attachment_key": file_key, "attachment_filename": file_name,
-            "attachment_mime": mime_type, "attachment_size": file_size,
-            "attachment_is_e2e": has_attachment_e2e,
-        }))
-        .into_response()
-    }
+    create_message_notification(&state, id, auth.user_id, user_id, true).await;
+    publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
+    publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
+    Json(serde_json::json!({
+        "ok": true, "id": id, "created_at": created_at.to_rfc3339(),
+        "expires_at": expires_at.map(|value| value.to_rfc3339()),
+        "client_message_id": client_message_id,
+        "duplicate": false,
+        "attachment_key": file_key, "attachment_filename": file_name,
+        "attachment_mime": mime_type, "attachment_size": file_size,
+        "attachment_is_e2e": false,
+    }))
+    .into_response()
 }
 
 /// Download a chat file attachment.
@@ -3207,24 +2923,41 @@ async fn download_file(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    // Verify the user is a participant of this conversation.
+    if !is_safe_chat_file_key(&file_key) {
+        return err(StatusCode::NOT_FOUND, "File not found");
+    }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
+    // Verify the user is a participant of this conversation and (for portals)
+    // that the attachment belongs to the currently accessible patient record.
     let row = sqlx::query(
         r#"SELECT id, from_user, to_user, attachment_filename, attachment_mime, attachment_size,
                   attachment_nonce, attachment_e2e_algorithm, encryption_key_id
            FROM direct_messages
            WHERE attachment_key = $1
              AND (from_user = $2 OR to_user = $2)
+             AND ($3::uuid IS NULL OR patient_id IS NULL OR patient_id = $3)
              AND deleted_at IS NULL
+             AND redacted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())
            LIMIT 1"#,
     )
     .bind(&file_key)
     .bind(auth.user_id)
+    .bind(patient_scope)
     .fetch_optional(&state.db)
     .await;
 
     let (
         message_id,
+        from_user,
+        to_user,
         peer_id,
         filename,
         mime,
@@ -3233,38 +2966,44 @@ async fn download_file(
         attachment_e2e_algorithm,
         key_id,
     ) = match row {
-        Ok(Some(r)) => (
-            r.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
-            if r.try_get::<Uuid, _>("from_user")
-                .unwrap_or_else(|_| Uuid::nil())
-                == auth.user_id
-            {
-                r.try_get::<Uuid, _>("to_user")
-                    .unwrap_or_else(|_| Uuid::nil())
+        Ok(Some(r)) => {
+            let from_user = r
+                .try_get::<Uuid, _>("from_user")
+                .unwrap_or_else(|_| Uuid::nil());
+            let to_user = r
+                .try_get::<Uuid, _>("to_user")
+                .unwrap_or_else(|_| Uuid::nil());
+            let peer_id = if from_user == auth.user_id {
+                to_user
             } else {
-                r.try_get::<Uuid, _>("from_user")
-                    .unwrap_or_else(|_| Uuid::nil())
-            },
-            r.try_get::<Option<String>, _>("attachment_filename")
-                .unwrap_or_default()
-                .unwrap_or_else(|| "file".to_string()),
-            r.try_get::<Option<String>, _>("attachment_mime")
-                .unwrap_or_default()
-                .unwrap_or_else(|| "application/octet-stream".to_string()),
-            r.try_get::<Option<i64>, _>("attachment_size")
-                .unwrap_or_default()
-                .unwrap_or_default(),
-            r.try_get::<Option<Vec<u8>>, _>("attachment_nonce")
-                .ok()
-                .flatten(),
-            r.try_get::<Option<String>, _>("attachment_e2e_algorithm")
-                .ok()
-                .flatten(),
-            r.try_get::<Option<String>, _>("encryption_key_id")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string()),
-        ),
+                from_user
+            };
+            (
+                r.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
+                from_user,
+                to_user,
+                peer_id,
+                r.try_get::<Option<String>, _>("attachment_filename")
+                    .unwrap_or_default()
+                    .unwrap_or_else(|| "file".to_string()),
+                r.try_get::<Option<String>, _>("attachment_mime")
+                    .unwrap_or_default()
+                    .unwrap_or_else(|| "application/octet-stream".to_string()),
+                r.try_get::<Option<i64>, _>("attachment_size")
+                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                r.try_get::<Option<Vec<u8>>, _>("attachment_nonce")
+                    .ok()
+                    .flatten(),
+                r.try_get::<Option<String>, _>("attachment_e2e_algorithm")
+                    .ok()
+                    .flatten(),
+                r.try_get::<Option<String>, _>("encryption_key_id")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string()),
+            )
+        }
         _ => return err(StatusCode::NOT_FOUND, "File not found"),
     };
 
@@ -3279,16 +3018,23 @@ async fn download_file(
     };
 
     // Attachment E2E payloads stay opaque to the backend and are returned as
-    // stored. Legacy attachments are decrypted server-side with the at-rest
+    // stored. Server-encrypted attachments are decrypted with the at-rest
     // key registry before download.
     let decrypted = if attachment_e2e_algorithm.is_some() {
         raw_bytes
     } else {
+        let att_aad = message_attachment_aad(from_user, to_user);
         match attachment_nonce.as_deref() {
-            Some(nonce) => match state.message_keys.decrypt(&key_id, &raw_bytes, nonce) {
+            Some(nonce) => match state.message_keys.decrypt_aad(
+                &key_id,
+                crate::crypto::Domain::ChatAttachments,
+                att_aad.as_bytes(),
+                &raw_bytes,
+                nonce,
+            ) {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    tracing::error!(error = %e, file_key = %file_key, key_id = %key_id, "decrypt attachment");
+                    tracing::error!(error = %e, message_id = %message_id, key_id = %key_id, "decrypt attachment");
                     return err(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "Failed to decrypt attachment",
@@ -3296,7 +3042,7 @@ async fn download_file(
                 }
             },
             None => {
-                tracing::warn!(message_id = %message_id, file_key = %file_key, "blocked legacy plaintext chat attachment download");
+                tracing::warn!(message_id = %message_id, "blocked legacy plaintext chat attachment download");
                 return err(
                     StatusCode::GONE,
                     "Attachment is being migrated to secure storage",
@@ -3324,6 +3070,8 @@ async fn download_file(
     match axum::response::Response::builder()
         .header("content-type", &mime)
         .header("content-disposition", &disposition)
+        .header("cache-control", "private, no-store")
+        .header("x-content-type-options", "nosniff")
         .body(body)
     {
         Ok(response) => response.into_response(),
@@ -3331,7 +3079,6 @@ async fn download_file(
             tracing::error!(
                 error = %error,
                 message_id = %message_id,
-                attachment_filename = filename.as_str(),
                 "build message attachment download response"
             );
             err(
@@ -3353,6 +3100,14 @@ async fn mark_conversation_read(
     if let Err(resp) = ensure_message_peer_access(&state, &auth, user_id).await {
         return resp;
     }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -3367,6 +3122,7 @@ async fn mark_conversation_read(
              read_at = COALESCE(read_at, now())
          WHERE from_user = $2
            AND to_user = $1
+           AND ($3::uuid IS NULL OR patient_id IS NULL OR patient_id = $3)
            AND NOT is_read
            AND deleted_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())
@@ -3374,6 +3130,7 @@ async fn mark_conversation_read(
     )
     .bind(auth.user_id)
     .bind(user_id)
+    .bind(patient_scope)
     .fetch_all(&mut *tx)
     .await
     {
@@ -3456,6 +3213,14 @@ async fn mark_all_conversations_read(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
 
     let mut tx = match state.db.begin().await {
         Ok(value) => value,
@@ -3469,11 +3234,13 @@ async fn mark_all_conversations_read(
            SET is_read = true,
                read_at = COALESCE(read_at, now())
            WHERE to_user = $1
+             AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
              AND NOT is_read
              AND deleted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())"#,
     )
     .bind(auth.user_id)
+    .bind(patient_scope)
     .execute(&mut *tx)
     .await
     {
@@ -3545,16 +3312,26 @@ async fn unread_total(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
+    let patient_scope = if auth.role == Role::Patient {
+        match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => Some(pid),
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
     let count = sqlx::query_scalar::<_, i64>(
         r#"SELECT count(*) AS "c!"
              FROM direct_messages
             WHERE to_user = $1
+              AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
               AND NOT is_read
               AND deleted_at IS NULL
               AND (expires_at IS NULL OR expires_at > now())"#,
     )
     .bind(auth.user_id)
+    .bind(patient_scope)
     .fetch_one(&state.db)
     .await
     .unwrap_or(0);
@@ -3627,7 +3404,6 @@ fn can_have_patient_chat(role: Role) -> bool {
     matches!(
         role,
         Role::Ceo
-            | Role::CeoAssistant
             | Role::PatientManager
             | Role::TeamleadInterpreter
             | Role::Interpreter
@@ -3647,7 +3423,7 @@ fn can_message_internal_staff(role: Role) -> bool {
 /// with the Patient Manager, Billing and the CEO only (RBAC matrix, column
 /// «Комунікація», QA E-03 2026-10-11); every other chat role talks with
 /// every other one.
-fn staff_roles_may_chat(a: Role, b: Role) -> bool {
+pub(crate) fn staff_roles_may_chat(a: Role, b: Role) -> bool {
     const IT_ADMIN_PEERS: [Role; 3] = [Role::Ceo, Role::PatientManager, Role::Billing];
     if !can_message_internal_staff(a) || !can_message_internal_staff(b) {
         return false;
@@ -3701,6 +3477,114 @@ async fn load_active_peer(
     Ok(Some((role_name, role)))
 }
 
+async fn has_explicit_patient_deny(
+    db: &sqlx::PgPool,
+    staff_user_id: Uuid,
+    patient_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM staff_user_access_rules r
+               JOIN users su
+                 ON su.id = r.user_id
+                AND r.granted_for_role = su.role
+               WHERE r.user_id = $1
+                 AND r.resource_type = 'patient'
+                 AND r.capability = 'view'
+                 AND r.effect = 'deny'
+                 AND r.revoked_at IS NULL
+                 AND r.valid_from <= now()
+                 AND (r.valid_until IS NULL OR r.valid_until > now())
+                 AND (
+                     (r.scope_type = 'record' AND r.resource_id = $2)
+                     OR (
+                         r.scope_type = 'all'
+                         AND NOT EXISTS (
+                             SELECT 1
+                             FROM staff_user_access_rules a
+                             WHERE a.user_id = r.user_id
+                               AND a.granted_for_role = r.granted_for_role
+                               AND a.resource_type = 'patient'
+                               AND a.scope_type = 'record'
+                               AND a.resource_id = $2
+                               AND a.capability = 'view'
+                               AND a.effect = 'allow'
+                               AND a.revoked_at IS NULL
+                               AND a.valid_from <= now()
+                               AND (a.valid_until IS NULL OR a.valid_until > now())
+                         )
+                     )
+                 )
+           )"#,
+    )
+    .bind(staff_user_id)
+    .bind(patient_id)
+    .fetch_one(db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, staff_user_id = %staff_user_id, patient_id = %patient_id, "check patient chat deny rule");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate chat permissions",
+        )
+    })
+}
+
+async fn resolve_shared_active_patient_for_staff_and_portal(
+    state: &AppState,
+    staff_auth: &AuthUser,
+    patient_user_id: Uuid,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    let today = crate::app_time::today();
+    let candidate_patients: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT DISTINCT guardian.patient_id
+           FROM patient_assignments guardian
+           JOIN patient_assignments staff
+             ON staff.patient_id = guardian.patient_id
+           JOIN patients p
+             ON p.id = guardian.patient_id
+           WHERE guardian.user_id = $1
+             AND guardian.revoked_at IS NULL
+             AND staff.user_id = $2
+             AND staff.revoked_at IS NULL
+             AND p.is_active = true
+             AND p.lifecycle_status = 'active'
+             AND NOT (
+                 guardian.source = 'lead_guardian'
+                 AND p.birth_date IS NOT NULL
+                 AND (p.birth_date + INTERVAL '18 years')::date <= $3
+             )
+           ORDER BY guardian.patient_id"#,
+    )
+    .bind(patient_user_id)
+    .bind(staff_auth.user_id)
+    .bind(today)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "check guardian chat assignment");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate chat permissions",
+        )
+    })?;
+
+    // Prefer the caller's selected patient when explicitly specified and accessible.
+    if let Some(selected) = staff_auth.selected_patient_id
+        && candidate_patients.contains(&selected)
+        && super::patients::has_patient_access(state, staff_auth, selected).await?
+    {
+        return Ok(Some(selected));
+    }
+    for patient_id in candidate_patients {
+        if super::patients::has_patient_access(state, staff_auth, patient_id).await? {
+            return Ok(Some(patient_id));
+        }
+    }
+    Ok(None)
+}
+
 async fn can_message_known_peer(
     state: &AppState,
     auth: &AuthUser,
@@ -3720,7 +3604,7 @@ async fn can_message_known_peer(
             return Ok(false);
         }
         let patient_id = resolve_self_patient_id(state, auth).await?;
-        return has_active_patient_assignment(&state.db, patient_id, peer_id)
+        let assigned = has_active_patient_assignment(&state.db, patient_id, peer_id)
             .await
             .map_err(|error| {
                 tracing::error!(%error, "check patient chat assignment");
@@ -3728,29 +3612,26 @@ async fn can_message_known_peer(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Failed to validate chat permissions",
                 )
-            });
+            })?;
+        if !assigned {
+            return Ok(false);
+        }
+        if peer_role != Role::Ceo
+            && has_explicit_patient_deny(&state.db, peer_id, patient_id).await?
+        {
+            return Ok(false);
+        }
+        return Ok(true);
     }
     if peer_role == Role::Patient {
         if !can_have_patient_chat(auth.role) {
             return Ok(false);
         }
-        return sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM patient_assignments guardian
-             JOIN patient_assignments staff ON staff.patient_id = guardian.patient_id
-             WHERE guardian.user_id = $1 AND guardian.revoked_at IS NULL
-               AND staff.user_id = $2 AND staff.revoked_at IS NULL)",
-        )
-        .bind(peer_id)
-        .bind(auth.user_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "check guardian chat assignment");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate chat permissions",
-            )
-        });
+        return Ok(
+            resolve_shared_active_patient_for_staff_and_portal(state, auth, peer_id)
+                .await?
+                .is_some(),
+        );
     }
 
     Ok(staff_roles_may_chat(auth.role, peer_role))
@@ -3775,6 +3656,36 @@ async fn ensure_message_peer_access(
     Ok(())
 }
 
+/// Validates peer access for sending a new message or attachment, resolves the
+/// associated `patient_id` (when either side is a portal user), and enforces
+/// GDPR Art. 18 processing restrictions on that patient record.
+async fn ensure_message_peer_write_access(
+    state: &AppState,
+    auth: &AuthUser,
+    peer_id: Uuid,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    let Some((_, peer_role)) = load_active_peer(state, peer_id).await? else {
+        return Err(err(StatusCode::NOT_FOUND, "Chat peer not found"));
+    };
+    if !can_message_known_peer(state, auth, peer_id, peer_role).await? {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "You cannot exchange messages with this user",
+        ));
+    }
+    let patient_id = if auth.role == Role::Patient {
+        Some(resolve_self_patient_id(state, auth).await?)
+    } else if peer_role == Role::Patient {
+        resolve_shared_active_patient_for_staff_and_portal(state, auth, peer_id).await?
+    } else {
+        None
+    };
+    if let Some(pid) = patient_id {
+        super::patients::ensure_patient_processing_not_restricted(state, pid).await?;
+    }
+    Ok(patient_id)
+}
+
 async fn load_allowed_peer_rows(
     state: &AppState,
     auth: &AuthUser,
@@ -3783,12 +3694,13 @@ async fn load_allowed_peer_rows(
     if auth.role == Role::Patient {
         // The patient sees the name and role of the team: a staff e-mail
         // address is neither sent nor searched (global QA 2026-11-10).
+        let patient_id = resolve_self_patient_id(state, auth).await?;
         return sqlx::query(
             r#"SELECT DISTINCT
                     u.id, u.name, ''::text AS email, u.role,
-                    CASE WHEN u.role IN ('ceo', 'ceo_assistant') THEN 0 ELSE 1 END AS role_sort
+                    CASE WHEN u.role = 'ceo' THEN 0 ELSE 1 END AS role_sort
                FROM users u
-               LEFT JOIN patient_assignments pa
+               JOIN patient_assignments pa
                  ON pa.user_id = u.id
                 AND pa.patient_id = $1
                 AND pa.revoked_at IS NULL
@@ -3797,17 +3709,50 @@ async fn load_allowed_peer_rows(
                  AND u.role <> 'patient'
                  AND u.role IN (
                     'ceo',
-                    'ceo_assistant',
                     'patient_manager',
                     'teamlead_interpreter',
                     'interpreter',
                     'concierge'
                  )
-                 AND pa.id IS NOT NULL
+                 AND (
+                     u.role = 'ceo'
+                     OR NOT EXISTS (
+                         SELECT 1
+                         FROM staff_user_access_rules r
+                         WHERE r.user_id = u.id
+                           AND r.granted_for_role = u.role
+                           AND r.resource_type = 'patient'
+                           AND r.capability = 'view'
+                           AND r.effect = 'deny'
+                           AND r.revoked_at IS NULL
+                           AND r.valid_from <= now()
+                           AND (r.valid_until IS NULL OR r.valid_until > now())
+                           AND (
+                               (r.scope_type = 'record' AND r.resource_id = $1)
+                               OR (
+                                   r.scope_type = 'all'
+                                   AND NOT EXISTS (
+                                       SELECT 1
+                                       FROM staff_user_access_rules a
+                                       WHERE a.user_id = r.user_id
+                                         AND a.granted_for_role = r.granted_for_role
+                                         AND a.resource_type = 'patient'
+                                         AND a.scope_type = 'record'
+                                         AND a.resource_id = $1
+                                         AND a.capability = 'view'
+                                         AND a.effect = 'allow'
+                                         AND a.revoked_at IS NULL
+                                         AND a.valid_from <= now()
+                                         AND (a.valid_until IS NULL OR a.valid_until > now())
+                                   )
+                               )
+                           )
+                     )
+                 )
                  AND ($3::text = '%%' OR u.name ILIKE $3)
                ORDER BY role_sort, u.name"#,
         )
-        .bind(resolve_self_patient_id(state, auth).await?)
+        .bind(patient_id)
         .bind(auth.user_id)
         .bind(search_pattern)
         .fetch_all(&state.db)
@@ -3853,16 +3798,64 @@ async fn load_allowed_peer_rows(
     })?;
 
     if can_have_patient_chat(auth.role) {
+        let today = crate::app_time::today();
+        let is_ceo = auth.role == Role::Ceo;
         let patient_rows = sqlx::query(
             r#"SELECT DISTINCT u.id, u.name, u.email, u.role
                FROM patient_assignments pa_staff
                JOIN patient_assignments pa_patient
                  ON pa_patient.patient_id = pa_staff.patient_id
                 AND pa_patient.revoked_at IS NULL
+               JOIN patients p
+                 ON p.id = pa_patient.patient_id
                JOIN users u
                  ON u.id = pa_patient.user_id
                WHERE pa_staff.user_id = $1
                  AND pa_staff.revoked_at IS NULL
+                 AND p.is_active = true
+                 AND p.lifecycle_status = 'active'
+                 AND NOT (
+                     pa_patient.source = 'lead_guardian'
+                     AND p.birth_date IS NOT NULL
+                     AND (p.birth_date + INTERVAL '18 years')::date <= $3
+                 )
+                 AND (
+                     $4::bool
+                     OR NOT EXISTS (
+                         SELECT 1
+                         FROM staff_user_access_rules r
+                         JOIN users su
+                           ON su.id = r.user_id
+                          AND r.granted_for_role = su.role
+                         WHERE r.user_id = $1
+                           AND r.resource_type = 'patient'
+                           AND r.capability = 'view'
+                           AND r.effect = 'deny'
+                           AND r.revoked_at IS NULL
+                           AND r.valid_from <= now()
+                           AND (r.valid_until IS NULL OR r.valid_until > now())
+                           AND (
+                               (r.scope_type = 'record' AND r.resource_id = p.id)
+                               OR (
+                                   r.scope_type = 'all'
+                                   AND NOT EXISTS (
+                                       SELECT 1
+                                       FROM staff_user_access_rules a
+                                       WHERE a.user_id = r.user_id
+                                         AND a.granted_for_role = r.granted_for_role
+                                         AND a.resource_type = 'patient'
+                                         AND a.scope_type = 'record'
+                                         AND a.resource_id = p.id
+                                         AND a.capability = 'view'
+                                         AND a.effect = 'allow'
+                                         AND a.revoked_at IS NULL
+                                         AND a.valid_from <= now()
+                                         AND (a.valid_until IS NULL OR a.valid_until > now())
+                                   )
+                               )
+                           )
+                     )
+                 )
                  AND u.is_active = true
                  AND u.role = 'patient'
                  AND u.id <> $1
@@ -3871,6 +3864,8 @@ async fn load_allowed_peer_rows(
         )
         .bind(auth.user_id)
         .bind(search_pattern)
+        .bind(today)
+        .bind(is_ceo)
         .fetch_all(&state.db)
         .await
         .map_err(|e| {

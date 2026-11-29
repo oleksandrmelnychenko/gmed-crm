@@ -31,8 +31,8 @@ export type OwnBookingRow = {
   is_blocked?: boolean;
 };
 
-/** Days ahead the list looks (one calendar window of the appointment list). */
-const BOOKING_WINDOW_DAYS = 60;
+/** Days ahead the list looks so far-out bookings are not silently hidden. */
+const BOOKING_WINDOW_DAYS = 180;
 
 /** Not answered first, then what waits for the coordinator, then the rest. */
 const RESPONSE_ORDER: Record<OwnBookingResponse, number> = {
@@ -42,9 +42,11 @@ const RESPONSE_ORDER: Record<OwnBookingResponse, number> = {
   declined: 3,
 };
 
-export function ownBookingsPath(now: Date = new Date()): string {
+export function ownBookingsPath(now: Date = new Date(), interpreterId?: string | null): string {
   const from = appDateKey(now);
-  return `/appointments?date_from=${from}&date_to=${addDaysToDateKey(from, BOOKING_WINDOW_DAYS)}`;
+  const to = addDaysToDateKey(from, BOOKING_WINDOW_DAYS);
+  const base = `/appointments?date_from=${from}&date_to=${to}`;
+  return interpreterId ? `${base}&interpreter_id=${encodeURIComponent(interpreterId)}` : base;
 }
 
 function bookingResponse(value: string | null): OwnBookingResponse {

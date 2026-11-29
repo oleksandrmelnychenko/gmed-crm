@@ -1938,7 +1938,7 @@ function useStaffInvoicesPageContent() {
   const [dunningOverrideReason, setDunningOverrideReason] = useState("");
   const dunningOverrideReady = !dunningDeadline
     || (canOverrideDunningDeadline && dunningOverrideReason.trim().length >= 3);
-  const canCreateDunning = access.canManage && !dunningBusy && !dunningBlockKey && !dunningError && Boolean(nextDunning)
+  const canCreateDunning = access.canManage && !dunningBusy && !dunningBlockKey && Boolean(nextDunning)
     && (!dunningDeadline || canOverrideDunningDeadline);
   const dunningActionLabel = nextDunning === "collections"
     ? t.invoices_workspace_record_collections
@@ -1985,6 +1985,18 @@ function useStaffInvoicesPageContent() {
       loadedInvoiceIdRef.current = data.id;
       setDunningForm({ note: "" });
       setDunningError(null);
+      setDunningOverrideReason("");
+      setCreditNoteError(null);
+      setRefundError(null);
+      setOverpaymentAcceptedFor(null);
+      resetCreditNoteForm(newCreditNoteDraft());
+      resetRefundForm(newRefundDraft());
+      setEditingPaymentId("");
+      setPaymentCorrectionDirty(false);
+      setReversingCreditNoteId("");
+      setCreditNoteReversalReason("");
+      setReversingRefundId("");
+      setRefundReversalReason("");
     }
     setVisibilityError(null);
     setPayerError(null);
@@ -1997,7 +2009,7 @@ function useStaffInvoicesPageContent() {
       detailError: null,
       detailBusy: false,
     });
-  }, []);
+  }, [resetCreditNoteForm, resetRefundForm]);
 
   useEffect(() => {
     let ignore = false;
@@ -2303,7 +2315,7 @@ function useStaffInvoicesPageContent() {
       setOverpaymentAcceptedFor(null);
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error));
+      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       paymentInFlight.current = false;
       setPaymentBusy(false);
@@ -2324,7 +2336,7 @@ function useStaffInvoicesPageContent() {
       setRefundError(null);
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error));
+      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setPaymentBusy(false);
     }
@@ -2342,7 +2354,7 @@ function useStaffInvoicesPageContent() {
       setEditingPaymentId("");
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error));
+      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setPaymentBusy(false);
     }
@@ -2378,7 +2390,7 @@ function useStaffInvoicesPageContent() {
       resetCreditNoteForm(newCreditNoteDraft());
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error));
+      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setCreditNoteBusy(false);
     }
@@ -2397,7 +2409,7 @@ function useStaffInvoicesPageContent() {
       setCreditNoteReversalReason("");
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error));
+      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setCreditNoteBusy(false);
     }
@@ -2420,7 +2432,7 @@ function useStaffInvoicesPageContent() {
       resetRefundForm(newRefundDraft());
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setRefundError(localizeInvoiceError(error, lang, t.common_error));
+      setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setRefundBusy(false);
     }
@@ -2441,7 +2453,7 @@ function useStaffInvoicesPageContent() {
       setPaymentError(null);
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setRefundError(localizeInvoiceError(error, lang, t.common_error));
+      setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setRefundBusy(false);
     }
@@ -2456,7 +2468,7 @@ function useStaffInvoicesPageContent() {
       setDetail(updated);
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setPrepaymentError(localizeInvoiceError(error, lang, t.common_error));
+      setPrepaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
       setPrepaymentBusy(false);
     }
@@ -2565,11 +2577,11 @@ function useStaffInvoicesPageContent() {
         setStatusError(null);
         setStatusConfirmation({
           field,
-          message: localizeInvoiceError(error, lang, t.common_error),
+          message: localizeInvoiceError(error, lang, t.common_error, detail?.currency),
           confirmed,
         });
       } else {
-        setStatusError(localizeInvoiceError(error, lang, t.common_error));
+        setStatusError(localizeInvoiceError(error, lang, t.common_error, detail?.currency));
       }
     } finally {
       setStatusBusy(false);
@@ -2648,6 +2660,7 @@ function useStaffInvoicesPageContent() {
     if (!dunningOverrideReady) return;
     dunningRequestPending.current = true;
     setDunningBusy(true);
+    setDunningError(null);
     try {
       const created = await createDunningEvent(selectedInvoiceId, {
         level: nextDunning,
@@ -3268,10 +3281,15 @@ function useStaffInvoicesPageContent() {
           setDetail(null);
           loadedInvoiceIdRef.current = null;
           setDunningEvents([]);
+          setDunningForm({ note: "" });
           setDunningError(null);
+          setDunningOverrideReason("");
           setVisibilityError(null);
           setPayerError(null);
           setDetailError(null);
+          setCreditNoteError(null);
+          setRefundError(null);
+          setOverpaymentAcceptedFor(null);
           setInvoicePdfPreview(null);
           // Closing discards unsaved input; the next invoice starts from clean forms.
           resetCreditNoteForm(newCreditNoteDraft());
@@ -3514,6 +3532,66 @@ function useStaffInvoicesPageContent() {
                   }
                 >
                   <div className="space-y-4">
+                    {detail.mollie_issues && detail.mollie_issues.length > 0 ? (
+                      <ShellBanner tone="warning" data-testid="invoice-mollie-issues-banner">
+                        <div className="space-y-1.5">
+                          <div className="font-semibold">
+                            {lang === "de"
+                              ? "Mollie-Zahlung erfordert Prüfung durch die Buchhaltung"
+                              : "Платёж Mollie требует проверки бухгалтерией"}
+                          </div>
+                          {detail.mollie_issues.map((issue) => {
+                            const problemLabels: Record<string, [string, string]> = {
+                              invoice_closed: [
+                                "Rechnung wurde storniert, Zahlung bei Mollie eingegangen",
+                                "Счёт отменён, но оплата прошла в Mollie",
+                              ],
+                              currency_mismatch: [
+                                "Währung der Mollie-Zahlung weicht von der Rechnung ab",
+                                "Валюта платежа Mollie не совпадает со счётом",
+                              ],
+                              test_on_production: [
+                                "Test-Zahlung im Produktivsystem nicht verbucht",
+                                "Тестовый платёж на PROD не зачислен",
+                              ],
+                              unverified: [
+                                "Zahlung konnte mit dem aktuellen API-Schlüssel nicht geprüft werden",
+                                "Не удалось проверить платёж текущим API-ключом",
+                              ],
+                              authorized_capture_required: [
+                                "Zahlung autorisiert — manueller Einzug (Capture) in Mollie erforderlich",
+                                "Платёж авторизован — требуется подтверждение списания (Capture) в Mollie",
+                              ],
+                            };
+                            const reasons: string[] = [];
+                            if (issue.booking_problem) {
+                              const pair = problemLabels[issue.booking_problem];
+                              reasons.push(pair ? (lang === "de" ? pair[0] : pair[1]) : issue.booking_problem);
+                            }
+                            if (Number(issue.amount_charged_back) > 0) {
+                              reasons.push(
+                                lang === "de"
+                                  ? `Rückbuchung (Chargeback): ${formatMoney(issue.amount_charged_back, issue.currency)}`
+                                  : `Чарджбек (Chargeback): ${formatMoney(issue.amount_charged_back, issue.currency)}`,
+                              );
+                            }
+                            if (Number(issue.amount_refunded) > 0) {
+                              reasons.push(
+                                lang === "de"
+                                  ? `In Mollie erstattet: ${formatMoney(issue.amount_refunded, issue.currency)}`
+                                  : `Возврат в Mollie: ${formatMoney(issue.amount_refunded, issue.currency)}`,
+                              );
+                            }
+                            return (
+                              <div key={issue.id} className="text-xs leading-5">
+                                <span className="font-mono font-medium">{issue.mollie_id}</span>
+                                {` (${formatMoney(issue.amount_gross, issue.currency)}) — ${reasons.join("; ")}`}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </ShellBanner>
+                    ) : null}
                     <div className="grid gap-x-5 sm:grid-cols-2">
                       <SummaryLine label={t.invoices_patient} value={detail.patient_pid} />
                       <SummaryLine label={t.orders_title} value={detail.order_number ?? text.noOrder} />
@@ -4067,6 +4145,7 @@ function useStaffInvoicesPageContent() {
                   <div className="space-y-4">
                     {access.canManage && !["draft", "cancelled"].includes(detail.status) && Number(detail.adjusted_total_gross ?? detail.total_gross) > 0 ? (
                       <CreditNoteForm
+                        key={detail.id}
                         lines={detail.creditable_lines}
                         limit={creditNoteLimitGross}
                         isAdvance={detail.invoice_type === "advance"}
@@ -4197,6 +4276,7 @@ function useStaffInvoicesPageContent() {
                 {Number(detail.credit_balance ?? 0) > 0 || (detail.credit_transfers?.length ?? 0) > 0 ? (
                   <SectionCard icon={WalletCards} title={t.finance_credit_section_title}>
                     <CreditBalancePanel
+                      key={detail.id}
                       invoiceId={detail.id}
                       currency={detail.currency ?? "EUR"}
                       creditBalance={detail.credit_balance}
@@ -4255,6 +4335,7 @@ function useStaffInvoicesPageContent() {
                               "cash",
                               "direct_debit",
                               "cheque",
+                              "mollie",
                               "other",
                             ].map((method) => (
                               <option key={method} value={method}>
@@ -4812,7 +4893,7 @@ function useStaffInvoicesPageContent() {
                               key={warning.code}
                               className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs leading-5 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
                             >
-                              {invoiceReleaseWarningText(warning, lang)}
+                              {invoiceReleaseWarningText(warning, lang, detail.currency)}
                             </p>
                           ))}
                         </div>
@@ -4820,8 +4901,9 @@ function useStaffInvoicesPageContent() {
                     </section>
                   </div>
 
-                <StornoDocumentCard invoice={detail} />
+                <StornoDocumentCard key={detail.id} invoice={detail} />
                 <DunningBlockPanel
+                  key={detail.id}
                   invoice={detail}
                   canManage={access.canManage}
                   onChanged={() => setReloadToken((current) => current + 1)}
@@ -5334,7 +5416,16 @@ function useStaffInvoicesPageContent() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={dunningDialogOpen} onOpenChange={(open) => { if (!dunningBusy) setDunningDialogOpen(open); }}>
+      <Dialog
+        open={dunningDialogOpen}
+        onOpenChange={(open) => {
+          if (!dunningBusy) {
+            setDunningDialogOpen(open);
+            setDunningError(null);
+            if (!open) setDunningOverrideReason("");
+          }
+        }}
+      >
         <DialogContent className="overflow-hidden p-0 sm:max-w-xl">
           <div>
             <DialogHeader className="border-b border-border px-6 py-4 pr-12">
@@ -5345,7 +5436,16 @@ function useStaffInvoicesPageContent() {
                 <ShellBanner tone="error">
                   <div className="space-y-2">
                     <p>{dunningError}</p>
-                    <Button type="button" size="sm" variant="outline" disabled={detailBusy} onClick={() => setReloadToken((current) => current + 1)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={detailBusy}
+                      onClick={() => {
+                        setDunningError(null);
+                        setReloadToken((current) => current + 1);
+                      }}
+                    >
                       {t.common_refresh}
                     </Button>
                   </div>
@@ -5387,7 +5487,10 @@ function useStaffInvoicesPageContent() {
                     className={textareaClassName}
                     value={dunningOverrideReason}
                     maxLength={1000}
-                    onChange={(event) => setDunningOverrideReason(event.target.value)}
+                    onChange={(event) => {
+                      setDunningOverrideReason(event.target.value);
+                      setDunningError(null);
+                    }}
                     disabled={!canCreateDunning}
                     placeholder={dunningOverrideCopy(lang).placeholder}
                   />
@@ -5397,14 +5500,26 @@ function useStaffInvoicesPageContent() {
                 <textarea
                   className={textareaClassName}
                   value={dunningForm.note}
-                  onChange={(event) => setDunningForm({ note: event.target.value })}
+                  onChange={(event) => {
+                    setDunningForm({ note: event.target.value });
+                    setDunningError(null);
+                  }}
                   disabled={!canCreateDunning}
                   placeholder={text.dunningPlaceholder}
                 />
               </Field>
             </div>
             <div className="flex flex-wrap justify-end gap-2 border-t border-border bg-muted/40 px-6 py-4">
-              <Button type="button" variant="outline" disabled={dunningBusy} onClick={() => setDunningDialogOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={dunningBusy}
+                onClick={() => {
+                  setDunningDialogOpen(false);
+                  setDunningError(null);
+                  setDunningOverrideReason("");
+                }}
+              >
                 {t.common_cancel}
               </Button>
               <Button

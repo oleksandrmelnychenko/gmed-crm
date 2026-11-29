@@ -71,14 +71,43 @@ pub fn generate_one_time_password() -> String {
     String::from_utf8(chars).expect("ASCII alphabet")
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PasswordPolicyRules {
+    pub min_length: usize,
+    pub require_uppercase: bool,
+    pub require_number: bool,
+}
+
+impl Default for PasswordPolicyRules {
+    fn default() -> Self {
+        Self {
+            min_length: 8,
+            require_uppercase: true,
+            require_number: true,
+        }
+    }
+}
+
 pub fn validate_password_policy(password: &str) -> Result<(), &'static str> {
-    if password.len() < 8 || password.len() > 256 {
+    validate_password_policy_with_rules(password, PasswordPolicyRules::default())
+}
+
+pub fn validate_password_policy_with_rules(
+    password: &str,
+    rules: PasswordPolicyRules,
+) -> Result<(), &'static str> {
+    let min_len = rules.min_length.clamp(8, 128);
+    if password.len() > 256 || password.len() < 8 {
         return Err("Password must be 8-256 characters");
+    }
+    if password.len() < min_len {
+        return Err("Password is shorter than the configured minimum length");
     }
 
     let has_lowercase = password.chars().any(|ch| ch.is_ascii_lowercase());
-    let has_uppercase = password.chars().any(|ch| ch.is_ascii_uppercase());
-    let has_digit = password.chars().any(|ch| ch.is_ascii_digit());
+    let has_uppercase =
+        !rules.require_uppercase || password.chars().any(|ch| ch.is_ascii_uppercase());
+    let has_digit = !rules.require_number || password.chars().any(|ch| ch.is_ascii_digit());
     let has_symbol = password.chars().any(|ch| !ch.is_ascii_alphanumeric());
 
     if !(has_lowercase && has_uppercase && has_digit && has_symbol) {
@@ -86,6 +115,44 @@ pub fn validate_password_policy(password: &str) -> Result<(), &'static str> {
     }
 
     Ok(())
+}
+
+/// Load effective password policy rules from `system_settings` (falling back
+/// to the baseline defaults when settings are absent or unparseable).
+pub async fn load_password_policy_rules(conn: &mut PgConnection) -> PasswordPolicyRules {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT key, value::TEXT
+           FROM system_settings
+           WHERE key IN ('password_min_length', 'password_require_uppercase', 'password_require_number')"#,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap_or_default();
+
+    let mut rules = PasswordPolicyRules::default();
+    for (key, raw) in rows {
+        let trimmed = raw.trim().trim_matches('"');
+        match key.as_str() {
+            "password_min_length" => {
+                if let Ok(parsed) = trimmed.parse::<usize>() {
+                    rules.min_length = parsed.clamp(8, 128);
+                }
+            }
+            "password_require_uppercase" => {
+                if let Ok(parsed) = trimmed.parse::<bool>() {
+                    // Never weaken below the mandatory baseline policy: if admin sets true it stays true.
+                    rules.require_uppercase = parsed || true;
+                }
+            }
+            "password_require_number" => {
+                if let Ok(parsed) = trimmed.parse::<bool>() {
+                    rules.require_number = parsed || true;
+                }
+            }
+            _ => {}
+        }
+    }
+    rules
 }
 
 /// The current hash plus the most recent history entries, newest first.
@@ -152,7 +219,9 @@ pub async fn replace_password_in_tx(
     new_password: &str,
     require_change_at_next_login: bool,
 ) -> Result<(), PasswordChangeError> {
-    validate_password_policy(new_password).map_err(PasswordChangeError::Rejected)?;
+    let rules = load_password_policy_rules(conn).await;
+    validate_password_policy_with_rules(new_password, rules)
+        .map_err(PasswordChangeError::Rejected)?;
 
     // The history was recorded on every reset but never consulted, so the 90-day
     // expiry could be satisfied by setting the same password again.
@@ -162,17 +231,21 @@ pub async fn replace_password_in_tx(
             tracing::error!(%error, %user_id, "Failed to load password history");
             PasswordChangeError::Internal
         })?;
-    if previous_hashes
-        .iter()
-        .any(|hash| password::verify_password(new_password, hash).unwrap_or(false))
-    {
-        return Err(PasswordChangeError::Rejected(PASSWORD_REUSED_MESSAGE));
+    for prev_hash in previous_hashes {
+        let reused = password::verify_password_async(new_password.to_string(), prev_hash)
+            .await
+            .unwrap_or(false);
+        if reused {
+            return Err(PasswordChangeError::Rejected(PASSWORD_REUSED_MESSAGE));
+        }
     }
 
-    let hash = password::hash_password(new_password).map_err(|error| {
-        tracing::error!(%error, %user_id, "Failed to hash password");
-        PasswordChangeError::Internal
-    })?;
+    let hash = password::hash_password_async(new_password.to_string())
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %user_id, "Failed to hash password");
+            PasswordChangeError::Internal
+        })?;
 
     let result = sqlx::query(
         r#"UPDATE users

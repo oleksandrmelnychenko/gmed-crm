@@ -234,6 +234,17 @@ export function unmappedTransitLines(
   return transit;
 }
 
+export function defaultExpenseAccount(
+  accounts: CompanyFinancialAccount[],
+  currency: string,
+) {
+  const normalized = currency.toLocaleUpperCase();
+  const matching = accounts.filter((account) => (
+    account.is_active && account.currency.toLocaleUpperCase() === normalized
+  ));
+  return matching.find((account) => account.is_default) ?? matching[0];
+}
+
 export function resolveStableRequestId(
   registry: Map<string, StableRequestIdEntry>,
   key: string,

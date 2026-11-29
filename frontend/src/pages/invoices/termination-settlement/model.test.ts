@@ -12,6 +12,7 @@ import {
   settlementBalanceLabel,
   settlementBalanceTone,
   settlementLineStatusLabel,
+  settlementWarningLabel,
   toAmount,
 } from "./model";
 import type { TerminationSettlement, TerminationSettlementLine } from "./api";
@@ -126,5 +127,24 @@ describe("termination settlement model", () => {
     const settled = new ApiRequestError("x", { status: 409, body: { error: "conflict" } });
     expect(settlementActionErrorMessage(settled, "ru", "fallback")).toBe("Расчёт уже закрыт.");
     expect(settlementActionErrorMessage(new Error("boom"), "ru", "fallback")).toBe("fallback");
+  });
+
+  it("translates backend settlement warning codes and never exposes raw snake_case", () => {
+    for (const code of [
+      "order_service_amount_invalid",
+      "order_service_currency_mismatch",
+      "external_invoice_currency_mismatch",
+      "unmatched_invoice_lines",
+      "some_future_warning_code",
+    ]) {
+      const ru = settlementWarningLabel(code, "ru");
+      const de = settlementWarningLabel(code, "de");
+      expect(ru).not.toContain("_");
+      expect(de).not.toContain("_");
+      expect(ru.length).toBeGreaterThan(10);
+      expect(de.length).toBeGreaterThan(10);
+    }
+    expect(settlementWarningLabel("external_invoice_currency_mismatch", "de")).toContain("Partnerrechnung");
+    expect(settlementWarningLabel("unmatched_invoice_lines", "ru")).toContain("строка счёта");
   });
 });

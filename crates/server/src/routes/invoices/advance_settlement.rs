@@ -842,6 +842,9 @@ pub(crate) struct CreditRoom {
     pub released_prepayments: Vec<(Uuid, Decimal)>,
     /// `(supplier invoice, amount)` no longer billed by this invoice.
     pub reversed_supplier_costs: Vec<(Uuid, Decimal)>,
+    /// `external_invoice_patient_invoice_allocations.id` rows reversed by this
+    /// credit note, linked to the credit note once stored.
+    pub reversed_allocation_ids: Vec<Uuid>,
     /// The released advance deductions per advance and VAT category, as the
     /// credit-note document states them.
     pub(super) released_advances: Vec<DeductedAdvance>,
@@ -1020,12 +1023,14 @@ pub(super) async fn make_room_for_credit_tx(
                 .unwrap_or(Decimal::ZERO);
             sqlx::query(
                 r#"UPDATE external_invoice_patient_invoice_allocations
-                   SET reversed_at = now(), reversed_by = $2, reversal_note = $3
+                   SET reversed_at = now(), reversed_by = $2, reversal_note = $3,
+                       reversed_released_gross = $4
                    WHERE id = $1 AND reversed_at IS NULL"#,
             )
             .bind(allocation_id)
             .bind(actor_id)
             .bind(&note)
+            .bind(take)
             .execute(&mut **transaction)
             .await
             .map_err(|error| failed(error, "reverse supplier cost allocation"))?;
@@ -1064,10 +1069,35 @@ pub(super) async fn make_room_for_credit_tx(
             )
             .await
             .map_err(|error| failed(error, "audit supplier cost reversal"))?;
+            room.reversed_allocation_ids.push(allocation_id);
             room.reversed_supplier_costs.push((external_id, take));
         }
     }
     Ok(room)
+}
+
+/// Stamps `reversed_by_credit_note_id` on allocations reversed by a credit note
+/// right after the credit note row has been inserted, so reversing that credit
+/// note can verify and restore the supplier-receipt linkage.
+pub(super) async fn link_reversed_allocations_to_credit_note_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    allocation_ids: &[Uuid],
+    credit_note_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    if allocation_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        r#"UPDATE external_invoice_patient_invoice_allocations
+           SET reversed_by_credit_note_id = $2
+           WHERE id = ANY($1)
+             AND reversed_at IS NOT NULL"#,
+    )
+    .bind(allocation_ids)
+    .bind(credit_note_id)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 /// An advance allocation credited into a settlement invoice, with its rows
@@ -1504,14 +1534,18 @@ pub(super) async fn close_advance_rest(
     if !can_manage_invoice_finance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
-        "SELECT patient_id FROM invoices WHERE id = $1 AND invoice_type = 'advance'",
+    let (patient_id, order_id) = match sqlx::query(
+        "SELECT patient_id, order_id FROM invoices WHERE id = $1 AND invoice_type = 'advance'",
     )
     .bind(invoice_id)
     .fetch_optional(&state.db)
     .await
     {
-        Ok(Some(patient_id)) => patient_id,
+        Ok(Some(row)) => (
+            row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
+            row.try_get::<Option<Uuid>, _>("order_id")
+                .unwrap_or_default(),
+        ),
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed_response(error, invoice_id, "load advance"),
     };
@@ -1522,6 +1556,11 @@ pub(super) async fn close_advance_rest(
         Ok(transaction) => transaction,
         Err(error) => return failed_response(error, invoice_id, "begin"),
     };
+    if let Some(order_id) = order_id
+        && let Err(error) = advance_rows::lock_order_advances(&mut transaction, order_id).await
+    {
+        return failed_response(error, invoice_id, "lock order advances");
+    }
     let settling = match settling_final_invoice(&mut transaction, invoice_id).await {
         Ok(Some(value)) => value,
         Ok(None) => {

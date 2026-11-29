@@ -846,6 +846,7 @@ function AppointmentInterpreterSection({
         // The assignee answers on a page that is otherwise read-only for them.
         <WritableScope>
           <InterpreterResponseControls
+            key={detail.id}
             busyAction={busyAction}
             closed={isClosedAppointmentStatus(detail.status)}
             interpreterResponse={detail.interpreter_response}
@@ -1107,6 +1108,7 @@ function InterpreterResponseControls({
   const [comment, setComment] = useState(savedComment ?? "");
   useEffect(() => setComment(savedComment ?? ""), [savedComment]);
   const commentMissing = !comment.trim();
+  const commentChanged = comment.trim() !== (savedComment ?? "").trim();
   // What the button does, not the state it leaves: «Подтверждено» beside
   // «Отклонено» read like two tabs, not like an answer to give (owner
   // 2026-11-28).
@@ -1130,6 +1132,8 @@ function InterpreterResponseControls({
         {/* "pending" is the state before an answer, not an answer. */}
         {INTERPRETER_RESPONSE_OPTIONS.filter((value): value is Exclude<InterpreterResponse, "pending"> => value !== "pending").map((value) => {
           const Icon = actions[value].icon;
+          const sameStateWithoutCommentChange =
+            interpreterResponse === value && (value === "accepted" || !commentChanged);
           return (
             <Button
               key={value}
@@ -1141,7 +1145,7 @@ function InterpreterResponseControls({
               disabled={
                 closed
                 || Boolean(busyAction)
-                || interpreterResponse === value
+                || sameStateWithoutCommentChange
                 || (value === "discussion_requested" && commentMissing)
               }
               onClick={() => void onResponse(value, comment.trim())}
@@ -2165,7 +2169,14 @@ export function AppointmentStatusToggleControl({
   useEffect(() => {
     setStatusRecurrenceScope("single");
     setBusyAction("");
+    setOptimisticStatus(null);
   }, [detail.id, detail.recurrence_frequency]);
+
+  // Clear optimistic override once the server detail reloads (including
+  // cancellation via the menu or realtime WS).
+  useEffect(() => {
+    setOptimisticStatus(null);
+  }, [detail]);
 
   async function handleStatusChange(
     status: AppointmentStatus,
@@ -2174,7 +2185,6 @@ export function AppointmentStatusToggleControl({
     if (status === visibleStatus && recurrenceScope === "single") return;
 
     const nextBusyAction = statusActionKey(detail.id, status, recurrenceScope);
-    const previousStatus = visibleStatus;
     setOptimisticStatus({ appointmentId: detail.id, status });
     setBusyAction(nextBusyAction);
     try {
@@ -2185,9 +2195,13 @@ export function AppointmentStatusToggleControl({
           recurrence_scope: recurrenceScope,
         }),
       });
-      onRefresh?.();
+      if (!onRefresh) {
+        setOptimisticStatus(null);
+      } else {
+        onRefresh();
+      }
     } catch (error) {
-      setOptimisticStatus({ appointmentId: detail.id, status: previousStatus });
+      setOptimisticStatus(null);
       // A visit with a billed interpreter report: offer the cancellation with
       // billing reversal instead of an error (decision 2026-09-29).
       const reversal =

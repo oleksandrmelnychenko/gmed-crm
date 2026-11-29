@@ -6,7 +6,7 @@
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::post,
@@ -107,11 +107,15 @@ async fn update(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<UpdateRequest>,
+    body: Result<Json<UpdateRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
         return response.into_response();
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let supplier_name = trimmed(&body.supplier_name);
     let invoice_number = trimmed(&body.external_invoice_number);
     if supplier_name
@@ -337,11 +341,15 @@ async fn cancel(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<CancelRequest>,
+    body: Result<Json<CancelRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
         return response.into_response();
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let reason = body.reason.as_deref().map(str::trim).unwrap_or_default();
     if !(3..=1000).contains(&reason.chars().count()) {
         return super::err(

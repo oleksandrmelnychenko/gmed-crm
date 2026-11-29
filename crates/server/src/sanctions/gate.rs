@@ -689,6 +689,14 @@ fn classify_segments(
         ["leads", lead, "convert" | "wizard-convert"] => {
             Some((Target::Lead(id(lead)?), Rule::Always(QualifyOrConvert)))
         }
+        // Payer signature package sending and payer link issuance must also be
+        // gated against sanctions hits / blocked countries (CAB-01).
+        ["leads", lead, "payer-signature-package", "send"] if *method == Method::POST => {
+            Some((Target::Lead(id(lead)?), Rule::Always(AgencyCountersign)))
+        }
+        ["leads", lead, "payer-link"] if *method == Method::POST => {
+            Some((Target::Lead(id(lead)?), Rule::Always(OrderContractWork)))
+        }
         ["orders"] if *method == Method::POST => {
             Some((Target::BodySubjects, Rule::Always(OrderContractWork)))
         }
@@ -943,15 +951,57 @@ async fn paper_signature_exempt(
     }))
 }
 
+/// Pre-check whether `auth` could legitimately execute a mutating route guarded
+/// by `(target, rule)`. Callers lacking the route's base capability (e.g.
+/// `Patient`, `ItAdmin`, read-only `CeoAssistant`, or unrelated staff roles)
+/// skip the gate so the handler returns `403 Forbidden` without leaking
+/// sanctions status or triggering screening side-effects (RBAC-06).
+fn caller_may_reach_route(auth: &AuthUser, target: Target, rule: Rule) -> bool {
+    use gmed_domain::access::capabilities::Capability as C;
+    use gmed_domain::role::Role;
+
+    if auth.role == Role::Ceo {
+        return true;
+    }
+    if matches!(
+        auth.role,
+        Role::Patient | Role::ItAdmin | Role::CeoAssistant
+    ) {
+        return false;
+    }
+    match target {
+        Target::Lead(_) => match rule {
+            Rule::Always(GateAction::QualifyOrConvert) => auth.can(C::LeadsConvert),
+            _ => auth.can_any(&[C::LeadsEdit, C::LeadsConvert]),
+        },
+        Target::Order(_) | Target::Patient(_) | Target::Quote(_) | Target::BodySubjects => auth
+            .can_any(&[
+                C::OrdersEdit,
+                C::ContractsEdit,
+                C::LeadsEdit,
+                C::PatientsEdit,
+            ]),
+        Target::Contract(_) => auth.can_any(&[C::ContractsEdit, C::OrdersEdit]),
+        Target::Document(_) | Target::BodyDocuments => auth.can_any(&[
+            C::DocumentsUpload,
+            C::DocumentsManage,
+            C::DocumentsIntake,
+            C::LeadsEdit,
+            C::OrdersEdit,
+            C::ContractsEdit,
+        ]),
+    }
+}
+
 /// Middleware on the protected router: blocks guarded requests.
 pub async fn middleware(State(state): State<AppState>, request: Request, next: Next) -> Response {
     // The gates hold staff actions and name the reason. A client's login reaches
     // none of these routes (the handler refuses it) and must not learn of a hit
     // or a hold from the gate, which runs before those checks (tipping-off,
     // QA 2026-10-30).
-    if request
-        .extensions()
-        .get::<AuthUser>()
+    let auth_snapshot = request.extensions().get::<AuthUser>().cloned();
+    if auth_snapshot
+        .as_ref()
         .is_some_and(|auth| auth.role == gmed_domain::role::Role::Patient)
     {
         return next.run(request).await;
@@ -961,6 +1011,11 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
         Ok(None) => return next.run(request).await,
         Err(malformed) => return malformed.response(),
     };
+    if let Some(ref auth) = auth_snapshot
+        && !caller_may_reach_route(auth, target, rule)
+    {
+        return next.run(request).await;
+    }
     let needs_body =
         rule.needs_body() || matches!(target, Target::BodySubjects | Target::BodyDocuments);
     let (request, body) = if needs_body {

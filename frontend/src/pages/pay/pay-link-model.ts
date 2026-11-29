@@ -7,13 +7,26 @@ import { buildApiUrl } from "@/lib/api";
  * `apiFetch` would add a staff token and send a 401 to the login page.
  */
 /** `processing`: back from Mollie, the payment is still being confirmed. */
-export type PayLinkState = "payable" | "processing" | "paid" | "closed" | "unavailable";
+export type PayLinkBookingProblem =
+  | "invoice_closed"
+  | "currency_mismatch"
+  | "test_on_production"
+  | "authorized_capture_required";
+
+export type PayLinkState =
+  | "payable"
+  | "processing"
+  | "paid"
+  | "closed"
+  | "unavailable"
+  | "booking_problem";
 
 export type PayLinkInfo = {
   invoice_number: string | null;
   amount_to_pay: string | null;
   currency: string;
   state: PayLinkState;
+  booking_problem?: PayLinkBookingProblem | string | null;
 };
 
 export type PayLang = "de" | "en" | "ru" | "uk";
@@ -28,9 +41,11 @@ export function payLangFrom(languages: readonly string[]): PayLang {
 
 export class PayLinkError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super(`pay link ${status}`);
+  readonly code: string | null;
+  constructor(status: number, code: string | null = null) {
+    super(code ? `pay link ${status} (${code})` : `pay link ${status}`);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -43,7 +58,16 @@ async function call<T>(token: string, method: "GET" | "POST", query = ""): Promi
   }).catch(() => {
     throw new PayLinkError(0);
   });
-  if (!response.ok) throw new PayLinkError(response.status);
+  if (!response.ok) {
+    let code: string | null = null;
+    try {
+      const body = (await response.json()) as { code?: unknown };
+      if (typeof body?.code === "string" && body.code.length > 0) code = body.code;
+    } catch {
+      // Non-JSON error body: fall back to HTTP status alone.
+    }
+    throw new PayLinkError(response.status, code);
+  }
   return (await response.json()) as T;
 }
 
@@ -65,9 +89,13 @@ type PayText = {
   paid: string;
   closed: string;
   unavailable: string;
+  bookingProblem: string;
   notFound: string;
   failed: string;
+  paymentInProgress: string;
+  nothingDue: string;
   processing: string;
+  checkStatus: string;
   toCabinet: string;
   toWebsite: string;
 };
@@ -81,9 +109,13 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     paid: "Diese Rechnung ist bezahlt. Vielen Dank!",
     closed: "Für diese Rechnung ist keine Zahlung offen.",
     unavailable: "Die Online-Zahlung ist derzeit nicht verfügbar. Bitte überweisen Sie den Betrag auf das Konto auf der Rechnung.",
+    bookingProblem: "Ihre Zahlung wurde über Mollie entgegengenommen bzw. autorisiert, konnte jedoch nicht automatisch verbucht werden. Die GMED-Abrechnung wurde informiert — bitte zahlen Sie nicht erneut.",
     notFound: "Dieser Link ist ungültig.",
     failed: "Die Zahlung konnte nicht gestartet werden. Bitte später erneut versuchen.",
+    paymentInProgress: "Für diese Rechnung wird bereits eine Zahlung bearbeitet. Bitte warten Sie auf die Bestätigung und zahlen Sie nicht erneut.",
+    nothingDue: "Für diese Rechnung ist kein Betrag mehr offen. Der Status wurde aktualisiert.",
     processing: "Ihre Zahlung wird bearbeitet. Bitte laden Sie die Seite in einigen Minuten neu.",
+    checkStatus: "Status prüfen",
     toCabinet: "Zum Kundenkonto",
     toWebsite: "Zur GMED-Website",
   },
@@ -95,9 +127,13 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     paid: "This invoice is paid. Thank you!",
     closed: "Nothing is due on this invoice.",
     unavailable: "Online payment is not available right now. Please transfer the amount to the account on the invoice.",
+    bookingProblem: "Your payment was received or authorized via Mollie, but automatic booking did not complete. GMED billing has been notified — please do not pay again.",
     notFound: "This link is not valid.",
     failed: "The payment could not be started. Please try again later.",
+    paymentInProgress: "A payment for this invoice is already in progress. Please wait for confirmation and do not pay again.",
+    nothingDue: "There is nothing left to pay on this invoice. The status has been updated.",
     processing: "Your payment is being processed. Please reload this page in a few minutes.",
+    checkStatus: "Check status",
     toCabinet: "Go to my account",
     toWebsite: "GMED website",
   },
@@ -109,9 +145,13 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     paid: "Счёт оплачен. Спасибо!",
     closed: "По этому счёту нечего оплачивать.",
     unavailable: "Онлайн-оплата сейчас недоступна. Переведите сумму на счёт, указанный в счёте.",
+    bookingProblem: "Ваш платёж получен или авторизован через Mollie, но автоматическое зачисление не завершилось. Отдел расчётов GMED уведомлён — пожалуйста, не оплачивайте повторно.",
     notFound: "Ссылка недействительна.",
     failed: "Не удалось начать оплату. Повторите попытку позже.",
+    paymentInProgress: "Оплата по этому счёту уже выполняется. Пожалуйста, дождитесь подтверждения и не оплачивайте повторно.",
+    nothingDue: "По этому счёту больше нет суммы к оплате. Статус обновлён.",
     processing: "Оплата обрабатывается. Обновите страницу через несколько минут.",
+    checkStatus: "Проверить статус",
     toCabinet: "Перейти в кабинет",
     toWebsite: "На сайт GMED",
   },
@@ -123,9 +163,13 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     paid: "Рахунок оплачено. Дякуємо!",
     closed: "За цим рахунком нічого сплачувати.",
     unavailable: "Онлайн-оплата зараз недоступна. Перекажіть суму на рахунок, указаний у рахунку.",
+    bookingProblem: "Ваш платіж отримано або авторизовано через Mollie, але автоматичне зарахування не завершилося. Відділ розрахунків GMED повідомлено — будь ласка, не сплачуйте повторно.",
     notFound: "Посилання недійсне.",
     failed: "Не вдалося почати оплату. Спробуйте пізніше.",
+    paymentInProgress: "Оплата за цим рахунком уже виконується. Будь ласка, дочекайтеся підтвердження та не сплачуйте повторно.",
+    nothingDue: "За цим рахунком більше немає суми до сплати. Статус оновлено.",
     processing: "Оплата обробляється. Оновіть сторінку за кілька хвилин.",
+    checkStatus: "Перевірити статус",
     toCabinet: "Перейти в кабінет",
     toWebsite: "На сайт GMED",
   },
@@ -138,5 +182,16 @@ export function payLinkMessage(info: PayLinkInfo, lang: PayLang): string | null 
   if (info.state === "closed") return text.closed;
   if (info.state === "unavailable") return text.unavailable;
   if (info.state === "processing") return text.processing;
+  if (info.state === "booking_problem") return text.bookingProblem;
   return null;
+}
+
+/** Localized message when starting a Mollie checkout fails (e.g. 409 conflict). */
+export function payLinkStartErrorMessage(error: unknown, lang: PayLang): string {
+  const text = PAY_TEXT[lang];
+  if (error instanceof PayLinkError && error.status === 409) {
+    if (error.code === "mollie_payment_in_progress") return text.paymentInProgress;
+    if (error.code === "mollie_nothing_due" || error.code === "invoice_not_payable") return text.nothingDue;
+  }
+  return text.failed;
 }

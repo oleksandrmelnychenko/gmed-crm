@@ -78,6 +78,35 @@ describe("resolvePatientBalancePresentation", () => {
     });
   });
 
+  it("preserves thirdPartyDue when reconciliation is required", () => {
+    expect(
+      resolvePatientBalancePresentation({
+        closing_balance: null,
+        provisional_balance: "650.00",
+        balance_side: "reconciliation_required",
+        third_party_open_due: "550.00",
+      }),
+    ).toEqual({
+      amount: 100,
+      signedAmount: 100,
+      side: "reconciliation_required",
+      needsReconciliation: true,
+      thirdPartyDue: 550,
+    });
+    expect(
+      resolvePatientBalancePresentation({
+        closing_balance: null,
+        balance_side: "reconciliation_required",
+        third_party_open_due: "250.00",
+      }),
+    ).toEqual({
+      amount: null,
+      side: "reconciliation_required",
+      needsReconciliation: true,
+      thirdPartyDue: 250,
+    });
+  });
+
   // QA 2026-11-13 F-x6: a payer's open 550 € invoice is not the patient's debt.
   it("leaves a third party's open invoice out of the patient's own balance", () => {
     expect(
@@ -127,8 +156,23 @@ describe("staffBalanceWithoutUnappliedAdvance (QA 2026-11-15, A-3)", () => {
   it("counts only the cash above an unapplied advance as overpayment", () => {
     const summary = { closing_balance: "-1027.33", balance_side: "credit" as const, available_prepayment: "1000.00" };
     const balance = staffBalanceWithoutUnappliedAdvance(resolvePatientBalancePresentation(summary), summary);
-    expect(balance).toMatchObject({ amount: 27.33, side: "credit" });
-    expect(staffCreditSideLabel(summary, "ru")).toBe("Переплата");
+    expect(balance).toMatchObject({ amount: 27.33, side: "credit", creditKind: "overpayment" });
+    expect(staffCreditSideLabel(summary, "ru", balance)).toBe("Переплата");
+    expect(staffCreditSideLabel(summary, "de", balance)).toBe("Guthaben");
+  });
+  it("labels remaining overpayment above an unapplied advance as overpayment even with third-party open due", () => {
+    // Ledger -200 with 550 third-party open due => patient's own signed balance is -750 (400 advance + 350 overpayment).
+    const summary = {
+      closing_balance: "-200.00",
+      balance_side: "credit" as const,
+      available_prepayment: "400.00",
+      third_party_open_due: "550.00",
+    };
+    const balance = staffBalanceWithoutUnappliedAdvance(resolvePatientBalancePresentation(summary), summary);
+    expect(balance).toMatchObject({ amount: 350, side: "credit", creditKind: "overpayment", thirdPartyDue: 550 });
+    expect(staffCreditSideLabel(summary, "ru", balance)).toBe("Переплата");
+    expect(staffCreditSideLabel(summary, "de", balance)).toBe("Guthaben");
+    expect(patientListBalance(summary, "ru")).toEqual({ amount: -350, side: "credit", creditLabel: "Переплата" });
   });
   it("leaves a credit the advance covers and a debt as they are", () => {
     const advanceOnly = { closing_balance: "-1000.00", balance_side: "credit" as const, available_prepayment: "1000.00" };

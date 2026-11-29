@@ -83,6 +83,10 @@ export function liveError(code: string | undefined, de: boolean) {
     datev_rate_limited: ["DATEV ограничил частоту запросов. Повторите позже.", "DATEV-Anfragelimit erreicht. Später erneut versuchen."],
     datev_response_too_large: ["Ответ превышает лимит 8 MiB. Данные не показаны частично; нужен отдельный потоковый экспорт.", "Antwort überschreitet 8 MiB. Keine Teildaten angezeigt; ein separater Streaming-Export ist erforderlich."],
     datev_data_unavailable: ["Данные недоступны. Проверьте выбранный финансовый год и публикацию данных в DATEV.", "Daten nicht verfügbar. Wirtschaftsjahr und Bereitstellung in DATEV prüfen."],
+    datev_disconnect_first: ["Сначала отключите текущее подключение DATEV, затем повторите операцию.", "Trennen Sie zuerst die aktuelle DATEV-Verbindung und wiederholen Sie den Vorgang."],
+    datev_identity_invalid: ["DATEV вернул недействительное подтверждение входа (ID-токен). Повторите подключение.", "DATEV hat eine ungültige Anmeldebestätigung (ID-Token) geliefert. Bitte erneut verbinden."],
+    datev_code_invalid: ["DATEV не передал действительный код авторизации. Повторите вход через DATEV.", "DATEV hat keinen gültigen Autorisierungscode übermittelt. Bitte erneut über DATEV anmelden."],
+    datev_authorization_url_invalid: ["Сервер вернул неожиданный адрес входа DATEV. Переход заблокирован; проверьте настройки интеграции.", "Der Server hat eine unerwartete DATEV-Anmeldeadresse geliefert. Die Weiterleitung wurde blockiert; Integrationseinstellungen prüfen."],
   };
   return errors[code ?? ""]?.[de ? 1 : 0] ?? (de ? liveDe.genericError : liveRu.genericError);
 }

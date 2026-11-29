@@ -686,7 +686,7 @@ async fn decide_hit(
                     Some(auth.user_id),
                     "lead.updated",
                     lead_id,
-                    json!({ "sanctions": body.decision }),
+                    json!({ "sanctions_updated": true }),
                 )
                 .await;
             }

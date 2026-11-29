@@ -23,8 +23,8 @@ import {
 import {
   chatE2EPreviewText,
   chatE2EUnavailableText,
-  decryptAttachmentFromPeer,
-  decryptMessageFromPeer,
+  decryptAttachmentFromPeerWithKey,
+  decryptMessageFromPeerWithKey,
   fetchMessageKeyByFingerprint,
   getLocalMessageKey,
   importLegacyMessageKeys,
@@ -428,7 +428,7 @@ function useChatPageContent() {
     return peerKey ? { localKey, peerKey } : null;
   }, [loadPeerMessageKey, myId]);
 
-  const loadLegacyAttachmentBytes = useCallback(async (message: Message) => {
+  const loadLegacyAttachmentWithKey = useCallback(async (message: Message) => {
     if (!message.attachment_key) throw new Error(t.chat_attachment_load_failed);
     await importLegacyMessageKeys(myId).catch(() => undefined);
     const keys = await loadLegacyKeys(message).catch(() => null);
@@ -436,26 +436,40 @@ function useChatPageContent() {
     let ciphertext: ArrayBuffer;
     try { ciphertext = await downloadMessageAttachmentBytes(message.attachment_key); }
     catch { throw new Error(t.chat_attachment_load_failed); }
-    try { return await decryptAttachmentFromPeer(message, new Uint8Array(ciphertext), keys.localKey, keys.peerKey); }
-    catch { throw new Error(t.chat_secure_attachment_decrypt_failed); }
+    try {
+      return await decryptAttachmentFromPeerWithKey(
+        message,
+        new Uint8Array(ciphertext),
+        keys.localKey,
+        keys.peerKey,
+      );
+    } catch {
+      throw new Error(t.chat_secure_attachment_decrypt_failed);
+    }
   }, [loadLegacyKeys, myId, t.chat_attachment_load_failed, t.chat_secure_attachment_unavailable, t.chat_secure_attachment_decrypt_failed]);
 
   // Queued once per message and page session: the caption or text first, the
   // attachment after it (the server requires that order).
-  const queueLegacyRescue = useCallback((peerId: string, message: Message) => {
+  const queueLegacyRescue = useCallback((peerId: string, message: Message, textKeyBase64?: string) => {
     if (message.id.startsWith("local-")) return;
     const text = message.message;
-    if (message.is_e2e && !message.decryption_failed && text?.trim()) {
-      rescueQueue.enqueue({ kind: "text", peerId, messageId: message.id, text });
+    if (message.is_e2e && !message.decryption_failed && text?.trim() && textKeyBase64) {
+      rescueQueue.enqueue({
+        kind: "text",
+        peerId,
+        messageId: message.id,
+        text,
+        e2eKey: textKeyBase64,
+      });
     }
     if (message.attachment_is_e2e && message.attachment_key) {
       rescueQueue.enqueue({
         kind: "attachment", peerId, messageId: message.id,
         filename: message.attachment_filename || "attachment",
-        load: () => loadLegacyAttachmentBytes(message),
+        load: () => loadLegacyAttachmentWithKey(message),
       });
     }
-  }, [loadLegacyAttachmentBytes, rescueQueue]);
+  }, [loadLegacyAttachmentWithKey, rescueQueue]);
 
   const hydrateMessages = useCallback(
     async (peerId: string, rawMessages: Message[]) => {
@@ -465,22 +479,38 @@ function useChatPageContent() {
       const unavailable = chatE2EUnavailableText(lang);
       const hydrated = await Promise.all(
         rawMessages.map(async (message) => {
-          if (!message.is_e2e && !message.attachment_is_e2e) return { message, readable: false };
+          if (!message.is_e2e && !message.attachment_is_e2e) {
+            return { message, readable: false, textKeyBase64: undefined as string | undefined };
+          }
           const keys = await loadLegacyKeys(message).catch(() => null);
-          if (!message.is_e2e) return { message, readable: Boolean(keys) };
+          if (!message.is_e2e) {
+            return { message, readable: Boolean(keys), textKeyBase64: undefined as string | undefined };
+          }
           if (keys) {
             try {
-              const text = await decryptMessageFromPeer(message, keys.localKey, keys.peerKey);
-              return { message: { ...message, message: text, decryption_failed: false }, readable: true };
+              const { text, keyBase64 } = await decryptMessageFromPeerWithKey(
+                message,
+                keys.localKey,
+                keys.peerKey,
+              );
+              return {
+                message: { ...message, message: text, decryption_failed: false },
+                readable: true,
+                textKeyBase64: keyBase64,
+              };
             } catch {
               // Falls through to the placeholder below.
             }
           }
-          return { message: { ...message, message: unavailable, decryption_failed: true }, readable: false };
+          return {
+            message: { ...message, message: unavailable, decryption_failed: true },
+            readable: false,
+            textKeyBase64: undefined as string | undefined,
+          };
         }),
       );
-      for (const { message, readable } of hydrated) {
-        if (readable) queueLegacyRescue(peerId, message);
+      for (const { message, readable, textKeyBase64 } of hydrated) {
+        if (readable) queueLegacyRescue(peerId, message, textKeyBase64);
       }
       return hydrated.map(({ message }) => message);
     },
@@ -1043,13 +1073,14 @@ function useChatPageContent() {
     let bytes: ArrayBuffer | Uint8Array<ArrayBuffer>;
     if (message.attachment_is_e2e) {
       // Old end-to-end attachment: opens only where the device key still is.
-      bytes = await loadLegacyAttachmentBytes(message);
+      const decrypted = await loadLegacyAttachmentWithKey(message);
+      bytes = decrypted.bytes.slice();
     } else {
       try { bytes = await downloadMessageAttachmentBytes(message.attachment_key); }
       catch { throw new Error(t.chat_attachment_load_failed); }
     }
     return new Blob([bytes], { type: chatAttachmentMime(message.attachment_filename ?? "") });
-  }, [loadLegacyAttachmentBytes, t.chat_attachment_load_failed]);
+  }, [loadLegacyAttachmentWithKey, t.chat_attachment_load_failed]);
 
   function addPendingFiles(files: File[]) {
     if (!activePeer || sendLockRef.current || !files.length) return;

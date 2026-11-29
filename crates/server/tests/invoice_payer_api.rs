@@ -1495,6 +1495,21 @@ async fn the_declared_invoice_email_and_tax_numbers_reach_the_invoice() {
     assert_eq!(other["recipient"]["email"], "ivan.zahler@example.com");
     assert!(other["recipient"]["vat_id"].is_null(), "{other}");
     assert!(other["recipient"]["tax_number"].is_null(), "{other}");
+    let (draft_xml_status, _) = binary_get(
+        &fx.app,
+        &format!("/api/v1/invoices/{mine_id}/zugferd.xml"),
+        &fx.billing,
+    )
+    .await;
+    assert_eq!(draft_xml_status, StatusCode::CONFLICT);
+    let (status, released_mine) = release(
+        &fx,
+        &fx.billing,
+        &mine_id,
+        json!({ "confirmations": { "different_recipient": true } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released_mine}");
     let buyer = einvoice_buyer(&fx, &mine_id).await;
     assert!(!buyer.contains("SpecifiedTaxRegistration"), "{buyer}");
 
@@ -1699,13 +1714,21 @@ async fn recipient_other_than_the_party_and_advance_mismatch_need_confirmation()
     // The database clock steps back before the final invoice is released
     // (seen once under CI load: the advance stayed unsettled). The release
     // order, not `issued_at`, decides that the advance came first.
+    // Released invoices are immutable under `invoices_release_guard`, so this
+    // test injects the simulated clock skew in replica mode.
+    let mut skew_tx = fx.pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *skew_tx)
+        .await
+        .unwrap();
     sqlx::query(
         "UPDATE invoices SET issued_at = issued_at + interval '30 seconds' WHERE id = $1::uuid",
     )
     .bind(advance["id"].as_str().unwrap())
-    .execute(&fx.pool)
+    .execute(&mut *skew_tx)
     .await
     .unwrap();
+    skew_tx.commit().await.unwrap();
 
     // The final invoice goes to a contact who is not the contracting party.
     let final_invoice = create_draft(&fx.app, &fx.billing, &quote, "final").await;

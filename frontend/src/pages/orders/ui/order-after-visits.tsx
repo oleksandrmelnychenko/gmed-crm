@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarArrowUp, ClipboardCheck, Clock3, FileText, Inbox, Languages, LoaderCircle, Receipt, Upload } from "lucide-react";
+import { CalendarArrowUp, CheckCircle2, ClipboardCheck, Clock3, FileText, Inbox, Languages, LoaderCircle, Receipt, Upload } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import { formatMoneyAmount } from "@/lib/money";
 import { appointmentSelectControlClassName } from "@/pages/appointments/appearance/surface-appearance";
+import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-mutations";
 import { updateDocument, uploadDocument } from "@/pages/documents/data/document-api";
 
 import {
@@ -28,7 +29,12 @@ import {
   type VisitInvoice,
 } from "../model/order-after-visits";
 import { plannedDayLabel, plannedTimeLabel } from "../model/order-planned-appointments";
-import { localizePipelineAppointments, type OrderPipeline, type OrderPipelineAppointment } from "../model/order-pipeline";
+import {
+  ORDER_APPOINTMENT_STATUS,
+  localizePipelineAppointments,
+  type OrderPipeline,
+  type OrderPipelineAppointment,
+} from "../model/order-pipeline";
 
 type OrderAfterVisitsProps = {
   orderId: string;
@@ -39,6 +45,14 @@ type OrderAfterVisitsProps = {
   canEdit: boolean;
   /** The order's «Переводчик требуется»: a visit without its own mark follows it. */
   orderRequiresInterpreter?: boolean;
+  /** Show upcoming planned/confirmed visits too (used in the Execution workspace). */
+  includeUpcoming?: boolean;
+  /** Allow completing visits inline from the Execution board. */
+  canCompleteVisits?: boolean;
+  /** Calendar href to open a visit detail with return_to preserved. */
+  appointmentsHref?: string;
+  /** Document uploaded, linked, or visit completed: notify parent order workspace. */
+  onChanged?: () => void;
 };
 
 type Loaded = {
@@ -70,6 +84,10 @@ export function OrderAfterVisits({
   reloadNonce,
   canEdit,
   orderRequiresInterpreter = false,
+  includeUpcoming = false,
+  canCompleteVisits = false,
+  appointmentsHref = "",
+  onChanged,
 }: OrderAfterVisitsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -77,11 +95,13 @@ export function OrderAfterVisits({
   const [localNonce, setLocalNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [scope, setScope] = useState<"all" | "collect">("all");
   const fileInput = useRef<HTMLInputElement | null>(null);
   const uploadTarget = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
     Promise.all([
       apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`),
       apiFetch<AfterVisitDocument[]>(`/documents?order_id=${orderId}`).catch(() => []),
@@ -107,27 +127,56 @@ export function OrderAfterVisits({
   }, [orderId, reloadNonce, localNonce]);
 
   const current = loaded?.orderId === orderId ? loaded : null;
-  const visits = useMemo(
+  const collectVisits = useMemo(
     () => (current ? visitsToCollect(current.appointments, appDateKey()) : []),
     [current],
   );
+  const allActiveVisits = useMemo(
+    () =>
+      current
+        ? current.appointments
+            .filter((appointment) => appointment.status !== "cancelled")
+            .sort((a, b) =>
+              `${a.date} ${a.time_start ?? ""}`.localeCompare(`${b.date} ${b.time_start ?? ""}`),
+            )
+        : [],
+    [current],
+  );
+  const visits = includeUpcoming
+    ? scope === "collect"
+      ? collectVisits
+      : allActiveVisits
+    : collectVisits;
   const looseDocuments = current ? unsortedDocuments(current.documents) : [];
   const looseInvoices = current ? unsortedInvoices(current.invoices) : [];
 
   if (!current) {
     return error ? <Banner tone="error">{error}</Banner> : null;
   }
-  if (visits.length === 0 && looseDocuments.length === 0 && looseInvoices.length === 0) return null;
+  if (
+    !includeUpcoming &&
+    visits.length === 0 &&
+    looseDocuments.length === 0 &&
+    looseInvoices.length === 0
+  ) {
+    return null;
+  }
 
   const run = (key: string, action: () => Promise<unknown>) => {
     if (busyKey) return;
     setBusyKey(key);
     setError(null);
     action()
-      .then(() => setLocalNonce((value) => value + 1))
+      .then(() => {
+        setLocalNonce((value) => value + 1);
+        onChanged?.();
+      })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
       .finally(() => setBusyKey(null));
   };
+
+  const completeVisit = (visitId: string) =>
+    run(`complete:${visitId}`, () => updateAppointmentStatus(visitId, "completed"));
 
   const startUpload = (appointmentId: string) => {
     uploadTarget.current = appointmentId;
@@ -196,8 +245,39 @@ export function OrderAfterVisits({
 
   return (
     <section data-testid="order-after-visits" className="@container overflow-hidden rounded-xl border border-border bg-card">
-      <header className="border-b border-border px-3 py-2.5">
-        <h3><SectionHeading icon={ClipboardCheck}>{tx("После приёмов", "Nach den Terminen")}</SectionHeading></h3>
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+        <h3>
+          <SectionHeading icon={ClipboardCheck}>
+            {includeUpcoming
+              ? tx("Визиты заказа и сбор после приёмов", "Termine & Nachbereitung")
+              : tx("После приёмов", "Nach den Terminen")}
+          </SectionHeading>
+        </h3>
+        {includeUpcoming && allActiveVisits.length > 0 ? (
+          <div className="inline-flex rounded-lg border border-border/70 bg-muted/30 p-0.5 text-xs">
+            <button
+              type="button"
+              aria-pressed={scope === "all"}
+              onClick={() => setScope("all")}
+              data-workspace-tab
+              className="rounded-md px-2.5 py-1 font-medium transition-colors"
+            >
+              {tx(`Все (${allActiveVisits.length})`, `Alle (${allActiveVisits.length})`)}
+            </button>
+            <button
+              type="button"
+              aria-pressed={scope === "collect"}
+              onClick={() => setScope("collect")}
+              data-workspace-tab
+              className="rounded-md px-2.5 py-1 font-medium transition-colors"
+            >
+              {tx(
+                `Прошедшие и сегодня (${collectVisits.length})`,
+                `Bis heute (${collectVisits.length})`,
+              )}
+            </button>
+          </div>
+        ) : null}
       </header>
       <input
         ref={fileInput}
@@ -212,11 +292,24 @@ export function OrderAfterVisits({
       />
       <div className="space-y-3 p-3">
         {error ? <Banner tone="error">{error}</Banner> : null}
+        {includeUpcoming && visits.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-4 text-xs text-muted-foreground">
+            {allActiveVisits.length === 0
+              ? tx(
+                  "По этому заказу ещё нет запланированных приёмов. Создайте и подтвердите приёмы на вкладке «План и приёмы».",
+                  "Für diesen Auftrag gibt es noch keine Termine. Planen und bestätigen Sie Termine unter «Plan & Termine».",
+                )
+              : tx(
+                  "Прошедших или сегодняшних приёмов пока нет — переключитесь на «Все», чтобы увидеть предстоящие визиты.",
+                  "Bisher keine vergangenen oder heutigen Termine – wechseln Sie zu «Alle» für kommende Termine.",
+                )}
+          </p>
+        ) : null}
         {visits.map((visit) => {
           const papers = documentsOf(current.documents, visit.id);
           const invoices = invoicesOf(current.invoices, visit.id);
           const interpreter = interpreterState(visit, orderRequiresInterpreter);
-          const missing = missingAfterVisit(papers, interpreter);
+          const missing = missingAfterVisit(papers, interpreter, visit.appointment_type);
           const next = nextVisitAfter(visit, current.appointments);
           const addable = current.invoices.filter(
             (invoice) => invoice.status !== "cancelled" && !invoice.appointment_ids.includes(visit.id),
@@ -226,6 +319,12 @@ export function OrderAfterVisits({
             item === "documents" ? tx("документы", "Dokumente") : tx("отчёт переводчика", "Dolmetscherbericht"),
           );
           const details = [...new Set([visit.doctor_name, visit.provider_name].filter((name) => name && name !== visit.title))];
+          const visitStatus = ORDER_APPOINTMENT_STATUS[visit.status];
+          const canCompleteThisVisit =
+            canCompleteVisits &&
+            !visit.is_blocked &&
+            visit.status !== "completed" &&
+            visit.status !== "cancelled";
           return (
             <article key={visit.id} data-testid="order-after-visit-row" className="min-w-0 overflow-hidden rounded-lg border border-border">
               <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border/70 bg-muted/20 px-3 py-2.5">
@@ -233,15 +332,51 @@ export function OrderAfterVisits({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <PortalDateChip>{plannedDayLabel(visit.date, lang)}</PortalDateChip>
                     <PortalDateChip icon={Clock3}>{plannedTimeLabel(visit)}</PortalDateChip>
+                    {visitStatus ? (
+                      <StatusBadge tone={visitStatus.tone}>
+                        {de ? visitStatus.de : visitStatus.ru}
+                      </StatusBadge>
+                    ) : null}
                   </div>
-                  <h4 className="break-words text-sm font-semibold text-foreground">{visit.title}</h4>
+                  <h4 className="break-words text-sm font-semibold text-foreground">
+                    {appointmentsHref ? (
+                      <StaffLink
+                        to={`${appointmentsHref}&appointment=${encodeURIComponent(visit.id)}`}
+                        className="hover:underline"
+                      >
+                        {visit.title}
+                      </StaffLink>
+                    ) : (
+                      visit.title
+                    )}
+                  </h4>
                   {details.length > 0 && <p className="break-words text-xs leading-5 text-muted-foreground">{details.join(" · ")}</p>}
                 </div>
-                <StatusBadge tone={missing.length === 0 ? "success" : "warning"} className="h-auto max-w-full whitespace-normal text-left leading-4">
-                  {missing.length === 0
-                    ? tx("Всё внесено", "Vollständig")
-                    : `${tx("Не хватает", "Es fehlt")}: ${missingLabels.join(", ")}`}
-                </StatusBadge>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCompleteThisVisit ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      data-testid="order-after-visit-complete"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => completeVisit(visit.id)}
+                      className="h-8 gap-1.5 rounded-md px-2.5 text-xs"
+                    >
+                      {busyKey === `complete:${visit.id}` ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                      )}
+                      {tx("Завершить визит", "Termin abschließen")}
+                    </Button>
+                  ) : null}
+                  <StatusBadge tone={missing.length === 0 ? "success" : "warning"} className="h-auto max-w-full whitespace-normal text-left leading-4">
+                    {missing.length === 0
+                      ? tx("Всё внесено", "Vollständig")
+                      : `${tx("Не хватает", "Es fehlt")}: ${missingLabels.join(", ")}`}
+                  </StatusBadge>
+                </div>
               </header>
 
               <div className="grid min-w-0 grid-cols-1 divide-y divide-border/70 @min-[720px]:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1fr)] @min-[720px]:divide-x @min-[720px]:divide-y-0">

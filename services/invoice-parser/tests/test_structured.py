@@ -147,3 +147,53 @@ def test_real_xml_and_hybrid_pdf_through_api_worker():
             assert response.json()["fields"]["amount_gross"] == "336.90"
         unsafe = client.post("/v1/parse", content=b'<!DOCTYPE x><x/>', headers={"Authorization": f"Bearer {key}", "Content-Type": "application/xml"})
         assert unsafe.status_code == 422
+
+
+def test_cii_tax_total_amount_without_optional_currency_id_is_extracted():
+    root = ET.fromstring(CII)
+    tax_total = root.find(
+        "rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeSettlement/"
+        "ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:TaxTotalAmount",
+        NS,
+    )
+    assert tax_total is not None
+    tax_total.attrib.pop("currencyID", None)
+    xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    result = parse_xml_invoice(xml)
+    assert result["fields"]["amount_vat"] == "22.04"
+    assert result["structured"]["import_allowed"] is True
+    assert result["warnings"] == []
+
+
+def test_structured_import_allowed_requires_essential_fields_and_consistent_currency():
+    # Missing external_invoice_number
+    missing_id = change_xml(lambda root: root.remove(root.find("cbc:ID", NS)))
+    result_id = parse_xml_invoice(missing_id)
+    assert result_id["fields"]["external_invoice_number"] is None
+    assert result_id["structured"]["import_allowed"] is False
+
+    # Missing invoice_date
+    missing_date = change_xml(lambda root: root.remove(root.find("cbc:IssueDate", NS)))
+    result_date = parse_xml_invoice(missing_date)
+    assert result_date["fields"]["invoice_date"] is None
+    assert result_date["structured"]["import_allowed"] is False
+
+    # Missing amount_gross
+    def drop_gross(root):
+        total = root.find("cac:LegalMonetaryTotal", NS)
+        total.remove(total.find("cbc:TaxInclusiveAmount", NS))
+
+    result_gross = parse_xml_invoice(change_xml(drop_gross))
+    assert result_gross["fields"]["amount_gross"] is None
+    assert result_gross["structured"]["import_allowed"] is False
+
+    # Missing currency
+    missing_currency = change_xml(lambda root: root.remove(root.find("cbc:DocumentCurrencyCode", NS)))
+    result_currency = parse_xml_invoice(missing_currency)
+    assert result_currency["fields"]["currency"] is None
+    assert result_currency["structured"]["import_allowed"] is False
+
+    # Currency mismatch on non-gross field still blocks import
+    mismatch = parse_xml_invoice(UBL.replace(b'currencyID="EUR">314.86', b'currencyID="USD">314.86'))
+    assert "structured_currency_mismatch" in mismatch["warnings"]
+    assert mismatch["structured"]["import_allowed"] is False

@@ -62,6 +62,25 @@ fn is_executable_content(bytes: &[u8]) -> bool {
         )
 }
 
+const MAX_ZIP_ARCHIVE_ENTRIES: usize = 2_000;
+const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ZIP_COMPRESSION_RATIO: u64 = 100;
+const MIN_ZIP_RATIO_CHECK_BYTES: u64 = 10 * 1024 * 1024;
+
+fn strip_leading_html_comments(mut input: &str) -> &str {
+    loop {
+        let trimmed = input.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("<!--") {
+            if let Some(end) = rest.find("-->") {
+                input = &rest[end + 3..];
+                continue;
+            }
+            return "";
+        }
+        return trimmed;
+    }
+}
+
 fn is_active_document_type(mime_type: Option<&str>, extension: Option<&str>, bytes: &[u8]) -> bool {
     let mime = mime_type.unwrap_or_default().trim().to_ascii_lowercase();
     if matches!(
@@ -79,15 +98,75 @@ fn is_active_document_type(mime_type: Option<&str>, extension: Option<&str>, byt
         return true;
     }
 
-    let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]);
-    let normalized = prefix
-        .trim_start_matches('\u{feff}')
-        .trim_start()
-        .to_ascii_lowercase();
-    normalized.starts_with("<!doctype html")
+    let head = &bytes[..bytes.len().min(4096)];
+    let prefix = String::from_utf8_lossy(head);
+    let trimmed = prefix.trim_start_matches('\u{feff}');
+    let normalized = strip_leading_html_comments(trimmed).to_ascii_lowercase();
+    if normalized.starts_with("<!doctype html")
         || normalized.starts_with("<html")
         || normalized.starts_with("<svg")
         || normalized.starts_with("<?xml")
+    {
+        return true;
+    }
+
+    // For text-like uploads (no NUL byte in the initial probe), block embedded
+    // active HTML/SVG tags anywhere in the first 4 KiB (prevents comment- or
+    // preamble-prefixed HTML/SVG polyglots).
+    let probe_len = head.len().min(256);
+    if !head[..probe_len].contains(&0) {
+        let lower_full = trimmed.to_ascii_lowercase();
+        if [
+            "<script",
+            "<svg",
+            "<!doctype html",
+            "<html",
+            "<iframe",
+            "<object",
+            "<embed",
+            "xmlns=\"http://www.w3.org/2000/svg\"",
+            "xmlns='http://www.w3.org/2000/svg'",
+        ]
+        .iter()
+        .any(|marker| lower_full.contains(marker))
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn validate_zip_archive_safety(bytes: &[u8]) -> Result<(), &'static str> {
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+        return Ok(());
+    };
+    if archive.len() > MAX_ZIP_ARCHIVE_ENTRIES {
+        return Err("Archive exceeds the maximum allowed number of entries");
+    }
+    let mut total_uncompressed = 0u64;
+    for index in 0..archive.len() {
+        let Ok(entry) = archive.by_index_raw(index) else {
+            return Err("Archive structure is invalid");
+        };
+        let Ok(name) = entry.name() else {
+            return Err("Archive contains invalid entry name");
+        };
+        if name.starts_with('/') || name.contains("..") || name.contains('\\') {
+            return Err("Archive contains unsafe entry paths");
+        }
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+        if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES {
+            return Err("Archive exceeds the maximum allowed uncompressed size");
+        }
+    }
+    let compressed_size = (bytes.len() as u64).max(1);
+    if total_uncompressed >= MIN_ZIP_RATIO_CHECK_BYTES
+        && total_uncompressed / compressed_size > MAX_ZIP_COMPRESSION_RATIO
+    {
+        return Err("Archive compression ratio exceeds safety limits");
+    }
+    Ok(())
 }
 
 fn sniff_magic_kind(bytes: &[u8]) -> Option<&'static str> {
@@ -273,6 +352,10 @@ pub fn validate_upload_magic_bytes(
     }
     let expected_kind = expected_binary_kind(declared_mime, extension.as_deref());
     let detected_kind = sniff_magic_kind(bytes);
+
+    if detected_kind == Some("zip") {
+        validate_zip_archive_safety(bytes)?;
+    }
 
     match (expected_kind, detected_kind) {
         (Some(expected), Some(detected)) if expected != detected => {
@@ -543,5 +626,42 @@ mod tests {
             Ok(Some("application/pdf".to_string()))
         );
         assert!(validate_upload_magic_bytes(Some("scan.pdf. "), None, b"not a pdf").is_err());
+    }
+
+    #[test]
+    fn rejects_comment_prefixed_active_markup_and_zip_path_traversal() {
+        assert!(
+            validate_upload_magic_bytes(
+                Some("note.txt"),
+                Some("text/plain"),
+                b"<!-- harmless --><svg onload='alert(1)'>"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_upload_magic_bytes(
+                Some("note.txt"),
+                Some("text/plain"),
+                b"Patient note\n<script>alert(1)</script>"
+            )
+            .is_err()
+        );
+
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut archive = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default();
+            archive.start_file("../evil.txt", options).unwrap();
+            std::io::Write::write_all(&mut archive, b"bad").unwrap();
+            archive.finish().unwrap();
+        }
+        assert!(
+            validate_upload_magic_bytes(
+                Some("bundle.zip"),
+                Some("application/zip"),
+                &buf.into_inner()
+            )
+            .is_err()
+        );
     }
 }

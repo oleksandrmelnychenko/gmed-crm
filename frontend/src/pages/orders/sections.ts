@@ -1,13 +1,9 @@
 import {
   Activity,
   CalendarClock,
-  ClipboardList,
   FileText,
   RefreshCw,
-  ReceiptText,
-  ShieldCheck,
   Wallet,
-  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -15,15 +11,16 @@ import { uiText, type Lang } from "@/lib/i18n";
 
 export type OrderSectionKey =
   | "overview"
-  | "pipeline"
-  | "gates"
   | "planning"
   | "execution"
-  | "followup"
-  | "phase"
-  | "workflow"
-  | "services"
-  | "invoices";
+  | "commercial"
+  | "followup";
+
+export type OrderPlanningStep = "appointments" | "plan" | "interpreters";
+
+export type OrderCommercialSubTab = "services" | "invoices" | "supplier-invoices";
+
+export type OrderFollowupSubTab = "milestones" | "tasks";
 
 export type OrderSectionGroup = "context" | "workflow" | "commercial";
 
@@ -40,18 +37,6 @@ export const ORDER_WORKSPACE_SECTIONS: readonly OrderSectionDefinition[] = [
     group: "context",
     icon: FileText,
     labelKey: "orders_section_overview",
-  },
-  {
-    key: "pipeline",
-    group: "workflow",
-    icon: Workflow,
-    labelKey: "orders_section_pipeline",
-  },
-  {
-    key: "gates",
-    group: "workflow",
-    icon: ShieldCheck,
-    labelKey: "orders_section_gates",
   },
   {
     key: "planning",
@@ -72,22 +57,10 @@ export const ORDER_WORKSPACE_SECTIONS: readonly OrderSectionDefinition[] = [
     labelKey: "orders_section_followup",
   },
   {
-    key: "workflow",
-    group: "workflow",
-    icon: ClipboardList,
-    labelKey: "orders_section_workflow",
-  },
-  {
-    key: "services",
+    key: "commercial",
     group: "commercial",
     icon: Wallet,
-    labelKey: "orders_section_services",
-  },
-  {
-    key: "invoices",
-    group: "commercial",
-    icon: ReceiptText,
-    labelKey: "orders_section_invoices",
+    labelKey: "orders_section_commercial",
   },
 ];
 
@@ -95,16 +68,63 @@ const ORDER_SECTION_KEYS = new Set<OrderSectionKey>(
   ORDER_WORKSPACE_SECTIONS.map((item) => item.key),
 );
 
+const LEGACY_SECTION_MAP: Record<string, OrderSectionKey> = {
+  pipeline: "overview",
+  gates: "overview",
+  phase: "overview",
+  services: "commercial",
+  invoices: "commercial",
+  workflow: "followup",
+};
+
 export const DEFAULT_ORDER_SECTION: OrderSectionKey = "overview";
 
 export function normalizeOrderSectionKey(
   value: string | null | undefined,
 ): OrderSectionKey {
-  if (value === "phase") return "gates";
-  if (value && ORDER_SECTION_KEYS.has(value as OrderSectionKey)) {
+  if (!value) return DEFAULT_ORDER_SECTION;
+  if (value in LEGACY_SECTION_MAP) {
+    return LEGACY_SECTION_MAP[value];
+  }
+  if (ORDER_SECTION_KEYS.has(value as OrderSectionKey)) {
     return value as OrderSectionKey;
   }
   return DEFAULT_ORDER_SECTION;
+}
+
+export function resolveOrderPlanningStep(
+  rawStep: string | null | undefined,
+): OrderPlanningStep {
+  if (rawStep === "appointments" || rawStep === "plan" || rawStep === "interpreters") {
+    return rawStep;
+  }
+  return "appointments";
+}
+
+export function resolveOrderCommercialSubTab(
+  rawSection: string | null | undefined,
+  rawSub: string | null | undefined,
+): OrderCommercialSubTab {
+  if (rawSub === "services" || rawSub === "invoices" || rawSub === "supplier-invoices") {
+    return rawSub;
+  }
+  if (rawSection === "invoices") {
+    return "supplier-invoices";
+  }
+  return "services";
+}
+
+export function resolveOrderFollowupSubTab(
+  rawSection: string | null | undefined,
+  rawSub: string | null | undefined,
+): OrderFollowupSubTab {
+  if (rawSub === "milestones" || rawSub === "tasks") {
+    return rawSub;
+  }
+  if (rawSection === "workflow") {
+    return "tasks";
+  }
+  return "milestones";
 }
 
 export function orderSectionLabel(

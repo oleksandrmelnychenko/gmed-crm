@@ -30,3 +30,11 @@ __pycache__/
 /.vs
 /.idea
 *.egg-info/
+*.tfstate
+*.tfstate.*
+age.key
+*.age.key
+*.dump
+*.pgdump
+.env.*
+!.env.example

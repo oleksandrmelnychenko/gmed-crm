@@ -6,6 +6,7 @@ import {
   contractConditionsText,
   contractToStatusForm,
   parseContractConditionsText,
+  formatCurrency,
   formatDate,
   formatDateTime,
   formatQuantity,
@@ -41,6 +42,18 @@ describe("formatQuantity", () => {
     expect(formatQuantity("2.5")).toBe("2,5");
     expect(formatQuantity(3)).toBe("3");
     expect(formatQuantity("1.2500")).toBe("1,25");
+  });
+});
+
+describe("formatCurrency", () => {
+  it("formats amounts in the provided currency and falls back to EUR", () => {
+    expect(formatCurrency(1250)).toContain("€");
+    expect(formatCurrency(1250, null)).toContain("€");
+    expect(formatCurrency(1250, "")).toContain("€");
+    expect(formatCurrency(1250, "USD")).toContain("$");
+    expect(formatCurrency(1250, "USD")).not.toContain("€");
+    expect(formatCurrency(1250, "chf")).toContain("CHF");
+    expect(formatCurrency(1250, "chf")).not.toContain("€");
   });
 });
 

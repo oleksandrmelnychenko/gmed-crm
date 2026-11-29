@@ -35,13 +35,15 @@ const DESKTOP_TAB_RESOURCE_GROUPS: Record<
   AppointmentWorkspaceTab,
   AppointmentDetailResourceGroup[]
 > = {
-  overview: [],
-  timeline: [],
-  coordination: ["reminders", "tasks", "communications"],
+  // The header status bar (present on every desktop tab) disables «Завершён»
+  // while checklist items are open, so checklist counts stay loaded across tabs.
+  overview: ["checklist"],
+  timeline: ["checklist"],
+  coordination: ["checklist", "reminders", "tasks", "communications"],
   clinical: ["checklist", "reminders", "tasks", "report"],
   workflow: ["checklist", "reminders", "tasks", "report"],
-  services: ["reminders", "report", "tasks", "services"],
-  notes: [],
+  services: ["checklist", "reminders", "report", "tasks", "services"],
+  notes: ["checklist"],
 };
 
 const DETAIL_RESOURCE_GROUP_PERMISSIONS: Record<

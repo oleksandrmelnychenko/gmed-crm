@@ -196,10 +196,36 @@ async function saveTokens(tokens: AuthTokens) {
 
 async function clearTokens() {
   markApiSessionEnded(true);
+  pendingPollSecrets.clear();
   selectPortalPatient("", null);
   await clearPersistedAuthTokens();
   clearApiCache();
   clearSecurePersistedState();
+  // Scrub any residual chat/E2E, realtime replay cursor, or portal cache keys on sign-out.
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const key = window.localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith("gmed_e2e") ||
+          key.startsWith("gmed.e2e") ||
+          key.startsWith("gmed_chat_e2e") ||
+          key.startsWith("gmed.chat.") ||
+          key.startsWith("gmed:realtime:last-seq:"))
+      ) {
+        window.localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    /* Storage unavailable */
+  }
+  try {
+    if (typeof indexedDB !== "undefined") {
+      indexedDB.deleteDatabase("gmed-chat-e2e-v2");
+    }
+  } catch {
+    /* IndexedDB unavailable */
+  }
 }
 
 function isPendingLoginResponse(
@@ -587,10 +613,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return "rejected";
       }
       if (!response.ok) return "error";
-      const result = (await response.json()) as { status: string; access_token?: string; refresh_token?: string };
+      const result = (await response.json()) as {
+        status: string;
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
       if (result.status === "approved" && result.access_token && result.refresh_token) {
         pendingPollSecrets.delete(pendingId);
-        await saveTokens({ access_token: result.access_token, refresh_token: result.refresh_token, token_type: "Bearer", expires_in: 900 });
+        await saveTokens({
+          access_token: result.access_token,
+          refresh_token: result.refresh_token,
+          token_type: "Bearer",
+          expires_in: typeof result.expires_in === "number" && result.expires_in > 0 ? result.expires_in : 900,
+        });
         const me = await fetchMe(result.access_token);
         applyPreferredLanguage(me);
         dispatchAuthState({ user: me, signOut: null });

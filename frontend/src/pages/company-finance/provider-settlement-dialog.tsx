@@ -237,14 +237,32 @@ export function ProviderSettlementDialog({
       initializedIdRef.current = null;
       setSettlement(null);
       setLoadError(null);
+      setPaymentError(null);
+      setReversalError(null);
+      setApprovalError(null);
       setReversal(null);
+      setReversalForm({ requestId: crypto.randomUUID(), paidOn: todayIso(), note: "" });
+      setPaymentDirty(false);
+      setReversalDirty(false);
+      setCorrectionDirty(false);
+      setPaymentDateRefused(false);
+      setReversalDateRefused(false);
       setLoading(false);
       return;
     }
     let active = true;
     const initializeForm = initializedIdRef.current !== liabilityId;
-    if (initializeForm) setApprovalError(null);
-    if (initializeForm) setSettlement(null);
+    if (initializeForm) {
+      setApprovalError(null);
+      setPaymentError(null);
+      setReversalError(null);
+      setReversal(null);
+      setReversalForm({ requestId: crypto.randomUUID(), paidOn: todayIso(), note: "" });
+      setPaymentDateRefused(false);
+      setReversalDateRefused(false);
+      setCorrectionDirty(false);
+      setSettlement(null);
+    }
     setLoading(true);
     void fetchCompanyProviderSettlement(liabilityId, true)
       .then((result) => {
@@ -335,7 +353,7 @@ export function ProviderSettlementDialog({
       await reload(liability.id, true);
       onChanged();
     } catch (error) {
-      setApprovalError(localizeCompanyFinanceError(error, lang, text.approvalFailed));
+      setApprovalError(localizeCompanyFinanceError(error, lang, text.approvalFailed, settlement?.currency ?? "EUR"));
     } finally {
       setApprovalBusy(false);
     }
@@ -481,6 +499,8 @@ export function ProviderSettlementDialog({
                 <UnassignedInvoiceCorrection
                   key={liability.id}
                   liability={liability}
+                  currency={currency}
+                  updatedAt={settlement.updated_at ?? liability.updated_at}
                   onDirtyChange={setCorrectionDirty}
                   onChanged={() => {
                     setCorrectionDirty(false);

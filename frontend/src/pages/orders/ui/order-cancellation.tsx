@@ -204,7 +204,7 @@ export function OrderCancellationDialog({
   const draftInvoices = preview?.draft_invoices ?? [];
 
   async function submit() {
-    if (!orderId || busy || draftInvoices.length > 0) return;
+    if (!orderId || busy || !preview || draftInvoices.length > 0) return;
     if (!reasonValid) {
       setError(
         tx(
@@ -350,7 +350,7 @@ export function OrderCancellationDialog({
               <Button
                 type="submit"
                 variant="destructive"
-                disabled={busy || !reasonValid || Boolean(previewError) || draftInvoices.length > 0}
+                disabled={busy || !preview || !reasonValid || Boolean(previewError) || draftInvoices.length > 0}
               >
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
                 {tx("Отменить заказ", "Auftrag stornieren")}

@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Extension, Path, Query, State},
+    extract::{Extension, Path, Query, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::IntoResponse,
     routing::{get, post},
@@ -57,23 +57,57 @@ pub fn router() -> Router<AppState> {
 pub(crate) async fn staff_balance_summary(
     state: &AppState,
     patient_id: Uuid,
+    currency: Option<String>,
 ) -> Result<Value, sqlx::Error> {
     let statement = load_patient_account_statement(
         state,
         patient_id,
-        &PatientFinancialQuery::default(),
+        &PatientFinancialQuery {
+            currency,
+            ..PatientFinancialQuery::default()
+        },
         false,
         None,
     )
     .await?;
     let summary = &statement["summary"];
+    let parse = |key: &str| {
+        summary[key]
+            .as_str()
+            .and_then(|value| value.trim().parse::<Decimal>().ok())
+    };
+    let third_party_open_due = parse("third_party_open_due")
+        .unwrap_or(Decimal::ZERO)
+        .max(Decimal::ZERO);
+    let reconciliation_required = summary["balance_side"] == "reconciliation_required";
+    // Keep `closing_balance - third_party_open_due == patient_own_balance` so
+    // both backend and frontend list readers derive the patient's own balance
+    // without fake credit balances from third-party advances or overpayments.
+    let (closing_balance, balance_side) = if reconciliation_required {
+        (Value::Null, "reconciliation_required")
+    } else {
+        let own = parse("patient_own_balance").unwrap_or(Decimal::ZERO);
+        let aligned_closing = (own + third_party_open_due).round_cents();
+        let side = if aligned_closing > Decimal::ZERO {
+            "debit"
+        } else if aligned_closing < Decimal::ZERO {
+            "credit"
+        } else {
+            "settled"
+        };
+        (serde_json::json!(decimal_to_string(aligned_closing)), side)
+    };
     Ok(serde_json::json!({
         "currency": statement["currency"],
-        "closing_balance": summary["closing_balance"],
-        "provisional_balance": summary["provisional_balance"],
-        "balance_side": summary["balance_side"],
+        "closing_balance": closing_balance,
+        "provisional_balance": summary["patient_own_provisional_balance"],
+        "balance_side": balance_side,
+        "patient_own_balance": summary["patient_own_balance"],
+        "patient_own_provisional_balance": summary["patient_own_provisional_balance"],
+        "patient_own_balance_side": summary["patient_own_balance_side"],
         "third_party_open_due": summary["third_party_open_due"],
-        "available_prepayment": summary["available_prepayment"],
+        "third_party_net_balance": summary["third_party_net_balance"],
+        "available_prepayment": summary["patient_own_available_prepayment"],
     }))
 }
 
@@ -141,6 +175,14 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         })),
     )
         .into_response()
+}
+
+/// The JSON body, read only after authorization checks so unauthorized callers
+/// receive 403 even on malformed payloads.
+#[allow(clippy::result_large_err)]
+fn read_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, axum::response::Response> {
+    body.map(|Json(body)| body)
+        .map_err(IntoResponse::into_response)
 }
 
 fn can_read_patient_financials(role: Role) -> bool {
@@ -244,6 +286,7 @@ struct SettlementMovement {
     description: String,
     debit: Decimal,
     credit: Decimal,
+    third_party_payer: bool,
 }
 
 /// Accrued, not yet invoiced amounts of the patient's open termination
@@ -299,6 +342,7 @@ async fn load_open_termination_uninvoiced_movements(
                 description: "Termination settlement: accrued, not yet invoiced".to_string(),
                 debit,
                 credit: Decimal::ZERO,
+                third_party_payer: false,
             });
         }
         // Services invoiced in advance but never delivered did not accrue:
@@ -318,6 +362,7 @@ async fn load_open_termination_uninvoiced_movements(
                     .to_string(),
                 debit: Decimal::ZERO,
                 credit: to_credit,
+                third_party_payer: false,
             });
         }
     }
@@ -329,6 +374,8 @@ struct SettlementLedger {
     debit_total: Decimal,
     credit_total: Decimal,
     calculated_balance: Decimal,
+    third_party_net_balance: Decimal,
+    patient_own_balance: Decimal,
     settlement_invoice_debit: Decimal,
     external_balance: Decimal,
     movements: Vec<Value>,
@@ -347,7 +394,8 @@ async fn load_patient_settlement_ledger(
 ) -> Result<SettlementLedger, sqlx::Error> {
     let sql = recipient_sql(
         r#"WITH scoped_invoices AS (
-               SELECT invoice.*, orders.order_number
+               SELECT invoice.*, orders.order_number,
+                      {THIRD_PARTY_PAYER} AS third_party_payer
                FROM invoices invoice
                LEFT JOIN orders ON orders.id = invoice.order_id
                CROSS JOIN LATERAL (SELECT {INVOICE_RECIPIENT_VALUE} AS value) rcpt
@@ -381,7 +429,7 @@ async fn load_patient_settlement_ledger(
                         OR (
                             invoice.portal_visible = true
                             AND invoice.hide_amounts_from_patient = false
-                            AND invoice.status NOT IN ('draft', 'cancelled')
+                            AND invoice.released_at IS NOT NULL
                         )
                  )
            ), scoped_external AS (
@@ -465,7 +513,8 @@ async fn load_patient_settlement_ledger(
                   invoice.invoice_number AS document_number,
                   'Patient invoice'::text AS description,
                   invoice.total_gross AS debit,
-                  0::numeric AS credit
+                  0::numeric AS credit,
+                  invoice.third_party_payer
            FROM scoped_invoices invoice
            WHERE invoice.invoice_type <> 'advance'
              AND (
@@ -490,7 +539,8 @@ async fn load_patient_settlement_ledger(
                   storno.document_number,
                   'Cancellation of invoice ' || storno.original_invoice_number,
                   0::numeric,
-                  -storno.amount_gross
+                  -storno.amount_gross,
+                  invoice.third_party_payer
            FROM invoice_storno_documents storno
            JOIN scoped_invoices invoice ON invoice.id = storno.invoice_id
            WHERE invoice.invoice_type <> 'advance'
@@ -527,7 +577,8 @@ async fn load_patient_settlement_ledger(
                       WHEN credit.transaction_type = 'credit_note'
                           THEN credit.amount_gross
                       ELSE 0::numeric
-                  END
+                  END,
+                  invoice.third_party_payer
            FROM invoice_credit_note_transactions credit
            JOIN scoped_invoices invoice ON invoice.id = credit.invoice_id
            WHERE invoice.invoice_type <> 'advance'
@@ -575,7 +626,8 @@ async fn load_patient_settlement_ledger(
                       WHEN payment.transaction_type = 'payment'
                           THEN payment.amount_gross
                       ELSE 0::numeric
-                  END
+                  END,
+                  invoice.third_party_payer
            FROM invoice_payment_transactions payment
            JOIN scoped_invoices invoice ON invoice.id = payment.invoice_id
            WHERE $2::date IS NULL OR payment.received_on <= $2
@@ -618,7 +670,8 @@ async fn load_patient_settlement_ledger(
                       WHEN refund.transaction_type = 'reversal'
                           THEN refund.amount_gross
                       ELSE 0::numeric
-                  END
+                  END,
+                  invoice.third_party_payer
            FROM invoice_refund_transactions refund
            JOIN scoped_invoices invoice ON invoice.id = refund.invoice_id
            WHERE $2::date IS NULL OR refund.refunded_on <= $2
@@ -642,7 +695,8 @@ async fn load_patient_settlement_ledger(
                       ELSE adjustment.reason
                   END,
                   CASE WHEN adjustment.direction = 'debit' THEN adjustment.amount ELSE 0::numeric END,
-                  CASE WHEN adjustment.direction = 'credit' THEN adjustment.amount ELSE 0::numeric END
+                  CASE WHEN adjustment.direction = 'credit' THEN adjustment.amount ELSE 0::numeric END,
+                  false
            FROM scoped_adjustments adjustment
            WHERE $2::date IS NULL OR adjustment.effective_on <= $2
 
@@ -668,7 +722,8 @@ async fn load_patient_settlement_ledger(
                               - COALESCE(refunded.journal_amount, 0)
                           ),
                       0
-                  )
+                  ),
+                  invoice.third_party_payer
            FROM scoped_invoices invoice
            LEFT JOIN journal_paid journal ON journal.invoice_id = invoice.id
            LEFT JOIN journal_refunded refunded ON refunded.invoice_id = invoice.id
@@ -688,7 +743,8 @@ async fn load_patient_settlement_ledger(
                   external.external_invoice_number,
                   COALESCE(external.provider_name, 'External provider'),
                   external.receivable_gross,
-                  0::numeric
+                  0::numeric,
+                  false
            FROM scoped_external external
            WHERE $2::date IS NULL
               OR COALESCE(external.invoice_date, (external.created_at AT TIME ZONE 'Europe/Berlin')::date) <= $2
@@ -705,13 +761,15 @@ async fn load_patient_settlement_ledger(
                   COALESCE(external.provider_name, 'External provider')
                       || ' -> ' || patient_invoice.invoice_number,
                   0::numeric,
-                  allocation.amount_gross
+                  allocation.amount_gross,
+                  false
            FROM external_invoice_patient_invoice_allocations allocation
            JOIN scoped_external external
              ON external.id = allocation.external_invoice_id
            JOIN invoices patient_invoice
              ON patient_invoice.id = allocation.patient_invoice_id
-           WHERE $2::date IS NULL OR (allocation.created_at AT TIME ZONE 'Europe/Berlin')::date <= $2
+           WHERE patient_invoice.released_at IS NOT NULL
+             AND ($2::date IS NULL OR (allocation.created_at AT TIME ZONE 'Europe/Berlin')::date <= $2)
 
            UNION ALL
 
@@ -725,36 +783,44 @@ async fn load_patient_settlement_ledger(
                   COALESCE(NULLIF(allocation.reversal_note, ''),
                            'External receivable allocation reversed'),
                   allocation.amount_gross,
-                  0::numeric
+                  0::numeric,
+                  false
            FROM external_invoice_patient_invoice_allocations allocation
            JOIN scoped_external external
              ON external.id = allocation.external_invoice_id
            JOIN invoices patient_invoice
              ON patient_invoice.id = allocation.patient_invoice_id
            WHERE allocation.reversed_at IS NOT NULL
+             AND patient_invoice.released_at IS NOT NULL
              AND ($2::date IS NULL OR (allocation.reversed_at AT TIME ZONE 'Europe/Berlin')::date <= $2)
 
            UNION ALL
 
            SELECT 'external-allocation-reopened:' || allocation.id::text,
                   'external_allocation_reversal'::text,
-                  (patient_invoice.updated_at AT TIME ZONE 'Europe/Berlin')::date,
-                  patient_invoice.updated_at,
+                  COALESCE(storno.issued_on, (patient_invoice.updated_at AT TIME ZONE 'Europe/Berlin')::date),
+                  COALESCE(storno.created_at, patient_invoice.updated_at),
                   external.order_id,
                   external.order_number,
                   patient_invoice.invoice_number,
                   'Patient invoice cancelled; external receivable reopened'::text,
                   allocation.amount_gross,
-                  0::numeric
+                  0::numeric,
+                  false
            FROM external_invoice_patient_invoice_allocations allocation
            JOIN scoped_external external
              ON external.id = allocation.external_invoice_id
            JOIN invoices patient_invoice
              ON patient_invoice.id = allocation.patient_invoice_id
+           LEFT JOIN invoice_storno_documents storno
+             ON storno.invoice_id = patient_invoice.id
            WHERE allocation.reversed_at IS NULL
-             AND patient_invoice.status IN ('draft', 'cancelled')
-             AND patient_invoice.updated_at >= allocation.created_at
-             AND ($2::date IS NULL OR (patient_invoice.updated_at AT TIME ZONE 'Europe/Berlin')::date <= $2)
+             AND patient_invoice.released_at IS NOT NULL
+             AND patient_invoice.status = 'cancelled'
+             AND (
+                 $2::date IS NULL
+                 OR COALESCE(storno.issued_on, (patient_invoice.updated_at AT TIME ZONE 'Europe/Berlin')::date) <= $2
+             )
 
            UNION ALL
 
@@ -769,7 +835,8 @@ async fn load_patient_settlement_ledger(
                   external.external_invoice_number,
                   waiver.reason,
                   0::numeric,
-                  waiver.amount_gross
+                  waiver.amount_gross,
+                  false
            FROM external_invoice_rebilling_waivers waiver
            JOIN scoped_external external
              ON external.id = waiver.external_invoice_id
@@ -786,7 +853,8 @@ async fn load_patient_settlement_ledger(
                   external.external_invoice_number,
                   waiver.reversal_reason,
                   waiver.amount_gross,
-                  0::numeric
+                  0::numeric,
+                  false
            FROM external_invoice_rebilling_waivers waiver
            JOIN scoped_external external
              ON external.id = waiver.external_invoice_id
@@ -836,6 +904,7 @@ async fn load_patient_settlement_ledger(
             description: row.try_get::<String, _>("description").unwrap_or_default(),
             debit: row.try_get::<Decimal, _>("debit").unwrap_or(Decimal::ZERO),
             credit: row.try_get::<Decimal, _>("credit").unwrap_or(Decimal::ZERO),
+            third_party_payer: row.try_get::<bool, _>("third_party_payer").unwrap_or(false),
         })
         .collect::<Vec<_>>();
     // An open termination settlement bills what accrued up to the
@@ -876,6 +945,13 @@ async fn load_patient_settlement_ledger(
         })
         .max(Decimal::ZERO)
         .round_cents();
+    let third_party_net_balance = source_movements
+        .iter()
+        .filter(|movement| movement.third_party_payer)
+        .fold(Decimal::ZERO, |balance, movement| {
+            balance + movement.debit - movement.credit
+        })
+        .round_cents();
     let opening_balance = source_movements
         .iter()
         .filter(|movement| from.is_some_and(|from_date| movement.entry_date < from_date))
@@ -912,11 +988,15 @@ async fn load_patient_settlement_ledger(
         }));
     }
 
+    let patient_own_balance = (running_balance - third_party_net_balance).round_cents();
+
     Ok(SettlementLedger {
         opening_balance,
         debit_total,
         credit_total,
         calculated_balance: running_balance,
+        third_party_net_balance,
+        patient_own_balance,
         settlement_invoice_debit,
         external_balance,
         movements,
@@ -1142,6 +1222,7 @@ async fn load_patient_account_statement(
     let mut cash_paid = Decimal::ZERO;
     let mut prepayment_applied = Decimal::ZERO;
     let mut available_prepayment = Decimal::ZERO;
+    let mut patient_own_available_prepayment = Decimal::ZERO;
     let mut credit_balance = Decimal::ZERO;
     let mut invoice_due = Decimal::ZERO;
     let mut hidden_amount_count = 0_u64;
@@ -1155,11 +1236,13 @@ async fn load_patient_account_statement(
     // the patient's own debt. It is listed (`paid_by: third_party`) but kept
     // out of the totals above and summed on its own. Staff totals unchanged.
     let mut third_party_invoiced = Decimal::ZERO;
-    let mut third_party_due = Decimal::ZERO;
-    // The same open amount for both scopes: the staff card header leaves it
-    // out of the patient's own balance (owner 2026-11-12 #7, QA F-x6); the
-    // staff statement totals keep it.
-    let mut third_party_open_due = Decimal::ZERO;
+    // Third-party open invoices (cost_bearer in both scopes; plus other
+    // representative in portal scope) are netted against unapplied paid
+    // advances of the same order & recipient, and advance invoices themselves
+    // do not count as open debt (matching the settlement ledger).
+    let mut third_party_open_invoices = Vec::new();
+    let mut separate_third_party_open_invoices = Vec::new();
+    let mut separate_third_party_item_indexes = Vec::new();
 
     for row in invoice_rows {
         let is_third_party = row.try_get::<bool, _>("third_party_payer").unwrap_or(false);
@@ -1235,13 +1318,33 @@ async fn load_patient_account_statement(
         } else {
             (paid + applied - (total_gross - credited)).max(Decimal::ZERO)
         };
+        let open_invoice = crate::routes::invoices::advance_application::OpenInvoice {
+            order_id: row
+                .try_get::<Option<Uuid>, _>("order_id")
+                .unwrap_or_default(),
+            recipient: row
+                .try_get::<Option<String>, _>("recipient_identity")
+                .unwrap_or_default(),
+            is_advance: invoice_type == "advance",
+            due,
+            advance_available,
+            issued_at: row
+                .try_get::<chrono::DateTime<Utc>, _>("issued_at")
+                .unwrap_or_else(|_| Utc::now()),
+            id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
+        };
         if amounts_visible && is_third_party && status != "draft" {
-            third_party_open_due += due;
+            third_party_open_invoices.push(open_invoice.clone());
         }
         if amounts_visible && separate_third_party {
             if status != "draft" {
-                third_party_invoiced += (total_gross - credited).max(Decimal::ZERO);
-                third_party_due += due;
+                third_party_invoiced += if invoice_type == "advance" {
+                    (total_gross - credited - allocated).max(Decimal::ZERO)
+                } else {
+                    (total_gross - credited).max(Decimal::ZERO)
+                };
+                separate_third_party_item_indexes.push(items.len());
+                separate_third_party_open_invoices.push(open_invoice);
             }
         } else if amounts_visible {
             // An advance invoice asks for money on account; the final invoice
@@ -1261,27 +1364,16 @@ async fn load_patient_account_statement(
             cash_paid += paid;
             prepayment_applied += applied;
             available_prepayment += advance_available;
+            if !is_third_party {
+                patient_own_available_prepayment += advance_available;
+            }
             credit_balance += invoice_credit;
             invoice_due += due;
             if status != "draft" {
                 open_item_indexes.push(items.len());
-                open_invoices.push(crate::routes::invoices::advance_application::OpenInvoice {
-                    order_id: row
-                        .try_get::<Option<Uuid>, _>("order_id")
-                        .unwrap_or_default(),
-                    recipient: row
-                        .try_get::<Option<String>, _>("recipient_identity")
-                        .unwrap_or_default(),
-                    is_advance: invoice_type == "advance",
-                    due,
-                    advance_available,
-                    issued_at: row
-                        .try_get::<chrono::DateTime<Utc>, _>("issued_at")
-                        .unwrap_or_else(|_| Utc::now()),
-                    id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
-                });
+                open_invoices.push(open_invoice);
             }
-        } else {
+        } else if !separate_third_party {
             hidden_amount_count += 1;
         }
 
@@ -1321,6 +1413,42 @@ async fn load_patient_account_statement(
         .zip(net_dues.iter())
     {
         amount_to_pay += net.to_pay;
+        if let Some(item) = items.get_mut(*item_index).and_then(Value::as_object_mut) {
+            item.insert(
+                "invoice_balance_due".to_string(),
+                serde_json::json!(decimal_to_string(open.due)),
+            );
+            item.insert(
+                "advance_credit".to_string(),
+                serde_json::json!(decimal_to_string(net.advance_credit)),
+            );
+            item.insert(
+                "amount_due".to_string(),
+                serde_json::json!(decimal_to_string(net.to_pay)),
+            );
+        }
+    }
+    let third_party_open_due = third_party_open_invoices
+        .iter()
+        .zip(
+            crate::routes::invoices::advance_application::net_open_balances(
+                &third_party_open_invoices,
+            ),
+        )
+        .filter(|(open, _)| !open.is_advance)
+        .fold(Decimal::ZERO, |total, (_, net)| total + net.to_pay);
+    let separate_third_party_net = crate::routes::invoices::advance_application::net_open_balances(
+        &separate_third_party_open_invoices,
+    );
+    let mut third_party_due = Decimal::ZERO;
+    for ((item_index, open), net) in separate_third_party_item_indexes
+        .iter()
+        .zip(separate_third_party_open_invoices.iter())
+        .zip(separate_third_party_net.iter())
+    {
+        if !open.is_advance {
+            third_party_due += net.to_pay;
+        }
         if let Some(item) = items.get_mut(*item_index).and_then(Value::as_object_mut) {
             item.insert(
                 "invoice_balance_due".to_string(),
@@ -1432,7 +1560,7 @@ async fn load_patient_account_statement(
                  ON balance.external_invoice_id = external.id
                WHERE external.patient_id = $1
                  AND external.status <> 'cancelled'
-                 AND balance.remaining_receivable_gross > 0
+                 AND balance.released_remaining_receivable_gross > 0
                  AND external.currency = $2"#,
         )
         .bind(patient_id)
@@ -1457,7 +1585,7 @@ async fn load_patient_account_statement(
                             AND (waiver.reversed_at IS NULL OR (waiver.reversed_at AT TIME ZONE 'Europe/Berlin')::date > $3)
                       ), 0) END AS waived_receivable_gross,
                       external.patient_receivable_gross AS source_receivable_gross,
-                      CASE WHEN $3::date IS NULL THEN balance.allocated_receivable_gross ELSE COALESCE((
+                      CASE WHEN $3::date IS NULL THEN balance.released_allocated_receivable_gross ELSE COALESCE((
                           SELECT SUM(allocation.amount_gross)
                           FROM external_invoice_patient_invoice_allocations allocation
                           JOIN invoices patient_invoice ON patient_invoice.id = allocation.patient_invoice_id
@@ -1470,7 +1598,7 @@ async fn load_patient_account_statement(
                  )))
                       ), 0) END AS allocated_receivable_gross,
                       -- As of a past date, waivers recorded later do not count yet.
-                      CASE WHEN $3::date IS NULL THEN balance.remaining_receivable_gross ELSE GREATEST(
+                      CASE WHEN $3::date IS NULL THEN balance.released_remaining_receivable_gross ELSE GREATEST(
                           balance.patient_receivable_gross + balance.waived_receivable_gross
                           - COALESCE((
                               SELECT SUM(waiver.amount_gross)
@@ -1596,8 +1724,8 @@ async fn load_patient_account_statement(
                 "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                 "kind": "external_expense",
                 "entry_date": entry_date.to_string(),
-                "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),
-                "order_number": row.try_get::<String, _>("order_number").unwrap_or_default(),
+                "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
+                "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
                 "document_number": row.try_get::<String, _>("external_invoice_number").unwrap_or_default(),
                 "description": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default().unwrap_or_else(|| "External provider".to_string()),
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -1624,6 +1752,7 @@ async fn load_patient_account_statement(
                       service.quantity,
                       COALESCE(service.unit_price_snapshot, service.unit_price) AS unit_price,
                       COALESCE(service.vat_rate_snapshot, service.vat_rate) AS vat_rate,
+                      service.is_cost_passthrough,
                       service.discount_percent,
                       COALESCE(service.currency_snapshot, service.currency) AS currency,
                       service.status, orders.order_number,
@@ -1648,6 +1777,18 @@ async fn load_patient_account_statement(
                          SELECT 1 FROM invoice_storno_documents storno
                          WHERE storno.invoice_id = invoice.id AND storno.issued_on > $3
                      )))
+                     AND (
+                         invoice.total_gross <= 0
+                         OR CASE
+                             WHEN $3::date IS NULL THEN invoice.credited_amount
+                             ELSE COALESCE((
+                                 SELECT SUM(CASE WHEN credit.transaction_type = 'credit_note' THEN credit.amount_gross ELSE -credit.amount_gross END)
+                                 FROM invoice_credit_note_transactions credit
+                                 WHERE credit.invoice_id = invoice.id
+                                   AND credit.issued_on <= $3
+                             ), 0)
+                         END < invoice.total_gross
+                     )
                ) billed
                WHERE orders.patient_id = $1
                  -- A cancelled service is no unbilled service (QA2 B S2-4).
@@ -1692,9 +1833,12 @@ async fn load_patient_account_statement(
             let unit_price = row
                 .try_get::<Decimal, _>("unit_price")
                 .unwrap_or(Decimal::ZERO);
-            let vat_rate = row
-                .try_get::<Decimal, _>("vat_rate")
-                .unwrap_or(Decimal::ZERO);
+            let vat_rate = crate::money::billed_vat_rate(
+                row.try_get::<bool, _>("is_cost_passthrough")
+                    .unwrap_or(false),
+                row.try_get::<Decimal, _>("vat_rate")
+                    .unwrap_or(Decimal::ZERO),
+            );
             // Same per-line rounding as the quote and invoice of this service.
             let gross = crate::money::line_amounts(
                 quantity,
@@ -1773,6 +1917,15 @@ async fn load_patient_account_statement(
     } else {
         "settled"
     };
+    let patient_own_balance_side = if !settlement_complete {
+        "reconciliation_required"
+    } else if settlement.patient_own_balance > Decimal::ZERO {
+        "debit"
+    } else if settlement.patient_own_balance < Decimal::ZERO {
+        "credit"
+    } else {
+        "settled"
+    };
 
     let mut statement = serde_json::json!({
         "patient_id": patient_id,
@@ -1832,6 +1985,22 @@ async fn load_patient_account_statement(
     // shows the patient's own balance without it (QA 2026-11-13 F-x6).
     statement["summary"]["third_party_open_due"] =
         serde_json::json!(decimal_to_string(third_party_open_due));
+    statement["summary"]["third_party_net_balance"] =
+        serde_json::json!(decimal_to_string(settlement.third_party_net_balance));
+    statement["summary"]["patient_own_balance"] = if settlement_complete {
+        serde_json::json!(decimal_to_string(settlement.patient_own_balance))
+    } else {
+        Value::Null
+    };
+    statement["summary"]["patient_own_provisional_balance"] =
+        if reconciliation_required && !portal_scope {
+            serde_json::json!(decimal_to_string(settlement.patient_own_balance))
+        } else {
+            Value::Null
+        };
+    statement["summary"]["patient_own_balance_side"] = serde_json::json!(patient_own_balance_side);
+    statement["summary"]["patient_own_available_prepayment"] =
+        serde_json::json!(decimal_to_string(patient_own_available_prepayment));
     Ok(statement)
 }
 
@@ -1881,12 +2050,18 @@ async fn get_my_account_statement(
         Ok(patient_id) => patient_id,
         Err(resp) => return resp,
     };
+    if let Err(message) = parse_query_date(query.from.as_deref(), "from") {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
+    }
+    if let Err(message) = parse_query_date(query.to.as_deref(), "to") {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
+    }
     if let Err(message) = parse_query_currency(query.currency.as_deref()) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
     }
     let portal_query = PatientFinancialQuery {
-        from: None,
-        to: None,
+        from: query.from,
+        to: query.to,
         order_id: None,
         package_id: None,
         include_pass_through: None,
@@ -1965,89 +2140,102 @@ async fn get_patient_financial_summary(
         );
     }
 
-    let invoice_rows = match sqlx::query(
-        r#"SELECT id, order_id, invoice_number, status, issued_at, due_date,
-                  total_net, total_vat, total_gross,
+    let invoice_rows_sql = recipient_sql(
+        r#"SELECT invoice.id, invoice.order_id, invoice.invoice_number,
+                  invoice.invoice_type, invoice.status, invoice.issued_at, invoice.due_date,
+                  invoice.total_net, invoice.total_vat, invoice.total_gross,
                   COALESCE((
                       SELECT SUM(CASE WHEN credit.transaction_type = 'credit_note' THEN credit.amount_gross ELSE -credit.amount_gross END)
                       FROM invoice_credit_note_transactions credit
-                      WHERE credit.invoice_id = invoices.id
+                      WHERE credit.invoice_id = invoice.id
                         AND ($3::date IS NULL OR credit.issued_on <= $3)
                   ), 0) AS credited_amount,
-                  CASE WHEN $3::date IS NULL THEN paid_amount ELSE
+                  CASE WHEN $3::date IS NULL THEN invoice.paid_amount ELSE
                       COALESCE((
                           SELECT SUM(CASE WHEN payment.transaction_type = 'payment' THEN payment.amount_gross ELSE -payment.amount_gross END)
                           FROM invoice_payment_transactions payment
-                          WHERE payment.invoice_id = invoices.id
+                          WHERE payment.invoice_id = invoice.id
                             AND payment.received_on <= $3
                       ), 0)
                       - COALESCE((
                           SELECT SUM(CASE WHEN refund.transaction_type = 'refund' THEN refund.amount_gross ELSE -refund.amount_gross END)
                           FROM invoice_refund_transactions refund
-                          WHERE refund.invoice_id = invoices.id
+                          WHERE refund.invoice_id = invoice.id
                             AND refund.refunded_on <= $3
                       ), 0)
                   END AS paid_amount,
                   COALESCE((
                       SELECT SUM(CASE WHEN credit.transaction_type = 'credit_note' THEN credit.amount_net ELSE -credit.amount_net END)
                       FROM invoice_credit_note_transactions credit
-                      WHERE credit.invoice_id = invoices.id
+                      WHERE credit.invoice_id = invoice.id
                         AND ($3::date IS NULL OR credit.issued_on <= $3)
                   ), 0) AS credited_net,
                   COALESCE((
                       SELECT SUM(CASE WHEN credit.transaction_type = 'credit_note' THEN credit.amount_vat ELSE -credit.amount_vat END)
                       FROM invoice_credit_note_transactions credit
-                      WHERE credit.invoice_id = invoices.id
+                      WHERE credit.invoice_id = invoice.id
                         AND ($3::date IS NULL OR credit.issued_on <= $3)
                   ), 0) AS credited_vat,
-                  CASE WHEN $3::date IS NULL THEN prepayment_applied_amount ELSE COALESCE((
+                  CASE WHEN $3::date IS NULL THEN invoice.prepayment_applied_amount ELSE COALESCE((
                       SELECT SUM(allocation.amount_gross)
                       FROM invoice_prepayment_allocation_history allocation
-                      WHERE allocation.target_invoice_id = invoices.id
+                      WHERE allocation.target_invoice_id = invoice.id
                         AND (allocation.created_at AT TIME ZONE 'Europe/Berlin')::date <= $3
                         AND (allocation.released_at IS NULL OR (allocation.released_at AT TIME ZONE 'Europe/Berlin')::date > $3)
                   ), 0) END AS prepayment_applied_amount,
-                  line_items
-           FROM invoices
-           WHERE patient_id = $1
-             AND invoice_type <> 'advance'
-             AND invoices.status <> 'draft'
-             AND (invoices.status <> 'cancelled' OR ($3::date IS NOT NULL AND EXISTS (
+                  COALESCE((
+                      SELECT SUM(allocation.amount_gross)
+                      FROM invoice_prepayment_allocation_history allocation
+                      WHERE allocation.advance_invoice_id = invoice.id
+                        AND ($3::date IS NULL OR (allocation.created_at AT TIME ZONE 'Europe/Berlin')::date <= $3)
+                        AND (allocation.released_at IS NULL OR (allocation.released_at AT TIME ZONE 'Europe/Berlin')::date > $3)
+                  ), 0) AS allocated_from_advance,
+                  invoice_recipient_identity(rcpt.value) AS recipient_identity,
+                  {THIRD_PARTY_PAYER} AS third_party_payer,
+                  invoice.line_items
+           FROM invoices invoice
+           LEFT JOIN orders ON orders.id = invoice.order_id
+           CROSS JOIN LATERAL (SELECT {INVOICE_RECIPIENT_VALUE} AS value) rcpt
+           WHERE invoice.patient_id = $1
+             AND invoice.status <> 'draft'
+             AND (invoice.status <> 'cancelled' OR ($3::date IS NOT NULL AND EXISTS (
                      SELECT 1 FROM invoice_storno_documents storno
-                     WHERE storno.invoice_id = invoices.id AND storno.issued_on > $3
+                     WHERE storno.invoice_id = invoice.id AND storno.issued_on > $3
                  )))
-             AND ($2::date IS NULL OR (issued_at AT TIME ZONE 'Europe/Berlin')::date >= $2)
-             AND ($3::date IS NULL OR (issued_at AT TIME ZONE 'Europe/Berlin')::date <= $3)
-             AND ($4::uuid IS NULL OR order_id = $4)
+             AND (invoice.invoice_type = 'advance' OR $2::date IS NULL OR (invoice.issued_at AT TIME ZONE 'Europe/Berlin')::date >= $2)
+             AND ($3::date IS NULL OR (invoice.issued_at AT TIME ZONE 'Europe/Berlin')::date <= $3)
+             AND ($4::uuid IS NULL OR invoice.order_id = $4)
              AND ($5::uuid IS NULL OR EXISTS (
                     SELECT 1
                     FROM patient_service_packages psp
-                    WHERE psp.patient_id = invoices.patient_id
+                    WHERE psp.patient_id = invoice.patient_id
                       AND psp.package_id = $5
                       AND (
-                            psp.order_id = invoices.order_id
+                            psp.order_id = invoice.order_id
                             OR EXISTS (
                                 SELECT 1
                                 FROM service_package_consumptions spc
                                 WHERE spc.patient_service_package_id = psp.id
                                   AND (
-                                        spc.order_id = invoices.order_id
-                                        OR spc.invoice_id = invoices.id
+                                        spc.order_id = invoice.order_id
+                                        OR spc.invoice_id = invoice.id
                                   )
                             )
                       )
              ))
-             AND invoices.currency = $6
-           ORDER BY issued_at DESC, created_at DESC"#,
+             AND invoice.currency = $6
+           ORDER BY invoice.issued_at DESC, invoice.created_at DESC"#,
     )
-    .bind(patient_id)
-    .bind(from)
-    .bind(to)
-    .bind(query.order_id)
-    .bind(query.package_id)
-    .bind(&currency)
-    .fetch_all(&state.db)
-    .await
+    .replace("{THIRD_PARTY_PAYER}", THIRD_PARTY_PAYER);
+    let invoice_rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&invoice_rows_sql))
+        .bind(patient_id)
+        .bind(from)
+        .bind(to)
+        .bind(query.order_id)
+        .bind(query.package_id)
+        .bind(&currency)
+        .fetch_all(&state.db)
+        .await
     {
         Ok(rows) => rows,
         Err(e) => {
@@ -2063,7 +2251,7 @@ async fn get_patient_financial_summary(
         r#"SELECT COALESCE(SUM(
                   CASE WHEN UPPER(external.currency) = $6
                              AND (receivable_order.id IS NULL OR UPPER(receivable_order.currency) = $6)
-                       THEN CASE WHEN $3::date IS NULL THEN balance.remaining_receivable_gross ELSE GREATEST(
+                       THEN CASE WHEN $3::date IS NULL THEN balance.released_remaining_receivable_gross ELSE GREATEST(
                        balance.patient_receivable_gross + balance.waived_receivable_gross
                        - COALESCE((
                           SELECT SUM(waiver.amount_gross)
@@ -2221,11 +2409,18 @@ async fn get_patient_financial_summary(
     let mut prepayment_applied_amount = Decimal::ZERO;
     let mut open_balance = Decimal::ZERO;
     let mut overdue_amount = Decimal::ZERO;
+    let mut third_party_open_balance = Decimal::ZERO;
+    let mut third_party_overdue_amount = Decimal::ZERO;
     let mut order_breakdown = Vec::new();
+    let mut open_invoices = Vec::new();
+    let mut summary_invoice_meta: Vec<Option<(usize, bool, bool)>> = Vec::new();
     let mut service_breakdown = std::collections::BTreeMap::<String, (Decimal, Decimal)>::new();
     let as_of_date = to.unwrap_or_else(crate::app_time::today);
 
     for row in invoice_rows {
+        let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
+        let is_advance = invoice_type == "advance";
+        let is_third_party = row.try_get::<bool, _>("third_party_payer").unwrap_or(false);
         let total_net = row
             .try_get::<Decimal, _>("total_net")
             .unwrap_or(Decimal::ZERO);
@@ -2250,7 +2445,35 @@ async fn get_patient_financial_summary(
         let prepayment_applied = row
             .try_get::<Decimal, _>("prepayment_applied_amount")
             .unwrap_or(Decimal::ZERO);
+        let allocated = row
+            .try_get::<Decimal, _>("allocated_from_advance")
+            .unwrap_or(Decimal::ZERO);
         let balance = (total_gross - credited - paid - prepayment_applied).max(Decimal::ZERO);
+        let advance_available = if is_advance {
+            (paid.min(total_gross - credited) - allocated).max(Decimal::ZERO)
+        } else {
+            Decimal::ZERO
+        };
+        let open_invoice = crate::routes::invoices::advance_application::OpenInvoice {
+            order_id: row
+                .try_get::<Option<Uuid>, _>("order_id")
+                .unwrap_or_default(),
+            recipient: row
+                .try_get::<Option<String>, _>("recipient_identity")
+                .unwrap_or_default(),
+            is_advance,
+            due: balance,
+            advance_available,
+            issued_at: row
+                .try_get::<DateTime<Utc>, _>("issued_at")
+                .unwrap_or_else(|_| Utc::now()),
+            id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
+        };
+        if is_advance {
+            open_invoices.push(open_invoice);
+            summary_invoice_meta.push(None);
+            continue;
+        }
         let status = row.try_get::<String, _>("status").unwrap_or_default();
         let due_date = row
             .try_get::<Option<NaiveDate>, _>("due_date")
@@ -2259,6 +2482,8 @@ async fn get_patient_financial_summary(
             historical_invoice_status(balance, paid + prepayment_applied, due_date, as_of)
                 .to_string()
         });
+        let is_overdue_candidate = (to.is_none() && status == "overdue")
+            || due_date.is_some_and(|value| value < as_of_date);
         let line_items = row
             .try_get::<Value, _>("line_items")
             .unwrap_or_else(|_| serde_json::json!([]));
@@ -2268,12 +2493,6 @@ async fn get_patient_financial_summary(
         revenue_gross += (total_gross - credited).max(Decimal::ZERO);
         paid_amount += paid;
         prepayment_applied_amount += prepayment_applied;
-        open_balance += balance;
-        if (to.is_none() && status == "overdue")
-            || due_date.is_some_and(|value| value < as_of_date && balance > Decimal::ZERO)
-        {
-            overdue_amount += balance;
-        }
 
         if let Some(items) = line_items.as_array() {
             for item in items {
@@ -2300,11 +2519,20 @@ async fn get_patient_financial_summary(
             }
         }
 
+        let breakdown_index = order_breakdown.len();
+        open_invoices.push(open_invoice);
+        summary_invoice_meta.push(Some((
+            breakdown_index,
+            is_third_party,
+            is_overdue_candidate,
+        )));
+
         order_breakdown.push(serde_json::json!({
             "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
             "invoice_id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
             "invoice_number": row.try_get::<String, _>("invoice_number").unwrap_or_default(),
             "status": status,
+            "third_party_payer": is_third_party,
             "revenue_net": decimal_to_string(total_net),
             "revenue_vat": decimal_to_string(total_vat),
             "revenue_gross": decimal_to_string(total_gross),
@@ -2315,8 +2543,42 @@ async fn get_patient_financial_summary(
             "paid_amount": decimal_to_string(paid),
             "prepayment_applied_amount": decimal_to_string(prepayment_applied),
             "settled_amount": decimal_to_string(paid + prepayment_applied),
+            "invoice_balance_due": decimal_to_string(balance),
+            "advance_credit": "0",
             "open_balance": decimal_to_string(balance),
         }));
+    }
+
+    let net_dues = crate::routes::invoices::advance_application::net_open_balances(&open_invoices);
+    for (meta, net) in summary_invoice_meta.into_iter().zip(net_dues) {
+        let Some((breakdown_index, is_third_party, is_overdue_candidate)) = meta else {
+            continue;
+        };
+        let net_balance = net.to_pay;
+        if let Some(entry) = order_breakdown
+            .get_mut(breakdown_index)
+            .and_then(Value::as_object_mut)
+        {
+            entry.insert(
+                "advance_credit".to_string(),
+                serde_json::json!(decimal_to_string(net.advance_credit)),
+            );
+            entry.insert(
+                "open_balance".to_string(),
+                serde_json::json!(decimal_to_string(net_balance)),
+            );
+        }
+        if is_third_party {
+            third_party_open_balance += net_balance;
+            if is_overdue_candidate && net_balance > Decimal::ZERO {
+                third_party_overdue_amount += net_balance;
+            }
+        } else {
+            open_balance += net_balance;
+            if is_overdue_candidate && net_balance > Decimal::ZERO {
+                overdue_amount += net_balance;
+            }
+        }
     }
 
     let external_receivable_gross = external_receivable_row
@@ -2380,7 +2642,7 @@ async fn get_patient_financial_summary(
         })
         .collect::<Vec<_>>();
 
-    Json(serde_json::json!({
+    let mut payload = serde_json::json!({
         "patient_id": patient_id,
         "currency": currency,
         "filters": {
@@ -2414,8 +2676,14 @@ async fn get_patient_financial_summary(
         "breakdown_by_order": order_breakdown,
         "breakdown_by_service_type": service_breakdown,
         "issues": issues,
-    }))
-    .into_response()
+    });
+    payload["third_party_open_balance"] =
+        serde_json::json!(decimal_to_string(third_party_open_balance));
+    payload["third_party_open_due"] =
+        serde_json::json!(decimal_to_string(third_party_open_balance));
+    payload["third_party_overdue_amount"] =
+        serde_json::json!(decimal_to_string(third_party_overdue_amount));
+    Json(payload).into_response()
 }
 
 async fn get_patient_financial_ledger(
@@ -2439,14 +2707,27 @@ async fn get_patient_financial_ledger(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     };
+    let currency = match parse_query_currency(query.currency.as_deref()) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
+    };
+    let payer = query
+        .payer
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let margin_allowed = can_read_profit_margin(auth.role);
 
-    match sqlx::query(
+    match sqlx::query(sqlx::AssertSqlSafe::<&str>(&recipient_sql(
         r#"SELECT ae.id, ae.entry_date, ae.direction, ae.category, ae.description,
+                  ae.entry_kind, ae.metadata,
                   ae.amount_net, ae.amount_vat, ae.amount_gross, ae.currency,
-                  i.invoice_number, ei.external_invoice_number, o.order_number
+                  invoice.invoice_number, ei.external_invoice_number, o.order_number
            FROM accounting_entries ae
-           LEFT JOIN invoices i ON i.id = ae.source_invoice_id
+           LEFT JOIN invoices invoice ON invoice.id = ae.source_invoice_id
+           LEFT JOIN LATERAL (
+               SELECT {INVOICE_RECIPIENT_VALUE} AS value WHERE invoice.id IS NOT NULL
+           ) rcpt ON true
            LEFT JOIN external_invoices ei ON ei.id = ae.source_external_invoice_id
            LEFT JOIN orders o ON o.id = ae.order_id
            WHERE ae.patient_id = $1
@@ -2471,13 +2752,17 @@ async fn get_patient_financial_ledger(
                             )
                       )
              ))
+             AND ($6::text IS NULL OR invoice_recipient_identity(rcpt.value) = $6)
+             AND ($7::text IS NULL OR UPPER(ae.currency) = $7)
            ORDER BY ae.entry_date DESC, ae.created_at DESC"#,
-    )
+    )))
     .bind(patient_id)
     .bind(from)
     .bind(to)
     .bind(query.order_id)
     .bind(query.package_id)
+    .bind(payer)
+    .bind(currency)
     .fetch_all(&state.db)
     .await
     {
@@ -2489,18 +2774,40 @@ async fn get_patient_financial_ledger(
                     if direction == "expense" && !margin_allowed {
                         return None;
                     }
+                    let entry_kind = row.try_get::<String, _>("entry_kind").unwrap_or_default();
+                    let raw_description =
+                        row.try_get::<String, _>("description").unwrap_or_default();
+                    let metadata = row
+                        .try_get::<Option<Value>, _>("metadata")
+                        .unwrap_or_default()
+                        .unwrap_or(Value::Null);
+                    let invoice_number = row
+                        .try_get::<Option<String>, _>("invoice_number")
+                        .unwrap_or_default();
+                    let external_invoice_number = row
+                        .try_get::<Option<String>, _>("external_invoice_number")
+                        .unwrap_or_default();
+                    let entry = crate::routes::invoices::ledger_text::LedgerEntry {
+                        entry_kind: &entry_kind,
+                        description: &raw_description,
+                        metadata: &metadata,
+                        invoice_number: invoice_number.as_deref(),
+                        external_invoice_number: external_invoice_number.as_deref(),
+                    };
+                    let description =
+                        crate::routes::invoices::ledger_text::display_description(&entry);
                     Some(serde_json::json!({
                         "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                         "entry_date": row.try_get::<NaiveDate, _>("entry_date").map(|value| value.to_string()).unwrap_or_default(),
                         "direction": direction,
                         "category": row.try_get::<String, _>("category").unwrap_or_default(),
-                        "description": row.try_get::<String, _>("description").unwrap_or_default(),
+                        "description": description,
                         "amount_net": decimal_to_string(row.try_get::<Decimal, _>("amount_net").unwrap_or(Decimal::ZERO)),
                         "amount_vat": decimal_to_string(row.try_get::<Decimal, _>("amount_vat").unwrap_or(Decimal::ZERO)),
                         "amount_gross": decimal_to_string(row.try_get::<Decimal, _>("amount_gross").unwrap_or(Decimal::ZERO)),
                         "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
-                        "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
-                        "external_invoice_number": row.try_get::<Option<String>, _>("external_invoice_number").unwrap_or_default(),
+                        "invoice_number": invoice_number,
+                        "external_invoice_number": external_invoice_number,
                         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
                     }))
                 })
@@ -2629,7 +2936,7 @@ async fn create_patient_balance_adjustment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
-    Json(body): Json<CreatePatientBalanceAdjustmentRequest>,
+    body: Result<Json<CreatePatientBalanceAdjustmentRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if !can_manage_patient_balance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
@@ -2637,6 +2944,10 @@ async fn create_patient_balance_adjustment(
     if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
         return resp;
     }
+    let body = match read_body(body) {
+        Ok(body) => body,
+        Err(resp) => return resp,
+    };
     let direction = body.direction.trim().to_lowercase();
     if !matches!(direction.as_str(), "debit" | "credit") {
         return err(
@@ -2834,6 +3145,33 @@ async fn create_patient_balance_adjustment(
             );
         }
     };
+    if let Err(e) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "create_patient_balance_adjustment",
+            Some(auth.user_id),
+            "patient_balance_adjustment",
+            Some(adjustment_id),
+            serde_json::json!({
+                "patient_id": patient_id,
+                "order_id": body.order_id,
+                "direction": direction,
+                "category": category,
+                "amount": decimal_to_string(amount),
+                "currency": currency,
+                "effective_on": effective_on.to_string(),
+                "portal_visible": portal_visible,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, patient_id = %patient_id, adjustment_id = %adjustment_id, "audit patient balance adjustment");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to record balance adjustment",
+        );
+    }
     if let Err(e) = transaction.commit().await {
         tracing::error!(error = %e, patient_id = %patient_id, "commit patient balance adjustment");
         return err(
@@ -2842,22 +3180,6 @@ async fn create_patient_balance_adjustment(
         );
     }
 
-    state.audit_sender.try_send(audit::domain_event(
-        "create_patient_balance_adjustment",
-        Some(auth.user_id),
-        "patient_balance_adjustment",
-        Some(adjustment_id),
-        serde_json::json!({
-            "patient_id": patient_id,
-            "order_id": body.order_id,
-            "direction": direction,
-            "category": category,
-            "amount": decimal_to_string(amount),
-            "currency": currency,
-            "effective_on": effective_on.to_string(),
-            "portal_visible": portal_visible,
-        }),
-    ));
     crate::realtime::publish_patient_event(
         &state,
         Some(auth.user_id),
@@ -2877,7 +3199,7 @@ async fn reverse_patient_balance_adjustment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((patient_id, adjustment_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<ReversePatientBalanceAdjustmentRequest>,
+    body: Result<Json<ReversePatientBalanceAdjustmentRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if !can_manage_patient_balance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
@@ -2885,6 +3207,10 @@ async fn reverse_patient_balance_adjustment(
     if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
         return resp;
     }
+    let body = match read_body(body) {
+        Ok(body) => body,
+        Err(resp) => return resp,
+    };
     let reason = match normalize_optional(Some(body.reason.as_str())) {
         Some(reason) => reason,
         None => {
@@ -3091,6 +3417,28 @@ async fn reverse_patient_balance_adjustment(
             );
         }
     };
+    if let Err(e) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "reverse_patient_balance_adjustment",
+            Some(auth.user_id),
+            "patient_balance_adjustment",
+            Some(adjustment_id),
+            serde_json::json!({
+                "patient_id": patient_id,
+                "reversal_id": reversal_id,
+                "reason": reason,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, patient_id = %patient_id, adjustment_id = %adjustment_id, "audit balance adjustment reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse balance adjustment",
+        );
+    }
     if let Err(e) = transaction.commit().await {
         tracing::error!(error = %e, patient_id = %patient_id, adjustment_id = %adjustment_id, "commit balance adjustment reversal");
         return err(
@@ -3099,17 +3447,6 @@ async fn reverse_patient_balance_adjustment(
         );
     }
 
-    state.audit_sender.try_send(audit::domain_event(
-        "reverse_patient_balance_adjustment",
-        Some(auth.user_id),
-        "patient_balance_adjustment",
-        Some(adjustment_id),
-        serde_json::json!({
-            "patient_id": patient_id,
-            "reversal_id": reversal_id,
-            "reason": reason,
-        }),
-    ));
     crate::realtime::publish_patient_event(
         &state,
         Some(auth.user_id),
@@ -3122,32 +3459,6 @@ async fn reverse_patient_balance_adjustment(
     )
     .await;
     Json(serde_json::json!({ "reversal_id": reversal_id })).into_response()
-}
-
-/// A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, tab or CR as
-/// a formula: such text gets a leading apostrophe (as in the personnel
-/// export). A plain signed number ("-12.50") stays numeric.
-fn neutralise_csv_formula(value: &str) -> String {
-    let plain_number = value.strip_prefix(['+', '-']).is_some_and(|rest| {
-        rest.starts_with(|ch: char| ch.is_ascii_digit())
-            && rest
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',')
-    });
-    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !plain_number {
-        format!("'{value}")
-    } else {
-        value.to_string()
-    }
-}
-
-fn csv_escape(value: &str) -> String {
-    let value = neutralise_csv_formula(value);
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value
-    }
 }
 
 async fn export_patient_financial_ledger(
@@ -3171,14 +3482,18 @@ async fn export_patient_financial_ledger(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     };
+    let currency = match parse_query_currency(query.currency.as_deref()) {
+        Ok(value) => value,
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
+    };
     let margin_allowed = can_read_profit_margin(auth.role);
 
     let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&recipient_sql(
         r#"SELECT ae.id, ae.entry_date, ae.direction, ae.category, ae.description,
+                  ae.entry_kind, ae.metadata,
                   ae.amount_net, ae.amount_vat, ae.amount_gross, ae.currency,
                   invoice.invoice_number, ei.external_invoice_number, o.order_number,
-                  rcpt.value ->> 'name' AS recipient_name,
-                  invoice_recipient_identity(rcpt.value) AS recipient_identity
+                  rcpt.value ->> 'name' AS recipient_name
            FROM accounting_entries ae
            LEFT JOIN invoices invoice ON invoice.id = ae.source_invoice_id
            LEFT JOIN LATERAL (
@@ -3188,6 +3503,7 @@ async fn export_patient_financial_ledger(
            LEFT JOIN orders o ON o.id = ae.order_id
            WHERE ae.patient_id = $1
              AND ($6::text IS NULL OR invoice_recipient_identity(rcpt.value) = $6)
+             AND ($7::text IS NULL OR UPPER(ae.currency) = $7)
              AND ($2::date IS NULL OR ae.entry_date >= $2)
              AND ($3::date IS NULL OR ae.entry_date <= $3)
              AND ($4::uuid IS NULL OR ae.order_id = $4)
@@ -3223,6 +3539,7 @@ async fn export_patient_financial_ledger(
             .map(str::trim)
             .filter(|value| !value.is_empty()),
     )
+    .bind(currency)
     .fetch_all(&state.db)
     .await
     {
@@ -3236,39 +3553,81 @@ async fn export_patient_financial_ledger(
         }
     };
 
+    // German bookkeeping export matching `/accounting/ledger/export`: German
+    // column names and booking terms, DD.MM.YYYY, decimal commas and `;`
+    // (German Excel opens it cleanly), UTF-8 BOM, and formula neutralization.
     let mut csv = String::from(
-        "entry_date,direction,category,description,order_number,invoice_number,external_invoice_number,amount_net,amount_vat,amount_gross,currency,recipient_name,recipient_id\n",
+        "\u{feff}Buchungsdatum;Buchungsart;Zahlungswirksam;Einnahme/Ausgabe;Kategorie;Buchungstext;Auftrag;Rechnung;Gegenrechnung;Eingangsrechnung;Netto;USt.;Brutto;Währung;Rechnungsempfänger\n",
     );
     for row in rows {
         let direction = row.try_get::<String, _>("direction").unwrap_or_default();
         if direction == "expense" && !margin_allowed {
             continue;
         }
+        let entry_date = row
+            .try_get::<NaiveDate, _>("entry_date")
+            .unwrap_or_else(|_| crate::app_time::today());
+        let entry_kind = row.try_get::<String, _>("entry_kind").unwrap_or_default();
+        let description = row.try_get::<String, _>("description").unwrap_or_default();
+        let metadata = row
+            .try_get::<Option<Value>, _>("metadata")
+            .unwrap_or_default()
+            .unwrap_or(Value::Null);
+        let invoice_number = row
+            .try_get::<Option<String>, _>("invoice_number")
+            .unwrap_or_default()
+            .unwrap_or_default();
+        let external_invoice_number = row
+            .try_get::<Option<String>, _>("external_invoice_number")
+            .unwrap_or_default()
+            .unwrap_or_default();
+        let entry = crate::routes::invoices::ledger_text::LedgerEntry {
+            entry_kind: &entry_kind,
+            description: &description,
+            metadata: &metadata,
+            invoice_number: Some(invoice_number.as_str()).filter(|value| !value.is_empty()),
+            external_invoice_number: Some(external_invoice_number.as_str())
+                .filter(|value| !value.is_empty()),
+        };
+        let booking = crate::routes::invoices::ledger_text::german_booking(&entry);
+        let cash_effective = if crate::routes::invoices::ledger_text::is_cash_effective(&entry) {
+            "ja".to_string()
+        } else {
+            "nein".to_string()
+        };
+        let counter_invoice = if crate::routes::invoices::ledger_text::is_credit_transfer(&entry) {
+            metadata
+                .get("payment_reference")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            String::new()
+        };
         let fields = [
-            row.try_get::<NaiveDate, _>("entry_date")
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            direction,
-            row.try_get::<String, _>("category").unwrap_or_default(),
-            row.try_get::<String, _>("description").unwrap_or_default(),
+            crate::routes::invoices::ledger_text::german_date(entry_date),
+            booking.kind,
+            cash_effective,
+            crate::routes::invoices::ledger_text::german_direction(&direction).to_string(),
+            crate::routes::invoices::ledger_text::german_category(
+                &row.try_get::<String, _>("category").unwrap_or_default(),
+            ),
+            booking.text,
             row.try_get::<Option<String>, _>("order_number")
                 .unwrap_or_default()
                 .unwrap_or_default(),
-            row.try_get::<Option<String>, _>("invoice_number")
-                .unwrap_or_default()
-                .unwrap_or_default(),
-            row.try_get::<Option<String>, _>("external_invoice_number")
-                .unwrap_or_default()
-                .unwrap_or_default(),
-            decimal_to_string(
+            invoice_number,
+            counter_invoice,
+            external_invoice_number,
+            crate::routes::invoices::ledger_text::german_amount(
                 row.try_get::<Decimal, _>("amount_net")
                     .unwrap_or(Decimal::ZERO),
             ),
-            decimal_to_string(
+            crate::routes::invoices::ledger_text::german_amount(
                 row.try_get::<Decimal, _>("amount_vat")
                     .unwrap_or(Decimal::ZERO),
             ),
-            decimal_to_string(
+            crate::routes::invoices::ledger_text::german_amount(
                 row.try_get::<Decimal, _>("amount_gross")
                     .unwrap_or(Decimal::ZERO),
             ),
@@ -3277,16 +3636,13 @@ async fn export_patient_financial_ledger(
             row.try_get::<Option<String>, _>("recipient_name")
                 .unwrap_or_default()
                 .unwrap_or_default(),
-            row.try_get::<Option<String>, _>("recipient_identity")
-                .unwrap_or_default()
-                .unwrap_or_default(),
         ];
         csv.push_str(
             &fields
                 .iter()
-                .map(|field| csv_escape(field))
+                .map(|field| crate::routes::invoices::ledger_text::csv_field(field))
                 .collect::<Vec<_>>()
-                .join(","),
+                .join(";"),
         );
         csv.push('\n');
     }
@@ -3302,32 +3658,4 @@ async fn export_patient_financial_ledger(
         csv,
     )
         .into_response()
-}
-
-#[cfg(test)]
-mod csv_escape_tests {
-    use super::csv_escape;
-
-    #[test]
-    fn text_that_starts_a_formula_is_neutralised() {
-        assert_eq!(csv_escape("=1+1"), "'=1+1");
-        assert_eq!(csv_escape("=SUM(A1,A2)"), "\"'=SUM(A1,A2)\"");
-        assert_eq!(csv_escape("+49 170 1"), "'+49 170 1");
-        assert_eq!(
-            csv_escape("-2+3+cmd|' /C calc'!A0"),
-            "'-2+3+cmd|' /C calc'!A0"
-        );
-        assert_eq!(csv_escape("@SUM(A1)"), "'@SUM(A1)");
-        assert_eq!(csv_escape("\t=1"), "'\t=1");
-        assert_eq!(csv_escape("\r=1"), "\"'\r=1\"");
-    }
-
-    #[test]
-    fn amounts_and_plain_text_are_unchanged() {
-        assert_eq!(csv_escape("-12.50"), "-12.50");
-        assert_eq!(csv_escape("12.50"), "12.50");
-        assert_eq!(csv_escape("2026-10-12"), "2026-10-12");
-        assert_eq!(csv_escape("Anna Muster"), "Anna Muster");
-        assert_eq!(csv_escape("Muster, Anna"), "\"Muster, Anna\"");
-    }
 }

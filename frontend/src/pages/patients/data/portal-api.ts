@@ -240,10 +240,13 @@ export function startPortalMolliePayment(invoiceId: string) {
 
 /** The payment's status after the return from Mollie (books a paid one). */
 export function fetchPortalMolliePaymentStatus(invoiceId: string, paymentId: string) {
-  return apiFetch<{ status: string }>(`/me/invoices/${invoiceId}/mollie-payment/${paymentId}`, {
-    forceFresh: true,
-    timeoutMs: 30_000,
-  });
+  return apiFetch<{ status: string; booking_problem?: string | null }>(
+    `/me/invoices/${invoiceId}/mollie-payment/${paymentId}`,
+    {
+      forceFresh: true,
+      timeoutMs: 30_000,
+    },
+  );
 }
 
 export function fetchPortalInvoicePayments(invoiceId: string) {

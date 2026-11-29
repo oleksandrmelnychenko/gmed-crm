@@ -313,6 +313,7 @@ type PatientInvoicesTabProps = {
   patientEmail?: string | null;
   assignments: PatientAssignment[];
   canManageInvoices: boolean;
+  onBalanceChanged?: () => void;
   onOpenInvoice: (invoiceId: string) => void;
   onManageInvoice: (invoice: InvoiceItem) => void;
   statusColors: Record<string, string>;
@@ -740,6 +741,7 @@ function usePatientInvoicesTabContent({
   patientEmail,
   assignments,
   canManageInvoices,
+  onBalanceChanged,
   onOpenInvoice,
   onManageInvoice,
   statusColors,
@@ -782,6 +784,10 @@ function usePatientInvoicesTabContent({
     createBlankBalanceAdjustmentForm(),
   );
   const [balanceAdjustmentBusy, setBalanceAdjustmentBusy] = useState(false);
+  const balanceAdjustmentBusyRef = useRef(false);
+  const assignBusyRef = useRef(false);
+  const consumeBusyRef = useRef(false);
+  const withdrawBusyRef = useRef(false);
   const [balanceAdjustmentError, setBalanceAdjustmentError] = useState("");
   const [reversingBalanceAdjustmentId, setReversingBalanceAdjustmentId] = useState("");
   const [balanceAdjustmentReversalReason, setBalanceAdjustmentReversalReason] = useState("");
@@ -1025,12 +1031,15 @@ function usePatientInvoicesTabContent({
   async function handleCreateBalanceAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
+      balanceAdjustmentBusyRef.current ||
+      balanceAdjustmentBusy ||
       !patientId ||
       !(parseMoneyInput(balanceAdjustmentForm.amount) > 0) ||
       !balanceAdjustmentForm.reason.trim()
     ) {
       return;
     }
+    balanceAdjustmentBusyRef.current = true;
     setBalanceAdjustmentBusy(true);
     setBalanceAdjustmentError("");
     try {
@@ -1050,6 +1059,7 @@ function usePatientInvoicesTabContent({
         }),
       });
       await refreshBalanceWorkspace();
+      onBalanceChanged?.();
       setBalanceAdjustmentForm(
         createBlankBalanceAdjustmentForm(
           accountStatement?.currency ?? balanceAdjustmentForm.currency,
@@ -1065,12 +1075,21 @@ function usePatientInvoicesTabContent({
             : "Не удалось сохранить корректировку",
       );
     } finally {
+      balanceAdjustmentBusyRef.current = false;
       setBalanceAdjustmentBusy(false);
     }
   }
 
   async function handleReverseBalanceAdjustment(adjustmentId: string) {
-    if (!patientId || !balanceAdjustmentReversalReason.trim()) return;
+    if (
+      balanceAdjustmentBusyRef.current ||
+      balanceAdjustmentBusy ||
+      !patientId ||
+      !balanceAdjustmentReversalReason.trim()
+    ) {
+      return;
+    }
+    balanceAdjustmentBusyRef.current = true;
     setBalanceAdjustmentBusy(true);
     setBalanceAdjustmentError("");
     try {
@@ -1085,6 +1104,7 @@ function usePatientInvoicesTabContent({
         },
       );
       await refreshBalanceWorkspace();
+      onBalanceChanged?.();
       setReversingBalanceAdjustmentId("");
       setBalanceAdjustmentReversalReason("");
       setBalanceAdjustmentReversalRequestId("");
@@ -1097,13 +1117,15 @@ function usePatientInvoicesTabContent({
             : "Не удалось сторнировать корректировку",
       );
     } finally {
+      balanceAdjustmentBusyRef.current = false;
       setBalanceAdjustmentBusy(false);
     }
   }
 
   async function handleAssignPackage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!patientId || !assignForm.packageId) return;
+    if (assignBusyRef.current || assignBusy || !patientId || !assignForm.packageId) return;
+    assignBusyRef.current = true;
     setAssignBusy(true);
     setAssignError("");
     try {
@@ -1125,6 +1147,7 @@ function usePatientInvoicesTabContent({
     } catch (error) {
       setAssignError(packageErrorMessage(error, lang, t.patient_invoices_error_assign_package));
     } finally {
+      assignBusyRef.current = false;
       setAssignBusy(false);
     }
   }
@@ -1211,12 +1234,13 @@ function usePatientInvoicesTabContent({
 
   async function handleConsumePackage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!patientId || !consumeTargetId) return;
+    if (consumeBusyRef.current || consumeBusy || !patientId || !consumeTargetId) return;
     const quantity = Number(consumeForm.quantity.replace(",", "."));
     if (!Number.isFinite(quantity) || quantity <= 0) {
       setConsumeError(t.patient_invoices_error_quantity_positive);
       return;
     }
+    consumeBusyRef.current = true;
     setConsumeBusy(true);
     setConsumeError("");
     try {
@@ -1238,6 +1262,7 @@ function usePatientInvoicesTabContent({
     } catch (error) {
       setConsumeError(packageErrorMessage(error, lang, t.patient_invoices_error_record_consumption));
     } finally {
+      consumeBusyRef.current = false;
       setConsumeBusy(false);
     }
   }
@@ -1274,7 +1299,8 @@ function usePatientInvoicesTabContent({
 
   /** An approved overage nothing can bill is taken back with a reason (QA 2026-11-01, Y2 B2). */
   async function handleWithdrawApprovedOverage() {
-    if (!patientId || !withdrawTarget) return;
+    if (withdrawBusyRef.current || withdrawBusy || !patientId || !withdrawTarget) return;
+    withdrawBusyRef.current = true;
     setWithdrawBusy(true);
     setWithdrawError("");
     try {
@@ -1296,6 +1322,7 @@ function usePatientInvoicesTabContent({
     } catch (error) {
       setWithdrawError(packageErrorMessage(error, lang, t.common_error));
     } finally {
+      withdrawBusyRef.current = false;
       setWithdrawBusy(false);
     }
   }
@@ -1389,7 +1416,9 @@ function usePatientInvoicesTabContent({
   // Like the server: overdue once the due date lies before today in Berlin.
   const invoiceIsOverdue = (invoice: InvoiceItem) =>
     invoice.status === "overdue" ||
-    (Boolean(appDateKeyOf(invoice.due_date)) &&
+    (invoice.status !== "draft" &&
+      invoice.status !== "cancelled" &&
+      Boolean(appDateKeyOf(invoice.due_date)) &&
       moneyValueNumber(invoice.balance_due) > 0 &&
       appDateKeyOf(invoice.due_date) < appDateKey());
   const invoiceColumns = useMemo<ColumnDef<InvoiceItem>[]>(
@@ -2419,6 +2448,53 @@ function usePatientInvoicesTabContent({
         </AdminToolbar>
         </WritableScope>
 
+      {tabLoading ? (
+        <TabLoader />
+      ) : (
+        <DataTableSurface
+          rows={filteredInvoices}
+          columns={invoiceColumns}
+          rowId={(invoice) => invoice.id}
+          dictionary={t as unknown as Record<string, string>}
+          emptyState={<EmptyCell>{t.patient_invoices_no_invoices}</EmptyCell>}
+          onRowClick={(invoice) => onOpenInvoice(invoice.id)}
+          rowAccent={(invoice) => invoiceAccentClass(invoice.display_status ?? invoice.status)}
+          toolbarStart={
+            <>
+              <span className="flex shrink-0 items-center gap-2 self-center text-[13px] font-semibold tracking-tight text-foreground">
+              <SectionHeading icon={BellRing}>{t.patient_invoices_payment_followup}</SectionHeading>
+              </span>
+              <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
+            </>
+          }
+          rowActions={(invoice) => (
+            <RowActionsMenu
+              label={t.table_actions}
+              items={[
+                {
+                  key: "open",
+                  label: t.patient_invoices_open,
+                  icon: <ExternalLink className="size-3.5" />,
+                  onSelect: () => onOpenInvoice(invoice.id),
+                },
+                ...(canManageInvoices
+                  ? [
+                      {
+                        key: "billing",
+                        label: t.patient_invoices_manage_billing,
+                        icon: <CircleDollarSign className="size-3.5" />,
+                        onSelect: () => onManageInvoice(invoice),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+          rowActionsWidth={44}
+          pagination={{ resetKey: filteredInvoices.map((invoice) => invoice.id).join(":") }}
+        />
+      )}
+
       {accountStatement ? (
         <>
           <section className="overflow-hidden rounded-lg border border-border/70 bg-card">
@@ -2645,6 +2721,15 @@ function usePatientInvoicesTabContent({
               </div>
             )}
           </section>
+          <details className="overflow-hidden rounded-xl border border-border/70 bg-card">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+              <SectionHeading icon={ArrowLeftRight}>
+                {lang === "de"
+                  ? `Kontobewegungen & Belege (${accountMovements.length})`
+                  : `Движения взаиморасчётов и документы (${accountMovements.length})`}
+              </SectionHeading>
+            </summary>
+            <div className="space-y-3 border-t border-border/60 p-3">
           <DataTableSurface
             rows={accountMovements}
             columns={accountMovementColumns}
@@ -2687,12 +2772,17 @@ function usePatientInvoicesTabContent({
                 >
                   <option value="all">{lang === "de" ? "Alle Buchungen" : "Все операции"}</option>
                   <option value="invoice">{accountMovementKindLabel({ kind: "invoice", description: "" }, lang)}</option>
+                  <option value="credit_note">{accountMovementKindLabel({ kind: "credit_note", description: "" }, lang)}</option>
+                  <option value="credit_note_reversal">{accountMovementKindLabel({ kind: "credit_note_reversal", description: "" }, lang)}</option>
+                  <option value="storno">{accountMovementKindLabel({ kind: "storno", description: "" }, lang)}</option>
                   <option value="payment">{accountMovementKindLabel({ kind: "payment", description: "" }, lang)}</option>
                   <option value="payment_reversal">{accountMovementKindLabel({ kind: "payment_reversal", description: "" }, lang)}</option>
                   <option value="refund">{accountMovementKindLabel({ kind: "refund", description: "" }, lang)}</option>
                   <option value="refund_reversal">{accountMovementKindLabel({ kind: "refund_reversal", description: "" }, lang)}</option>
                   <option value="credit_transfer_out">{accountMovementKindLabel({ kind: "credit_transfer_out", description: "" }, lang)}</option>
                   <option value="credit_transfer_in">{accountMovementKindLabel({ kind: "credit_transfer_in", description: "" }, lang)}</option>
+                  <option value="credit_transfer_out_reversal">{accountMovementKindLabel({ kind: "credit_transfer_out_reversal", description: "" }, lang)}</option>
+                  <option value="credit_transfer_in_reversal">{accountMovementKindLabel({ kind: "credit_transfer_in_reversal", description: "" }, lang)}</option>
                   <option value="balance_adjustment">{accountMovementKindLabel({ kind: "balance_adjustment", description: "" }, lang)}</option>
                   <option value="balance_adjustment_reversal">{accountMovementKindLabel({ kind: "balance_adjustment_reversal", description: "" }, lang)}</option>
                   <option value="external_receivable">{accountMovementKindLabel({ kind: "external_receivable", description: "" }, lang)}</option>
@@ -2700,6 +2790,8 @@ function usePatientInvoicesTabContent({
                   <option value="external_allocation_reversal">{accountMovementKindLabel({ kind: "external_allocation_reversal", description: "" }, lang)}</option>
                   <option value="external_rebilling_waived">{accountMovementKindLabel({ kind: "external_rebilling_waived", description: "" }, lang)}</option>
                   <option value="external_rebilling_waiver_reversal">{accountMovementKindLabel({ kind: "external_rebilling_waiver_reversal", description: "" }, lang)}</option>
+                  <option value="termination_uninvoiced">{accountMovementKindLabel({ kind: "termination_uninvoiced", description: "" }, lang)}</option>
+                  <option value="termination_to_credit">{accountMovementKindLabel({ kind: "termination_to_credit", description: "" }, lang)}</option>
                 </NativeComboboxSelect>
               </>
             }
@@ -2729,6 +2821,8 @@ function usePatientInvoicesTabContent({
               resetKey: accountStatement.items.map((item) => `${item.kind}:${item.id}`).join(":"),
             }}
           />
+            </div>
+          </details>
         </>
       ) : null}
 
@@ -3579,6 +3673,7 @@ function usePatientInvoicesTabContent({
         <TabLoader />
       ) : (
         <DataTableSurface
+          surfaceClassName="mt-3"
           rows={filteredServicePackages}
           columns={servicePackageColumns}
           rowId={(item) =>
@@ -3667,75 +3762,25 @@ function usePatientInvoicesTabContent({
         </div>
       ) : null}
 
-      {tabLoading ? (
-        <TabLoader />
-      ) : (
-        <DataTableSurface
-          surfaceClassName="mt-3"
-          rows={ledgerEntries}
-          columns={ledgerColumns}
-          rowId={(entry) => entry.id}
-          dictionary={t as unknown as Record<string, string>}
-          emptyState={<EmptyCell>{t.patient_invoices_no_ledger_entries}</EmptyCell>}
-          toolbarStart={
-            <>
-              <span className="flex shrink-0 items-center gap-2 self-center text-[13px] font-semibold tracking-tight text-foreground">
-              <SectionHeading icon={BookOpen}>{t.patient_invoices_accounting_ledger}</SectionHeading>
-              </span>
-              <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
-            </>
-          }
-          pagination={{ resetKey: ledgerEntries.map((entry) => entry.id).join(":") }}
-        />
-      )}
-
-      {tabLoading ? (
-        <TabLoader />
-      ) : (
-        <DataTableSurface
-          surfaceClassName="mt-3"
-          rows={filteredInvoices}
-          columns={invoiceColumns}
-          rowId={(invoice) => invoice.id}
-          dictionary={t as unknown as Record<string, string>}
-          emptyState={<EmptyCell>{t.patient_invoices_no_invoices}</EmptyCell>}
-          onRowClick={(invoice) => onOpenInvoice(invoice.id)}
-          rowAccent={(invoice) => invoiceAccentClass(invoice.display_status ?? invoice.status)}
-          toolbarStart={
-            <>
-              <span className="flex shrink-0 items-center gap-2 self-center text-[13px] font-semibold tracking-tight text-foreground">
-              <SectionHeading icon={BellRing}>{t.patient_invoices_payment_followup}</SectionHeading>
-              </span>
-              <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
-            </>
-          }
-          rowActions={(invoice) => (
-            <RowActionsMenu
-              label={t.table_actions}
-              items={[
-                {
-                  key: "open",
-                  label: t.patient_invoices_open,
-                  icon: <ExternalLink className="size-3.5" />,
-                  onSelect: () => onOpenInvoice(invoice.id),
-                },
-                ...(canManageInvoices
-                  ? [
-                      {
-                        key: "billing",
-                        label: t.patient_invoices_manage_billing,
-                        icon: <CircleDollarSign className="size-3.5" />,
-                        onSelect: () => onManageInvoice(invoice),
-                      },
-                    ]
-                  : []),
-              ]}
+      {!tabLoading && ledgerEntries.length > 0 ? (
+        <details className="mt-3 overflow-hidden rounded-xl border border-border/70 bg-card">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+            <SectionHeading icon={BookOpen}>
+              {t.patient_invoices_accounting_ledger} ({ledgerEntries.length})
+            </SectionHeading>
+          </summary>
+          <div className="border-t border-border/60 p-3">
+            <DataTableSurface
+              rows={ledgerEntries}
+              columns={ledgerColumns}
+              rowId={(entry) => entry.id}
+              dictionary={t as unknown as Record<string, string>}
+              emptyState={<EmptyCell>{t.patient_invoices_no_ledger_entries}</EmptyCell>}
+              pagination={{ resetKey: ledgerEntries.map((entry) => entry.id).join(":") }}
             />
-          )}
-          rowActionsWidth={44}
-          pagination={{ resetKey: filteredInvoices.map((invoice) => invoice.id).join(":") }}
-        />
-      )}
+          </div>
+        </details>
+      ) : null}
     </TabsContent>
   );
 }

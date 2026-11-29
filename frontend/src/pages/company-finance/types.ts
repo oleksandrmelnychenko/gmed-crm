@@ -70,6 +70,7 @@ export type CompanyProviderLiability = {
   patient_name: string;
   provider_id: string | null;
   provider_name: string | null;
+  updated_at?: string | null;
 };
 
 export type CompanyProviderPosition = {
@@ -123,6 +124,7 @@ export type CompanyProviderSettlement = {
   latest_payment_on: string | null;
   payment_count: number;
   transactions: CompanyProviderPaymentTransaction[];
+  updated_at?: string | null;
 };
 
 export type CompanyProviderStatementMovement = {

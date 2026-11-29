@@ -248,11 +248,13 @@ impl AuditSender {
     }
 
     /// Queue an event. Never blocks. On channel saturation the event is
-    /// dropped and a warning is logged.
+    /// dropped, logged, and counted via `gmed_audit_events_dropped_total`.
     pub fn try_send(&self, event: AuditEvent) {
         match &self.inner {
             SenderInner::Real { tx, .. } => {
                 if let Err(e) = tx.try_send(event) {
+                    metrics::counter!(crate::business_metrics::AUDIT_EVENTS_DROPPED_TOTAL)
+                        .increment(1);
                     tracing::warn!(error = %e, "audit_log channel saturated, event dropped");
                 }
             }
@@ -264,11 +266,19 @@ impl AuditSender {
     /// sender get a deterministic but meaningless salt — the resulting
     /// hash still round-trips under equality checks.
     pub fn hash_ip(&self, ip: IpAddr) -> String {
-        let salt = match &self.inner {
+        hash_client_ip(ip, self.salt())
+    }
+
+    /// Keyed HMAC-SHA256 subject identifier for `login_attempt_throttle`.
+    pub fn hash_login_subject(&self, email: &str) -> String {
+        crate::auth::login_throttle::subject_hash_with_salt(email, self.salt())
+    }
+
+    fn salt(&self) -> &str {
+        match &self.inner {
             SenderInner::Real { ip_salt, .. } => ip_salt.as_str(),
             SenderInner::NoOp => "noop-salt",
-        };
-        hash_client_ip(ip, salt)
+        }
     }
 
     /// Parse a string-form IP (for example from `X-Forwarded-For`) and
@@ -352,27 +362,90 @@ pub fn domain_diff_event(
     }
 }
 
-/// Start the background writer task and return a sender handle.
-pub fn spawn_writer(pool: DbPool, ip_salt: String) -> AuditSender {
-    let (tx, mut rx) = mpsc::channel::<AuditEvent>(CHANNEL_CAPACITY);
+/// Shutdown handle for the background audit writer task. Calling
+/// [`Self::shutdown`] signals the writer to stop accepting new events, drains
+/// all queued events to PostgreSQL, and waits for completion up to a bounded
+/// timeout so graceful restarts do not drop in-flight audit rows.
+pub struct AuditWriterHandle {
+    drain_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
 
-    tokio::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            if let Err(e) = write_event(&pool, &event).await {
-                // Never panic on a failed audit write — log and continue
-                // so the writer task stays up. The DB error will surface
-                // in the log backend and alerting.
-                tracing::error!(error = %e, action = %event.action, "failed to persist audit_log row");
+impl AuditWriterHandle {
+    pub async fn shutdown(mut self) {
+        if let Some(tx) = self.drain_tx.take() {
+            let _ = tx.send(());
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(5), &mut self.task).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "audit_log writer task failed on shutdown")
+            }
+            Err(_) => {
+                tracing::warn!("audit_log writer timed out draining queued events on shutdown")
+            }
+        }
+    }
+}
+
+/// Start the background writer task and return both the sender handle and a
+/// graceful-shutdown drain handle.
+pub fn spawn_writer_with_handle(pool: DbPool, ip_salt: String) -> (AuditSender, AuditWriterHandle) {
+    let (tx, mut rx) = mpsc::channel::<AuditEvent>(CHANNEL_CAPACITY);
+    let (drain_tx, mut drain_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let task = tokio::spawn(async move {
+        let mut drain_armed = true;
+        loop {
+            tokio::select! {
+                maybe_event = rx.recv() => {
+                    let Some(event) = maybe_event else {
+                        break;
+                    };
+                    if let Err(e) = write_event(&pool, &event).await {
+                        tracing::error!(error = %e, action = %event.action, "failed to persist audit_log row");
+                    }
+                }
+                drain_result = &mut drain_rx, if drain_armed => {
+                    match drain_result {
+                        Ok(()) => {
+                            rx.close();
+                            while let Some(event) = rx.recv().await {
+                                if let Err(e) = write_event(&pool, &event).await {
+                                    tracing::error!(error = %e, action = %event.action, "failed to flush audit_log row on shutdown");
+                                }
+                            }
+                            break;
+                        }
+                        Err(_) => {
+                            // Caller discarded AuditWriterHandle (e.g. spawn_writer in tests):
+                            // keep draining until every AuditSender clone is dropped.
+                            drain_armed = false;
+                        }
+                    }
+                }
             }
         }
     });
 
-    AuditSender {
-        inner: SenderInner::Real {
-            tx,
-            ip_salt: Arc::new(ip_salt),
+    (
+        AuditSender {
+            inner: SenderInner::Real {
+                tx,
+                ip_salt: Arc::new(ip_salt),
+            },
         },
-    }
+        AuditWriterHandle {
+            drain_tx: Some(drain_tx),
+            task,
+        },
+    )
+}
+
+/// Start the background writer task and return a sender handle.
+pub fn spawn_writer(pool: DbPool, ip_salt: String) -> AuditSender {
+    let (sender, _handle) = spawn_writer_with_handle(pool, ip_salt);
+    sender
 }
 
 /// Write an audit row inside the caller's transaction, for a change whose
@@ -464,7 +537,17 @@ pub async fn purge_expired(pool: &DbPool) -> Result<AuditRetentionReport, sqlx::
         WHERE (action = 'http_request'
                AND created_at < now() - make_interval(days => $1))
            OR (action <> 'http_request'
+               AND entity_type NOT IN (
+                   'invoice', 'external_invoice', 'payment', 'mollie_payment',
+                   'financial_account', 'company_financial_account', 'financial_account_transfer',
+                   'tax_profile', 'datev', 'accounting_entry', 'credit_note', 'dunning',
+                   'provider_settlement', 'concierge_expense',
+                   'patient', 'document', 'consent', 'privacy_request', 'clinical_record',
+                   'personnel_integrity', 'key_rotation'
+               )
                AND created_at < now() - make_interval(days => $2))
+           OR (action <> 'http_request'
+               AND created_at < now() - make_interval(days => 3650))
         "#,
     )
     .bind(technical_days as i32)
@@ -514,6 +597,7 @@ pub async fn middleware(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip());
+    let client_ip = crate::rate_limit::effective_client_ip(request.headers(), peer_ip);
 
     let started = std::time::Instant::now();
     let response = next.run(request).await;
@@ -541,7 +625,7 @@ pub async fn middleware(
         context: merged_context,
         old_value: annotation.old_value,
         new_value: annotation.new_value,
-        ip_hash: peer_ip.map(|ip| state.audit_sender.hash_ip(ip)),
+        ip_hash: client_ip.map(|ip| state.audit_sender.hash_ip(ip)),
     };
     state.audit_sender.try_send(event);
 

@@ -121,7 +121,7 @@ export type PortalInvoiceItem = {
   id: string;
   quote_id: string | null;
   quote_number: string | null;
-  order_id: string;
+  order_id: string | null;
   order_number: string;
   patient_id: string;
   invoice_number: string;
@@ -131,6 +131,8 @@ export type PortalInvoiceItem = {
   display_status?: string;
   /** A released invoice cancelled later has its cancellation document. */
   has_storno_document?: boolean;
+  /** Detail payload: cancellation document object, or `null` when none exists. */
+  storno_document?: Record<string, unknown> | null;
   issued_at: string;
   due_date: string | null;
   total_net: unknown;
@@ -385,14 +387,28 @@ export function portalInvoiceNeedsPaymentProof(
 }
 
 /**
- * A paid, cancelled or fully credited invoice asks for no payment proof: the
- * portal shows none instead of «Не загружено» (QA 2026-11-15, A-7).
+ * A cancelled invoice only has a downloadable Storno PDF when the detail payload
+ * carries a non-null `storno_document` (or the list payload sets `has_storno_document: true`).
+ */
+export function portalInvoiceHasStornoDocument(
+  invoice: Pick<PortalInvoiceItem, "status" | "storno_document" | "has_storno_document">,
+): boolean {
+  if (invoice.status !== "cancelled") return false;
+  if (invoice.storno_document !== undefined) return Boolean(invoice.storno_document);
+  return invoice.has_storno_document === true;
+}
+
+/**
+ * A paid, cancelled, fully credited, or zero-due / advance-covered invoice asks
+ * for no payment proof: the portal shows none instead of «Не загружено» (QA 2026-11-15, A-7).
  */
 export function portalInvoiceNeedsNoPaymentProof(
-  invoice: Pick<PortalInvoiceItem, "status" | "display_status">,
+  invoice: Pick<PortalInvoiceItem, "status" | "display_status">
+    & Partial<Pick<PortalInvoiceItem, "amount_to_pay" | "balance_due">>,
 ): boolean {
   return ["paid", "cancelled", "credited"].includes(invoice.display_status ?? invoice.status)
-    || ["paid", "cancelled"].includes(invoice.status);
+    || ["paid", "cancelled"].includes(invoice.status)
+    || portalInvoiceNothingToPay(invoice);
 }
 
 /**
@@ -442,14 +458,16 @@ export function portalThirdPartyPayerLabel(
 
 /** The patient's own open balance per currency: visible, not cancelled, not paid by a third party. */
 export function portalOwnOpenBalances(
-  invoices: readonly Pick<PortalInvoiceItem, "currency" | "status" | "balance_due" | "third_party_payer" | "portal_visibility">[],
+  invoices: readonly (Pick<PortalInvoiceItem, "currency" | "status" | "balance_due" | "third_party_payer" | "portal_visibility">
+    & Partial<Pick<PortalInvoiceItem, "amount_to_pay">>)[],
 ): Map<string, number> {
   const totals = new Map<string, number>();
   for (const invoice of invoices) {
     if (invoice.portal_visibility?.amounts_visible_to_patient === false) continue;
     if (invoice.status === "cancelled" || portalInvoiceIsThirdParty(invoice)) continue;
     const currency = invoice.currency ?? "EUR";
-    totals.set(currency, roundedAmount((totals.get(currency) ?? 0) + Number(invoice.balance_due ?? 0)));
+    const due = Math.max(0, Number(invoice.amount_to_pay ?? invoice.balance_due ?? 0));
+    totals.set(currency, roundedAmount((totals.get(currency) ?? 0) + due));
   }
   return totals;
 }
@@ -591,7 +609,7 @@ export type PortalSubscriptionService = {
 
 export type PortalSubscriptionFinancial = {
   scope: "linked_order";
-  status: "not_invoiced" | "open" | "partially_paid" | "paid" | "overdue";
+  status: "not_invoiced" | "open" | "partially_paid" | "paid" | "overdue" | "amount_hidden";
   visible_invoice_count: number;
   linked_subscription_count: number;
   amounts_visible: boolean;
@@ -1297,9 +1315,9 @@ export function formatPortalFileSize(value?: number | null) {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatPortalCurrency(value: unknown, currency = "EUR") {
+export function formatPortalCurrency(value: unknown, currency?: string | null) {
   if (value === null || value === undefined) return portalNotSetLabel();
-  return formatMoneyAmount(value, currency);
+  return formatMoneyAmount(value, currency || "EUR");
 }
 
 export function privacyRequestLabel(value: string) {
@@ -1618,16 +1636,42 @@ export function usePortalLabels() {
 }
 
 /** What Mollie reports after the return to «Мои счета». */
-export type PortalMollieStatus = "paid" | "open" | "pending" | "authorized" | "canceled" | "expired" | "failed" | "unknown";
+export type PortalMollieStatus =
+  | "paid"
+  | "open"
+  | "pending"
+  | "authorized"
+  | "canceled"
+  | "expired"
+  | "failed"
+  | "unknown"
+  | "error";
 
-/** The notice after the return from Mollie: paid, still processing, or not paid. */
+/** The notice after the return from Mollie: paid, still processing, failed, or poll error. */
 export function portalMollieReturnNotice(
   status: PortalMollieStatus | string,
   lang: string,
+  bookingProblem?: string | null,
 ): { tone: "success" | "info" | "error"; text: string } {
   const de = lang === "de";
+  if (bookingProblem && bookingProblem !== "authorized_capture_required") {
+    return {
+      tone: "error",
+      text: de
+        ? "Die Zahlung ist bei Mollie eingegangen, konnte dieser Rechnung jedoch nicht automatisch zugeordnet werden. Unsere Buchhaltung prüft den Vorgang."
+        : "Оплата прошла в Mollie, но не могла быть автоматически зачислена на этот счёт. Бухгалтерия проверит операцию.",
+    };
+  }
   if (status === "paid") {
     return { tone: "success", text: de ? "Zahlung erhalten. Vielen Dank!" : "Оплата получена. Спасибо!" };
+  }
+  if (status === "error") {
+    return {
+      tone: "error",
+      text: de
+        ? "Der Zahlungsstatus konnte derzeit nicht abgerufen werden. Bitte aktualisieren Sie die Seite, um den Status erneut zu prüfen."
+        : "Не удалось проверить статус оплаты. Нажмите «Обновить», чтобы проверить статус повторно.",
+    };
   }
   if (status === "canceled" || status === "expired" || status === "failed") {
     return {

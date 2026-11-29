@@ -46,7 +46,7 @@ export function financeAmount(value: bigint): string {
 function addMovement(period: PatientFinancePeriod, movement: PatientAccountMovement) {
   const signed = financeCents(movement.debit) - financeCents(movement.credit);
   switch (movement.kind) {
-    case "invoice": case "credit_note": case "credit_note_reversal": period.invoices += signed; break;
+    case "invoice": case "credit_note": case "credit_note_reversal": case "storno": period.invoices += signed; break;
     case "payment": case "payment_reversal": period.payments -= signed; break;
     case "refund": case "refund_reversal": period.refunds += signed; break;
     // A credit transfer between two invoices is neither a receipt nor a

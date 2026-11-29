@@ -43,6 +43,7 @@ import {
   settlementBalanceTone,
   settlementLineStatusLabel,
   settlementStatusLabel,
+  settlementWarningLabel,
   toAmount,
 } from "./model";
 
@@ -470,7 +471,7 @@ export function TerminationSettlementCard({
         <Banner tone="warning">
           <ul className="list-disc pl-4">
             {settlement.current.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{settlementWarningLabel(warning, lang)}</li>
             ))}
           </ul>
         </Banner>

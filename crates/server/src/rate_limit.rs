@@ -50,10 +50,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::HeaderMap;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Request};
 use tower_governor::GovernorLayer;
+use tower_governor::errors::GovernorError;
 use tower_governor::governor::GovernorConfigBuilder;
-use tower_governor::key_extractor::{PeerIpKeyExtractor, SmartIpKeyExtractor};
+use tower_governor::key_extractor::{KeyExtractor, PeerIpKeyExtractor};
 
 /// Allowed auth request burst before the bucket begins throttling.
 const AUTH_BURST: u32 = 10;
@@ -63,11 +65,24 @@ const AUTH_REFILL: Duration = Duration::from_secs(6);
 
 /// Allowed general request burst.
 const GENERAL_BURST: u32 = 600;
-/// Refill interval for the general bucket — one token every 600 ms gives
-/// a steady-state of 100 requests per minute after the initial burst.
+/// Refill interval for the general bucket — one token every 100 ms gives
+/// a steady-state of 600 requests per minute after the initial burst.
 const GENERAL_REFILL: Duration = Duration::from_millis(100);
 
+/// Public pay link (`/public/pay/{token}`): protects outbound Mollie API quota
+/// while still allowing a payer to return and poll a few times.
+const PAY_LINK_BURST: u32 = 20;
+const PAY_LINK_REFILL: Duration = Duration::from_secs(2);
+
+/// Mollie webhook (`/public/mollie/webhook`): own bucket so Mollie's delivery
+/// servers are neither starved by general traffic nor abusable at 600 req/min.
+const WEBHOOK_BURST: u32 = 60;
+const WEBHOOK_REFILL: Duration = Duration::from_secs(1);
+
 fn limiter_disabled_for_e2e() -> bool {
+    if crate::config::is_production_env_from_process() {
+        return false;
+    }
     std::env::var("ENABLE_E2E_SUPPORT")
         .ok()
         .as_deref()
@@ -79,6 +94,76 @@ fn trust_forwarded_headers() -> bool {
         .ok()
         .as_deref()
         .is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes" | "YES"))
+}
+
+/// True for private, loopback, link-local, or ULA addresses used by trusted
+/// internal proxy hops (Caddy / nginx / Docker bridge).
+pub(crate) fn is_proxy_internal_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                // RFC 6598 CGNAT (100.64.0.0/10) often used for container/mesh overlays
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+        }
+    }
+}
+
+/// Resolve the effective client IP for audit and security logging, honouring
+/// forwarded headers only when `TRUST_FORWARDED_HEADERS=true` and the direct
+/// peer is an internal proxy hop.
+pub(crate) fn effective_client_ip(headers: &HeaderMap, peer_ip: Option<IpAddr>) -> Option<IpAddr> {
+    if trust_forwarded_headers() && peer_ip.is_none_or(is_proxy_internal_ip) {
+        extract_forwarded_client_ip(headers).or(peer_ip)
+    } else {
+        peer_ip
+    }
+}
+
+/// Right-to-left proxy-hop peeling on `X-Forwarded-For` (falling back to
+/// `X-Real-IP`), immune to spoofed leftmost entries. Only call when the
+/// immediate peer is a trusted proxy or `TRUST_FORWARDED_HEADERS` is enabled.
+pub(crate) fn extract_forwarded_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let parsed: Vec<IpAddr> = xff
+            .split(',')
+            .filter_map(|part| part.trim().parse::<IpAddr>().ok())
+            .map(|ip| ip.to_canonical())
+            .collect();
+        if !parsed.is_empty() {
+            if let Some(&edge_client) = parsed.iter().rev().find(|ip| !is_proxy_internal_ip(**ip)) {
+                return Some(edge_client);
+            }
+            return Some(parsed[0]);
+        }
+    }
+    headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+}
+
+/// Extract the client IP using right-to-left proxy hop peeling on
+/// `X-Forwarded-For` so a client-spoofed leftmost entry cannot bypass rate
+/// limits or IP allowlists. Falls back to `X-Real-IP`, then TCP peer.
+fn extract_client_ip_with(
+    trust_forwarded: bool,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> Option<IpAddr> {
+    if trust_forwarded && let Some(ip) = extract_forwarded_client_ip(headers) {
+        return Some(ip);
+    }
+    peer.map(|addr| addr.ip().to_canonical())
 }
 
 /// The client address the sign-in handlers use (IP allow-list, sign-in
@@ -95,18 +180,25 @@ fn client_ip_with(
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
 ) -> Option<String> {
-    if trust_forwarded {
-        let forwarded = headers
-            .get("x-forwarded-for")
-            .or_else(|| headers.get("x-real-ip"))
-            .and_then(|value| value.to_str().ok())
-            .map(|value| value.split(',').next().unwrap_or(value).trim())
-            .and_then(|value| value.parse::<IpAddr>().ok());
-        if let Some(ip) = forwarded {
-            return Some(ip.to_canonical().to_string());
-        }
+    extract_client_ip_with(trust_forwarded, headers, peer).map(|ip| ip.to_string())
+}
+
+/// Rate-limit key extractor that applies the exact same right-to-left trusted
+/// proxy peeling as [`client_ip`], ignoring attacker-controlled `Forwarded`
+/// headers and leftmost spoofed `X-Forwarded-For` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrustedProxyIpKeyExtractor;
+
+impl KeyExtractor for TrustedProxyIpKeyExtractor {
+    type Key = IpAddr;
+
+    fn extract<T>(&self, req: &Request<T>) -> Result<Self::Key, GovernorError> {
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        extract_client_ip_with(true, req.headers(), peer).ok_or(GovernorError::UnableToExtractKey)
     }
-    peer.map(|addr| addr.ip().to_canonical().to_string())
 }
 
 fn build_and_wrap<S>(router: Router<S>, burst: u32, refill: Duration) -> Router<S>
@@ -117,15 +209,11 @@ where
         return router;
     }
 
-    // `SmartIpKeyExtractor` and `PeerIpKeyExtractor` produce differently
-    // parameterised `GovernorConfig<K, _>`, so each branch builds and
-    // attaches the layer independently. The arms share no state — the
-    // duplication is fine.
     if trust_forwarded_headers() {
         let config = GovernorConfigBuilder::default()
             .period(refill)
             .burst_size(burst)
-            .key_extractor(SmartIpKeyExtractor)
+            .key_extractor(TrustedProxyIpKeyExtractor)
             .finish()
             .expect("rate-limit quota constants are static and non-zero");
         router.layer(GovernorLayer::new(config))
@@ -156,6 +244,22 @@ where
     build_and_wrap(router, GENERAL_BURST, GENERAL_REFILL)
 }
 
+/// Wrap the public pay-link router in a tighter per-IP limiter.
+pub fn apply_pay_link<S>(router: Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    build_and_wrap(router, PAY_LINK_BURST, PAY_LINK_REFILL)
+}
+
+/// Wrap the public payment webhook router in its own per-IP limiter.
+pub fn apply_webhook<S>(router: Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    build_and_wrap(router, WEBHOOK_BURST, WEBHOOK_REFILL)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +286,16 @@ mod tests {
         headers.insert("x-forwarded-for", "203.0.113.7, 10.0.0.2".parse().unwrap());
         let peer: SocketAddr = "192.0.2.1:40000".parse().unwrap();
 
+        assert_eq!(
+            client_ip_with(true, &headers, Some(peer)).as_deref(),
+            Some("203.0.113.7")
+        );
+        // Spoofed leftmost X-Forwarded-For entry must be ignored in favour of
+        // the rightmost public edge client observed by the reverse proxy.
+        headers.insert(
+            "x-forwarded-for",
+            "198.51.100.99, 203.0.113.7, 10.0.0.2".parse().unwrap(),
+        );
         assert_eq!(
             client_ip_with(true, &headers, Some(peer)).as_deref(),
             Some("203.0.113.7")

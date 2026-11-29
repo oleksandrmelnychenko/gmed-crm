@@ -106,6 +106,34 @@ async fn parse_invoice(Extension(auth): Extension<AuthUser>, request: Request) -
     }
 }
 
+fn is_valid_xml_invoice_result(result: &Value) -> bool {
+    if result["source_format"] != "xml" || result["structured"]["import_allowed"] != true {
+        return false;
+    }
+    let fields = &result["fields"];
+    let required_present = [
+        "external_invoice_number",
+        "invoice_date",
+        "amount_gross",
+        "currency",
+    ]
+    .iter()
+    .all(|key| {
+        fields[key]
+            .as_str()
+            .is_some_and(|value| !value.trim().is_empty())
+    });
+    if !required_present {
+        return false;
+    }
+    let has_currency_mismatch = result["warnings"].as_array().is_some_and(|warnings| {
+        warnings
+            .iter()
+            .any(|warning| warning.as_str() == Some("structured_currency_mismatch"))
+    });
+    !has_currency_mismatch
+}
+
 // Invoice XML is the only exception to the shared active-document upload ban.
 // Re-validate the exact bytes server-side before storing them as a binary
 // download. Preview state supplied by the browser is never trusted here.
@@ -128,7 +156,7 @@ pub(crate) async fn validate_xml_invoice_source(data: &[u8]) -> Result<(), Respo
         ));
     }
     let result = proxy_invoice(&url, &key, "application/xml", data.to_vec()).await?;
-    if result["source_format"] != "xml" || result["structured"]["import_allowed"] != true {
+    if !is_valid_xml_invoice_result(&result) {
         return Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unsupported_invoice_xml",
@@ -241,5 +269,44 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+    }
+
+    #[test]
+    fn xml_validation_requires_essential_fields_and_consistent_currency() {
+        let base = json!({
+            "source_format": "xml",
+            "structured": { "import_allowed": true },
+            "fields": {
+                "external_invoice_number": "INV-2026-001",
+                "invoice_date": "2026-11-28",
+                "amount_gross": "119.00",
+                "currency": "EUR",
+            },
+            "warnings": [],
+        });
+        assert!(is_valid_xml_invoice_result(&base));
+
+        for field in [
+            "external_invoice_number",
+            "invoice_date",
+            "amount_gross",
+            "currency",
+        ] {
+            let mut missing = base.clone();
+            missing["fields"][field] = Value::Null;
+            assert!(!is_valid_xml_invoice_result(&missing), "missing {field}");
+
+            let mut blank = base.clone();
+            blank["fields"][field] = json!("   ");
+            assert!(!is_valid_xml_invoice_result(&blank), "blank {field}");
+        }
+
+        let mut mismatch = base.clone();
+        mismatch["warnings"] = json!(["structured_currency_mismatch"]);
+        assert!(!is_valid_xml_invoice_result(&mismatch));
+
+        let mut disallowed = base;
+        disallowed["structured"]["import_allowed"] = json!(false);
+        assert!(!is_valid_xml_invoice_result(&disallowed));
     }
 }

@@ -296,16 +296,31 @@ def _last_amount(value: str) -> str | None:
     return decimal_amount(matches[-1][0])
 
 
+def _rate_key(text: str) -> str | None:
+    match = re.search(r"(\d+(?:[.,]\d+)?)[ \t]*%", text)
+    if match:
+        try:
+            return format(Decimal(match[1].replace(",", ".")).normalize(), "f")
+        except InvalidOperation:
+            return match[1].strip()
+    ocr_match = re.search(r"([0-9Oo]+(?:[.,][0-9Oo]+)?)[ \t]*%", text)
+    if ocr_match:
+        return ocr_match[1].strip()
+    if "%" in text:
+        return "%"
+    return None
+
+
 def extract_german_fields(text: str) -> tuple[dict, list[str]]:
     kind = document_kind(text)
     if kind is None or not DOCUMENT_MARKERS.search(text):
         return {}, []
     warnings = ["generic_extraction_review_required"]
-    candidates: dict[str, list[tuple[int, str]]] = {}
+    candidates: dict[str, list[tuple[int, str, str | None]]] = {}
 
-    def add(field: str, value: str | None, priority: int = 1) -> None:
+    def add(field: str, value: str | None, priority: int = 1, rate: str | None = None) -> None:
         if value:
-            candidates.setdefault(field, []).append((priority, value))
+            candidates.setdefault(field, []).append((priority, value, rate))
 
     for supplier in _supplier_candidates(text):
         add("supplier_name", supplier, 10)
@@ -378,19 +393,18 @@ def extract_german_fields(text: str) -> tuple[dict, list[str]]:
             (22, r"Bruttogesamtbetrag|Summe[ \t]+Brutto"),
             (19, r"Gesamtbetrag|Gesamtbetra[gq]?|Gesamtsumme|Rechnungsbetrag|Rechnungssumme|Endsumme|Final[ \t]+amount|Total[ \t]+amount"),
             (15, r"Endbetrag"),
-            (10, r"Total|fotal|Gesamt"),
+            (10, r"Total|fotal|Gesamt(?![ \t]+(?:M[WU]St|USt|Umsatzsteuer|Netto))"),
             (5, r"Betrag"),
         ]
         for priority, label in gross_labels:
             summary = re.match(
-                rf"^[ \t]*(?:{label})(?=[ \t:|,]|$)(?:,[ \t]*(?:€|EUR))?[ \t]*:?[ \t|=_-]*(.*)$",
+                rf"^[ \t]*(?:{label})(?=[ \t:|,]|$)(?:,[ \t]*(?:€|EUR))?[ \t]*:?(?:[ \t|=_]|-(?!\d))*(.*)$",
                 line,
                 re.I,
             )
             if not summary:
                 continue
-            tail = re.sub(r"=[ \t]*-(?=\d)", "=", summary[1])
-            add("amount_gross", _last_amount(tail), priority)
+            add("amount_gross", _last_amount(summary[1]), priority)
             break
 
         running_cost = re.match(r"^Kosten[ \t]+aus[ \t]+laufendem[ \t]+Abrechnungszeitraum[ \t]*:[ \t]*(.*)$", line, re.I)
@@ -405,26 +419,24 @@ def extract_german_fields(text: str) -> tuple[dict, list[str]]:
                 add("amount_gross", decimal_amount(booking_price[1]), 14)
 
         net_summary = re.match(
-            r"^[ \t]*(?:Gesamtnettobetrag|Nettobetrag|Nettosumme(?:[ \t]+MwSt[ \t]+\d+(?:[.,]\d+)?%)?|"
+            r"^[ \t]*(?:Gesamtnettobetrag|Nettobetrag|"
+            r"Nettosumme(?:[ \t]+(?:M[WU]St\.?|USt\.?)[ \t]+\d+(?:[.,]\d+)?[ \t]*%)?|"
+            r"Netto[ \t]+\d+(?:[.,]\d+)?[ \t]*%|"
             r"Summe[ \t]+Netto|Zwischensumme[ \t]+ohne[ \t]+MwSt|Subtotal)"
-            r"(?=[ \t:|]|$)[ \t]*:?[ \t|]*(.*)$",
+            r"(?=[ \t:|,(]|$)[ \t]*:?[ \t|]*(.*)$",
             line,
             re.I,
         )
         if net_summary:
-            add("amount_net", _last_amount(net_summary[1]), 20 if re.match(r"Gesamtnettobetrag", line, re.I) else 15)
+            rate = _rate_key(line)
+            if rate is not None:
+                net_priority = 15
+            elif re.match(r"^[ \t]*Gesamtnettobetrag\b", line, re.I):
+                net_priority = 22
+            else:
+                net_priority = 20
+            add("amount_net", _last_amount(net_summary[1]), net_priority, rate=rate)
 
-        vat_summary = re.match(
-            rf"^[ \t]*(?:(?:zzgl\.?|zuz(?:ü|u)glich)[ \t]*)?(?:\+?[ \t]*\d+(?:[.,]\d+)?[ \t]*%[ \t]*)?"
-            rf"(?:M[WU]St[ -]*Summe|(?:Umsatzsteuer|M[WU]St\.?|USt\.?)(?:[ \t]+\d+(?:[.,]\d+)?[ \t]*%)?|"
-            rf"(?:Inkl(?:usive)?\.?|Enthaltene|davon)[ \t]+(?:Umsatzsteuer|M[WU]St\.?|USt\.?)"
-            rf"(?:[ \t]*(?:\([ \t]*\d+(?:[.,]\d+)?[ \t]*%[ \t]*\)|\d+(?:[.,]\d+)?[ \t]*%))?)"
-            rf"[^\r\n]*?({MONEY})[ \t]*(?:{CURRENCY})?[ \t]*$",
-            line,
-            re.I,
-        )
-        if vat_summary:
-            add("amount_vat", decimal_amount(vat_summary[1]), 15)
         vat_on_net = re.search(
             rf"\b(?:M[WU]St\.?|USt\.?)\b[^\r\n]{{0,80}}?\b(?:auf|aus)[ \t]+(?:Netto[ \t]+)?{MONEY}"
             rf"[ \t]*(?:{CURRENCY})?[^\r\n]{{0,30}}?({MONEY})[ \t]*(?:{CURRENCY})?[ \t]*$",
@@ -432,7 +444,24 @@ def extract_german_fields(text: str) -> tuple[dict, list[str]]:
             re.I,
         )
         if vat_on_net:
-            add("amount_vat", decimal_amount(vat_on_net[1]), 16)
+            add("amount_vat", decimal_amount(vat_on_net[1]), 15, rate=_rate_key(line))
+        else:
+            vat_summary = re.match(
+                rf"^[ \t]*(?:(?:zzgl\.?|zuz(?:ü|u)glich)[ \t]*)?(?:\+?[ \t]*\d+(?:[.,]\d+)?[ \t]*%[ \t]*)?"
+                rf"(?:(?:M[WU]St\.?|USt\.?)[ -]*Summe|Steuerbetrag(?:[ \t]+gesamt)?|Steuersumme|Gesamtsteuer|"
+                rf"(?:Summe|Gesamt)[ \t]+(?:Umsatzsteuer|M[WU]St\.?|USt\.?)|"
+                rf"(?:Umsatzsteuer|M[WU]St\.?|USt\.?)(?:[ \t]+gesamt)?(?:[ \t]+\d+(?:[.,]\d+)?[ \t]*%)?|"
+                rf"(?:Inkl(?:usive)?\.?|Enthaltene|davon)[ \t]+(?:Umsatzsteuer|M[WU]St\.?|USt\.?)"
+                rf"(?:[ \t]*(?:\([ \t]*\d+(?:[.,]\d+)?[ \t]*%[ \t]*\)|\d+(?:[.,]\d+)?[ \t]*%))?)"
+                rf"(?=[ \t:|,(]|$)"
+                rf"[^\r\n]*?({MONEY})[ \t]*(?:{CURRENCY})?[ \t]*$",
+                line,
+                re.I,
+            )
+            if vat_summary:
+                rate = _rate_key(line)
+                vat_priority = 15 if rate is not None else 20
+                add("amount_vat", decimal_amount(vat_summary[1]), vat_priority, rate=rate)
 
     # A unique, early standalone date is a safe fallback for receipts and
     # invoice headers which place the date below a column label (e.g. `vom`).
@@ -466,14 +495,24 @@ def extract_german_fields(text: str) -> tuple[dict, list[str]]:
     fields = {}
     for field, values in candidates.items():
         priority = max(item[0] for item in values)
-        preferred = [item[1] for item in values if item[0] == priority]
-        unique = list(dict.fromkeys(preferred))
+        preferred = [(item[1], item[2]) for item in values if item[0] == priority]
+        if field in {"amount_net", "amount_vat"} and all(rate is not None for _, rate in preferred):
+            unique_pairs = list(dict.fromkeys((rate, value) for value, rate in preferred))
+            if len(unique_pairs) == 1:
+                fields[field] = unique_pairs[0][1]
+            elif (
+                len({rate for rate, _ in unique_pairs}) == len(unique_pairs)
+                and all(Decimal(value) >= 0 for _, value in unique_pairs)
+            ):
+                # Multiple explicit VAT-rate subtotals on a receipt are additive.
+                fields[field] = format(sum(Decimal(value) for _, value in unique_pairs), ".2f")
+                warnings.append(f"{field}_aggregated_from_tax_breakdown")
+            else:
+                warnings.append(f"invalid_or_ambiguous_{field}")
+            continue
+        unique = list(dict.fromkeys(value for value, _ in preferred))
         if len(unique) == 1:
             fields[field] = unique[0]
-        elif field in {"amount_net", "amount_vat"} and unique and all(Decimal(value) >= 0 for value in unique):
-            # Multiple explicit VAT-rate subtotals on a receipt are additive.
-            fields[field] = format(sum(map(Decimal, unique)), ".2f")
-            warnings.append(f"{field}_aggregated_from_tax_breakdown")
         else:
             warnings.append(f"invalid_or_ambiguous_{field}")
 
@@ -481,11 +520,15 @@ def extract_german_fields(text: str) -> tuple[dict, list[str]]:
     net = fields.get("amount_net")
     vat = fields.get("amount_vat")
     if gross is not None and vat is not None and net is None and "invalid_or_ambiguous_amount_net" not in warnings:
-        fields["amount_net"] = format(Decimal(gross) - Decimal(vat), ".2f")
-        warnings.append("amount_net_derived_from_totals")
+        vat_amount = Decimal(vat)
+        difference = Decimal(gross) - vat_amount
+        if vat_amount >= 0 and difference >= 0:
+            fields["amount_net"] = format(difference, ".2f")
+            warnings.append("amount_net_derived_from_totals")
     elif gross is not None and net is not None and vat is None and "invalid_or_ambiguous_amount_vat" not in warnings:
-        difference = Decimal(gross) - Decimal(net)
-        if difference >= 0:
+        net_amount = Decimal(net)
+        difference = Decimal(gross) - net_amount
+        if net_amount >= 0 and difference >= 0:
             fields["amount_vat"] = format(difference, ".2f")
             warnings.append("amount_vat_derived_from_totals")
 

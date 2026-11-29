@@ -984,9 +984,11 @@ async fn list_pending_logins(
            JOIN users u ON u.id = pl.user_id
            WHERE pl.status = 'pending' AND pl.expires_at > now()
              AND ($1::bool OR u.role <> 'patient')
+             AND ($2::bool OR u.role NOT IN ('ceo', 'ceo_assistant'))
            ORDER BY pl.created_at DESC"#,
     )
     .bind(super::users::can_see_portal_accounts(&auth))
+    .bind(auth.can(Capability::UsersManageCeo))
     .fetch_all(&state.db)
     .await
     {
@@ -1024,8 +1026,15 @@ async fn approve_pending(
     if let Err(e) = auth.require_capability(Capability::AdminSecurity) {
         return e;
     }
-    if let Err(e) = ensure_can_resolve_pending_login(&state, &auth, pending_id).await {
-        return e;
+    let target_user_id = match ensure_can_resolve_pending_login(&state, &auth, pending_id).await {
+        Ok(uid) => uid,
+        Err(e) => return e,
+    };
+    if target_user_id == auth.user_id {
+        return err(
+            StatusCode::FORBIDDEN,
+            "You cannot approve your own pending login",
+        );
     }
 
     // A pending forced password change does not block the approval: the
@@ -1045,13 +1054,26 @@ async fn approve_pending(
     .await
     {
         Ok(r) if r.rows_affected() > 0 => {
+            let target_role = super::users::account_role(&state, target_user_id).await;
             state.audit_sender.try_send(audit::domain_event(
                 "mfa_approve",
                 Some(auth.user_id),
                 "pending_login",
                 Some(pending_id),
-                serde_json::json!({ "pending_id": pending_id }),
+                serde_json::json!({
+                    "pending_id": pending_id,
+                    "target_user_id": target_user_id,
+                    "ceo_notified": super::users::account_change_needs_ceo_notice(&auth, &target_role),
+                }),
             ));
+            super::users::notify_ceos_of_account_change(
+                &state,
+                &auth,
+                target_user_id,
+                &target_role,
+                "mfa_approve",
+            )
+            .await;
             tracing::info!(admin = %auth.user_id, pending = %pending_id, "MFA login approved");
             crate::realtime::publish_admin_event(
                 &state,
@@ -1126,7 +1148,7 @@ async fn ensure_can_resolve_pending_login(
     state: &AppState,
     auth: &AuthUser,
     pending_id: Uuid,
-) -> Result<(), axum::response::Response> {
+) -> Result<Uuid, axum::response::Response> {
     let user_id: Option<Uuid> =
         sqlx::query_scalar("SELECT user_id FROM pending_logins WHERE id = $1")
             .bind(pending_id)
@@ -1137,7 +1159,10 @@ async fn ensure_can_resolve_pending_login(
                 err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
             })?;
     match user_id {
-        Some(user_id) => super::users::ensure_can_act_on_account(state, auth, user_id).await,
+        Some(user_id) => {
+            super::users::ensure_can_act_on_account(state, auth, user_id).await?;
+            Ok(user_id)
+        }
         None => Err(err(
             StatusCode::NOT_FOUND,
             "Pending login not found or already resolved",
@@ -1159,6 +1184,12 @@ async fn toggle_mfa(
     if let Err(e) = auth.require_capability(Capability::AdminSecurity) {
         return e;
     }
+    if user_id == auth.user_id {
+        return err(
+            StatusCode::FORBIDDEN,
+            "You cannot change your own MFA approval setting",
+        );
+    }
     if let Err(e) = super::users::ensure_can_act_on_account(&state, &auth, user_id).await {
         return e;
     }
@@ -1172,13 +1203,26 @@ async fn toggle_mfa(
     .await
     {
         Ok(r) if r.rows_affected() > 0 => {
+            let target_role = super::users::account_role(&state, user_id).await;
             state.audit_sender.try_send(audit::domain_event(
                 "toggle_mfa",
                 Some(auth.user_id),
                 "user",
                 Some(user_id),
-                serde_json::json!({ "enabled": body.enabled, "target_user": user_id }),
+                serde_json::json!({
+                    "enabled": body.enabled,
+                    "target_user": user_id,
+                    "ceo_notified": super::users::account_change_needs_ceo_notice(&auth, &target_role),
+                }),
             ));
+            super::users::notify_ceos_of_account_change(
+                &state,
+                &auth,
+                user_id,
+                &target_role,
+                "toggle_mfa",
+            )
+            .await;
             tracing::info!(admin = %auth.user_id, target = %user_id, mfa = body.enabled, "MFA toggled");
             crate::realtime::publish_admin_event(
                 &state,

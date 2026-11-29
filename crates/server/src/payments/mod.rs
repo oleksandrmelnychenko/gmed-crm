@@ -17,9 +17,12 @@ pub fn router() -> Router<AppState> {
         .merge(mollie_payments::router())
 }
 
-/// Without a sign-in: Mollie's webhook and the pay link page.
-pub fn public_router() -> Router<AppState> {
-    Router::new()
-        .merge(mollie_payments::public_router())
-        .merge(pay_link::public_router())
+/// Without a sign-in: Mollie's webhook (dedicated limiter).
+pub fn public_webhook_router() -> Router<AppState> {
+    mollie_payments::public_router()
+}
+
+/// Without a sign-in: the QR pay link page (dedicated tight limiter).
+pub fn public_pay_link_router() -> Router<AppState> {
+    pay_link::public_router()
 }

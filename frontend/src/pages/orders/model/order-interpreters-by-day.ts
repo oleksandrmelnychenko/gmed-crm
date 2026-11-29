@@ -11,7 +11,13 @@ export function canTakeInterpreter(appointment: OrderPipelineAppointment) {
  * interpreter: an open medical visit with nobody booked, or a declined booking.
  */
 export function needsInterpreter(appointment: OrderPipelineAppointment) {
-  if (appointment.appointment_type !== "medical" || !canTakeInterpreter(appointment)) return false;
+  if (
+    appointment.appointment_type !== "medical"
+    || !canTakeInterpreter(appointment)
+    || appointment.interpreter_needed === false
+  ) {
+    return false;
+  }
   return !appointment.interpreter_name || appointment.interpreter_response === "declined";
 }
 
@@ -41,7 +47,9 @@ export function interpreterDays(
 export function defaultDaySelection(day: InterpreterDay): string[] {
   const open = day.appointments.filter(canTakeInterpreter);
   const uncovered = open.filter(
-    (item) => !item.interpreter_name || item.interpreter_response === "declined",
+    (item) =>
+      item.interpreter_needed !== false
+      && (!item.interpreter_name || item.interpreter_response === "declined"),
   );
   return (uncovered.length > 0 ? uncovered : open).map((item) => item.id);
 }

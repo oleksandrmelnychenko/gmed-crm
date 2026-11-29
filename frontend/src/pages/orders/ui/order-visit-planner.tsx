@@ -164,7 +164,7 @@ export function OrderVisitPlanner({
   const [busy, setBusy] = useState<BusySlot[]>([]);
   const [busyNonce, setBusyNonce] = useState(0);
   const [interpreters, setInterpreters] = useState<InterpreterOption[]>([]);
-  const [serverFailures, setServerFailures] = useState<BatchFailure[]>([]);
+  const [serverFailures, setServerFailures] = useState<Map<string, BatchFailure>>(() => new Map());
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -173,6 +173,8 @@ export function OrderVisitPlanner({
   const [savedDraft, setSavedDraft] = useState(() => JSON.stringify(draftSavePayload([])));
   const nextKey = useRef(nextDraftNumber(restoredDrafts));
   const savingRef = useRef(false);
+  const userEditedRef = useRef(false);
+  const serverDraftLoadedRef = useRef(false);
   const onAddDoctorRef = useRef(onAddDoctor);
   onAddDoctorRef.current = onAddDoctor;
   const onPendingChangeRef = useRef(onPendingChange);
@@ -209,8 +211,9 @@ export function OrderVisitPlanner({
     apiFetch<{ items: SavedVisitDraft[] }>(`/orders/${orderId}/visit-drafts`)
       .then((result) => {
         if (cancelled || !Array.isArray(result?.items) || result.items.length === 0) return;
-        // The grid kept in this browser is newer than the lead-stage draft.
-        if (restoredDrafts.length > 0) return;
+        serverDraftLoadedRef.current = true;
+        // Never overwrite edits the user already made or the newer browser draft.
+        if (restoredDrafts.length > 0 || userEditedRef.current) return;
         const restored = draftsFromSaved(result.items);
         setDrafts(restored);
         setSavedDraft(JSON.stringify(draftSavePayload(restored)));
@@ -240,6 +243,15 @@ export function OrderVisitPlanner({
     () => [...new Set(drafts.map((draft) => draft.interpreterId).filter(Boolean))].sort().join(","),
     [drafts],
   );
+  const busyBounds = useMemo(() => {
+    let from = days[0];
+    let to = days[days.length - 1];
+    for (const draft of drafts) {
+      if (draft.date < from) from = draft.date;
+      if (draft.date > to) to = draft.date;
+    }
+    return `${from}|${to}`;
+  }, [days, drafts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -259,9 +271,10 @@ export function OrderVisitPlanner({
 
   useEffect(() => {
     let cancelled = false;
+    const [from, to] = busyBounds.split("|");
     const params = new URLSearchParams({
-      from: days[0],
-      to: days[days.length - 1],
+      from,
+      to,
       doctor_ids: doctorIds,
       interpreter_ids: interpreterIds,
     });
@@ -275,29 +288,49 @@ export function OrderVisitPlanner({
     return () => {
       cancelled = true;
     };
-  }, [orderId, days, doctorIds, interpreterIds, busyNonce]);
+  }, [orderId, busyBounds, doctorIds, interpreterIds, busyNonce]);
+
+  const mapFailuresByKey = (
+    failures: readonly BatchFailure[],
+    snapshotKeys: readonly string[],
+  ) => {
+    const map = new Map<string, BatchFailure>();
+    for (const failure of failures) {
+      const key = snapshotKeys[failure.index];
+      if (key && !map.has(key)) map.set(key, failure);
+    }
+    return map;
+  };
 
   // The server's dry run: the same checks as the save, nothing written.
   useEffect(() => {
     // A lead's order cannot hold visits yet: nothing to dry-run.
     if (drafts.length === 0 || draftMode) {
-      setServerFailures([]);
+      setServerFailures(new Map());
+      setChecking(false);
       return;
     }
     let cancelled = false;
+    const snapshotKeys = drafts.map((draft) => draft.key);
+    setServerFailures(new Map());
+    setError(null);
+    setChecking(true);
     const timer = window.setTimeout(() => {
-      setChecking(true);
       apiFetch<{ ok: boolean; failures: BatchFailure[] }>(
         `/orders/${orderId}/appointments/batch`,
         { method: "POST", body: JSON.stringify(batchPayload(drafts, true)) },
       )
         .then((result) => {
-          if (!cancelled) setServerFailures(Array.isArray(result?.failures) ? result.failures : []);
+          if (!cancelled) {
+            setServerFailures(
+              mapFailuresByKey(Array.isArray(result?.failures) ? result.failures : [], snapshotKeys),
+            );
+          }
         })
         .catch((reason: unknown) => {
           if (cancelled) return;
           const failures = failuresOf(reason);
-          if (failures) setServerFailures(failures);
+          if (failures) setServerFailures(mapFailuresByKey(failures, snapshotKeys));
           else setError(reason instanceof Error ? reason.message : String(reason));
         })
         .finally(() => {
@@ -313,9 +346,9 @@ export function OrderVisitPlanner({
   const localConflicts = useMemo(() => draftConflicts(drafts, busy), [drafts, busy]);
   const failureByKey = useMemo(() => {
     const map = new Map<string, BatchFailure>();
-    for (const failure of serverFailures) {
-      const draft = drafts[failure.index];
-      if (draft && !map.has(draft.key)) map.set(draft.key, failure);
+    for (const draft of drafts) {
+      const failure = serverFailures.get(draft.key);
+      if (failure) map.set(draft.key, failure);
     }
     return map;
   }, [drafts, serverFailures]);
@@ -351,28 +384,54 @@ export function OrderVisitPlanner({
     checking ||
     saving;
 
+  const clearServerVisitDraftsIfLoaded = () => {
+    if (draftMode || !serverDraftLoadedRef.current) return;
+    serverDraftLoadedRef.current = false;
+    void apiFetch(`/orders/${orderId}/visit-drafts`, {
+      method: "POST",
+      body: JSON.stringify({ items: [] }),
+    }).catch(() => {});
+  };
+
   const placeDraft = (doctor: PlanningDoctor | null, date: string, start: number) => {
-    if (!doctor || saving) return;
+    if (!doctor || saving || savingRef.current) return;
+    userEditedRef.current = true;
     const key = `draft-${nextKey.current++}`;
     setDrafts((current) => [...current, newDraft(key, doctor, date, start)]);
     setPopover({ kind: "draft", key });
     setNotice(null);
   };
   const moveDraft = (key: string, date: string, start: number) => {
+    if (saving || savingRef.current) return;
+    userEditedRef.current = true;
+    const maxDuration = Math.max(GRID_STEP_MINUTES, GRID_END_MINUTES - start);
+    const snapDuration = (duration: number) => {
+      if (duration <= maxDuration) return duration;
+      const valid = [...VISIT_DURATIONS].reverse().find((value) => value <= maxDuration);
+      return valid ?? maxDuration;
+    };
     setDrafts((current) =>
       current.map((draft) =>
         draft.key === key
-          ? { ...draft, date, start, duration: Math.min(draft.duration, GRID_END_MINUTES - start) }
+          ? { ...draft, date, start, duration: snapDuration(draft.duration) }
           : draft,
       ),
     );
     setPopover(null);
   };
   const updateDraft = (key: string, patch: Partial<DraftVisit>) => {
+    if (saving || savingRef.current) return;
+    userEditedRef.current = true;
     setDrafts((current) => current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
   };
   const removeDraft = (key: string) => {
-    setDrafts((current) => current.filter((draft) => draft.key !== key));
+    if (saving || savingRef.current) return;
+    userEditedRef.current = true;
+    setDrafts((current) => {
+      const next = current.filter((draft) => draft.key !== key);
+      if (next.length === 0) clearServerVisitDraftsIfLoaded();
+      return next;
+    });
     setPopover(null);
   };
 
@@ -394,7 +453,7 @@ export function OrderVisitPlanner({
     event.preventDefault();
     const payload = dragRef.current;
     dragRef.current = null;
-    if (!payload) return;
+    if (!payload || saving || savingRef.current) return;
     moveDraft(payload.key, date, start);
   };
 
@@ -404,14 +463,19 @@ export function OrderVisitPlanner({
     setSaving(true);
     setError(null);
     const count = drafts.length;
+    const submittedKeys = drafts.map((draft) => draft.key);
     apiFetch<{ created: Array<{ index: number; id: string }> }>(
       `/orders/${orderId}/appointments/batch`,
       { method: "POST", body: JSON.stringify(batchPayload(drafts, false)) },
     )
       .then(() => {
+        // Clear stored drafts synchronously so switching tabs mid-request never leaves a stale blocker.
+        if (storageKey) writeStoredPlannerDrafts(browserPlannerStore(), storageKey, []);
+        onPendingChangeRef.current?.(0);
+        serverDraftLoadedRef.current = false;
         setDrafts([]);
         setPopover(null);
-        setServerFailures([]);
+        setServerFailures(new Map());
         setNotice(
           tx(
             `Создано приёмов: ${count}. Пациент увидит их после «Показать план пациенту».`,
@@ -424,7 +488,7 @@ export function OrderVisitPlanner({
       })
       .catch((reason: unknown) => {
         const failures = failuresOf(reason);
-        if (failures) setServerFailures(failures);
+        if (failures) setServerFailures(mapFailuresByKey(failures, submittedKeys));
         else setError(reason instanceof Error ? reason.message : String(reason));
       })
       .finally(() => {
@@ -478,6 +542,7 @@ export function OrderVisitPlanner({
     if (!popover || popoverDate !== day || popoverStart === null) return null;
     const top = Math.max(0, Math.min(topOf(popoverStart), totalHeight - POPOVER_HEIGHT_PX));
     const side = dayIndex < Math.ceil(days.length / 2) ? "left-full ml-1.5" : "right-full mr-1.5";
+    const editorSide = dayIndex < Math.floor(days.length / 2) ? "left-full ml-1.5" : "right-full mr-1.5";
     const shell = cn(
       "absolute z-30 w-72 space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl",
       side,
@@ -550,7 +615,10 @@ export function OrderVisitPlanner({
       <div
         data-testid="order-visit-planner-editor"
         ref={revealPopover}
-        className={cn(shell, "w-[26rem] max-w-[calc(100vw-2rem)]")}
+        className={cn(
+          "absolute z-30 w-[26rem] max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl",
+          editorSide,
+        )}
         style={{ top: Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX)) }}
       >
         <div>
@@ -799,7 +867,7 @@ export function OrderVisitPlanner({
               key={day}
               data-testid="order-visit-planner-day"
               data-date={day}
-              className={cn("relative border-l border-border/70", popoverDate === day && "z-10")}
+              className={cn("relative border-l border-border/70", popoverDate === day && "z-30")}
               style={{ height: totalHeight }}
             >
               {slots.map((minutes) => (
@@ -915,12 +983,14 @@ export function OrderVisitPlanner({
                   <button
                     key={draft.key}
                     type="button"
-                    draggable
+                    draggable={!saving}
                     data-testid="order-visit-planner-draft"
                     onDragStart={() => {
-                      dragRef.current = { kind: "draft", key: draft.key };
+                      if (!saving) dragRef.current = { kind: "draft", key: draft.key };
                     }}
-                    onClick={() => setPopover({ kind: "draft", key: draft.key })}
+                    onClick={() => {
+                      if (!saving) setPopover({ kind: "draft", key: draft.key });
+                    }}
                     className={cn(
                       "absolute z-[5] overflow-hidden rounded border px-1 text-left text-[11px] leading-4 text-foreground",
                       toneOf(draft.doctor),
@@ -973,7 +1043,10 @@ export function OrderVisitPlanner({
                   <tr
                     key={draft.key}
                     data-testid="order-visit-planner-plan-row"
-                    onClick={() => setPopover({ kind: "draft", key: draft.key })}
+                    onClick={() => {
+                      if (!days.includes(draft.date)) setStartDay(draft.date);
+                      setPopover({ kind: "draft", key: draft.key });
+                    }}
                     className="cursor-pointer border-t border-border/60 hover:bg-muted/30"
                   >
                     <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
@@ -1051,6 +1124,8 @@ export function OrderVisitPlanner({
               className="h-9"
               disabled={saving}
               onClick={() => {
+                userEditedRef.current = true;
+                clearServerVisitDraftsIfLoaded();
                 setDrafts([]);
                 setPopover(null);
               }}

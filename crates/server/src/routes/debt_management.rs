@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -15,6 +17,7 @@ use crate::state::AppState;
 pub(crate) struct NetOpenInvoice {
     pub(crate) invoice_id: Uuid,
     pub(crate) order_id: Option<Uuid>,
+    pub(crate) currency: String,
     pub(crate) overdue: bool,
     pub(crate) to_pay: Decimal,
 }
@@ -24,7 +27,7 @@ pub(crate) async fn load_net_open_invoices(
     patient_id: Uuid,
 ) -> Result<Vec<NetOpenInvoice>, sqlx::Error> {
     let rows = sqlx::query(
-        r#"SELECT id, order_id, status
+        r#"SELECT id, order_id, status, UPPER(currency) AS currency
            FROM invoices
            WHERE patient_id = $1
              AND status NOT IN ('draft', 'paid', 'cancelled')"#,
@@ -43,6 +46,9 @@ pub(crate) async fn load_net_open_invoices(
         invoices.push(NetOpenInvoice {
             invoice_id,
             order_id: row.try_get("order_id")?,
+            currency: row
+                .try_get::<String, _>("currency")
+                .unwrap_or_else(|_| "EUR".to_string()),
             overdue: row.try_get::<String, _>("status")? == "overdue",
             to_pay,
         });
@@ -56,7 +62,7 @@ pub(crate) async fn load_net_open_order_invoices(
     order_ids: &[Uuid],
 ) -> Result<Vec<NetOpenInvoice>, sqlx::Error> {
     let rows = sqlx::query(
-        r#"SELECT id, order_id, status
+        r#"SELECT id, order_id, status, UPPER(currency) AS currency
            FROM invoices
            WHERE order_id = ANY($1)
              AND status NOT IN ('draft', 'paid', 'cancelled')"#,
@@ -79,6 +85,9 @@ pub(crate) async fn load_net_open_order_invoices(
             Ok(NetOpenInvoice {
                 invoice_id,
                 order_id: row.try_get("order_id")?,
+                currency: row
+                    .try_get::<String, _>("currency")
+                    .unwrap_or_else(|_| "EUR".to_string()),
                 overdue: row.try_get::<String, _>("status")? == "overdue",
                 to_pay: to_pay.get(&invoice_id).copied().unwrap_or(Decimal::ZERO),
             })
@@ -86,16 +95,20 @@ pub(crate) async fn load_net_open_order_invoices(
         .collect()
 }
 
-/// Overdue invoices that still ask for money, and the open amount.
-pub(crate) fn net_debt_figures<'a>(
+/// Overdue invoices that still ask for money (all currencies) and the open
+/// amount summed only within `currency` so mixed currencies are never added.
+pub(crate) fn net_debt_figures_for_currency<'a>(
     invoices: impl Iterator<Item = &'a NetOpenInvoice>,
+    currency: &str,
 ) -> (i64, Decimal) {
     let mut overdue = 0;
     let mut open = Decimal::ZERO;
     for invoice in invoices {
         if invoice.to_pay > Decimal::ZERO {
             overdue += i64::from(invoice.overdue);
-            open += invoice.to_pay;
+            if invoice.currency.eq_ignore_ascii_case(currency) {
+                open += invoice.to_pay;
+            }
         }
     }
     (overdue, open)
@@ -250,25 +263,59 @@ pub(crate) async fn load_patient_debt_management_state(
     let net_invoices = load_net_open_invoices(state, patient_id)
         .await
         .map_err(finance_failed)?;
-    let external_receivable = sqlx::query_scalar::<_, Option<Decimal>>(
-        r#"SELECT SUM(balance.remaining_receivable_gross)
+    let external_receivable_rows = sqlx::query(
+        r#"SELECT UPPER(external.currency) AS currency,
+                  COALESCE(SUM(balance.released_remaining_receivable_gross), 0) AS amount
            FROM external_invoices external
            JOIN external_invoice_receivable_balances balance
              ON balance.external_invoice_id = external.id
-           WHERE external.patient_id = $1"#,
+           WHERE external.patient_id = $1
+             AND balance.released_remaining_receivable_gross > 0
+           GROUP BY UPPER(external.currency)"#,
     )
     .bind(patient_id)
-    .fetch_one(&state.db)
+    .fetch_all(&state.db)
     .await
-    .map_err(finance_failed)?
-    .unwrap_or(Decimal::ZERO);
-    let (overdue_invoice_count, open_invoices) = net_debt_figures(net_invoices.iter());
-    let outstanding_balance = open_invoices + external_receivable;
+    .map_err(finance_failed)?;
+    let mut outstanding_by_currency: BTreeMap<String, Decimal> = BTreeMap::new();
+    let mut overdue_invoice_count = 0_i64;
+    for invoice in &net_invoices {
+        if invoice.to_pay > Decimal::ZERO {
+            overdue_invoice_count += i64::from(invoice.overdue);
+            *outstanding_by_currency
+                .entry(invoice.currency.clone())
+                .or_insert(Decimal::ZERO) += invoice.to_pay;
+        }
+    }
+    for row in external_receivable_rows {
+        let currency = row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string());
+        let amount = row.try_get::<Decimal, _>("amount").unwrap_or(Decimal::ZERO);
+        if amount > Decimal::ZERO {
+            *outstanding_by_currency
+                .entry(currency)
+                .or_insert(Decimal::ZERO) += amount;
+        }
+    }
+    let primary_currency = if outstanding_by_currency.contains_key("EUR") {
+        "EUR".to_string()
+    } else {
+        outstanding_by_currency
+            .keys()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "EUR".to_string())
+    };
+    let outstanding_balance = outstanding_by_currency
+        .get(&primary_currency)
+        .copied()
+        .unwrap_or(Decimal::ZERO);
     // Which invoices are overdue and to whom they went (a third-party payer's
     // invoice counts too): the re-check panel names them instead of saying
     // "no overdue debt" next to a count (QA D2-08). Debt never blocks.
     let overdue_invoices = sqlx::query(
-        r#"SELECT id, invoice_number, due_date,
+        r#"SELECT id, invoice_number, due_date, UPPER(currency) AS currency,
                   recipient_snapshot ->> 'name' AS recipient_name,
                   COALESCE((recipient_snapshot ->> 'kind') = 'patient', true) AS billed_to_patient
            FROM invoices
@@ -300,6 +347,7 @@ pub(crate) async fn load_patient_debt_management_state(
         json!({
             "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
             "due_date": row.try_get::<Option<chrono::NaiveDate>, _>("due_date").unwrap_or_default().map(|value| value.to_string()),
+            "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
             "recipient_name": row.try_get::<Option<String>, _>("recipient_name").unwrap_or_default(),
             "billed_to_patient": row.try_get::<bool, _>("billed_to_patient").unwrap_or(true),
             "balance_due": decimal_to_string(
@@ -315,6 +363,7 @@ pub(crate) async fn load_patient_debt_management_state(
     let latest = sqlx::query(
         r#"SELECT dm.order_id,
                   o.order_number,
+                  UPPER(o.currency) AS order_currency,
                   dm.status,
                   dm.note,
                   dm.owner_user_id,
@@ -327,11 +376,12 @@ pub(crate) async fn load_patient_debt_management_state(
                   resolved_by_user.name AS resolved_by_name,
                   dm.updated_at,
                   COALESCE((
-                        SELECT SUM(balance.remaining_receivable_gross)
+                        SELECT SUM(balance.released_remaining_receivable_gross)
                         FROM external_invoices external
                         JOIN external_invoice_receivable_balances balance
                           ON balance.external_invoice_id = external.id
                         WHERE external.order_id = dm.order_id
+                          AND UPPER(external.currency) = UPPER(o.currency)
                   ), 0) AS order_external_receivable
            FROM order_debt_management dm
            JOIN orders o ON o.id = dm.order_id
@@ -368,10 +418,14 @@ pub(crate) async fn load_patient_debt_management_state(
             .try_get("status")
             .unwrap_or_else(|_| "not_required".to_string());
         let order_id = row.try_get::<Uuid, _>("order_id").ok();
-        let (order_overdue_invoice_count, order_open_invoices) = net_debt_figures(
+        let order_currency = row
+            .try_get::<String, _>("order_currency")
+            .unwrap_or_else(|_| "EUR".to_string());
+        let (order_overdue_invoice_count, order_open_invoices) = net_debt_figures_for_currency(
             net_invoices
                 .iter()
                 .filter(|invoice| invoice.order_id == order_id),
+            &order_currency,
         );
         let order_outstanding_balance = order_open_invoices
             + row
@@ -382,6 +436,7 @@ pub(crate) async fn load_patient_debt_management_state(
         json!({
             "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),
             "order_number": row.try_get::<String, _>("order_number").unwrap_or_default(),
+            "currency": order_currency,
             "status": status,
             "effective_status": effective_status,
             "blocking": false,
@@ -405,10 +460,14 @@ pub(crate) async fn load_patient_debt_management_state(
             .try_get("status")
             .unwrap_or_else(|_| "not_required".to_string());
         let order_id = row.try_get::<Uuid, _>("order_id").ok();
-        let (order_overdue_invoice_count, _) = net_debt_figures(
+        let order_currency = row
+            .try_get::<String, _>("order_currency")
+            .unwrap_or_else(|_| "EUR".to_string());
+        let (order_overdue_invoice_count, _) = net_debt_figures_for_currency(
             net_invoices
                 .iter()
                 .filter(|invoice| invoice.order_id == order_id),
+            &order_currency,
         );
         effective_status(&status, order_overdue_invoice_count)
     });
@@ -423,6 +482,10 @@ pub(crate) async fn load_patient_debt_management_state(
     } else {
         None
     };
+    let outstanding_by_currency_payload = outstanding_by_currency
+        .iter()
+        .map(|(currency, amount)| (currency.clone(), json!(decimal_to_string(*amount))))
+        .collect::<serde_json::Map<String, Value>>();
 
     Ok(PatientDebtManagementState {
         blocking,
@@ -435,7 +498,9 @@ pub(crate) async fn load_patient_debt_management_state(
             "attention_reason": blocking_reason,
             "overdue_invoice_count": overdue_invoice_count,
             "overdue_invoices": overdue_invoices,
+            "currency": primary_currency,
             "outstanding_balance": decimal_to_string(outstanding_balance),
+            "outstanding_by_currency": outstanding_by_currency_payload,
             "latest_workflow": latest_payload,
         }),
     })

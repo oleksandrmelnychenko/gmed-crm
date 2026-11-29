@@ -107,10 +107,14 @@ impl Paths {
     /// Exclusive lock around session refreshes; released when dropped.
     pub fn lock_session(&self) -> Result<SessionLock> {
         self.ensure_dir()?;
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
             .open(self.lock_file())
             .context("open the session lock file")?;
         file.lock().context("lock the session")?;

@@ -63,7 +63,8 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         .await
         .expect("isolated DATEV database required");
     let pool = database.pool.clone();
-    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, role text NOT NULL DEFAULT 'ceo', is_active boolean NOT NULL DEFAULT true, password_reset_required boolean NOT NULL DEFAULT false)").execute(&pool).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, role text NOT NULL DEFAULT 'ceo', is_active boolean NOT NULL DEFAULT true, password_reset_required boolean NOT NULL DEFAULT false, password_changed_at timestamptz DEFAULT now())").execute(&pool).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE token_families(id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), is_revoked boolean NOT NULL DEFAULT false)").execute(&pool).await.unwrap();
     sqlx::raw_sql(include_str!(
         "../../../migrations/20260905210000_datev_integration_setup.sql"
     ))
@@ -82,8 +83,16 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql("ALTER TABLE datev_oauth_pending ADD COLUMN family_id uuid REFERENCES token_families(id) ON DELETE CASCADE").execute(&pool).await.unwrap();
     let id = Uuid::new_v4();
+    let family_id = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id) VALUES ($1)")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO token_families(id, user_id) VALUES ($1, $2)")
+        .bind(family_id)
         .bind(id)
         .execute(&pool)
         .await
@@ -92,7 +101,7 @@ async fn credentials_are_encrypted_callbacks_bound_and_accounting_writes_unavail
         selected_patient_id: None,
         user_id: id,
         role: gmed_domain::role::Role::Ceo,
-        family_id: Uuid::new_v4(),
+        family_id,
         access_token_jti: Uuid::new_v4(),
         access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
     };
@@ -597,7 +606,8 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
         .await
         .expect("isolated DATEV database required");
     let pool = database.pool.clone();
-    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, role text NOT NULL DEFAULT 'ceo', is_active boolean NOT NULL DEFAULT true, password_reset_required boolean NOT NULL DEFAULT false)").execute(&pool).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, role text NOT NULL DEFAULT 'ceo', is_active boolean NOT NULL DEFAULT true, password_reset_required boolean NOT NULL DEFAULT false, password_changed_at timestamptz DEFAULT now())").execute(&pool).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE token_families(id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), is_revoked boolean NOT NULL DEFAULT false)").execute(&pool).await.unwrap();
     for migration in [
         include_str!("../../../migrations/20260905210000_datev_integration_setup.sql"),
         include_str!("../../../migrations/20260914120000_datev_read_connection.sql"),
@@ -605,8 +615,16 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
     ] {
         sqlx::raw_sql(migration).execute(&pool).await.unwrap();
     }
+    sqlx::raw_sql("ALTER TABLE datev_oauth_pending ADD COLUMN family_id uuid REFERENCES token_families(id) ON DELETE CASCADE").execute(&pool).await.unwrap();
     let id = Uuid::new_v4();
+    let family_id = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id) VALUES ($1)")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO token_families(id, user_id) VALUES ($1, $2)")
+        .bind(family_id)
         .bind(id)
         .execute(&pool)
         .await
@@ -615,7 +633,7 @@ async fn long_term_access_is_company_bound_and_failed_revocation_is_not_a_dead_e
         selected_patient_id: None,
         user_id: id,
         role: gmed_domain::role::Role::Ceo,
-        family_id: Uuid::new_v4(),
+        family_id,
         access_token_jti: Uuid::new_v4(),
         access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
     };

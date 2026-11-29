@@ -156,6 +156,9 @@ async fn unlock_user(
     if let Err(e) = auth.require_capability(Capability::AdminSecurity) {
         return e;
     }
+    if user_id == auth.user_id {
+        return err(StatusCode::FORBIDDEN, "You cannot unlock your own account");
+    }
     if let Err(e) = super::users::ensure_can_act_on_account(&state, &auth, user_id).await {
         return e;
     }
@@ -203,15 +206,29 @@ async fn force_password_reset(
     if let Err(e) = auth.require_capability(Capability::AdminSecurity) {
         return e;
     }
+    if user_id == auth.user_id {
+        return err(
+            StatusCode::FORBIDDEN,
+            "You cannot force a password reset on your own account",
+        );
+    }
     if let Err(e) = super::users::ensure_can_act_on_account(&state, &auth, user_id).await {
         return e;
     }
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(%error, target = %user_id, "begin force password reset tx");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
 
     let result = sqlx::query(
         "UPDATE users SET password_reset_required = true, updated_at = now() WHERE id = $1",
     )
     .bind(user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await;
 
     match result {
@@ -223,22 +240,43 @@ async fn force_password_reset(
         }
     }
 
-    let _ = sqlx::query(
+    if let Err(error) = sqlx::query(
         "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
          WHERE user_id = $1 AND status IN ('pending', 'approved')",
     )
     .bind(user_id)
-    .execute(&state.db)
-    .await;
-    crate::auth::tokens::revoke_all_families(&state.db, user_id, "password_reset_required").await;
-
-    state.audit_sender.try_send(audit::domain_event(
-        "force_password_reset",
-        Some(auth.user_id),
-        "user",
-        Some(user_id),
-        serde_json::json!({}),
-    ));
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(%error, target = %user_id, "reject pending logins on force password reset");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(error) =
+        crate::auth::tokens::revoke_all_families_in_tx(&mut tx, user_id, "password_reset_required")
+            .await
+    {
+        tracing::error!(%error, target = %user_id, "revoke sessions on force password reset");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "force_password_reset",
+            Some(auth.user_id),
+            "user",
+            Some(user_id),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    {
+        tracing::error!(%error, target = %user_id, "audit force password reset");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(%error, target = %user_id, "commit force password reset");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
 
     tracing::info!(admin = %auth.user_id, target = %user_id, "Forced password reset");
     crate::realtime::publish_admin_event(

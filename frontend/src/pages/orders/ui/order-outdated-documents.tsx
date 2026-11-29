@@ -1,4 +1,5 @@
 import { Banner } from "@/components/ui-shell";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { OutdatedSignatureDocuments } from "@/pages/documents/ui/signature-status";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 import {
@@ -34,8 +35,13 @@ export function OrderOutdatedDocuments({
   onChanged: () => void;
 }) {
   const de = lang === "de";
+  const { staffGo } = useStaffNavigate();
   const canRenew = useCanRenewOutdatedDocuments();
-  const renewal = useOutdatedDocumentRenewal({ onRenewed: onChanged });
+  const renewal = useOutdatedDocumentRenewal({
+    onRenewed: onChanged,
+    onNeedsForm: (previousId) =>
+      staffGo(`/documents/${encodeURIComponent(previousId)}?new_version=1`),
+  });
   const outdated = documents.filter((document) => document.order_id === orderId && isOutdatedCurrentVersion(document));
   if (outdated.length === 0) return renewal.dialog ? <>{renewal.dialog}</> : null;
   return (

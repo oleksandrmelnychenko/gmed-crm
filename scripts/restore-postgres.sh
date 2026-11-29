@@ -25,16 +25,16 @@
 #   sudo shred -u /etc/gmed/backup-age.key
 
 set -euo pipefail
+umask 077
 
 RELEASE_ENV="${RELEASE_ENV:-/opt/gmed/release.env}"
 BACKUP_AGE_KEY="${BACKUP_AGE_KEY:-/etc/gmed/backup-age.key}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-gmed-postgres}"
 REMOTE_NAME="${REMOTE_NAME:-gmedbackup}"
 LOG_FILE="${LOG_FILE:-/var/log/gmed-restore.log}"
-TMP=""
 
 if [[ "$(id -u)" -ne 0 ]]; then
-  echo "ERROR: must run as root (uses Docker, /etc/gmed/, and /var/tmp)." >&2
+  echo "ERROR: must run as root (uses Docker and /etc/gmed/)." >&2
   exit 1
 fi
 
@@ -46,9 +46,6 @@ exec > >(TZ=UTC awk '{ print strftime("[%Y-%m-%dT%H:%M:%SZ]"), $0; fflush(); }' 
 finish() {
   local rc=$?
   trap - EXIT
-  if [[ -n "${TMP:-}" ]]; then
-    shred -u "$TMP" 2>/dev/null || rm -f "$TMP" || true
-  fi
   echo "restore-postgres finished rc=$rc"
   exit "$rc"
 }
@@ -86,18 +83,13 @@ if [[ ! -r "$BACKUP_AGE_KEY" ]]; then
   exit 1
 fi
 
-# Decrypt to a tmp file. /var/tmp survives reboots but a `trap rm` makes
-# sure we don't leave plaintext around on a successful exit.
-TMP="$(mktemp -p /var/tmp gmed-restore.XXXXXX.pgdump)"
-chmod 600 "$TMP"
-
-echo "[$(date -u +%FT%TZ)] downloading + decrypting → $TMP"
+# Confirm the object exists and can be decrypted (streaming header/TOC check
+# only, never staging a plaintext dump on disk) before any destructive action.
+echo "[$(date -u +%FT%TZ)] verifying backup readability via streaming TOC inspection"
 rclone cat "$REMOTE_NAME:$BACKUP_S3_BUCKET/$BACKUP_KEY" \
   | age -d -i "$BACKUP_AGE_KEY" \
-  > "$TMP"
-
-SIZE="$(du -h "$TMP" | cut -f1)"
-echo "[$(date -u +%FT%TZ)] decrypted ($SIZE)"
+  | docker exec -i "$POSTGRES_CONTAINER" pg_restore -l \
+  | head -n 20
 
 # Confirm: this is destructive. The script halts here unless the
 # operator passes `--yes-destroy-current-db` as the second arg.
@@ -105,15 +97,10 @@ if [[ "${2:-}" != "--yes-destroy-current-db" ]]; then
   cat <<EOF
 
 The next step DROPS the current "$POSTGRES_DB" database and replaces
-it with the backup. To proceed, re-run with the explicit confirmation:
+it with the backup via an encrypted streaming pipeline (no plaintext
+dump written to disk). To proceed, re-run with the explicit confirmation:
 
   sudo $0 $BACKUP_KEY --yes-destroy-current-db
-
-Or, to inspect the dump before restoring (recommended for high-stakes
-restores), use the tmp file directly:
-
-  docker cp $TMP $POSTGRES_CONTAINER:/tmp/restore.pgdump
-  docker exec -it $POSTGRES_CONTAINER pg_restore -l /tmp/restore.pgdump | head -40
 
 EOF
   exit 0
@@ -125,12 +112,13 @@ PGPASSWORD="$POSTGRES_PASSWORD" docker exec -e PGPASSWORD "$POSTGRES_CONTAINER" 
 PGPASSWORD="$POSTGRES_PASSWORD" docker exec -e PGPASSWORD "$POSTGRES_CONTAINER" \
   createdb -U "$POSTGRES_USER" "$POSTGRES_DB"
 
-echo "[$(date -u +%FT%TZ)] pg_restore in progress (this may take a while)"
-PGPASSWORD="$POSTGRES_PASSWORD" docker exec -i -e PGPASSWORD "$POSTGRES_CONTAINER" \
-  pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    --no-owner --no-privileges --exit-on-error \
-  < "$TMP"
+echo "[$(date -u +%FT%TZ)] streaming age-decrypted pg_restore in progress (no plaintext dump on disk)"
+rclone cat "$REMOTE_NAME:$BACKUP_S3_BUCKET/$BACKUP_KEY" \
+  | age -d -i "$BACKUP_AGE_KEY" \
+  | PGPASSWORD="$POSTGRES_PASSWORD" docker exec -i -e PGPASSWORD "$POSTGRES_CONTAINER" \
+      pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        --no-owner --no-privileges --exit-on-error
 
 echo "[$(date -u +%FT%TZ)] restore complete. Don't forget to:"
-echo "  - shred /etc/gmed/backup-age.key (it should not live on a running server)"
+echo "  - shred -u /etc/gmed/backup-age.key (it should not live on a running server)"
 echo "  - verify app health: curl https://\$CADDY_HOSTNAME/health"

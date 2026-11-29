@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  documentsOf,
   hoursLabel,
   interpreterState,
+  invoicesOf,
   missingAfterVisit,
   nextVisitAfter,
   unsortedDocuments,
@@ -77,8 +79,49 @@ describe("order after visits", () => {
 
   it("an invoice is never missing; papers and a pending report are", () => {
     expect(missingAfterVisit([], { kind: "not_needed" })).toEqual(["documents"]);
+    expect(missingAfterVisit([], { kind: "not_needed" }, "non_medical")).toEqual([]);
     expect(missingAfterVisit([paper("x")], { kind: "pending", hours: 1 })).toEqual(["report"]);
     expect(missingAfterVisit([paper("x")], { kind: "approved", hours: 1 })).toEqual([]);
+  });
+
+  it("treats declined interpreter as unassigned and ignores non-medical/archived papers and cancelled invoices", () => {
+    expect(
+      interpreterState(
+        visit("declined", "2026-11-13", {
+          interpreter_id: "i",
+          interpreter_response: "declined",
+          interpreter_needed: true,
+        }),
+      ),
+    ).toEqual({ kind: "unassigned" });
+    expect(
+      interpreterState(visit("concierge", "2026-11-13", { appointment_type: "non_medical" }), true),
+    ).toEqual({ kind: "not_needed" });
+    expect(
+      documentsOf(
+        [
+          paper("valid", { appointment_id: "a" }),
+          paper("archived", { appointment_id: "a", status: "archived" }),
+          paper("contract", { appointment_id: "a", is_medical: false }),
+          paper("plan", { appointment_id: "a", ursprung: "template:treatment_plan" }),
+        ],
+        "a",
+      ).map((item) => item.id),
+    ).toEqual(["valid"]);
+    const inv = (id: string, status: string): VisitInvoice => ({
+      id,
+      external_invoice_number: id,
+      invoice_date: null,
+      amount_gross: "10.00",
+      currency: "EUR",
+      status,
+      source_document_id: null,
+      provider_name: null,
+      appointment_ids: ["a"],
+    });
+    expect(invoicesOf([inv("open", "received"), inv("void", "cancelled")], "a").map((i) => i.id)).toEqual([
+      "open",
+    ]);
   });
 
   it("the next visit is the same doctor's, or the same provider's without a doctor", () => {

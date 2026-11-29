@@ -111,6 +111,7 @@ async fn get_me(
                 u.try_get::<i64, _>("password_history_len").unwrap_or(0) == 0
                     && u.try_get::<i64, _>("earlier_sessions").unwrap_or(0) == 0,
             );
+            let today = crate::app_time::today();
             let patients = if auth.role == Role::Patient
                 && !password_change_required
                 && !totp_enrolment_required
@@ -122,10 +123,12 @@ async fn get_me(
                      FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
                      WHERE a.user_id = $1 AND a.revoked_at IS NULL
                        AND p.lifecycle_status = 'active' AND p.is_active = true
+                       AND NOT (a.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                                AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
                      ORDER BY p.last_name, p.first_name, p.id",
                     super::portal_subscription::ACTIVE_SUBSCRIPTION_SQL,
                     super::portal_subscription::PAUSED_SUBSCRIPTION_SQL,
-                ))).bind(auth.user_id).fetch_all(&state.db).await {
+                ))).bind(auth.user_id).bind(today).fetch_all(&state.db).await {
                     Ok(rows) => rows.into_iter().map(|row| serde_json::json!({
                         "id": row.get::<Uuid, _>("id"),
                         "patient_number": row.get::<String, _>("patient_id"),
@@ -211,7 +214,7 @@ async fn list_my_privacy_requests(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -275,7 +278,7 @@ async fn create_my_privacy_request(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreateMyPrivacyRequestRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -471,7 +474,7 @@ async fn export_my_data(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<ExportMyDataQuery>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -507,7 +510,7 @@ async fn list_my_document_alerts(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -561,7 +564,7 @@ async fn list_my_documents(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -659,7 +662,7 @@ async fn download_my_document(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -760,7 +763,7 @@ async fn confirm_my_document_release(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Patient]) {
+    if let Err(resp) = auth.require_exact_role(&[Role::Patient]) {
         return resp;
     }
 
@@ -847,17 +850,23 @@ pub(crate) async fn resolve_linked_patient_id(
     auth: &AuthUser,
 ) -> Result<Option<Uuid>, axum::response::Response> {
     let user_id = auth.user_id;
+    let today = crate::app_time::today();
     if let Some(patient_id) = auth.selected_patient_id {
         // An explicit context never falls back to another child or to email matching.
+        // Request-time coming-of-age check: guardian access expires at 00:00
+        // Berlin time on the 18th birthday without waiting for the hourly job (CAB-07).
         let allowed = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(
                  SELECT 1 FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
                  WHERE a.patient_id = $1 AND a.user_id = $2 AND a.revoked_at IS NULL
                    AND p.lifecycle_status = 'active' AND p.is_active = true
+                   AND NOT (a.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                            AND p.birth_date <= ($3::date - INTERVAL '18 years')::date)
              )",
         )
         .bind(patient_id)
         .bind(user_id)
+        .bind(today)
         .fetch_one(&state.db)
         .await
         .map_err(|error| {
@@ -882,6 +891,8 @@ pub(crate) async fn resolve_linked_patient_id(
                FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
                WHERE a.user_id=$1 AND a.revoked_at IS NULL
                  AND p.lifecycle_status = 'active' AND p.is_active = true
+                 AND NOT (a.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                          AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
            )
            SELECT patient_id FROM active
            WHERE source <> 'lead_guardian'
@@ -889,6 +900,7 @@ pub(crate) async fn resolve_linked_patient_id(
            ORDER BY assigned_at DESC LIMIT 2"#,
     )
     .bind(user_id)
+    .bind(today)
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -945,6 +957,8 @@ pub(crate) async fn resolve_linked_patient_id(
                FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
                WHERE a.user_id=$1 AND a.revoked_at IS NULL
                  AND p.lifecycle_status = 'active' AND p.is_active = true
+                 AND NOT (a.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                          AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
            )
            SELECT patient_id FROM active
            WHERE source <> 'lead_guardian'
@@ -952,6 +966,7 @@ pub(crate) async fn resolve_linked_patient_id(
            ORDER BY assigned_at DESC LIMIT 2"#,
     )
     .bind(user_id)
+    .bind(today)
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| {
@@ -997,8 +1012,11 @@ pub(crate) async fn resolve_linked_patient_id(
         return Ok(None);
     }
 
+    // Auto-link fallback only for adult patients (minors must never receive
+    // an own login by email match) and only with an explicit audit row (CAB-07).
     let email_rows = sqlx::query(
-        r#"SELECT p.id AS patient_id
+        r#"SELECT p.id AS patient_id, u.name AS user_name,
+                  btrim(concat_ws(' ', p.first_name, p.last_name)) AS patient_name
            FROM users u
            JOIN patients p
              ON lower(trim(p.email)) = lower(trim(u.email))
@@ -1008,10 +1026,13 @@ pub(crate) async fn resolve_linked_patient_id(
             AND p.lifecycle_status = 'active'
             AND p.email IS NOT NULL
             AND trim(p.email) <> ''
+            AND (p.birth_date IS NULL
+                 OR p.birth_date <= ($2::date - INTERVAL '18 years')::date)
           ORDER BY p.created_at DESC
           LIMIT 2"#,
     )
     .bind(user_id)
+    .bind(today)
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| {
@@ -1044,6 +1065,19 @@ pub(crate) async fn resolve_linked_patient_id(
     if patient_id.is_nil() {
         return Ok(None);
     }
+    let user_name: String = row.try_get("user_name").unwrap_or_default();
+    let patient_name: String = row.try_get("patient_name").unwrap_or_default();
+    if !patient_name.trim().is_empty()
+        && !user_name.trim().is_empty()
+        && !crate::routes::lead_portal_guardians::compatible_person_name(&user_name, &patient_name)
+    {
+        tracing::warn!(
+            user_id = %user_id,
+            patient_id = %patient_id,
+            "refusing email auto-link because account name does not match patient name"
+        );
+        return Ok(None);
+    }
 
     let inserted = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
@@ -1066,6 +1100,24 @@ pub(crate) async fn resolve_linked_patient_id(
     // A concurrent explicit assignment/revocation may have won the conflict.
     // Only an active row is accepted; a revoked conflict remains revoked.
     let confirmed = if inserted.is_some() {
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "auto_link_patient_by_email",
+                Some(user_id),
+                "patient",
+                Some(patient_id),
+                serde_json::json!({ "user_id": user_id }),
+            ),
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, user_id = %user_id, patient_id = %patient_id, "audit first patient email link");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate linked patient",
+            )
+        })?;
         Some(patient_id)
     } else {
         sqlx::query_scalar::<_, Uuid>(

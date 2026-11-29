@@ -2079,6 +2079,7 @@ async fn list_my_subscriptions(
         Err(resp) => return resp,
     };
 
+    let today = crate::app_time::today();
     // Base package invoices are linked to an order, not directly to a concrete
     // patient_service_package. We therefore expose an explicit linked-order
     // financial scope. If an order has multiple released subscriptions, the
@@ -2119,23 +2120,92 @@ async fn list_my_subscriptions(
                   ON spc.patient_service_package_id = psp.id
                  AND spc.package_item_id = spi.id
            LEFT JOIN LATERAL (
+               WITH eligible_invoices AS (
+                   SELECT invoice.id,
+                          invoice.invoice_type,
+                          invoice.status,
+                          invoice.issued_at,
+                          invoice.paid_amount,
+                          invoice.prepayment_applied_amount,
+                          invoice.hide_amounts_from_patient,
+                          COALESCE(invoice_recipient_identity(rcpt.value), '') AS recipient,
+                          GREATEST(
+                              invoice.total_gross
+                              - invoice.credited_amount
+                              - invoice.paid_amount
+                              - invoice.prepayment_applied_amount,
+                              0
+                          ) AS raw_due,
+                          CASE
+                              WHEN invoice.invoice_type = 'advance' THEN GREATEST(
+                                  LEAST(
+                                      invoice.paid_amount,
+                                      GREATEST(invoice.total_gross - invoice.credited_amount, 0)
+                                  ) - COALESCE((
+                                      SELECT SUM(allocation.amount_gross)
+                                      FROM invoice_prepayment_allocations allocation
+                                      WHERE allocation.advance_invoice_id = invoice.id
+                                  ), 0),
+                                  0
+                              )
+                              ELSE 0
+                          END AS advance_available
+                   FROM invoices invoice
+                   LEFT JOIN orders ON orders.id = invoice.order_id
+                   CROSS JOIN LATERAL (SELECT {invoice_recipient_value} AS value) rcpt
+                   WHERE psp.order_id IS NOT NULL
+                     AND invoice.order_id = psp.order_id
+                     AND invoice.patient_id = psp.patient_id
+                     AND invoice.portal_visible = true
+                     AND invoice.status NOT IN ('draft', 'cancelled')
+                     AND UPPER(invoice.currency) = UPPER(sp.currency)
+                     AND NOT ({third_party_payer})
+                     AND NOT {other_representative}
+               ), recipient_advance_pool AS (
+                   SELECT recipient,
+                          COALESCE(SUM(advance_available), 0) AS available
+                   FROM eligible_invoices
+                   GROUP BY recipient
+               ), netted_invoices AS (
+                   SELECT inv.status,
+                          inv.paid_amount,
+                          inv.prepayment_applied_amount,
+                          inv.hide_amounts_from_patient,
+                          inv.raw_due,
+                          CASE
+                              WHEN inv.invoice_type = 'advance' THEN 0::numeric
+                              ELSE LEAST(
+                                  inv.raw_due,
+                                  GREATEST(
+                                      COALESCE(pool.available, 0) - COALESCE(
+                                          SUM(CASE WHEN inv.invoice_type <> 'advance' THEN inv.raw_due ELSE 0 END)
+                                              OVER (
+                                                  PARTITION BY inv.recipient
+                                                  ORDER BY inv.issued_at, inv.id
+                                                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                                              ),
+                                          0
+                                      ),
+                                      0
+                                  )
+                              )
+                          END AS advance_credit
+                   FROM eligible_invoices inv
+                   LEFT JOIN recipient_advance_pool pool ON pool.recipient = inv.recipient
+               )
                SELECT COUNT(*)::BIGINT AS visible_invoice_count,
                       COUNT(*) FILTER (
-                          WHERE invoice.status = 'overdue'
-                            AND invoice.total_gross - invoice.credited_amount
-                                > invoice.paid_amount + invoice.prepayment_applied_amount
+                          WHERE netted.status = 'overdue'
+                            AND GREATEST(netted.raw_due - netted.advance_credit, 0) > 0
                       )::BIGINT AS overdue_invoice_count,
                       COALESCE(SUM(
-                          invoice.paid_amount + invoice.prepayment_applied_amount
+                          netted.paid_amount + netted.prepayment_applied_amount
                       ), 0) AS settled_amount,
                       COALESCE(SUM(GREATEST(
-                          invoice.total_gross
-                          - invoice.credited_amount
-                          - invoice.paid_amount
-                          - invoice.prepayment_applied_amount,
+                          netted.raw_due - netted.advance_credit,
                           0
                       )), 0) AS balance_due,
-                      COALESCE(BOOL_AND(NOT invoice.hide_amounts_from_patient), true) AS amounts_visible,
+                      COALESCE(BOOL_AND(NOT netted.hide_amounts_from_patient), true) AS amounts_visible,
                       (
                           SELECT COUNT(*)::BIGINT
                           FROM patient_service_packages sibling
@@ -2145,16 +2215,12 @@ async fn list_my_subscriptions(
                             AND sibling.portal_visible = true
                             AND sibling.status IN ('active', 'paused', 'completed')
                       ) AS linked_subscription_count
-               FROM invoices invoice
-               WHERE psp.order_id IS NOT NULL
-                 AND invoice.order_id = psp.order_id
-                 AND invoice.patient_id = psp.patient_id
-                 AND invoice.portal_visible = true
-                 AND invoice.status NOT IN ('draft', 'cancelled')
+               FROM netted_invoices netted
            ) finance ON true
            WHERE psp.patient_id = $1
              AND psp.portal_visible = true
              AND psp.status IN ('active', 'paused', 'completed')
+             AND o.status IS DISTINCT FROM 'cancelled'
            GROUP BY psp.id, psp.package_id, psp.order_id, psp.status,
                     psp.starts_on, psp.ends_on, psp.assigned_at, psp.portal_visible,
                     sp.name, sp.description, sp.currency, o.order_number,
@@ -2166,16 +2232,22 @@ async fn list_my_subscriptions(
                     finance.linked_subscription_count
            ORDER BY
                CASE
-                   WHEN psp.status = 'completed' OR psp.ends_on < CURRENT_DATE THEN 3
-                   WHEN psp.starts_on > CURRENT_DATE THEN 2
+                   WHEN psp.status = 'completed' OR psp.ends_on < $3 THEN 3
+                   WHEN psp.starts_on > $3 THEN 2
                    ELSE 1
                END,
                psp.starts_on NULLS FIRST,
                psp.assigned_at DESC,
                spi.sort_order,
                spi.created_at"#,
+        invoice_recipient_value = crate::routes::patient_financials::INVOICE_RECIPIENT_VALUE,
+        third_party_payer = crate::routes::patient_financials::THIRD_PARTY_PAYER,
+        other_representative =
+            crate::routes::invoices::payer::other_representative_payer_sql("invoice", "$2"),
     )))
     .bind(patient_id)
+    .bind(auth.user_id)
+    .bind(today)
     .fetch_all(&state.db)
     .await
     {
@@ -2189,7 +2261,6 @@ async fn list_my_subscriptions(
         }
     };
 
-    let today = crate::app_time::today();
     let mut subscriptions = Vec::<Value>::new();
     let mut subscription_indexes = HashMap::<Uuid, usize>::new();
 
@@ -2238,6 +2309,8 @@ async fn list_my_subscriptions(
             let balance_visible = balance_disclosure == "visible";
             let financial_status = if visible_invoice_count == 0 {
                 "not_invoiced"
+            } else if !amounts_visible {
+                "amount_hidden"
             } else if balance_due <= Decimal::ZERO {
                 "paid"
             } else if overdue_invoice_count > 0 {

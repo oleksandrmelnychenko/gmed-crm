@@ -84,6 +84,7 @@ export type QuoteVersionItem = {
   version_number: number;
   order_id: string;
   quote_number: string;
+  currency?: string | null;
   status: QuoteStatus | string;
   total_net: unknown;
   total_vat: unknown;
@@ -118,6 +119,7 @@ export type OrderOption = {
   patient_pid: string;
   phase: string;
   status: string;
+  currency?: string | null;
   total_estimated?: unknown;
 };
 

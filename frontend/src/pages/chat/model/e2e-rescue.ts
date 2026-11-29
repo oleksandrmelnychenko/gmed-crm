@@ -11,18 +11,23 @@
  */
 
 export type E2ERescueJob =
-  | { kind: "text"; peerId: string; messageId: string; text: string }
+  | { kind: "text"; peerId: string; messageId: string; text: string; e2eKey: string }
   | {
       kind: "attachment";
       peerId: string;
       messageId: string;
       filename: string;
-      load: () => Promise<Uint8Array>;
+      load: () => Promise<{ bytes: Uint8Array; keyBase64: string }>;
     };
 
 export type E2ERescueQueueOptions = {
-  convertText: (messageId: string, text: string) => Promise<unknown>;
-  convertAttachment: (messageId: string, bytes: Uint8Array, filename: string) => Promise<unknown>;
+  convertText: (messageId: string, text: string, e2eKey: string) => Promise<unknown>;
+  convertAttachment: (
+    messageId: string,
+    bytes: Uint8Array,
+    filename: string,
+    e2eKey: string,
+  ) => Promise<unknown>;
   onConverted?: (job: E2ERescueJob) => void;
   /** Pause after a text conversion before the next request. */
   textIntervalMs?: number;
@@ -61,9 +66,10 @@ export function createE2ERescueQueue(options: E2ERescueQueueOptions): E2ERescueQ
 
   async function run(job: E2ERescueJob) {
     if (job.kind === "text") {
-      await options.convertText(job.messageId, job.text);
+      await options.convertText(job.messageId, job.text, job.e2eKey);
     } else {
-      await options.convertAttachment(job.messageId, await job.load(), job.filename);
+      const { bytes, keyBase64 } = await job.load();
+      await options.convertAttachment(job.messageId, bytes, job.filename, keyBase64);
     }
   }
 

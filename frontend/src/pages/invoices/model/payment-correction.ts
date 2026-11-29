@@ -42,6 +42,7 @@ export function canCorrectPayment(
     !payment.is_reversed &&
     payment.payment_method !== "legacy_import" &&
     payment.payment_method !== "credit_transfer" &&
+    payment.payment_method !== "mollie" &&
     invoiceStatus !== "draft" &&
     invoiceStatus !== "cancelled"
   );

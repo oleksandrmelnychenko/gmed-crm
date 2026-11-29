@@ -45,6 +45,7 @@ enum TranslatorState {
     },
     Ready {
         base_url: String,
+        api_key: Option<secrecy::SecretString>,
         client: reqwest::Client,
     },
 }
@@ -100,6 +101,11 @@ struct ServiceResponse {
 
 impl MachineTranslator {
     pub fn new(config: MachineTranslationConfig) -> Self {
+        let api_key = std::env::var("GMED_MT_API_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .map(secrecy::SecretString::from);
         let state = match config.service_url {
             None => TranslatorState::NotConfigured,
             Some(url) => match reqwest::Client::builder()
@@ -110,6 +116,7 @@ impl MachineTranslator {
             {
                 Ok(client) => TranslatorState::Ready {
                     base_url: url.trim_end_matches('/').to_string(),
+                    api_key,
                     client,
                 },
                 Err(_) => TranslatorState::Blocked {
@@ -164,7 +171,12 @@ impl MachineTranslator {
         target_language: &str,
         protected: &[String],
     ) -> Result<MachineTranslation, MachineTranslationError> {
-        let TranslatorState::Ready { base_url, client } = &self.state else {
+        let TranslatorState::Ready {
+            base_url,
+            api_key,
+            client,
+        } = &self.state
+        else {
             return Err(MachineTranslationError::Unavailable);
         };
         let source = source_language.map(normalize_language).transpose()?;
@@ -184,10 +196,18 @@ impl MachineTranslator {
             "target_language": target,
             "protected": protected,
         });
-        let mut response = client
+        let mut request = client
             .post(format!("{base_url}/v1/translate"))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(&body).map_err(|_| MachineTranslationError::InvalidOutput)?)
+            .body(serde_json::to_vec(&body).map_err(|_| MachineTranslationError::InvalidOutput)?);
+        if let Some(key) = api_key {
+            use secrecy::ExposeSecret;
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", key.expose_secret()),
+            );
+        }
+        let mut response = request
             .send()
             .await
             .map_err(|_| MachineTranslationError::Request)?;

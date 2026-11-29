@@ -516,13 +516,13 @@ export function appointmentReportActions(params: {
     canResubmitInterpreterReport({
       approvalStatus: report?.approval_status,
       currentUserId,
-      interpreterId,
+      interpreterId: report?.interpreter_id ?? interpreterId,
     });
   return {
     canSubmitInterpreterReport:
       permissions.canSubmitReport &&
       isAssignedInterpreter &&
-      (!report || canResubmitRejectedReport),
+      (!report || report.approval_status === "rejected"),
     canResubmitRejectedReport,
     showReportReviewActions:
       (permissions.canApproveReport || permissions.canRejectReport) &&

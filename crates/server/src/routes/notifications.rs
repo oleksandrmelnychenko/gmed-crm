@@ -6,12 +6,107 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use sqlx::Row;
 use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::middleware::AuthUser;
+use crate::crypto::{Domain, KeyRegistry};
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
+
+pub(crate) fn notification_channel_aad(id: Uuid) -> String {
+    format!("notification_channels:{id}")
+}
+
+fn decrypt_channel_config(
+    keys: &KeyRegistry,
+    id: Uuid,
+    legacy_config: serde_json::Value,
+    ct: Option<Vec<u8>>,
+    nonce: Option<Vec<u8>>,
+    key_id: Option<String>,
+) -> Result<serde_json::Value, crate::crypto::CryptoError> {
+    if let (Some(ct), Some(nonce), Some(key_id)) = (ct, nonce, key_id) {
+        let aad = notification_channel_aad(id);
+        let bytes = keys.decrypt_aad_zeroizing(
+            &key_id,
+            Domain::NotificationChannels,
+            aad.as_bytes(),
+            &ct,
+            &nonce,
+        )?;
+        serde_json::from_slice(&bytes).map_err(|_| crate::crypto::CryptoError::InvalidUtf8)
+    } else {
+        Ok(legacy_config)
+    }
+}
+
+fn encrypt_channel_config(
+    keys: &KeyRegistry,
+    id: Uuid,
+    config: &serde_json::Value,
+) -> Result<(Vec<u8>, Vec<u8>, String), crate::crypto::CryptoError> {
+    let raw = serde_json::to_vec(config).map_err(|_| crate::crypto::CryptoError::InvalidUtf8)?;
+    let aad = notification_channel_aad(id);
+    keys.encrypt_aad(Domain::NotificationChannels, aad.as_bytes(), &raw)
+}
+
+fn is_forbidden_webhook_host(host: &str) -> bool {
+    let lower = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if lower.is_empty()
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || lower == "metadata.google.internal"
+    {
+        return true;
+    }
+    let unbracketed = lower
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&lower);
+    if let Ok(ip) = unbracketed.parse::<std::net::IpAddr>() {
+        return match ip.to_canonical() {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_broadcast()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+            }
+        };
+    }
+    false
+}
+
+fn validate_webhook_url(raw: &str) -> Result<(), &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(SECRET_MASK) {
+        return Ok(());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid webhook URL")?;
+    if parsed.scheme() != "https" {
+        return Err("Webhook URL must use https://");
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("Webhook URL must contain a host");
+    };
+    if is_forbidden_webhook_host(host) {
+        return Err("Webhook host must be a public HTTPS endpoint");
+    }
+    Ok(())
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -236,17 +331,52 @@ async fn list_channels(
         return e;
     }
 
-    match sqlx::query!(
-        "SELECT id, channel_type, name, config, is_active, created_at FROM notification_channels ORDER BY created_at DESC"
-    ).fetch_all(&state.db).await {
+    match sqlx::query(
+        r#"SELECT id, channel_type, name, config, config_ciphertext, config_nonce, config_key_id,
+                  is_active, created_at
+           FROM notification_channels
+           ORDER BY created_at DESC"#,
+    )
+    .fetch_all(&state.db)
+    .await
+    {
         Ok(rows) => {
-            let data: Vec<serde_json::Value> = rows.into_iter().map(|r| serde_json::json!({
-                "id": r.id, "channel_type": r.channel_type, "name": r.name,
-                "config": masked_config(&r.config), "is_active": r.is_active, "created_at": r.created_at,
-            })).collect();
+            let mut data = Vec::with_capacity(rows.len());
+            for r in rows {
+                let id: Uuid = r.try_get("id").unwrap_or_else(|_| Uuid::nil());
+                let legacy_config: serde_json::Value = r
+                    .try_get("config")
+                    .unwrap_or_else(|_| serde_json::json!({}));
+                let decrypted = decrypt_channel_config(
+                    &state.message_keys,
+                    id,
+                    legacy_config.clone(),
+                    r.try_get::<Option<Vec<u8>>, _>("config_ciphertext")
+                        .ok()
+                        .flatten(),
+                    r.try_get::<Option<Vec<u8>>, _>("config_nonce")
+                        .ok()
+                        .flatten(),
+                    r.try_get::<Option<String>, _>("config_key_id")
+                        .ok()
+                        .flatten(),
+                )
+                .unwrap_or(legacy_config);
+                data.push(serde_json::json!({
+                    "id": id,
+                    "channel_type": r.try_get::<String, _>("channel_type").unwrap_or_default(),
+                    "name": r.try_get::<String, _>("name").unwrap_or_default(),
+                    "config": masked_config(&decrypted),
+                    "is_active": r.try_get::<bool, _>("is_active").unwrap_or(false),
+                    "created_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
+                }));
+            }
             Json(data).into_response()
         }
-        Err(e) => { tracing::error!(error = %e, "list channels"); err(StatusCode::INTERNAL_SERVER_ERROR, "Failed") }
+        Err(e) => {
+            tracing::error!(error = %e, "list channels");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        }
     }
 }
 
@@ -276,12 +406,26 @@ fn validate_channel(body: &UpsertChannel) -> Result<(), axum::response::Response
             "Channel name is required (at most 200 characters)",
         ));
     }
-    if !body.config.is_object() {
+    let Some(obj) = body.config.as_object() else {
         return Err(coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "notification_channel_config_invalid",
             "Channel configuration must be a JSON object",
         ));
+    };
+    if body.channel_type == "webhook" {
+        for (key, value) in obj {
+            if key.to_ascii_lowercase().contains("url")
+                && let Some(raw_url) = value.as_str()
+                && let Err(reason) = validate_webhook_url(raw_url)
+            {
+                return Err(coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "notification_channel_url_invalid",
+                    reason,
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -300,39 +444,80 @@ async fn create_channel(
     body.name = body.name.trim().to_string();
     // A mask copied from another channel is no secret of its own.
     body.config = merge_masked_secrets(body.config, None);
+    let channel_id = Uuid::new_v4();
+    let is_active = body.is_active.unwrap_or(true);
+    let masked = masked_config(&body.config);
+    let (config_ct, config_nonce, config_key_id) =
+        match encrypt_channel_config(&state.message_keys, channel_id, &body.config) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, "encrypt notification channel config");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
 
-    match sqlx::query!(
-        "INSERT INTO notification_channels (channel_type, name, config, is_active, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-        body.channel_type, body.name, body.config, body.is_active.unwrap_or(true), auth.user_id
-    ).fetch_one(&state.db).await {
-        Ok(r) => {
-            // Type, name and state only: the config may hold credentials.
-            state.audit_sender.try_send(audit::domain_event(
-                "create_notification_channel",
-                Some(auth.user_id),
-                "notification_channel",
-                Some(r.id),
-                serde_json::json!({
-                    "channel_type": body.channel_type,
-                    "name": body.name,
-                    "is_active": body.is_active.unwrap_or(true),
-                }),
-            ));
-            crate::realtime::publish_admin_event(
-                &state,
-                Some(auth.user_id),
-                "notification_channel.created",
-                "notification_channel",
-                r.id,
-                serde_json::json!({
-                    "is_active": body.is_active.unwrap_or(true),
-                }),
-            )
-            .await;
-            Json(serde_json::json!({"ok": true, "id": r.id})).into_response()
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin create channel");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
-        Err(e) => { tracing::error!(error = %e, "create channel"); err(StatusCode::INTERNAL_SERVER_ERROR, "Failed") }
+    };
+    if let Err(e) = sqlx::query(
+        r#"INSERT INTO notification_channels (
+               id, channel_type, name, config, config_ciphertext, config_nonce, config_key_id,
+               is_active, created_by
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
+    )
+    .bind(channel_id)
+    .bind(&body.channel_type)
+    .bind(&body.name)
+    .bind(&masked)
+    .bind(&config_ct)
+    .bind(&config_nonce)
+    .bind(&config_key_id)
+    .bind(is_active)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %e, "create channel");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
+    // Type, name and state only: the config may hold credentials.
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "create_notification_channel",
+            Some(auth.user_id),
+            "notification_channel",
+            Some(channel_id),
+            serde_json::json!({
+                "channel_type": body.channel_type,
+                "name": body.name,
+                "is_active": is_active,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, "audit create channel");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit create channel");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    crate::realtime::publish_admin_event(
+        &state,
+        Some(auth.user_id),
+        "notification_channel.created",
+        "notification_channel",
+        channel_id,
+        serde_json::json!({ "is_active": is_active }),
+    )
+    .await;
+    Json(serde_json::json!({"ok": true, "id": channel_id})).into_response()
 }
 
 async fn get_channel(
@@ -344,16 +529,55 @@ async fn get_channel(
         return e;
     }
 
-    match sqlx::query!(
-        "SELECT id, channel_type, name, config, is_active, created_at, updated_at FROM notification_channels WHERE id = $1", id
-    ).fetch_optional(&state.db).await {
-        Ok(Some(r)) => Json(serde_json::json!({
-            "id": r.id, "channel_type": r.channel_type, "name": r.name,
-            "config": masked_config(&r.config), "is_active": r.is_active,
-            "created_at": r.created_at, "updated_at": r.updated_at,
-        })).into_response(),
-        Ok(None) => coded_err(StatusCode::NOT_FOUND, "notification_channel_not_found", "Channel not found"),
-        Err(e) => { tracing::error!(error = %e, "get channel"); err(StatusCode::INTERNAL_SERVER_ERROR, "Failed") }
+    match sqlx::query(
+        r#"SELECT id, channel_type, name, config, config_ciphertext, config_nonce, config_key_id,
+                  is_active, created_at, updated_at
+           FROM notification_channels
+           WHERE id = $1"#,
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(r)) => {
+            let legacy_config: serde_json::Value = r
+                .try_get("config")
+                .unwrap_or_else(|_| serde_json::json!({}));
+            let decrypted = decrypt_channel_config(
+                &state.message_keys,
+                id,
+                legacy_config.clone(),
+                r.try_get::<Option<Vec<u8>>, _>("config_ciphertext")
+                    .ok()
+                    .flatten(),
+                r.try_get::<Option<Vec<u8>>, _>("config_nonce")
+                    .ok()
+                    .flatten(),
+                r.try_get::<Option<String>, _>("config_key_id")
+                    .ok()
+                    .flatten(),
+            )
+            .unwrap_or(legacy_config);
+            Json(serde_json::json!({
+                "id": id,
+                "channel_type": r.try_get::<String, _>("channel_type").unwrap_or_default(),
+                "name": r.try_get::<String, _>("name").unwrap_or_default(),
+                "config": masked_config(&decrypted),
+                "is_active": r.try_get::<bool, _>("is_active").unwrap_or(false),
+                "created_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").ok(),
+                "updated_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").ok(),
+            }))
+            .into_response()
+        }
+        Ok(None) => coded_err(
+            StatusCode::NOT_FOUND,
+            "notification_channel_not_found",
+            "Channel not found",
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "get channel");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        }
     }
 }
 
@@ -370,14 +594,24 @@ async fn update_channel(
         return response;
     }
 
-    let stored = match sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT config FROM notification_channels WHERE id = $1",
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin update channel");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    let stored_row = match sqlx::query(
+        r#"SELECT config, config_ciphertext, config_nonce, config_key_id
+           FROM notification_channels
+           WHERE id = $1
+           FOR UPDATE"#,
     )
     .bind(id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     {
-        Ok(Some(config)) => config,
+        Ok(Some(row)) => row,
         Ok(None) => {
             return coded_err(
                 StatusCode::NOT_FOUND,
@@ -390,40 +624,110 @@ async fn update_channel(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    let legacy_config: serde_json::Value = stored_row
+        .try_get("config")
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let stored = match decrypt_channel_config(
+        &state.message_keys,
+        id,
+        legacy_config,
+        stored_row
+            .try_get::<Option<Vec<u8>>, _>("config_ciphertext")
+            .ok()
+            .flatten(),
+        stored_row
+            .try_get::<Option<Vec<u8>>, _>("config_nonce")
+            .ok()
+            .flatten(),
+        stored_row
+            .try_get::<Option<String>, _>("config_key_id")
+            .ok()
+            .flatten(),
+    ) {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, channel_id = %id, "decrypt stored channel config");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
     body.name = body.name.trim().to_string();
     body.config = merge_masked_secrets(body.config, Some(&stored));
+    if let Err(response) = validate_channel(&body) {
+        return response;
+    }
+    let is_active = body.is_active.unwrap_or(true);
+    let masked = masked_config(&body.config);
+    let (config_ct, config_nonce, config_key_id) =
+        match encrypt_channel_config(&state.message_keys, id, &body.config) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, "encrypt updated notification channel config");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
 
-    match sqlx::query!(
-        "UPDATE notification_channels SET channel_type=$2, name=$3, config=$4, is_active=$5, updated_at=now() WHERE id=$1",
-        id, body.channel_type, body.name, body.config, body.is_active.unwrap_or(true)
-    ).execute(&state.db).await {
+    match sqlx::query(
+        r#"UPDATE notification_channels
+           SET channel_type = $2, name = $3, config = $4,
+               config_ciphertext = $5, config_nonce = $6, config_key_id = $7,
+               is_active = $8, updated_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(id)
+    .bind(&body.channel_type)
+    .bind(&body.name)
+    .bind(&masked)
+    .bind(&config_ct)
+    .bind(&config_nonce)
+    .bind(&config_key_id)
+    .bind(is_active)
+    .execute(&mut *tx)
+    .await
+    {
         Ok(r) if r.rows_affected() > 0 => {
-            state.audit_sender.try_send(audit::domain_event(
-                "update_notification_channel",
-                Some(auth.user_id),
-                "notification_channel",
-                Some(id),
-                serde_json::json!({
-                    "channel_type": body.channel_type,
-                    "name": body.name,
-                    "is_active": body.is_active.unwrap_or(true),
-                }),
-            ));
+            if let Err(e) = audit::write_in_transaction(
+                &mut tx,
+                &audit::domain_event(
+                    "update_notification_channel",
+                    Some(auth.user_id),
+                    "notification_channel",
+                    Some(id),
+                    serde_json::json!({
+                        "channel_type": body.channel_type,
+                        "name": body.name,
+                        "is_active": is_active,
+                    }),
+                ),
+            )
+            .await
+            {
+                tracing::error!(error = %e, "audit update channel");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+            if let Err(e) = tx.commit().await {
+                tracing::error!(error = %e, "commit update channel");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
             crate::realtime::publish_admin_event(
                 &state,
                 Some(auth.user_id),
                 "notification_channel.updated",
                 "notification_channel",
                 id,
-                serde_json::json!({
-                    "is_active": body.is_active.unwrap_or(true),
-                }),
+                serde_json::json!({ "is_active": is_active }),
             )
             .await;
             Json(serde_json::json!({"ok": true})).into_response()
         }
-        Ok(_) => coded_err(StatusCode::NOT_FOUND, "notification_channel_not_found", "Channel not found"),
-        Err(e) => { tracing::error!(error = %e, "update channel"); err(StatusCode::INTERNAL_SERVER_ERROR, "Failed") }
+        Ok(_) => coded_err(
+            StatusCode::NOT_FOUND,
+            "notification_channel_not_found",
+            "Channel not found",
+        ),
+        Err(e) => {
+            tracing::error!(error = %e, "update channel");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        }
     }
 }
 
@@ -436,8 +740,16 @@ async fn delete_channel(
         return e;
     }
 
-    match sqlx::query!("DELETE FROM notification_channels WHERE id = $1", id)
-        .execute(&state.db)
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin delete channel");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    match sqlx::query("DELETE FROM notification_channels WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
         .await
     {
         Ok(result) if result.rows_affected() > 0 => {}
@@ -453,13 +765,25 @@ async fn delete_channel(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "delete_notification_channel",
-        Some(auth.user_id),
-        "notification_channel",
-        Some(id),
-        serde_json::json!({}),
-    ));
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "delete_notification_channel",
+            Some(auth.user_id),
+            "notification_channel",
+            Some(id),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, "audit delete channel");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit delete channel");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     crate::realtime::publish_admin_event(
         &state,
         Some(auth.user_id),
@@ -654,5 +978,18 @@ mod tests {
         assert_eq!(merge_masked_secrets(moved, Some(&stored)), json!({}));
         // Masks copied into a new channel are dropped as well.
         assert_eq!(merge_masked_secrets(shown, None)["url"], json!(null));
+    }
+
+    #[test]
+    fn webhook_url_validator_rejects_http_and_private_targets() {
+        use super::validate_webhook_url;
+        assert!(validate_webhook_url("https://hooks.slack.com/services/T/B/X").is_ok());
+        assert!(validate_webhook_url("http://hooks.slack.com/services/T/B/X").is_err());
+        assert!(validate_webhook_url("https://127.0.0.1/hook").is_err());
+        assert!(validate_webhook_url("https://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_webhook_url("https://10.0.0.1/internal").is_err());
+        assert!(validate_webhook_url("https://localhost:8080/hook").is_err());
+        assert!(validate_webhook_url("https://metadata.google.internal/").is_err());
+        assert!(validate_webhook_url("https://[::1]/hook").is_err());
     }
 }

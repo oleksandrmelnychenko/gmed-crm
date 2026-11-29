@@ -193,6 +193,7 @@ const PATIENT_POSITIONS_SQL: &str = r#"WITH source_allocations AS (
                           CASE
                               WHEN invoice.invoice_type = 'advance'
                                AND invoice.status NOT IN ('draft', 'cancelled')
+                               AND NOT payer.third_party
                                   THEN GREATEST(
                                       LEAST(
                                           invoice.paid_amount,
@@ -204,6 +205,7 @@ const PATIENT_POSITIONS_SQL: &str = r#"WITH source_allocations AS (
                           END
                       ), 0) AS available_prepayment,
                       COALESCE(SUM(CASE WHEN invoice.status NOT IN ('draft', 'cancelled')
+                                         AND NOT payer.third_party
                           THEN GREATEST(invoice.paid_amount + invoice.prepayment_applied_amount
                               - (invoice.total_gross - invoice.credited_amount), 0)
                           ELSE 0 END), 0) AS invoice_cash_credit,
@@ -556,7 +558,7 @@ async fn get_company_financial_position(
                   source_document.id AS source_document_id,
                   COALESCE(NULLIF(BTRIM(source_document.original_filename), ''), source_document.auto_name) AS source_document_name,
                   external.invoice_date, external.due_date, external.status,
-                  external.paid_by, external.amount_gross,
+                  external.paid_by, external.amount_gross, external.updated_at,
                   settlement.company_paid_gross,
                   settlement.remaining_provider_liability_gross,
                   settlement.settlement_status, settlement.latest_payment_on,
@@ -576,6 +578,7 @@ async fn get_company_financial_position(
              ON settlement.external_invoice_id = external.id
            LEFT JOIN providers provider ON provider.id = external.provider_id
            WHERE external.status <> 'cancelled'
+             AND external.paid_by <> 'patient'
              AND external.amount_gross > 0
              AND UPPER(external.currency) = $1
            ORDER BY external.due_date NULLS LAST, external.created_at DESC"#,
@@ -686,6 +689,10 @@ async fn get_company_financial_position(
             "patient_name": patient_name,
             "provider_id": provider_id,
             "provider_name": provider_name,
+            "updated_at": row
+                .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("updated_at")
+                .unwrap_or_default()
+                .map(|value| value.to_rfc3339()),
         }));
     }
     let mut provider_positions = provider_position_map

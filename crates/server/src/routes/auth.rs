@@ -133,7 +133,7 @@ pub(crate) fn ip_whitelist_allows(client_ip: &str, entries: &[String]) -> bool {
 
 /// Whether the IP allow-list (`ip_whitelist_enabled`) refuses this address.
 /// An unknown address is refused while the list is on.
-async fn blocked_by_ip_whitelist(state: &AppState, ip: Option<&str>) -> bool {
+pub(crate) async fn blocked_by_ip_whitelist(state: &AppState, ip: Option<&str>) -> bool {
     let ip_whitelist_enabled = sqlx::query_scalar!(
         r#"SELECT value::TEXT AS "v!" FROM system_settings WHERE key = 'ip_whitelist_enabled'"#
     )
@@ -229,7 +229,7 @@ async fn login(
     // proved the account answers like a wrong password, so the response
     // reveals neither which addresses exist nor which are held (QA E-19).
     let ip_hash_value = ip_hash_opt(&state, ip.as_deref()).unwrap_or_default();
-    let subject = login_throttle::subject_hash(&body.email);
+    let subject = state.audit_sender.hash_login_subject(&body.email);
     let (max_attempts, lockout_min) = login_lockout_settings(&state).await;
 
     let held = match login_throttle::is_held(&state.db, &subject, &ip_hash_value).await {
@@ -248,8 +248,8 @@ async fn login(
             .is_some_and(|locked_until| locked_until > chrono::Utc::now())
     });
     if held || account_locked {
-        // Same work and answer as a wrong password.
-        let _ = password::hash_password("dummy-for-timing");
+        // Same work and answer as a wrong password (offloaded from Tokio workers).
+        let _ = password::hash_password_async("dummy-for-timing".to_string()).await;
         state.audit_sender.try_send(audit::auth_event(
             "login_blocked",
             user.as_ref().map(|user| user.id),
@@ -271,7 +271,7 @@ async fn login(
     let user = match user {
         Some(u) => u,
         None => {
-            let _ = password::hash_password("dummy-for-timing");
+            let _ = password::hash_password_async("dummy-for-timing".to_string()).await;
             record_login_failure(&state, &subject, &ip_hash_value, max_attempts, lockout_min).await;
             state.audit_sender.try_send(audit::auth_event(
                 "login_failure",
@@ -289,8 +289,11 @@ async fn login(
         }
     };
 
-    let password_valid = if user.password_hash.starts_with("$argon2") {
-        password::verify_password(&body.password, &user.password_hash).unwrap_or(false)
+    let is_legacy_hash = !user.password_hash.starts_with("$argon2");
+    let password_valid = if !is_legacy_hash {
+        password::verify_password_async(body.password.clone(), user.password_hash.clone())
+            .await
+            .unwrap_or(false)
     } else {
         sqlx::query_scalar!(
             "SELECT ($1::text = crypt($2::text, $1::text)) AS \"valid!\"",
@@ -416,11 +419,33 @@ async fn login(
         );
     }
 
+    // Upgrade legacy pgcrypto password hashes transparently to Argon2id on
+    // successful password verification without altering password_changed_at.
+    if is_legacy_hash
+        && let Ok(upgraded_hash) = password::hash_password_async(body.password.clone()).await
+        && let Err(e) = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+            .bind(user.id)
+            .bind(upgraded_hash)
+            .execute(&state.db)
+            .await
+    {
+        tracing::warn!(user_id = %user.id, error = %e, "Failed to upgrade legacy password hash to Argon2id");
+    }
+
     // A forced reset (`password_reset_required`) or an expired password no
     // longer blocks sign-in: the session is created, flagged
     // (`TokenPair::password_change_required`) and confined by the middleware
     // to the password-change endpoints until the password is replaced.
     let settings = state.settings.get().await;
+
+    if settings.maintenance_mode && !matches!(user.role.as_str(), "ceo" | "it_admin") {
+        let message = if settings.maintenance_message.trim().is_empty() {
+            "System is currently under maintenance. Please try again later."
+        } else {
+            settings.maintenance_message.as_str()
+        };
+        return err(StatusCode::SERVICE_UNAVAILABLE, "maintenance_mode", message);
+    }
 
     let ua = headers
         .get("user-agent")
@@ -444,6 +469,8 @@ async fn login(
                 ip.as_deref(),
                 ua.as_deref(),
                 body.device_info.as_ref(),
+                user.password_changed_at,
+                &user.role,
             )
             .await
             {
@@ -454,12 +481,14 @@ async fn login(
                         ip_hash_opt(&state, ip.as_deref()),
                         json!({ "challenge_id": challenge_id }),
                     ));
-                    return Json(serde_json::json!({
-                        "status": "totp_required",
-                        "challenge_id": challenge_id,
-                        "message": "Enter the code from your authenticator app"
-                    }))
-                    .into_response();
+                    return with_no_store(
+                        Json(serde_json::json!({
+                            "status": "totp_required",
+                            "challenge_id": challenge_id,
+                            "message": "Enter the code from your authenticator app"
+                        }))
+                        .into_response(),
+                    );
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "Failed to open TOTP challenge");
@@ -529,13 +558,15 @@ async fn login(
                     "reason" => "mfa_required",
                 )
                 .increment(1);
-                return Json(serde_json::json!({
-                    "status": "mfa_pending",
-                    "pending_id": row.id,
-                    "poll_secret": poll_secret,
-                    "message": "Login requires admin approval"
-                }))
-                .into_response();
+                return with_no_store(
+                    Json(serde_json::json!({
+                        "status": "mfa_pending",
+                        "pending_id": row.id,
+                        "poll_secret": poll_secret,
+                        "message": "Login requires admin approval"
+                    }))
+                    .into_response(),
+                );
             }
             Err(e) => {
                 tracing::error!(error = %e, "Failed to create pending login");
@@ -593,15 +624,17 @@ async fn login(
     )
     .increment(1);
 
-    Json(AuthResponse {
-        access_token: pair.access_token,
-        refresh_token: pair.refresh_token,
-        token_type: "Bearer",
-        expires_in: pair.expires_in,
-        password_change_required: pair.password_change_required,
-        totp_enrolment_required: pair.totp_enrolment_required,
-    })
-    .into_response()
+    with_no_store(
+        Json(AuthResponse {
+            access_token: pair.access_token,
+            refresh_token: pair.refresh_token,
+            token_type: "Bearer",
+            expires_in: pair.expires_in,
+            password_change_required: pair.password_change_required,
+            totp_enrolment_required: pair.totp_enrolment_required,
+        })
+        .into_response(),
+    )
 }
 
 async fn refresh(
@@ -641,15 +674,17 @@ async fn refresh(
     )
     .await
     {
-        Ok(pair) => Json(AuthResponse {
-            access_token: pair.access_token,
-            refresh_token: pair.refresh_token,
-            token_type: "Bearer",
-            expires_in: pair.expires_in,
-            password_change_required: pair.password_change_required,
-            totp_enrolment_required: pair.totp_enrolment_required,
-        })
-        .into_response(),
+        Ok(pair) => with_no_store(
+            Json(AuthResponse {
+                access_token: pair.access_token,
+                refresh_token: pair.refresh_token,
+                token_type: "Bearer",
+                expires_in: pair.expires_in,
+                password_change_required: pair.password_change_required,
+                totp_enrolment_required: pair.totp_enrolment_required,
+            })
+            .into_response(),
+        ),
 
         Err(tokens::TokenError::TheftDetected) => {
             state.audit_sender.try_send(audit::auth_event(
@@ -681,6 +716,14 @@ async fn refresh(
                 "session_revoked",
                 "This session has been revoked",
             )
+        }
+        Err(tokens::TokenError::MaintenanceMode) => {
+            let msg = if settings.maintenance_message.trim().is_empty() {
+                "System is currently under maintenance. Please try again later."
+            } else {
+                settings.maintenance_message.as_str()
+            };
+            err(StatusCode::SERVICE_UNAVAILABLE, "maintenance_mode", msg)
         }
         Err(tokens::TokenError::Internal) => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -847,9 +890,25 @@ fn poll_secret_matches(stored_hash: Option<&str>, presented: Option<&str>) -> bo
 
 async fn check_pending(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(pending_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
+    let ip = request_ip(&headers, peer);
+    if blocked_by_ip_whitelist(&state, ip.as_deref()).await {
+        state.audit_sender.try_send(audit::auth_event(
+            "login_blocked",
+            None,
+            ip_hash_opt(&state, ip.as_deref()),
+            json!({ "reason": "ip_whitelist", "step": "pending_redeem" }),
+        ));
+        return err(
+            StatusCode::FORBIDDEN,
+            "ip_blocked",
+            "Access denied from this IP address",
+        );
+    }
+
     let settings = state.settings.get().await;
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -861,7 +920,7 @@ async fn check_pending(
     let row = match sqlx::query(
         r#"SELECT pl.status, pl.user_id, pl.ip_address, pl.user_agent, pl.created_at,
                   pl.expires_at, pl.consumed_at, pl.poll_secret_hash,
-                  u.role, u.is_active, u.password_changed_at
+                  u.email, u.role, u.is_active, u.locked_until, u.password_changed_at
            FROM pending_logins pl
            JOIN users u ON u.id = pl.user_id
            WHERE pl.id = $1
@@ -924,6 +983,12 @@ async fn check_pending(
         return Json(serde_json::json!({ "status": "pending" })).into_response();
     }
     let is_active: bool = row.try_get("is_active").unwrap_or(false);
+    let locked_until: Option<chrono::DateTime<chrono::Utc>> =
+        row.try_get("locked_until").unwrap_or_default();
+    let is_locked = locked_until.is_some_and(|until| until > chrono::Utc::now());
+    let email: String = row.try_get("email").unwrap_or_default();
+    let blocked_external =
+        crate::routes::users::email_is_blocked_external_staff(&mut *tx, &email).await;
     let password_changed_at: Option<chrono::DateTime<chrono::Utc>> =
         row.try_get("password_changed_at").unwrap_or_default();
     let pending_created_at: chrono::DateTime<chrono::Utc> = match row.try_get("created_at") {
@@ -936,6 +1001,8 @@ async fn check_pending(
     if consumed_at.is_some()
         || expires_at <= chrono::Utc::now()
         || !is_active
+        || is_locked
+        || blocked_external
         || credentials_changed
     {
         let _ = sqlx::query(
@@ -956,6 +1023,15 @@ async fn check_pending(
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed"),
     };
     let role: String = row.try_get("role").unwrap_or_default();
+    if settings.maintenance_mode && !matches!(role.as_str(), "ceo" | "it_admin") {
+        let msg = if settings.maintenance_message.trim().is_empty() {
+            "System is currently under maintenance. Please try again later."
+        } else {
+            settings.maintenance_message.as_str()
+        };
+        return err(StatusCode::SERVICE_UNAVAILABLE, "maintenance_mode", msg);
+    }
+
     let ip_address: Option<String> = row.try_get("ip_address").unwrap_or_default();
     let user_agent: Option<String> = row.try_get("user_agent").unwrap_or_default();
     let pair = match tokens::create_session_in_transaction(
@@ -964,7 +1040,7 @@ async fn check_pending(
         user_id,
         &role,
         None,
-        ip_address.as_deref(),
+        ip.as_deref().or(ip_address.as_deref()),
         user_agent.as_deref(),
         &settings,
     )
@@ -995,16 +1071,42 @@ async fn check_pending(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed");
     }
 
-    Json(serde_json::json!({
-        "status": "approved",
-        "access_token": pair.access_token,
-        "refresh_token": pair.refresh_token,
-        "token_type": "Bearer",
-        "expires_in": pair.expires_in,
-        "password_change_required": pair.password_change_required,
-        "totp_enrolment_required": pair.totp_enrolment_required,
-    }))
-    .into_response()
+    state.audit_sender.try_send(audit::auth_event(
+        "login_success",
+        Some(user_id),
+        ip_hash_opt(&state, ip.as_deref().or(ip_address.as_deref())),
+        json!({
+            "role": role,
+            "second_factor": "admin_approval",
+            "pending_id": pending_id,
+            "password_change_required": pair.password_change_required,
+        }),
+    ));
+
+    with_no_store(
+        Json(serde_json::json!({
+            "status": "approved",
+            "access_token": pair.access_token,
+            "refresh_token": pair.refresh_token,
+            "token_type": "Bearer",
+            "expires_in": pair.expires_in,
+            "password_change_required": pair.password_change_required,
+            "totp_enrolment_required": pair.totp_enrolment_required,
+        }))
+        .into_response(),
+    )
+}
+
+fn with_no_store(mut response: axum::response::Response) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    response
+        .headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    response
 }
 
 /// The one answer for an unknown e-mail, a wrong password and a held

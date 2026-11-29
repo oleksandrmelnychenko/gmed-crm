@@ -486,7 +486,19 @@ pub(crate) async fn invoice_amount_to_pay(
     pool: &sqlx::PgPool,
     invoice_id: Uuid,
 ) -> Result<Option<Decimal>, sqlx::Error> {
-    Ok(invoice_amounts_to_pay(pool, &[invoice_id])
+    invoice_amount_to_pay_on(pool, invoice_id).await
+}
+
+/// Same as [`invoice_amount_to_pay`], on any executor (including a release
+/// transaction).
+pub(crate) async fn invoice_amount_to_pay_on<'e, E>(
+    executor: E,
+    invoice_id: Uuid,
+) -> Result<Option<Decimal>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    Ok(invoice_amounts_to_pay_on(executor, &[invoice_id])
         .await?
         .remove(&invoice_id))
 }
@@ -498,6 +510,16 @@ pub(crate) async fn invoice_amounts_to_pay(
     pool: &sqlx::PgPool,
     invoice_ids: &[Uuid],
 ) -> Result<std::collections::BTreeMap<Uuid, Decimal>, sqlx::Error> {
+    invoice_amounts_to_pay_on(pool, invoice_ids).await
+}
+
+async fn invoice_amounts_to_pay_on<'e, E>(
+    executor: E,
+    invoice_ids: &[Uuid],
+) -> Result<std::collections::BTreeMap<Uuid, Decimal>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
     let rows = sqlx::query(
         r#"SELECT invoice.id, invoice.patient_id, invoice.currency, invoice.order_id,
                   invoice.invoice_type, invoice.issued_at,
@@ -519,7 +541,7 @@ pub(crate) async fn invoice_amounts_to_pay(
              )"#,
     )
     .bind(invoice_ids)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
     let mut debtors = std::collections::BTreeMap::<(Uuid, String), Vec<OpenInvoice>>::new();
     for row in &rows {

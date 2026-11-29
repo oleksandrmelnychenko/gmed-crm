@@ -817,6 +817,7 @@ async fn reports_export(
         | "countries"
         | "service_types"
         | "medical_providers"
+        | "provider_costs"
         | "doctors"
         | "non_medical_providers" => {
             return err(StatusCode::FORBIDDEN, "Insufficient permissions");
@@ -1324,17 +1325,51 @@ async fn load_ceo_summary(state: &AppState) -> Result<Value, sqlx::Error> {
     let finance = sqlx::query(
         r#"SELECT
                 COALESCE(SUM(CASE
-                    WHEN status <> 'cancelled'
+                    WHEN status NOT IN ('draft', 'cancelled')
+                     AND invoice_type <> 'advance'
+                     AND UPPER(currency) = 'EUR'
                      AND issued_at >= date_trunc('month', now())
-                    THEN total_gross - credited_amount ELSE 0 END), 0) AS invoiced_this_month,
+                    THEN GREATEST(total_gross - credited_amount, 0) ELSE 0 END), 0) AS invoiced_this_month,
+                (
+                    COALESCE((
+                        SELECT SUM(CASE
+                            WHEN ipt.transaction_type = 'payment' THEN ipt.amount_gross
+                            ELSE -ipt.amount_gross
+                        END)
+                        FROM invoice_payment_transactions ipt
+                        JOIN invoices inv ON inv.id = ipt.invoice_id
+                        WHERE UPPER(inv.currency) = 'EUR'
+                          AND ipt.payment_method <> 'credit_transfer'
+                          AND ipt.received_on >= date_trunc('month', now())::date
+                    ), 0)
+                    - COALESCE((
+                        SELECT SUM(CASE
+                            WHEN irt.transaction_type = 'refund' THEN irt.amount_gross
+                            ELSE -irt.amount_gross
+                        END)
+                        FROM invoice_refund_transactions irt
+                        JOIN invoices inv ON inv.id = irt.invoice_id
+                        WHERE UPPER(inv.currency) = 'EUR'
+                          AND irt.payment_method <> 'credit_transfer'
+                          AND irt.refunded_on >= date_trunc('month', now())::date
+                    ), 0)
+                    + COALESCE(SUM(CASE
+                        WHEN status <> 'cancelled'
+                         AND UPPER(currency) = 'EUR'
+                         AND paid_at IS NOT NULL
+                         AND paid_at >= date_trunc('month', now())
+                         AND NOT EXISTS (
+                             SELECT 1 FROM invoice_payment_transactions ipt
+                             WHERE ipt.invoice_id = invoices.id
+                         )
+                        THEN paid_amount ELSE 0 END), 0)
+                ) AS collected_this_month,
                 COALESCE(SUM(CASE
-                    WHEN paid_at IS NOT NULL
-                     AND paid_at >= date_trunc('month', now())
-                    THEN paid_amount ELSE 0 END), 0) AS collected_this_month,
-                COALESCE(SUM(CASE
-                    WHEN status <> 'cancelled'
+                    WHEN status NOT IN ('draft', 'cancelled')
+                     AND invoice_type <> 'advance'
+                     AND UPPER(currency) = 'EUR'
                      AND issued_at >= date_trunc('quarter', now())
-                    THEN total_gross - credited_amount ELSE 0 END), 0) AS invoiced_this_quarter
+                    THEN GREATEST(total_gross - credited_amount, 0) ELSE 0 END), 0) AS invoiced_this_quarter
            FROM invoices"#,
     )
     .fetch_one(&state.db)
@@ -1345,11 +1380,13 @@ async fn load_ceo_summary(state: &AppState) -> Result<Value, sqlx::Error> {
 
     let average_revenue_row = sqlx::query(
         r#"SELECT COALESCE(
-                SUM(total_gross - credited_amount) / NULLIF(COUNT(DISTINCT patient_id), 0),
+                SUM(GREATEST(total_gross - credited_amount, 0)) / NULLIF(COUNT(DISTINCT patient_id), 0),
                 0
             ) AS average_revenue_per_patient
            FROM invoices
-           WHERE status <> 'cancelled'"#,
+           WHERE status NOT IN ('draft', 'cancelled')
+             AND invoice_type <> 'advance'
+             AND UPPER(currency) = 'EUR'"#,
     )
     .fetch_one(&state.db)
     .await?;
@@ -1361,10 +1398,13 @@ async fn load_ceo_summary(state: &AppState) -> Result<Value, sqlx::Error> {
                     * COUNT(*) FILTER (
                         WHERE status = 'paid'
                           AND due_date IS NOT NULL
+                          AND total_gross - credited_amount > 0
                           AND paid_at::date <= due_date
                     )
                     / NULLIF(COUNT(*) FILTER (
-                        WHERE status = 'paid' AND due_date IS NOT NULL
+                        WHERE status = 'paid'
+                          AND due_date IS NOT NULL
+                          AND total_gross - credited_amount > 0
                     ), 0)
                 )::numeric, 1),
                 0
@@ -1552,7 +1592,8 @@ async fn load_ceo_assistant_kpis(
                    AND status IN ('planned', 'confirmed')) AS appointments_next_7d,
                 (SELECT COUNT(*)::bigint
                  FROM orders
-                 WHERE status = 'active') AS active_orders,
+                 WHERE status = 'active'
+                   AND intake_state <> 'draft') AS active_orders,
                 (SELECT COUNT(*)::bigint
                  FROM leads
                  WHERE qualification_status = 'qualified') AS qualified_leads,
@@ -2040,9 +2081,13 @@ async fn load_billing_kpis(state: &AppState) -> Result<Value, sqlx::Error> {
                     i.paid_amount,
                     i.credited_amount,
                     i.prepayment_applied_amount,
-                    i.paid_at
+                    i.paid_at,
+                    GREATEST(i.total_gross - i.credited_amount, 0) AS net_billed_gross
                 FROM invoices i
                 WHERE i.status NOT IN ('draft', 'cancelled')
+                  AND i.invoice_type <> 'advance'
+                  AND UPPER(i.currency) = 'EUR'
+                  AND i.total_gross - i.credited_amount > 0
            ),
            service_anchor AS (
                 SELECT
@@ -2082,13 +2127,13 @@ async fn load_billing_kpis(state: &AppState) -> Result<Value, sqlx::Error> {
                     COALESCE(
                         SUM(
                             CASE
-                                WHEN p.insurance_type = 'self_pay' THEN i.total_gross
+                                WHEN p.insurance_type = 'self_pay' THEN i.net_billed_gross
                                 ELSE 0
                             END
                         ),
                         0
                     ) AS self_pay_gross,
-                    COALESCE(SUM(i.total_gross), 0) AS invoice_gross_total
+                    COALESCE(SUM(i.net_billed_gross), 0) AS invoice_gross_total
                 FROM invoice_scope i
                 JOIN patients p ON p.id = i.patient_id
            )
@@ -2096,7 +2141,7 @@ async fn load_billing_kpis(state: &AppState) -> Result<Value, sqlx::Error> {
                 COUNT(*) FILTER (WHERE i.created_at >= now() - interval '30 days')::bigint AS invoices_30d,
                 COUNT(*)::bigint AS tracked_invoice_count,
                 COUNT(*) FILTER (WHERE i.status = 'overdue')::bigint AS overdue_invoice_count,
-                ROUND(AVG(i.total_gross)::numeric, 2) AS avg_invoice_gross,
+                ROUND(AVG(i.net_billed_gross)::numeric, 2) AS avg_invoice_gross,
                 -- Days from the first service to the invoice. Advance
                 -- invoices are issued before any service by design and
                 -- stay out; an invoice issued on the service day counts 0.
@@ -2437,7 +2482,9 @@ async fn load_provider_kpis(state: &AppState) -> Result<Vec<Value>, sqlx::Error>
                 ) AS appointments_90d,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen ol
@@ -2555,6 +2602,7 @@ async fn load_reports_summary(
                     SELECT COUNT(*)::bigint
                     FROM orders
                     WHERE status = 'active'
+                      AND intake_state <> 'draft'
                 ) AS active_orders,
                 (
                     SELECT COUNT(*)::bigint
@@ -2569,7 +2617,9 @@ async fn load_reports_summary(
                 ) AS delivered_service_items,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(quantity, unit_price, discount_percent) * (1 + (vat_rate / 100))),
+                        SUM(order_line_net(quantity, unit_price, discount_percent) * (1 + (
+                            CASE WHEN is_cost_passthrough THEN 0 ELSE vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen
@@ -2641,7 +2691,9 @@ async fn load_report_clinics(
                 ) AS doctor_count,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen ol
@@ -2998,13 +3050,16 @@ async fn load_report_countries(
                     JOIN patient_country pc_inner ON pc_inner.id = o.patient_id
                     WHERE pc_inner.country = pc.country
                       AND o.status = 'active'
+                      AND o.intake_state <> 'draft'
                 ) AS active_orders,
                 (
-                    SELECT COALESCE(SUM(i.total_gross), 0)
+                    SELECT COALESCE(SUM(GREATEST(i.total_gross - i.credited_amount, 0)), 0)
                     FROM invoices i
                     JOIN patient_country pc_inner ON pc_inner.id = i.patient_id
                     WHERE pc_inner.country = pc.country
-                      AND i.status <> 'cancelled'
+                      AND i.status NOT IN ('draft', 'cancelled')
+                      AND i.invoice_type <> 'advance'
+                      AND UPPER(i.currency) = 'EUR'
                 ) AS gross_invoiced
             FROM patient_country pc
             GROUP BY pc.country
@@ -3051,7 +3106,9 @@ async fn load_report_service_types(
                 COUNT(DISTINCT o.patient_id)::bigint AS patient_count,
                 COUNT(DISTINCT ol.order_id)::bigint AS order_count,
                 COALESCE(
-                    SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                    SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                        CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                    ))),
                     0
                 ) AS gross_total
            FROM order_leistungen ol
@@ -3148,7 +3205,9 @@ async fn load_report_medical_providers(
                 ) AS doctor_count,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen ol
@@ -3323,7 +3382,9 @@ async fn load_report_provider_costs(
                     primary_taxonomy.name_de AS taxonomy_node_name_de,
                     primary_taxonomy.name_ru AS taxonomy_node_name_ru,
                     COALESCE(NULLIF(TRIM(ol.description), ''), 'order_service.unnamed') AS service_label,
-                    (ol.unit_price * (1 + (ol.vat_rate / 100)))::numeric AS unit_gross,
+                    (order_line_net(1, ol.unit_price, ol.discount_percent) * (1 + (
+                        CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                    )))::numeric AS unit_gross,
                     COALESCE(ol.approved_at, ol.delivered_at, ol.created_at) AS effective_at
                 FROM order_leistungen ol
                 JOIN providers p ON p.id = ol.provider_id
@@ -3781,7 +3842,9 @@ async fn load_report_doctors(
                 ) AS findings_sample_count,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen ol
@@ -4058,7 +4121,9 @@ async fn load_report_non_medical_providers(
                 ) AS feedback_count,
                 (
                     SELECT COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     )
                     FROM order_leistungen ol
@@ -4213,7 +4278,21 @@ async fn load_forecast_quote_pipeline(
                 )::bigint AS expiring_next_14d,
                 COALESCE(SUM(q.total_gross), 0) AS gross_total
            FROM quotes q
+           JOIN orders o ON o.id = q.order_id
            WHERE q.status IN ('draft', 'sent', 'accepted')
+             AND o.status NOT IN ('completed', 'cancelled')
+             AND o.intake_state <> 'draft'
+             AND (
+                 q.status <> 'accepted'
+                 OR NOT EXISTS (
+                     SELECT 1
+                     FROM invoices i
+                     WHERE i.quote_id = q.id
+                       AND i.invoice_type = 'final'
+                       AND i.status NOT IN ('draft', 'cancelled')
+                       AND i.total_gross - i.credited_amount > 0
+                 )
+             )
            GROUP BY q.status
            ORDER BY
                 CASE q.status
@@ -4272,28 +4351,38 @@ async fn load_forecast_collections(
                 SELECT
                     COUNT(*) FILTER (
                         WHERE status NOT IN ('draft', 'paid', 'cancelled')
+                          AND invoice_type <> 'advance'
+                          AND UPPER(currency) = 'EUR'
                           AND due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 14
                     )::bigint AS due_next_14d_count,
                     COALESCE(
                         SUM(GREATEST(total_gross - COALESCE(credited_amount, 0) - COALESCE(paid_amount, 0) - COALESCE(prepayment_applied_amount, 0), 0)) FILTER (
                             WHERE status NOT IN ('draft', 'paid', 'cancelled')
+                              AND invoice_type <> 'advance'
+                              AND UPPER(currency) = 'EUR'
                               AND due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 14
                         ),
                         0
                     ) AS due_next_14d_total,
                     COUNT(*) FILTER (
                         WHERE status = 'overdue'
+                          AND invoice_type <> 'advance'
+                          AND UPPER(currency) = 'EUR'
                           AND total_gross - COALESCE(credited_amount, 0) > COALESCE(paid_amount, 0) + COALESCE(prepayment_applied_amount, 0)
                     )::bigint AS overdue_invoice_count,
                     COALESCE(
                         SUM(GREATEST(total_gross - COALESCE(credited_amount, 0) - COALESCE(paid_amount, 0) - COALESCE(prepayment_applied_amount, 0), 0)) FILTER (
                             WHERE status = 'overdue'
+                              AND invoice_type <> 'advance'
+                              AND UPPER(currency) = 'EUR'
                         ),
                         0
                     ) AS overdue_open_total,
                     COALESCE(
                         SUM(GREATEST(total_gross - COALESCE(credited_amount, 0) - COALESCE(paid_amount, 0) - COALESCE(prepayment_applied_amount, 0), 0)) FILTER (
                             WHERE status NOT IN ('draft', 'paid', 'cancelled')
+                              AND invoice_type <> 'advance'
+                              AND UPPER(currency) = 'EUR'
                         ),
                         0
                     ) AS outstanding_open_total
@@ -5541,7 +5630,9 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
                 SELECT
                     ol.order_id,
                     COALESCE(
-                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (ol.vat_rate / 100))),
+                        SUM(order_line_net(ol.quantity, ol.unit_price, ol.discount_percent) * (1 + (
+                            CASE WHEN ol.is_cost_passthrough THEN 0 ELSE ol.vat_rate END / 100
+                        ))),
                         0
                     ) AS service_gross
                 FROM order_leistungen ol
@@ -5551,21 +5642,24 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
             invoice_stats AS (
                 SELECT
                     i.order_id,
-                    COUNT(*) FILTER (WHERE i.status = 'overdue')::bigint AS overdue_invoice_count,
                     COUNT(*) FILTER (
-                        WHERE i.status NOT IN ('paid', 'cancelled')
+                        WHERE i.status = 'overdue' AND i.invoice_type <> 'advance'
+                    )::bigint AS overdue_invoice_count,
+                    COUNT(*) FILTER (
+                        WHERE i.status NOT IN ('paid', 'cancelled') AND i.invoice_type <> 'advance'
                     )::bigint AS open_invoice_count,
                     COUNT(*) FILTER (
                         WHERE i.invoice_type = 'advance'
                           AND i.status NOT IN ('paid', 'cancelled')
                     )::bigint AS unpaid_advance_invoice_count,
                     COALESCE(
-                        SUM(i.total_gross - i.credited_amount) FILTER (WHERE i.status <> 'cancelled'),
+                        SUM(GREATEST(i.total_gross - i.credited_amount, 0))
+                            FILTER (WHERE i.status <> 'cancelled' AND i.invoice_type <> 'advance'),
                         0
                     ) AS invoiced_total,
                     COALESCE(
                         SUM(GREATEST(i.total_gross - i.credited_amount - i.paid_amount - i.prepayment_applied_amount, 0))
-                            FILTER (WHERE i.status NOT IN ('paid', 'cancelled')),
+                            FILTER (WHERE i.status NOT IN ('paid', 'cancelled') AND i.invoice_type <> 'advance'),
                         0
                     ) AS outstanding_balance
                 FROM invoices i
@@ -5591,6 +5685,7 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
             LEFT JOIN service_stats ss ON ss.order_id = o.id
             LEFT JOIN invoice_stats inv ON inv.order_id = o.id
             WHERE o.status = 'active'
+              AND o.intake_state <> 'draft'
               AND (
                     COALESCE(inv.overdue_invoice_count, 0) > 0
                  OR COALESCE(inv.outstanding_balance, 0) > 0
@@ -6224,7 +6319,7 @@ async fn load_orders_by_phase_valued(
                 COUNT(*)::bigint AS c,
                 COALESCE(SUM(COALESCE(total_actual, total_estimated, 0)), 0) AS value_sum
            FROM orders
-           WHERE 1=1 {clause}
+           WHERE status <> 'cancelled' AND intake_state <> 'draft' {clause}
            GROUP BY 1
            ORDER BY
                 CASE phase

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildExpensePostPayload,
+  defaultExpenseAccount,
   eligibleExpenseOrderServices,
   externalInvoiceCodeLabel,
   filterConciergeExpenseQueue,
@@ -270,5 +271,30 @@ describe("Concierge expense finance review model", () => {
     expect(externalInvoiceCodeLabel("settlement_status", "partial", "de")).toBe("Teilweise bezahlt");
     expect(externalInvoiceCodeLabel("status", null, "ru")).toBe("—");
     expect(externalInvoiceCodeLabel("status", "constructor", "ru")).toBe("constructor");
+  });
+
+  it("prefers the active default account in the expense currency over the first account", () => {
+    const secondary: CompanyFinancialAccount = {
+      ...account,
+      id: "account-secondary",
+      name: "Secondary EUR",
+      is_default: false,
+    };
+    const primary: CompanyFinancialAccount = {
+      ...account,
+      id: "account-default",
+      name: "Default EUR",
+      is_default: true,
+    };
+    const inactiveDefault: CompanyFinancialAccount = {
+      ...account,
+      id: "account-inactive",
+      name: "Inactive EUR",
+      is_default: true,
+      is_active: false,
+    };
+    expect(defaultExpenseAccount([secondary, primary], "EUR")?.id).toBe("account-default");
+    expect(defaultExpenseAccount([inactiveDefault, secondary], "EUR")?.id).toBe("account-secondary");
+    expect(defaultExpenseAccount([secondary, primary], "USD")).toBeUndefined();
   });
 });

@@ -16,6 +16,7 @@ import {
   Undo2,
   Upload,
   Wallet,
+  X,
 } from "lucide-react";
 
 import { AdminSheetScaffold } from "@/components/admin-page-patterns";
@@ -61,6 +62,7 @@ import {
   downloadPortalInvoicePdf,
   downloadPortalDunningLetter,
   openPortalInvoicePdf,
+  portalInvoiceHasStornoDocument,
   portalInvoiceIsThirdParty,
   portalInvoiceNeedsNoPaymentProof,
   portalInvoiceNeedsPaymentProof,
@@ -84,6 +86,7 @@ import type {
   PortalInvoiceLineItem,
   PortalInvoicePaymentTransaction,
   PortalInvoiceRefundTransaction,
+  PortalMollieStatus,
 } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
 
@@ -185,6 +188,7 @@ interface PatientInvoicesState {
   detailDunningLetters: PortalDunningLetter[];
   detailBusy: boolean;
   detailError: string;
+  detailActionError: string;
   uploadOpen: boolean;
   uploadBusy: boolean;
   uploadError: string;
@@ -212,6 +216,7 @@ const INITIAL_PATIENT_INVOICES_STATE: PatientInvoicesState = {
   detailDunningLetters: [],
   detailBusy: false,
   detailError: "",
+  detailActionError: "",
   uploadOpen: false,
   uploadBusy: false,
   uploadError: "",
@@ -252,6 +257,7 @@ function usePatientInvoicesPageContent() {
     detailDunningLetters,
     detailBusy,
     detailError,
+    detailActionError,
     error,
     invoices,
     loading,
@@ -340,6 +346,7 @@ function usePatientInvoicesPageContent() {
         detailRefunds: [],
         detailDunningLetters: [],
         detailError: "",
+        detailActionError: "",
       });
       return;
     }
@@ -347,7 +354,7 @@ function usePatientInvoicesPageContent() {
     let cancelled = false;
 
     async function loadDetail() {
-      dispatchInvoicesState({ detailBusy: true });
+      dispatchInvoicesState({ detailBusy: true, detailActionError: "" });
       try {
         const invoice = await fetchPortalInvoiceDetail(selectedInvoiceId);
         const [payments, creditNotes, refunds, dunningLetters] = await Promise.all([
@@ -372,6 +379,7 @@ function usePatientInvoicesPageContent() {
           detailRefunds: refunds,
           detailDunningLetters: dunningLetters,
           detailError: "",
+          detailActionError: "",
           detailBusy: false,
         });
       } catch (err) {
@@ -401,11 +409,17 @@ function usePatientInvoicesPageContent() {
     [accountStatement],
   );
   const hiddenAmountCount = useMemo(
-    () => invoices.filter((item) => !invoiceAmountsVisible(item)).length,
+    () => invoices.filter((item) => !portalInvoiceIsThirdParty(item) && !invoiceAmountsVisible(item)).length,
     [invoices],
   );
   const overdueCount = useMemo(
-    () => invoices.filter((item) => item.status === "overdue").length,
+    () =>
+      invoices.filter(
+        (item) =>
+          item.status === "overdue" &&
+          !portalInvoiceIsThirdParty(item) &&
+          !portalInvoiceNothingToPay(item),
+      ).length,
     [invoices],
   );
   const proofPendingCount = useMemo(
@@ -425,19 +439,33 @@ function usePatientInvoicesPageContent() {
   // Online payment through Mollie (owner 2026-11-28): the button leaves for
   // Mollie's checkout; Mollie sends the patient back with `?mollie=`.
   const [payBusyId, setPayBusyId] = useState("");
+  // Kept outside `invoicesState.error` so reloading the invoice list never
+  // wipes the return banner (e.g. "Оплата не завершена.").
+  const [mollieReturnBanner, setMollieReturnBanner] = useState<
+    { tone: "success" | "info" | "error"; text: string; retryable?: boolean } | null
+  >(null);
+  const [molliePollNonce, setMolliePollNonce] = useState(0);
   async function payOnline(invoiceId: string) {
     if (payBusyId) return;
     setPayBusyId(invoiceId);
+    setMollieReturnBanner(null);
     dispatchInvoicesState({ error: "", notice: "" });
     try {
       const started = await startPortalMolliePayment(invoiceId);
       window.location.assign(started.checkout_url);
-    } catch {
+    } catch (reason) {
       setPayBusyId("");
+      const code = reason && typeof reason === "object" && "body" in reason
+        ? (reason as { body?: { code?: unknown } }).body?.code
+        : null;
       dispatchInvoicesState({
-        error: lang === "de"
-          ? "Die Online-Zahlung ist gerade nicht möglich. Bitte später erneut versuchen."
-          : "Онлайн-оплата сейчас недоступна. Повторите попытку позже.",
+        error: code === "mollie_payment_in_progress"
+          ? lang === "de"
+            ? "Für diese Rechnung wird bereits eine Online-Zahlung bearbeitet."
+            : "По этому счёту онлайн-оплата уже обрабатывается."
+          : lang === "de"
+            ? "Die Online-Zahlung ist gerade nicht möglich. Bitte später erneut versuchen."
+            : "Онлайн-оплата сейчас недоступна. Повторите попытку позже.",
       });
     }
   }
@@ -449,37 +477,50 @@ function usePatientInvoicesPageContent() {
     let cancelled = false;
     dispatchInvoicesState({ selectedInvoiceId: invoiceId });
     void (async () => {
-      let status = "unknown";
+      let status: PortalMollieStatus | string = "unknown";
+      let bookingProblem: string | null = null;
+      let anySucceeded = false;
       // Mollie may still be confirming the payment right after the return.
       for (let attempt = 0; attempt < 4 && !cancelled; attempt += 1) {
         try {
-          status = (await fetchPortalMolliePaymentStatus(invoiceId, paymentId)).status;
+          const result = await fetchPortalMolliePaymentStatus(invoiceId, paymentId);
+          anySucceeded = true;
+          status = result.status;
+          bookingProblem = result.booking_problem ?? null;
         } catch {
-          status = "unknown";
+          status = anySucceeded ? "unknown" : "error";
+          bookingProblem = null;
         }
-        if (!["open", "pending", "authorized", "unknown"].includes(status)) break;
-        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        if (!["open", "pending", "authorized", "unknown", "error"].includes(status)) break;
+        if (attempt < 3) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        }
       }
       // A cancelled run (React re-running the effect) leaves the
       // parameters for the next one.
       if (cancelled) return;
-      params.delete("mollie");
-      params.delete("invoice");
-      const rest = params.toString();
-      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
-      const message = portalMollieReturnNotice(status, lang);
+      if (status !== "error") {
+        params.delete("mollie");
+        params.delete("invoice");
+        const rest = params.toString();
+        window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+      }
+      setMollieReturnBanner({
+        ...portalMollieReturnNotice(status, lang, bookingProblem),
+        retryable: status === "error",
+      });
       clearApiCache("/me/invoices");
+      clearApiCache("/me/account-statement");
+      clearApiCache(`/me/invoices/${invoiceId}`);
       dispatchInvoicesState((current) => ({
-        notice: message.tone === "error" ? "" : message.text,
-        error: message.tone === "error" ? message.text : "",
         version: current.version + 1,
       }));
     })();
     return () => {
       cancelled = true;
     };
-    // Only on arrival from Mollie.
-  }, []);
+    // Only on arrival from Mollie or explicit retry.
+  }, [molliePollNonce]);
   const payOnlineLabel = lang === "de" ? "Online bezahlen" : "Оплатить онлайн";
   const payOnlineButton = (invoice: PortalInvoiceItem, compact = false) =>
     invoice.online_payment_available ? (
@@ -512,7 +553,10 @@ function usePatientInvoicesPageContent() {
     try {
       const formData = new FormData();
       formData.set("file", uploadFile);
-      formData.set("order_id", detail.order_id);
+      if (detail.order_id) {
+        formData.set("order_id", detail.order_id);
+      }
+      formData.set("invoice_id", detail.id);
       formData.set("upload_kind", "payment_proof");
       formData.set(
         "auto_name",
@@ -523,6 +567,9 @@ function usePatientInvoicesPageContent() {
       }
 
       await uploadPortalPaymentProof(formData);
+      clearApiCache("/me/invoices");
+      clearApiCache("/me/account-statement");
+      clearApiCache(`/me/invoices/${detail.id}`);
       dispatchInvoicesState((current) => ({
         notice: t.portal_invoices_payment_proof_uploaded_for_the_billing_team,
         uploadOpen: false,
@@ -591,7 +638,7 @@ function usePatientInvoicesPageContent() {
     portalInvoicePaidByRepresentative(invoice)
       ? "—"
       : invoiceAmountsVisible(invoice)
-        ? formatPortalCurrency(Number(invoice.balance_due ?? 0), invoice.currency)
+        ? formatPortalCurrency(Number(invoice.amount_to_pay ?? invoice.balance_due ?? 0), invoice.currency)
         : t.portal_invoices_hidden;
   const overpaymentText = (amount: number) =>
     lang === "de"
@@ -614,7 +661,19 @@ function usePatientInvoicesPageContent() {
             <Button
               variant="default"
               className={tokens.control.primaryButton}
-              onClick={() => dispatchInvoicesState((current) => ({ version: current.version + 1 }))}
+              onClick={() => {
+                setMollieReturnBanner(null);
+                clearApiCache("/me/invoices");
+                clearApiCache("/me/account-statement");
+                if (selectedInvoiceId) {
+                  clearApiCache(`/me/invoices/${selectedInvoiceId}`);
+                  clearApiCache(`/me/invoices/${selectedInvoiceId}/payments`);
+                  clearApiCache(`/me/invoices/${selectedInvoiceId}/credit-notes`);
+                  clearApiCache(`/me/invoices/${selectedInvoiceId}/refunds`);
+                }
+                setMolliePollNonce((current) => current + 1);
+                dispatchInvoicesState((current) => ({ version: current.version + 1 }));
+              }}
             >
               {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {t.portal_invoices_refresh}
@@ -622,6 +681,36 @@ function usePatientInvoicesPageContent() {
           </>
         }
       />
+      {mollieReturnBanner ? (
+        mollieReturnBanner.tone === "success" ? (
+          <SuccessBanner>{mollieReturnBanner.text}</SuccessBanner>
+        ) : (
+          <Banner tone={mollieReturnBanner.tone === "error" ? "error" : "warning"}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{mollieReturnBanner.text}</span>
+              {mollieReturnBanner.retryable ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                  data-testid="portal-mollie-poll-retry"
+                  onClick={() => {
+                    setMollieReturnBanner(null);
+                    clearApiCache("/me/invoices");
+                    clearApiCache("/me/account-statement");
+                    setMolliePollNonce((current) => current + 1);
+                    dispatchInvoicesState((current) => ({ version: current.version + 1 }));
+                  }}
+                >
+                  <RefreshCw className="size-3.5" />
+                  {t.portal_invoices_refresh}
+                </Button>
+              ) : null}
+            </div>
+          </Banner>
+        )
+      ) : null}
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
 
@@ -1020,7 +1109,7 @@ function usePatientInvoicesPageContent() {
         )}
       </Section>
 
-      <Sheet open={Boolean(selectedInvoiceId)} onOpenChange={(open) => { if (!open) dispatchInvoicesState({ selectedInvoiceId: "" }); }}>
+      <Sheet open={Boolean(selectedInvoiceId)} onOpenChange={(open) => { if (!open) dispatchInvoicesState({ selectedInvoiceId: "", detailActionError: "" }); }}>
         <SheetContent side="right" className="portal-invoice-sheet w-full border-l border-border p-0 sm:max-w-3xl">
           <AdminSheetScaffold
             title={detail ? detail.invoice_number : t.portal_invoices_invoice_detail}
@@ -1043,6 +1132,23 @@ function usePatientInvoicesPageContent() {
               </div>
             ) : (
               <>
+                {detailActionError ? (
+                  <Banner tone="error">
+                    <div className="flex items-start justify-between gap-2">
+                      <span>{detailActionError}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 px-1.5 text-xs"
+                        aria-label={t.common_close}
+                        onClick={() => dispatchInvoicesState({ detailActionError: "" })}
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  </Banner>
+                ) : null}
                 <section className={cn("rounded-xl p-3", tokens.surface.card)}>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1057,13 +1163,14 @@ function usePatientInvoicesPageContent() {
                         variant="default"
                         size="sm"
                         className={cn(!invoicePdfVisible(detail) && "hidden")}
-                        onClick={() =>
+                        onClick={() => {
+                          dispatchInvoicesState({ detailActionError: "" });
                           void openPortalInvoicePdf(detail.id).catch((err) => {
                             dispatchInvoicesState({
-                              detailError: err instanceof Error ? err.message : t.portal_invoices_failed_to_open_invoice_pdf,
+                              detailActionError: err instanceof Error ? err.message : t.portal_invoices_failed_to_open_invoice_pdf,
                             });
-                          })
-                        }
+                          });
+                        }}
                       >
                         {t.portal_invoices_preview_pdf}
                       </Button>
@@ -1072,13 +1179,14 @@ function usePatientInvoicesPageContent() {
                         variant="default"
                         size="sm"
                         className={cn(!invoicePdfVisible(detail) && "hidden")}
-                        onClick={() =>
+                        onClick={() => {
+                          dispatchInvoicesState({ detailActionError: "" });
                           void downloadPortalInvoicePdf(detail.id, `${detail.invoice_number}.pdf`).catch((err) => {
                             dispatchInvoicesState({
-                              detailError: err instanceof Error ? err.message : t.portal_invoices_failed_to_download_invoice_pdf,
+                              detailActionError: err instanceof Error ? err.message : t.portal_invoices_failed_to_download_invoice_pdf,
                             });
-                          })
-                        }
+                          });
+                        }}
                       >
                         <Download className="size-4" />
                         {t.portal_invoices_download_pdf}
@@ -1086,19 +1194,20 @@ function usePatientInvoicesPageContent() {
                       <StatusBadge status={portalInvoiceShownStatus(detail)}>
                         {portalStatusLabel(portalInvoiceShownStatus(detail))}
                       </StatusBadge>
-                      {detail.status === "cancelled" && detail.has_storno_document !== false && invoicePdfVisible(detail) ? (
+                      {portalInvoiceHasStornoDocument(detail) && invoicePdfVisible(detail) ? (
                         <Button
                           type="button"
                           variant="default"
                           className={tokens.control.primaryButton}
                           data-testid="portal-storno-download"
-                          onClick={() =>
+                          onClick={() => {
+                            dispatchInvoicesState({ detailActionError: "" });
                             void downloadPortalStornoPdf(detail.id, detail.invoice_number).catch((err) => {
                               dispatchInvoicesState({
-                                detailError: err instanceof Error ? err.message : t.portal_invoices_failed_to_download_invoice_pdf,
+                                detailActionError: err instanceof Error ? err.message : t.portal_invoices_failed_to_download_invoice_pdf,
                               });
-                            })
-                          }
+                            });
+                          }}
                         >
                           <Download className="size-4" />
                           {t.portal_invoices_storno_pdf}
@@ -1184,8 +1293,9 @@ function usePatientInvoicesPageContent() {
                                   size="sm"
                                   className="mt-1 h-7 px-2 text-xs"
                                   onClick={() => {
+                                    dispatchInvoicesState({ detailActionError: "" });
                                     void downloadPortalCreditNotePdf(detail.id, credit.id, credit.document_number).catch(() => {
-                                      dispatchInvoicesState({ detailError: t.finance_credit_note_pdf_error });
+                                      dispatchInvoicesState({ detailActionError: t.finance_credit_note_pdf_error });
                                     });
                                   }}
                                 >
@@ -1354,9 +1464,10 @@ function usePatientInvoicesPageContent() {
                             size="sm"
                             className="h-8 gap-1.5 rounded-lg"
                             onClick={() => {
+                              dispatchInvoicesState({ detailActionError: "" });
                               void downloadPortalDunningLetter(detail.id, letter).catch((err) => {
                                 dispatchInvoicesState({
-                                  detailError:
+                                  detailActionError:
                                     err instanceof Error ? err.message : t.portal_invoices_failed_to_download_invoice_pdf,
                                 });
                               });

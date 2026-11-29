@@ -64,7 +64,7 @@ export function OwnInterpreterBookingsPanel({
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    apiFetch<OwnBookingRow[]>(ownBookingsPath(), { forceFresh: true })
+    apiFetch<OwnBookingRow[]>(ownBookingsPath(new Date(), user?.id), { forceFresh: true })
       .then((items) => {
         if (!cancelled) setRows(Array.isArray(items) ? items : []);
       })
@@ -74,7 +74,7 @@ export function OwnInterpreterBookingsPanel({
     return () => {
       cancelled = true;
     };
-  }, [enabled, nonce, reloadToken]);
+  }, [enabled, nonce, reloadToken, user?.id]);
 
   const refresh = useCallback(() => setNonce((current) => current + 1), []);
   useTaskRealtimeRefresh(refresh, { enabled, busy: Boolean(busy), eventTypes: BOOKING_EVENTS });

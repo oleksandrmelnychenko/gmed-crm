@@ -31,8 +31,9 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::auth::{password, password_policy};
 use crate::routes::lead_portal_account::{
-    anonymize_and_disable_in_tx, email_owner, email_taken_response, is_unique_violation,
-    may_issue_portal_password, normalize_portal_email,
+    anonymize_and_disable_in_tx, email_owner, email_taken_response_for_caller, is_unique_violation,
+    may_issue_portal_password, normalize_portal_email, require_credential_management_scope,
+    with_no_store,
 };
 use crate::state::AppState;
 
@@ -457,10 +458,11 @@ fn contact_birth_date(contact: &Value) -> Option<chrono::NaiveDate> {
         .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
 }
 
-/// Whether the login's own record (its patient file or own lead) names another
-/// date of birth than the contact: a family e-mail and a similar name are two
-/// people then, say a mother and her adult daughter. Different people are
-/// never merged (owner 2026-10-03, QA 2026-10-30). Unknown dates do not decide.
+/// Whether the login's own record (its patient file, own lead, or any existing
+/// active guardian contact) names another date of birth than the contact: a
+/// family e-mail and a similar name are two people then, say a mother and her
+/// adult daughter. Different people are never merged (owner 2026-10-03, QA
+/// 2026-10-30, CAB-06). Unknown dates do not decide.
 async fn login_is_someone_else(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
@@ -484,7 +486,33 @@ async fn login_is_someone_else(
     .bind(user_id)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(own.is_some_and(|own| own != birth_date))
+    if own.is_some_and(|own| own != birth_date) {
+        return Ok(true);
+    }
+    // Also compare against trusted-contact birth dates on active guardian
+    // grants of this login so two different people sharing an email cannot be
+    // merged across two minors' leads either.
+    let guardian_dobs: Vec<String> = sqlx::query_scalar(
+        r#"SELECT COALESCE(c ->> 'birth_date', c ->> 'date_of_birth') AS dob
+           FROM lead_portal_access a
+           JOIN leads l ON l.id = a.lead_id
+           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(l.trusted_contacts, '[]'::jsonb)) c
+           WHERE a.user_id = $1 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+             AND l.qualification_status <> 'deleted'
+             AND c ->> 'id' = a.trusted_contact_id::text
+             AND COALESCE(c ->> 'birth_date', c ->> 'date_of_birth') IS NOT NULL"#,
+    )
+    .bind(user_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for raw in guardian_dobs {
+        if let Ok(known) = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+            && known != birth_date
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Revokes the guardian logins of a purged lead, in the purge transaction.
@@ -662,12 +690,35 @@ async fn issue_guardian_access(
     // (QA 2026-10-31, B-9: no other way existed): the request stays closed,
     // the access leads to the child's record, as the conversion gives it.
     let converted_patient: Option<Uuid> = lead.try_get("converted_patient_id").ok().flatten();
-    if !crate::routes::leads::is_minor_on(
+    if let Some(patient_id) = converted_patient {
+        match crate::routes::patients::has_patient_edit_access(&state, &auth, patient_id).await {
+            Ok(true) => {}
+            Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+            Err(response) => return response,
+        }
+    }
+    let today = crate::app_time::today();
+    let effective_dob = if let Some(patient_id) = converted_patient {
+        let patient_dob: Option<chrono::NaiveDate> =
+            match sqlx::query_scalar("SELECT birth_date FROM patients WHERE id = $1")
+                .bind(patient_id)
+                .fetch_optional(&mut *tx)
+                .await
+            {
+                Ok(dob) => dob.flatten(),
+                Err(error) => return internal(error, "load converted patient birth date"),
+            };
+        patient_dob.or_else(|| {
+            lead.try_get::<Option<chrono::NaiveDate>, _>("date_of_birth")
+                .ok()
+                .flatten()
+        })
+    } else {
         lead.try_get::<Option<chrono::NaiveDate>, _>("date_of_birth")
             .ok()
-            .flatten(),
-        crate::app_time::today(),
-    ) {
+            .flatten()
+    };
+    if !crate::routes::leads::is_minor_on(effective_dob, today) {
         return coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             "guardian_access_minors_only",
@@ -764,7 +815,7 @@ async fn issue_guardian_access(
     let (user_id, one_time_password, created, reactivated) = match existing {
         None => {
             let one_time_password = password_policy::generate_one_time_password();
-            let hash = match password::hash_password(&one_time_password) {
+            let hash = match password::hash_password_async(one_time_password.clone()).await {
                 Ok(hash) => hash,
                 Err(error) => return internal(error, "hash password"),
             };
@@ -784,7 +835,9 @@ async fn issue_guardian_access(
                 Err(error) if is_unique_violation(&error) => {
                     drop(tx);
                     return match email_owner(&state.db, &email, None).await {
-                        Ok(Some(owner)) => email_taken_response(owner),
+                        Ok(Some(owner)) => {
+                            email_taken_response_for_caller(&state, &auth, owner).await
+                        }
                         _ => err(StatusCode::CONFLICT, "Email already belongs to an account"),
                     };
                 }
@@ -810,8 +863,10 @@ async fn issue_guardian_access(
                     Err(error) => return internal(error, "compare birth dates"),
                 };
             if !same_patient {
-                return match email_owner(&mut *tx, &email, None).await {
-                    Ok(Some(owner)) => email_taken_response(owner),
+                let owner = email_owner(&mut *tx, &email, None).await;
+                drop(tx);
+                return match owner {
+                    Ok(Some(owner)) => email_taken_response_for_caller(&state, &auth, owner).await,
                     Ok(None) => err(StatusCode::CONFLICT, "Email already belongs to an account"),
                     Err(error) => internal(error, "email owner"),
                 };
@@ -823,10 +878,16 @@ async fn issue_guardian_access(
                 .unwrap_or(false)
                 && !account.try_get::<bool, _>("has_patient").unwrap_or(true)
             {
+                if let Err(response) =
+                    require_credential_management_scope(&state, &auth, user_id, converted_patient)
+                        .await
+                {
+                    return response;
+                }
                 // A parent's login switched off when its last access was
                 // revoked: it comes back with a new one-time password.
                 let one_time_password = password_policy::generate_one_time_password();
-                let hash = match password::hash_password(&one_time_password) {
+                let hash = match password::hash_password_async(one_time_password.clone()).await {
                     Ok(hash) => hash,
                     Err(error) => return internal(error, "hash password"),
                 };
@@ -966,18 +1027,20 @@ async fn issue_guardian_access(
         json!({ "change": "guardian_access", "access_id": access_id }),
     )
     .await;
-    (
-        StatusCode::CREATED,
-        Json(json!({
-            "access_id": access_id,
-            "user_id": user_id,
-            "email": email,
-            "created": created,
-            "reused": reused,
-            "one_time_password": one_time_password,
-        })),
+    with_no_store(
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "access_id": access_id,
+                "user_id": user_id,
+                "email": email,
+                "created": created,
+                "reused": reused,
+                "one_time_password": one_time_password,
+            })),
+        )
+            .into_response(),
     )
-        .into_response()
 }
 
 /// The active guardian link `access_id` of `lead_id` and its login.
@@ -1048,8 +1111,20 @@ async fn reset_guardian_password(
     if link.try_get::<bool, _>("own_patient_login").unwrap_or(true)
         && auth.role != gmed_domain::role::Role::Ceo
     {
-        // Where staff reset it instead: the parent's own request or record.
+        // Where staff reset it instead: redact patient_id if the caller does
+        // not have access to that patient record (CAB-04).
         let own = |col: &str| link.try_get::<Option<Uuid>, _>(col).ok().flatten();
+        let own_patient_id = match own("own_patient_id") {
+            Some(pid)
+                if matches!(
+                    crate::routes::patients::has_patient_access(&state, &auth, pid).await,
+                    Ok(true)
+                ) =>
+            {
+                Some(pid)
+            }
+            _ => None,
+        };
         return (
             StatusCode::CONFLICT,
             Json(json!({
@@ -1057,10 +1132,15 @@ async fn reset_guardian_password(
                 "code": "use_patient_access",
                 "message": "This login is also the parent's own patient login; reset it there",
                 "own_lead_id": own("own_lead_id"),
-                "patient_id": own("own_patient_id"),
+                "patient_id": own_patient_id,
             })),
         )
             .into_response();
+    }
+    // Enforce centralized credential-management scope across ALL active
+    // patients reachable by this guardian login (CAB-02).
+    if let Err(response) = require_credential_management_scope(&state, &auth, user_id, None).await {
+        return response;
     }
     if !link.try_get::<bool, _>("is_active").unwrap_or(false) {
         return err(StatusCode::CONFLICT, "The login is deactivated");
@@ -1114,15 +1194,17 @@ async fn reset_guardian_password(
     if let Err(error) = tx.commit().await {
         return internal(error, "commit password reset");
     }
-    Json(json!({
-        "access_id": access_id,
-        "user_id": user_id,
-        "email": link.try_get::<String, _>("email").ok(),
-        "created": false,
-        "reused": false,
-        "one_time_password": one_time_password,
-    }))
-    .into_response()
+    with_no_store(
+        Json(json!({
+            "access_id": access_id,
+            "user_id": user_id,
+            "email": link.try_get::<String, _>("email").ok(),
+            "created": false,
+            "reused": false,
+            "one_time_password": one_time_password,
+        }))
+        .into_response(),
+    )
 }
 
 /// `POST /leads/{lead_id}/portal-guardians/{access_id}/revoke`: ends a
@@ -1193,17 +1275,21 @@ async fn revoke_guardian_access(
         Err(error) => return internal(error, "check other links"),
     };
     if !keeps_access {
+        if let Err(response) =
+            require_credential_management_scope(&state, &auth, user_id, None).await
+        {
+            return response;
+        }
         let switched_off = async {
             sqlx::query("UPDATE users SET is_active = false, updated_at = now() WHERE id = $1")
                 .bind(user_id)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query(
-                "UPDATE token_families SET is_revoked = true, revoked_reason = 'guardian_access_revoked'
-                 WHERE user_id = $1 AND NOT is_revoked",
+            crate::auth::tokens::revoke_all_families_in_tx(
+                &mut tx,
+                user_id,
+                "guardian_access_revoked",
             )
-            .bind(user_id)
-            .execute(&mut *tx)
             .await?;
             sqlx::query(
                 "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
@@ -1211,7 +1297,8 @@ async fn revoke_guardian_access(
             )
             .bind(user_id)
             .execute(&mut *tx)
-            .await
+            .await?;
+            Ok::<_, sqlx::Error>(())
         }
         .await;
         if let Err(error) = switched_off {

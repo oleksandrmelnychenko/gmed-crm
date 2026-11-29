@@ -1,20 +1,52 @@
 use std::{
-    io,
+    fs::OpenOptions,
+    io::{self, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// The error of [`scan_upload_bytes`] when the scanner found malware; every
 /// other error means the file could not be checked.
 pub const MALWARE_FOUND: &str = "File failed malware scan";
 
+const MAX_CONCURRENT_CLI_SCANS: usize = 2;
+const MAX_CONCURRENT_CLAMD_SCANS: usize = 4;
+const CLAMD_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const CLAMD_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const CLAMD_CHUNK_BYTES: usize = 64 * 1024;
+const MAX_CLAMD_RESPONSE_BYTES: usize = 1024;
+
+static SCAN_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+fn scan_semaphore() -> &'static Arc<Semaphore> {
+    SCAN_SEMAPHORE.get_or_init(|| {
+        let permits = if clamd_addr().is_some() {
+            MAX_CONCURRENT_CLAMD_SCANS
+        } else {
+            MAX_CONCURRENT_CLI_SCANS
+        };
+        Arc::new(Semaphore::new(permits))
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileScanOutcome {
     Clean,
     Skipped,
+}
+
+struct TempScanFileGuard(PathBuf);
+
+impl Drop for TempScanFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 fn env_flag(name: &str) -> bool {
@@ -26,8 +58,26 @@ fn env_flag(name: &str) -> bool {
     })
 }
 
+fn clamd_addr() -> Option<String> {
+    std::env::var("GMED_CLAMD_ADDR")
+        .or_else(|_| std::env::var("CLAMD_HOST"))
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            if value.contains(':') {
+                value
+            } else {
+                format!("{value}:3310")
+            }
+        })
+}
+
 fn scanner_required() -> bool {
-    env_flag("GMED_UPLOAD_SCANNER_REQUIRED")
+    if env_flag("GMED_UPLOAD_SCANNER_REQUIRED") {
+        return true;
+    }
+    crate::config::is_production_env_from_process()
 }
 
 /// DEV holds synthetic data only. A standalone scan loads the whole signature
@@ -35,6 +85,76 @@ fn scanner_required() -> bool {
 /// starved concurrent DEV builds, so that environment switches scanning off.
 fn scanner_disabled() -> bool {
     env_flag("GMED_UPLOAD_SCANNER_DISABLED")
+}
+
+fn write_private_scan_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Failed to prepare virus scan directory: {error}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("Failed to stage upload for virus scan: {error}"))?;
+    file.write_all(bytes)
+        .map_err(|error| format!("Failed to stage upload for virus scan: {error}"))?;
+    Ok(())
+}
+
+fn scan_bytes_via_clamd_sync(addr: &str, bytes: &[u8]) -> Result<FileScanOutcome, String> {
+    let socket_addr = addr
+        .to_socket_addrs()
+        .map_err(|error| format!("Failed to resolve clamd address: {error}"))?
+        .next()
+        .ok_or_else(|| "clamd address resolved to no socket address".to_string())?;
+    let mut stream = TcpStream::connect_timeout(&socket_addr, CLAMD_CONNECT_TIMEOUT)
+        .map_err(|error| format!("Failed to connect to clamd: {error}"))?;
+    let _ = stream.set_read_timeout(Some(CLAMD_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CLAMD_IO_TIMEOUT));
+
+    stream
+        .write_all(b"zINSTREAM\0")
+        .map_err(|error| format!("Failed to start clamd INSTREAM: {error}"))?;
+    for chunk in bytes.chunks(CLAMD_CHUNK_BYTES) {
+        let len = u32::try_from(chunk.len())
+            .map_err(|_| "Chunk length exceeds clamd protocol limit".to_string())?;
+        stream
+            .write_all(&len.to_be_bytes())
+            .and_then(|()| stream.write_all(chunk))
+            .map_err(|error| format!("Failed to stream bytes to clamd: {error}"))?;
+    }
+    stream
+        .write_all(&0u32.to_be_bytes())
+        .map_err(|error| format!("Failed to terminate clamd INSTREAM: {error}"))?;
+    let _ = stream.flush();
+
+    let mut response = Vec::new();
+    let mut limited = stream.take(MAX_CLAMD_RESPONSE_BYTES as u64);
+    limited
+        .read_to_end(&mut response)
+        .map_err(|error| format!("Failed to read clamd response: {error}"))?;
+    let text = String::from_utf8_lossy(&response)
+        .trim_end_matches(['\0', '\r', '\n', ' '])
+        .to_string();
+    if text.ends_with("OK") {
+        Ok(FileScanOutcome::Clean)
+    } else if text.ends_with("FOUND") {
+        Err(MALWARE_FOUND.to_string())
+    } else {
+        Err("clamd failed to scan upload".to_string())
+    }
 }
 
 pub fn ensure_upload_scanner_ready() -> Result<(), String> {
@@ -48,18 +168,23 @@ pub fn ensure_upload_scanner_ready() -> Result<(), String> {
     if !scanner_required() {
         return Ok(());
     }
+    let probe_bytes = b"GMED malware scanner readiness probe";
+    if let Some(addr) = clamd_addr() {
+        return match scan_bytes_via_clamd_sync(&addr, probe_bytes) {
+            Ok(FileScanOutcome::Clean) => Ok(()),
+            Ok(FileScanOutcome::Skipped) => {
+                Err("Malware scanner readiness probe was skipped".into())
+            }
+            Err(error) => Err(format!("Malware scanner readiness probe failed: {error}")),
+        };
+    }
     let probe_path = std::env::temp_dir()
         .join("gmed-upload-scan")
         .join(format!("{}_readiness.txt", Uuid::new_v4()));
-    if let Some(parent) = probe_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to prepare scanner readiness probe: {error}"))?;
-    }
-    std::fs::write(&probe_path, b"GMED malware scanner readiness probe")
+    let _guard = TempScanFileGuard(probe_path.clone());
+    write_private_scan_file(&probe_path, probe_bytes)
         .map_err(|error| format!("Failed to write scanner readiness probe: {error}"))?;
-    let result = run_scan_command(&probe_path);
-    let _ = std::fs::remove_file(&probe_path);
-    match result {
+    match run_scan_command(&probe_path) {
         Ok(FileScanOutcome::Clean) => Ok(()),
         Ok(FileScanOutcome::Skipped) => Err("Malware scanner readiness probe was skipped".into()),
         Err(error) => Err(format!("Malware scanner readiness probe failed: {error}")),
@@ -73,52 +198,53 @@ pub async fn scan_upload_bytes(
     if scanner_disabled() && !scanner_required() {
         return Ok(FileScanOutcome::Skipped);
     }
-    let temp_path = build_temp_scan_path(original_filename);
-    if let Some(parent) = temp_path.parent() {
-        tokio::fs::create_dir_all(parent)
+    let _permit = scan_semaphore()
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "Virus scanner concurrency limiter closed".to_string())?;
+
+    if let Some(addr) = clamd_addr() {
+        let payload = bytes.to_vec();
+        return tokio::task::spawn_blocking(move || scan_bytes_via_clamd_sync(&addr, &payload))
             .await
-            .map_err(|e| format!("Failed to prepare virus scan directory: {e}"))?;
+            .map_err(|e| format!("Virus scan task failed: {e}"))?;
     }
 
-    tokio::fs::write(&temp_path, bytes)
-        .await
-        .map_err(|e| format!("Failed to stage upload for virus scan: {e}"))?;
-
-    let temp_path_for_scan = temp_path.clone();
-    let scan_result = tokio::task::spawn_blocking(move || run_scan_command(&temp_path_for_scan))
-        .await
-        .map_err(|e| format!("Virus scan task failed: {e}"))?;
-
-    let _ = tokio::fs::remove_file(&temp_path).await;
-
-    scan_result
+    let temp_path = build_temp_scan_path(original_filename);
+    let payload = bytes.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let _guard = TempScanFileGuard(temp_path.clone());
+        write_private_scan_file(&temp_path, &payload)?;
+        run_scan_command(&temp_path)
+    })
+    .await
+    .map_err(|e| format!("Virus scan task failed: {e}"))?
 }
 
 fn build_temp_scan_path(original_filename: Option<&str>) -> PathBuf {
-    // ASCII only, so bytes are characters: the tail (with the extension) of a
-    // long name, as a file name on disk holds at most 255 bytes.
-    let safe_name = original_filename
-        .map(sanitize_filename)
-        .map(|value| value[value.len().saturating_sub(100)..].to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "upload.bin".to_string());
+    // Never write original (potentially PHI-bearing) filenames into `/tmp`.
+    // Keep only an opaque UUID plus a short sanitized ASCII extension so
+    // scanners that use extension hints still work and the staged path stays
+    // well below the 255-byte filename limit.
+    let ext = original_filename
+        .and_then(|name| {
+            let trimmed = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+            trimmed.rsplit_once('.').map(|(_, ext)| ext)
+        })
+        .map(|ext| {
+            ext.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(16)
+                .collect::<String>()
+                .to_ascii_lowercase()
+        })
+        .filter(|ext| !ext.is_empty())
+        .unwrap_or_else(|| "bin".to_string());
 
     std::env::temp_dir()
         .join("gmed-upload-scan")
-        .join(format!("{}_{}", Uuid::new_v4(), safe_name))
-}
-
-fn sanitize_filename(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+        .join(format!("{}.{}", Uuid::new_v4(), ext))
 }
 
 fn run_scan_command(path: &Path) -> Result<FileScanOutcome, String> {

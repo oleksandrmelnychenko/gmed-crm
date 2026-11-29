@@ -152,17 +152,30 @@ fn line(
     // as the line allowance, like the invoice (QA2 S3).
     let discount = line
         .discount_amount()
+        .map(round_cents)
+        .filter(|amount| *amount > Decimal::ZERO)
         .map(|amount| super::zugferd::LineDiscount {
             percent: line.discount_percent,
-            amount: round_cents(amount),
+            amount,
         });
     let allowance = discount.map_or(Decimal::ZERO, |discount| discount.amount);
+    // EN 16931 BR-27 forbids negative item net prices (BT-146 >= 0): negative
+    // lines (e.g. Storno of a final_not_delivered_credit line) carry a negative
+    // quantity with a non-negative unit price.
     let (quantity, unit_net, discount) = match (line.quantity, line.unit_price) {
         (Some(quantity), Some(price))
-            if quantity > Decimal::ZERO && round_cents(quantity * price) - allowance == net =>
+            if quantity > Decimal::ZERO
+                && price >= Decimal::ZERO
+                && round_cents(quantity * price) - allowance == net =>
         {
             (quantity, price, discount)
         }
+        (Some(quantity), Some(price))
+            if quantity < Decimal::ZERO && round_cents(quantity * price.abs()) == net =>
+        {
+            (quantity, price.abs(), None)
+        }
+        _ if net < Decimal::ZERO => (-Decimal::ONE, net.abs(), None),
         _ => (Decimal::ONE, net, None),
     };
     // The whole line is credited with its own quantity and price.

@@ -55,6 +55,10 @@ type OrderPlannedAppointmentsProps = {
   onChanged?: () => void;
   /** «Добавить в смету» for a visit whose doctor the signed estimate lacks. */
   onAddToEstimate?: (appointment: OrderPipelineAppointment) => void;
+  /** Show the «Показать план пациенту» button in this header (default true). */
+  showReleaseButton?: boolean;
+  /** Report portal-release counts upward so step 2 can show a live badge. */
+  onPortalStateChange?: (state: { unreleased: number; pendingDrafts: number }) => void;
 };
 
 type GroupBy = "grid" | "day" | "doctor";
@@ -205,6 +209,8 @@ export function OrderPlannedAppointments({
   patientId = null,
   onChanged,
   onAddToEstimate,
+  showReleaseButton = true,
+  onPortalStateChange,
 }: OrderPlannedAppointmentsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -214,6 +220,8 @@ export function OrderPlannedAppointments({
   const drafting = canDraft && !planning;
   const gridAllowed = planning || drafting;
   const [groupBy, setGroupBy] = useState<GroupBy>(gridAllowed ? "grid" : "day");
+  const effectiveGroupBy: GroupBy =
+    gridAllowed ? groupBy : groupBy === "grid" ? "day" : groupBy;
   const [loaded, setLoaded] = useState<{
     orderId: string;
     items: OrderPipelineAppointment[];
@@ -224,7 +232,8 @@ export function OrderPlannedAppointments({
     doctors: PlanningDoctor[];
   }>({ orderId, doctors: [] });
   const [entryNotice, setEntryNotice] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [releaseNonce, setReleaseNonce] = useState(0);
   const [releasing, setReleasing] = useState(false);
   const [confirmRelease, setConfirmRelease] = useState(false);
@@ -237,16 +246,21 @@ export function OrderPlannedAppointments({
       : storedPlannerDraftCount(orderId)
     : 0;
 
+  useEffect(() => {
+    setActionError(null);
+    setEntryNotice("");
+  }, [orderId]);
+
   const releasePlan = () => {
     setConfirmRelease(false);
     if (releasingRef.current || pendingDrafts > 0) return;
     releasingRef.current = true;
     setReleasing(true);
-    setError(null);
+    setActionError(null);
     apiFetch(`/orders/${orderId}/appointments/release-to-portal`, { method: "POST" })
       .then(() => setReleaseNonce((value) => value + 1))
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setActionError(reason instanceof Error ? reason.message : String(reason));
       })
       .finally(() => {
         releasingRef.current = false;
@@ -256,7 +270,7 @@ export function OrderPlannedAppointments({
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
+    setLoadError(null);
     apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
       .then((pipeline) => {
         if (!cancelled) {
@@ -264,7 +278,7 @@ export function OrderPlannedAppointments({
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!cancelled) setLoadError(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
       cancelled = true;
@@ -275,6 +289,11 @@ export function OrderPlannedAppointments({
   const careTeam = loaded?.orderId === orderId ? loaded.careTeam : null;
   const extraDoctors = addedDoctors.orderId === orderId ? addedDoctors.doctors : [];
   const unreleased = appointments ? unreleasedPlanCount(appointments) : 0;
+
+  useEffect(() => {
+    if (!onPortalStateChange) return;
+    onPortalStateChange({ unreleased, pendingDrafts });
+  }, [onPortalStateChange, pendingDrafts, unreleased]);
   // «Запланирован» is GMED's plan; «Подтверждён» says the clinic confirmed the
   // slot. The planner sets it here, one visit or all at once (owner 2026-11-28:
   // visits just created read as «не подтверждены» with no way to confirm them).
@@ -297,7 +316,7 @@ export function OrderPlannedAppointments({
     if (confirmingRef.current || ids.length === 0) return;
     confirmingRef.current = true;
     setConfirming(ids);
-    setError(null);
+    setActionError(null);
     let failed = 0;
     let firstError = "";
     for (const id of ids) {
@@ -311,7 +330,7 @@ export function OrderPlannedAppointments({
     confirmingRef.current = false;
     setConfirming(null);
     if (failed > 0) {
-      setError(
+      setActionError(
         ids.length === 1
           ? firstError
           : `${tx("Не подтверждено приёмов", "Nicht bestätigte Termine")}: ${failed}. ${firstError}`,
@@ -323,7 +342,7 @@ export function OrderPlannedAppointments({
   const outsideQuoteCount = (appointments ?? []).filter(
     (appointment) => appointment.outside_signed_quote && appointment.status !== "cancelled",
   ).length;
-  const gridShown = gridAllowed && groupBy === "grid";
+  const gridShown = gridAllowed && effectiveGroupBy === "grid";
   const [requestedSpecialties, setRequestedSpecialties] = useState<{
     leadId: string;
     codes: string[];
@@ -382,14 +401,14 @@ export function OrderPlannedAppointments({
     }));
 
   const groups = useMemo(() => {
-    if (!appointments || groupBy === "grid") return [];
-    if (groupBy === "day") return groupAppointmentsByDay(appointments);
+    if (!appointments || effectiveGroupBy === "grid") return [];
+    if (effectiveGroupBy === "day") return groupAppointmentsByDay(appointments);
     return groupAppointmentsByDoctor(
       appointments,
       planning ? [...planningDoctorsFromCareTeam(careTeam ?? []), ...extraDoctors] : [],
     );
-  }, [appointments, careTeam, extraDoctors, groupBy, planning]);
-  const entriesShown = planning && groupBy === "doctor" && Boolean(appointments);
+  }, [appointments, careTeam, extraDoctors, effectiveGroupBy, planning]);
+  const entriesShown = planning && effectiveGroupBy === "doctor" && Boolean(appointments);
 
   const handleCreated = (notice: string) => {
     setEntryNotice(notice);
@@ -440,7 +459,7 @@ export function OrderPlannedAppointments({
             onCancel={() => setConfirmAllOpen(false)}
             onConfirm={() => void confirmVisits(unconfirmed.map((appointment) => appointment.id))}
           />
-          {canReleasePlan ? (
+          {canReleasePlan && showReleaseButton ? (
             <PlanReleaseButton
               count={unreleased}
               busy={releasing}
@@ -474,14 +493,14 @@ export function OrderPlannedAppointments({
               <button
                 key={value}
                 type="button"
-                aria-pressed={groupBy === value}
+                aria-pressed={effectiveGroupBy === value}
                 onClick={() => setGroupBy(value)}
                 data-workspace-tab
                 className="inline-flex h-[30px] items-center gap-1.5 rounded-md px-2.5 max-sm:h-10 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Icon aria-hidden="true" className="size-3.5 shrink-0" />
                 {label}
-                {value === "grid" && groupBy !== "grid" && pendingDrafts > 0 ? (
+                {value === "grid" && effectiveGroupBy !== "grid" && pendingDrafts > 0 ? (
                   <span
                     data-testid="order-planned-appointments-grid-pending"
                     aria-label={tx(`не создано: ${pendingDrafts}`, `nicht angelegt: ${pendingDrafts}`)}
@@ -512,8 +531,9 @@ export function OrderPlannedAppointments({
             </span>
           </div>
         ) : null}
-        {error ? <Banner tone="error">{error}</Banner> : null}
-        {!error && !appointments ? (
+        {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+        {loadError ? <Banner tone="error">{loadError}</Banner> : null}
+        {!loadError && !appointments ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <LoaderCircle className="size-4 animate-spin" />
             {tx("Загружаем приёмы…", "Termine werden geladen…")}
@@ -591,9 +611,9 @@ export function OrderPlannedAppointments({
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                         {time ? <StatusChip tone="info" className="tabular-nums"><Clock3 aria-hidden="true" />{time}</StatusChip> : null}
                         <span>{[
-                          groupBy === "doctor" ? plannedDayLabel(appointment.date, lang) : null,
-                          groupBy === "day" ? appointment.doctor_name : null,
-                          groupBy === "day" ? appointment.provider_name : null,
+                          effectiveGroupBy === "doctor" ? plannedDayLabel(appointment.date, lang) : null,
+                          effectiveGroupBy === "day" ? appointment.doctor_name : null,
+                          effectiveGroupBy === "day" ? appointment.provider_name : null,
                           appointment.interpreter_name
                             ? `${tx("Переводчик", "Dolmetscher")}: ${appointment.interpreter_name}`
                             : null,

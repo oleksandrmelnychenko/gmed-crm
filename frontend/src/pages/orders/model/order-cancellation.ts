@@ -156,12 +156,13 @@ export function orderCancellationOverInvoiced(
 ): number {
   if (!settlement) return 0;
   // The server's `to_credit`: released invoices billing services never
-  // delivered. An advance invoice has no service lines: while no other
-  // invoice was released, what it bills beyond the rendered amount has to be
-  // credited too (a final invoice settles the advance otherwise).
-  const advanceBeyondRendered = settlement.invoiced_gross < 0.01
-    ? Math.max(0, settlement.advance_invoiced_gross - settlement.accrued_gross)
-    : 0;
+  // delivered. An advance invoice has no service lines: what issued advances
+  // bill beyond the rendered amount has to be credited too, even when an
+  // interim invoice already covers part of the rendered services.
+  const advanceBeyondRendered = Math.max(
+    0,
+    settlement.advance_invoiced_gross - settlement.accrued_gross,
+  );
   const over = roundCents(settlement.to_credit_gross + advanceBeyondRendered);
   return over >= 0.01 ? over : 0;
 }

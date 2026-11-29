@@ -203,6 +203,13 @@ describe("appointment role contracts", () => {
 
     const itAdmin = appointmentPermissions("it_admin");
     expect(getRequiredAppointmentDetailResourceGroups("services", false, itAdmin)).toEqual([]);
+
+    // Coordinators load the checklist on overview too so the header completion
+    // button knows about open checklist items immediately.
+    const manager = appointmentPermissions("patient_manager");
+    expect(getRequiredAppointmentDetailResourceGroups("overview", false, manager)).toContain(
+      "checklist",
+    );
   });
 
   it("derives linked patient sheet permissions from the patient model", () => {
@@ -266,6 +273,20 @@ describe("appointment report actions", () => {
     ).toEqual({
       canSubmitInterpreterReport: true,
       canResubmitRejectedReport: true,
+      showReportReviewActions: false,
+    });
+    // A rejected report authored by a previous interpreter does not count as
+    // the newly assigned interpreter's own resubmission.
+    expect(
+      appointmentReportActions({
+        permissions,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: { approval_status: "rejected", interpreter_id: "previous-interpreter" },
+      }),
+    ).toEqual({
+      canSubmitInterpreterReport: true,
+      canResubmitRejectedReport: false,
       showReportReviewActions: false,
     });
     for (const status of ["pending", "approved"]) {

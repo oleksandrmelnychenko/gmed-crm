@@ -29,6 +29,50 @@ export function localizedNotificationCopy(
   /** The viewer's role: the patient's portal words visit, service and money notices itself. */
   viewerRole?: string,
 ): Pick<Notification, "title" | "body"> {
+  if (item.kind === "mollie_payment_attention") {
+    const params = item.params ?? {};
+    const number = typeof params.invoice_number === "string" && params.invoice_number ? params.invoice_number : "";
+    const mollieId = typeof params.mollie_id === "string" ? params.mollie_id : "";
+    const problem = typeof params.problem === "string" ? params.problem : "";
+    const amount = params.amount_gross ? formatMoneyAmount(params.amount_gross, typeof params.currency === "string" ? params.currency : "EUR") : "";
+    const reasonMap: Record<string, [string, string]> = {
+      invoice_closed: [
+        "Zahlung für stornierte Rechnung eingegangen",
+        "Оплата поступила по отменённому счёту",
+      ],
+      currency_mismatch: [
+        "Abweichende Währung bei Mollie-Zahlung",
+        "Несовпадение валюты платежа Mollie",
+      ],
+      test_on_production: [
+        "Test-Zahlung auf PROD nicht verbucht",
+        "Тестовый платёж на PROD не зачислен",
+      ],
+      unverified: [
+        "Mollie-Zahlung konnte nicht geprüft werden (API-Schlüssel prüfen)",
+        "Не удалось проверить платёж Mollie (проверьте API-ключ)",
+      ],
+      authorized_capture_required: [
+        "Autorisierte Mollie-Zahlung erfordert manuellen Einzug (Capture)",
+        "Авторизованный платёж Mollie требует списания (Capture)",
+      ],
+      chargeback_received: [
+        "Rückbuchung (Chargeback) bei Mollie eingegangen",
+        "Получен чарджбек (Chargeback) в Mollie",
+      ],
+      refunded_in_mollie: [
+        "Erstattung im Mollie-Dashboard erfasst — bitte in GMED abgleichen",
+        "Возврат проведён в Mollie — сверьте с GMED",
+      ],
+    };
+    const pair = reasonMap[problem];
+    const reason = pair ? (lang === "de" ? pair[0] : pair[1]) : (item.body ?? "");
+    const title = number
+      ? (lang === "de" ? `Mollie · Rechnung ${number}` : `Mollie · Счёт ${number}`)
+      : (lang === "de" ? "Mollie-Zahlung prüfen" : "Проверить платёж Mollie");
+    const details = [reason, [mollieId, amount].filter(Boolean).join(" · ")].filter(Boolean).join(" — ");
+    return { title, body: details || null };
+  }
   if (item.kind === "order_payment_status") {
     try {
       const data = JSON.parse(item.body ?? "{}");

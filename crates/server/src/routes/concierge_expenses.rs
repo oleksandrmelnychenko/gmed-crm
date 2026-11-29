@@ -2,7 +2,9 @@ use std::str::FromStr;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Extension, Multipart, Path, Query, State},
+    extract::{
+        DefaultBodyLimit, Extension, Multipart, Path, Query, State, rejection::JsonRejection,
+    },
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -737,8 +739,8 @@ async fn lock_financial_context(
             };
             let task = lock_task_context(transaction, task_id).await?;
             Ok(FinancialContext {
-                patient_id: task.patient_id,
-                provider_id: task.provider_id,
+                patient_id: task.patient_id.or(Some(service.patient_id)),
+                provider_id: task.provider_id.or(service.provider_id),
                 currency: task.currency,
                 assigned_to: service.assigned_concierge_id,
                 assigned_by: None,
@@ -1575,7 +1577,7 @@ async fn submit_expense_for_scope(
                  ON service_appointment.id = service.appointment_id
                JOIN orders linked_order
                  ON linked_order.id = COALESCE(
-                     task.order_id, appointment.order_id, service_appointment.order_id
+                     task.order_id, appointment.order_id, service.order_id, service_appointment.order_id
                  )
                WHERE task.id = $1
                  AND linked_order.patient_id = $2
@@ -1632,6 +1634,7 @@ async fn submit_expense_for_scope(
             r#"SELECT EXISTS(
                    SELECT 1 FROM order_leistungen
                    WHERE id = $1 AND order_id = $2 AND UPPER(currency) = $3
+                     AND status <> 'cancelled'
                )"#,
         )
         .bind(order_leistung_id)
@@ -2572,7 +2575,7 @@ async fn post_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((service_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<PostExpenseRequest>,
+    body: Result<Json<PostExpenseRequest>, JsonRejection>,
 ) -> Response {
     post_expense_for_scope(
         state,
@@ -2588,7 +2591,7 @@ async fn post_task_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((task_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<PostExpenseRequest>,
+    body: Result<Json<PostExpenseRequest>, JsonRejection>,
 ) -> Response {
     post_expense_for_scope(state, auth, ExpenseScope::Task(task_id), expense_id, body).await
 }
@@ -2598,11 +2601,15 @@ async fn post_expense_for_scope(
     auth: AuthUser,
     scope: ExpenseScope,
     expense_id: Uuid,
-    body: PostExpenseRequest,
+    body: Result<Json<PostExpenseRequest>, JsonRejection>,
 ) -> Response {
     if let Err(response) = require_finance(&auth) {
         return response;
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let payment_method = match normalize_payment_method(body.payment_method.as_deref()) {
         Ok(value) => value,
         Err(response) => return response,
@@ -2745,6 +2752,7 @@ async fn post_expense_for_scope(
         let row = match sqlx::query(
             r#"SELECT provider_id FROM order_leistungen
                WHERE id = $1 AND order_id = $2 AND UPPER(currency) = $3
+                 AND status <> 'cancelled'
                FOR UPDATE"#,
         )
         .bind(order_leistung_id)
@@ -3189,7 +3197,7 @@ async fn reject_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((service_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<RejectExpenseRequest>,
+    body: Result<Json<RejectExpenseRequest>, JsonRejection>,
 ) -> Response {
     reject_expense_for_scope(
         state,
@@ -3205,7 +3213,7 @@ async fn reject_task_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((task_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<RejectExpenseRequest>,
+    body: Result<Json<RejectExpenseRequest>, JsonRejection>,
 ) -> Response {
     reject_expense_for_scope(state, auth, ExpenseScope::Task(task_id), expense_id, body).await
 }
@@ -3215,11 +3223,15 @@ async fn reject_expense_for_scope(
     auth: AuthUser,
     scope: ExpenseScope,
     expense_id: Uuid,
-    body: RejectExpenseRequest,
+    body: Result<Json<RejectExpenseRequest>, JsonRejection>,
 ) -> Response {
     if let Err(response) = require_finance(&auth) {
         return response;
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let reason = match validate_reason(&body.reason) {
         Ok(value) => value,
         Err(response) => return response,
@@ -3364,7 +3376,7 @@ async fn reverse_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((service_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<ReverseExpenseRequest>,
+    body: Result<Json<ReverseExpenseRequest>, JsonRejection>,
 ) -> Response {
     reverse_expense_for_scope(
         state,
@@ -3380,7 +3392,7 @@ async fn reverse_task_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((task_id, expense_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<ReverseExpenseRequest>,
+    body: Result<Json<ReverseExpenseRequest>, JsonRejection>,
 ) -> Response {
     reverse_expense_for_scope(state, auth, ExpenseScope::Task(task_id), expense_id, body).await
 }
@@ -3390,11 +3402,15 @@ async fn reverse_expense_for_scope(
     auth: AuthUser,
     scope: ExpenseScope,
     expense_id: Uuid,
-    body: ReverseExpenseRequest,
+    body: Result<Json<ReverseExpenseRequest>, JsonRejection>,
 ) -> Response {
     if let Err(response) = require_finance(&auth) {
         return response;
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let reason = match validate_reason(&body.reason) {
         Ok(value) => value,
         Err(response) => return response,
@@ -3590,17 +3606,25 @@ async fn reverse_expense_for_scope(
         );
     }
     let uncorrected_patient_invoice_count = match sqlx::query_scalar::<_, i64>(
-        r#"SELECT count(*)
-           FROM (
-               SELECT allocation.patient_invoice_id
+        r#"WITH latest_allocations AS (
+               SELECT DISTINCT ON (allocation.patient_invoice_id)
+                      allocation.patient_invoice_id,
+                      allocation.amount_gross,
+                      patient_invoice.total_gross,
+                      COALESCE(patient_invoice.credited_amount, 0) AS credited_amount
                FROM external_invoice_patient_invoice_allocations allocation
                JOIN invoices patient_invoice ON patient_invoice.id = allocation.patient_invoice_id
                WHERE allocation.external_invoice_id = $1
                  AND patient_invoice.status NOT IN ('draft', 'cancelled')
-               GROUP BY allocation.patient_invoice_id, patient_invoice.credited_amount
-               HAVING COALESCE(patient_invoice.credited_amount, 0)
-                      < SUM(allocation.amount_gross)
-           ) uncorrected"#,
+               ORDER BY allocation.patient_invoice_id,
+                        (allocation.reversed_at IS NULL) DESC,
+                        allocation.created_at DESC,
+                        allocation.id DESC
+           )
+           SELECT count(*)
+           FROM latest_allocations
+           WHERE NOT (total_gross > 0 AND credited_amount >= total_gross)
+             AND credited_amount < amount_gross"#,
     )
     .bind(external_invoice_id)
     .fetch_one(&mut *transaction)

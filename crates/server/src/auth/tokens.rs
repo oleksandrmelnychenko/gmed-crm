@@ -33,14 +33,12 @@ pub fn generate_pending_poll_secret() -> (String, String) {
     (raw, hash)
 }
 
-/// Compares two hex digests without leaking where they differ.
+/// Compares two hex digests in constant time without leaking where they differ.
 pub fn same_token_hash(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .bytes()
-            .zip(right.bytes())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
+    use subtle::ConstantTimeEq;
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    left_bytes.len() == right_bytes.len() && bool::from(left_bytes.ct_eq(right_bytes))
 }
 
 pub struct TokenPair {
@@ -192,8 +190,10 @@ pub fn spawn_session_sweeper(state: crate::state::AppState) {
 
 #[derive(sqlx::FromRow)]
 struct SessionUserRow {
+    email: String,
     role: String,
     is_active: bool,
+    locked_until: Option<chrono::DateTime<Utc>>,
     password_reset_required: bool,
     password_changed_at: Option<chrono::DateTime<Utc>>,
 }
@@ -207,8 +207,10 @@ struct RefreshTokenRow {
     user_id: Uuid,
     is_revoked: bool,
     last_activity_at: chrono::DateTime<Utc>,
+    email: String,
     role: String,
     is_active: bool,
+    locked_until: Option<chrono::DateTime<Utc>>,
     password_reset_required: bool,
     password_changed_at: Option<chrono::DateTime<Utc>>,
 }
@@ -226,7 +228,7 @@ async fn create_session_record(
     settings: &TokenSettings,
 ) -> Result<CreatedSession, TokenError> {
     let account = sqlx::query_as::<_, SessionUserRow>(
-        "SELECT role, is_active, password_reset_required, password_changed_at
+        "SELECT email, role, is_active, locked_until, password_reset_required, password_changed_at
          FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(user_id)
@@ -242,7 +244,15 @@ async fn create_session_record(
     // such a session to the self-service password endpoints instead.
     let credentials_changed = expected_password_changed_at
         .is_some_and(|expected| account.password_changed_at != Some(expected));
-    if !account.is_active || credentials_changed || account.role != role {
+    let is_locked = account.locked_until.is_some_and(|until| until > Utc::now());
+    let blocked_external =
+        crate::routes::users::email_is_blocked_external_staff(&mut **tx, &account.email).await;
+    if !account.is_active
+        || is_locked
+        || blocked_external
+        || credentials_changed
+        || account.role != role
+    {
         return Err(TokenError::FamilyRevoked);
     }
     let password_change_required = super::middleware::password_change_required(
@@ -387,7 +397,7 @@ pub async fn create_session(
         user_id,
         created.family_id,
         serde_json::json!({
-            "ip": ip_address,
+            "ip_present": ip_address.is_some(),
             "device": device_fingerprint,
             "sessions_ended_by_limit": created.evicted_families,
         })
@@ -416,7 +426,8 @@ pub async fn rotate_refresh_token(
     let row = sqlx::query_as::<_, RefreshTokenRow>(
         r#"SELECT rt.id AS rt_id, rt.family_id, rt.is_used, rt.expires_at,
                   tf.user_id, tf.is_revoked, tf.last_activity_at,
-                  u.role, u.is_active, u.password_reset_required, u.password_changed_at
+                  u.email, u.role, u.is_active, u.locked_until,
+                  u.password_reset_required, u.password_changed_at
            FROM refresh_tokens rt
            JOIN token_families tf ON tf.id = rt.family_id
            JOIN users u ON u.id = tf.user_id
@@ -485,7 +496,11 @@ pub async fn rotate_refresh_token(
 
     // Forced or expired passwords keep refreshing: the session is confined to
     // the password-change endpoints by the middleware until it is replaced.
-    if !row.is_active {
+    // Inactive, locked, or blocked external-staff accounts cannot refresh.
+    let is_locked = row.locked_until.is_some_and(|until| until > Utc::now());
+    let blocked_external =
+        crate::routes::users::email_is_blocked_external_staff(&mut *tx, &row.email).await;
+    if !row.is_active || is_locked || blocked_external {
         sqlx::query(
             "UPDATE token_families SET is_revoked = true, revoked_reason = 'account_restricted'
              WHERE id = $1",
@@ -506,6 +521,12 @@ pub async fn rotate_refresh_token(
         .map_err(|_| TokenError::Internal)?;
         tx.commit().await.map_err(|_| TokenError::Internal)?;
         return Err(TokenError::FamilyRevoked);
+    }
+
+    // Maintenance mode blocks non-admin token refreshes without revoking the
+    // token so users can resume as soon as maintenance ends.
+    if settings.maintenance_mode && !matches!(row.role.as_str(), "ceo" | "it_admin") {
+        return Err(TokenError::MaintenanceMode);
     }
 
     // A session unused for `session_idle_days` ends (owner decision
@@ -618,18 +639,27 @@ pub async fn rotate_refresh_token(
 }
 
 pub async fn revoke_family(pool: &PgPool, family_id: Uuid, reason: &str) {
+    let Ok(mut tx) = pool.begin().await else {
+        tracing::error!(family_id = %family_id, "Failed to begin transaction for family revocation");
+        return;
+    };
     if let Err(e) = sqlx::query!(
         "UPDATE token_families SET is_revoked = true, revoked_reason = $2 WHERE id = $1",
         family_id,
         reason
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     {
         tracing::error!(family_id = %family_id, error = %e, "Failed to revoke token family");
+        return;
     }
-    if let Err(e) = blacklist::blacklist_family(pool, family_id, reason).await {
+    if let Err(e) = blacklist::blacklist_family(&mut *tx, family_id, reason).await {
         tracing::error!(family_id = %family_id, error = %e, "Failed to add family to access-token blacklist");
+        return;
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(family_id = %family_id, error = %e, "Failed to commit family revocation");
     }
 }
 
@@ -655,33 +685,33 @@ pub async fn revoke_all_families(pool: &PgPool, user_id: Uuid, reason: &str) {
 }
 
 /// [`revoke_all_families`] on the caller's connection or transaction: the
-/// families, their access-token blacklist markers and the audit row become
-/// final with the caller's commit, so a password change and the end of the
-/// old sessions are one unit.
+/// families, their access-token blacklist markers, unconsumed TOTP challenges,
+/// and the audit row become final with the caller's commit, so a password
+/// change and the end of the old sessions are one unit.
 pub async fn revoke_all_families_in_tx(
     conn: &mut PgConnection,
     user_id: Uuid,
     reason: &str,
 ) -> Result<(), sqlx::Error> {
     let families: Vec<Uuid> = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM token_families WHERE user_id = $1 AND NOT is_revoked",
+        "UPDATE token_families SET is_revoked = true, revoked_reason = $2
+         WHERE user_id = $1 AND NOT is_revoked
+         RETURNING id",
     )
     .bind(user_id)
+    .bind(reason)
     .fetch_all(&mut *conn)
-    .await?;
-
-    sqlx::query!(
-        "UPDATE token_families SET is_revoked = true, revoked_reason = $2
-         WHERE user_id = $1 AND NOT is_revoked",
-        user_id,
-        reason
-    )
-    .execute(&mut *conn)
     .await?;
 
     for family_id in families {
         blacklist::blacklist_family(&mut *conn, family_id, reason).await?;
     }
+
+    // Invalidate any in-flight TOTP login challenges for this account.
+    sqlx::query("DELETE FROM totp_login_challenges WHERE user_id = $1 AND consumed_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
 
     sqlx::query!(
         "INSERT INTO audit_log (user_id, action, entity_type, context)
@@ -694,14 +724,14 @@ pub async fn revoke_all_families_in_tx(
     Ok(())
 }
 
-/// Revoke every active session of `user_id` except `keep_family_id` (the one
-/// the caller is using right now). Returns how many families were revoked.
-pub async fn revoke_other_families(
-    pool: &PgPool,
+/// Revoke every active session of `user_id` except `keep_family_id` on an
+/// existing connection/transaction. Also deletes unconsumed TOTP challenges.
+pub async fn revoke_other_families_in_tx(
+    conn: &mut PgConnection,
     user_id: Uuid,
     keep_family_id: Uuid,
     reason: &str,
-) -> u64 {
+) -> Result<u64, sqlx::Error> {
     let families: Vec<Uuid> = sqlx::query_scalar::<_, Uuid>(
         "UPDATE token_families SET is_revoked = true, revoked_reason = $3
          WHERE user_id = $1 AND id <> $2 AND NOT is_revoked
@@ -710,62 +740,114 @@ pub async fn revoke_other_families(
     .bind(user_id)
     .bind(keep_family_id)
     .bind(reason)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|e| {
-        tracing::error!(user_id = %user_id, error = %e, "Failed to revoke other families");
-        Vec::new()
-    });
+    .fetch_all(&mut *conn)
+    .await?;
 
     for family_id in &families {
-        if let Err(e) = blacklist::blacklist_family(pool, *family_id, reason).await {
-            tracing::error!(family_id = %family_id, error = %e, "Failed to add family to access-token blacklist");
-        }
+        blacklist::blacklist_family(&mut *conn, *family_id, reason).await?;
     }
-    families.len() as u64
+
+    sqlx::query("DELETE FROM totp_login_challenges WHERE user_id = $1 AND consumed_at IS NULL")
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
+
+    Ok(families.len() as u64)
+}
+
+/// Revoke every active session of `user_id` except `keep_family_id` (the one
+/// the caller is using right now). Returns how many families were revoked.
+pub async fn revoke_other_families(
+    pool: &PgPool,
+    user_id: Uuid,
+    keep_family_id: Uuid,
+    reason: &str,
+) -> u64 {
+    let Ok(mut tx) = pool.begin().await else {
+        tracing::error!(user_id = %user_id, "Failed to begin tx to revoke other families");
+        return 0;
+    };
+    let count = match revoke_other_families_in_tx(&mut tx, user_id, keep_family_id, reason).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(user_id = %user_id, error = %e, "Failed to revoke other families");
+            return 0;
+        }
+    };
+    if let Err(e) = tx.commit().await {
+        tracing::error!(user_id = %user_id, error = %e, "Failed to commit revoke other families");
+        return 0;
+    }
+    count
 }
 
 /// Revoke all sessions for ALL users (admin force-logout-all). With
 /// `include_ceo = false` (a caller without `users.manage_ceo`) the sessions
 /// of CEO accounts stay, like every other change to a CEO account.
 pub async fn revoke_all_users(pool: &PgPool, admin_id: Uuid, reason: &str, include_ceo: bool) {
-    let families: Vec<Uuid> = if include_ceo {
-        let families =
-            sqlx::query_scalar::<_, Uuid>("SELECT id FROM token_families WHERE NOT is_revoked")
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default();
+    let Ok(mut tx) = pool.begin().await else {
+        tracing::error!("Failed to begin tx to revoke all user sessions");
+        return;
+    };
 
-        if let Err(e) = sqlx::query!(
-            "UPDATE token_families SET is_revoked = true, revoked_reason = $1 WHERE NOT is_revoked",
-            reason
+    let families: Vec<Uuid> = if include_ceo {
+        match sqlx::query_scalar::<_, Uuid>(
+            "UPDATE token_families SET is_revoked = true, revoked_reason = $1
+             WHERE NOT is_revoked
+             RETURNING id",
         )
-        .execute(pool)
+        .bind(reason)
+        .fetch_all(&mut *tx)
         .await
         {
-            tracing::error!(error = %e, "Failed to revoke all user sessions");
+            Ok(f) => f,
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to revoke all user sessions");
+                return;
+            }
         }
-        families
     } else {
-        sqlx::query_scalar::<_, Uuid>(
+        match sqlx::query_scalar::<_, Uuid>(
             "UPDATE token_families tf SET is_revoked = true, revoked_reason = $1
              WHERE NOT tf.is_revoked
                AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tf.user_id AND u.role = 'ceo')
              RETURNING tf.id",
         )
         .bind(reason)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await
-        .unwrap_or_else(|e| {
-            tracing::error!(error = %e, "Failed to revoke all non-CEO user sessions");
-            Vec::new()
-        })
+        {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to revoke all non-CEO user sessions");
+                return;
+            }
+        }
     };
 
     for family_id in families {
-        if let Err(e) = blacklist::blacklist_family(pool, family_id, reason).await {
+        if let Err(e) = blacklist::blacklist_family(&mut *tx, family_id, reason).await {
             tracing::error!(family_id = %family_id, error = %e, "Failed to add family to access-token blacklist");
+            return;
         }
+    }
+
+    let challenge_clear = if include_ceo {
+        sqlx::query("DELETE FROM totp_login_challenges WHERE consumed_at IS NULL")
+            .execute(&mut *tx)
+            .await
+    } else {
+        sqlx::query(
+            "DELETE FROM totp_login_challenges c
+             WHERE c.consumed_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'ceo')",
+        )
+        .execute(&mut *tx)
+        .await
+    };
+    if let Err(e) = challenge_clear {
+        tracing::error!(error = %e, "Failed to clear TOTP challenges during force logout all");
+        return;
     }
 
     if let Err(e) = sqlx::query!(
@@ -774,10 +856,15 @@ pub async fn revoke_all_users(pool: &PgPool, admin_id: Uuid, reason: &str, inclu
         admin_id,
         serde_json::json!({ "reason": reason, "ceo_sessions_included": include_ceo })
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     {
-        tracing::warn!(error = %e, "Failed to write revoke-all-users audit log");
+        tracing::error!(error = %e, "Failed to write revoke-all-users audit log");
+        return;
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "Failed to commit revoke-all-users transaction");
     }
 }
 
@@ -789,6 +876,7 @@ pub enum TokenError {
     Expired,
     FamilyRevoked,
     TheftDetected,
+    MaintenanceMode,
     Internal,
 }
 
@@ -799,6 +887,7 @@ impl std::fmt::Display for TokenError {
             TokenError::Expired => write!(f, "Refresh token expired"),
             TokenError::FamilyRevoked => write!(f, "Session revoked"),
             TokenError::TheftDetected => write!(f, "Token reuse detected — all sessions revoked"),
+            TokenError::MaintenanceMode => write!(f, "System is in maintenance mode"),
             TokenError::Internal => write!(f, "Internal error"),
         }
     }

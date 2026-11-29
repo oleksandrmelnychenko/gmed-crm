@@ -276,15 +276,61 @@ fn blocked(rejected: bool) -> Response {
         .into_response()
 }
 
+/// Pre-check whether `auth` has base staff capability to reach `risk_route`
+/// so unauthorized roles (e.g. `ItAdmin`, `CeoAssistant`, `Interpreter`) get
+/// `403 Forbidden` from the handler without probing AML/risk status or
+/// mutating state via `ensure_started` (RBAC-06).
+fn caller_may_reach_risk_route(auth: &AuthUser, risk_route: RiskRoute) -> bool {
+    use gmed_domain::access::capabilities::Capability as C;
+    use gmed_domain::role::Role;
+
+    if auth.role == Role::Ceo {
+        return true;
+    }
+    if matches!(
+        auth.role,
+        Role::Patient | Role::ItAdmin | Role::CeoAssistant
+    ) {
+        return false;
+    }
+    match risk_route {
+        RiskRoute::PayerPackageSend(_) | RiskRoute::PayerLink(_) => {
+            auth.can_any(&[C::LeadsEdit, C::LeadsConvert])
+        }
+        RiskRoute::Mapped(target, rule) => match target {
+            Target::Lead(_) => match rule {
+                Rule::Always(GateAction::QualifyOrConvert) => auth.can(C::LeadsConvert),
+                _ => auth.can_any(&[C::LeadsEdit, C::LeadsConvert]),
+            },
+            Target::Order(_) | Target::Patient(_) | Target::Quote(_) | Target::BodySubjects => auth
+                .can_any(&[
+                    C::OrdersEdit,
+                    C::ContractsEdit,
+                    C::LeadsEdit,
+                    C::PatientsEdit,
+                ]),
+            Target::Contract(_) => auth.can_any(&[C::ContractsEdit, C::OrdersEdit]),
+            Target::Document(_) | Target::BodyDocuments => auth.can_any(&[
+                C::DocumentsUpload,
+                C::DocumentsManage,
+                C::DocumentsIntake,
+                C::LeadsEdit,
+                C::OrdersEdit,
+                C::ContractsEdit,
+            ]),
+        },
+    }
+}
+
 /// Middleware on the protected router (after the sanctions gate).
 pub async fn middleware(State(state): State<AppState>, request: Request, next: Next) -> Response {
     // The gates hold staff actions and name the reason. A client's login reaches
     // none of these routes (the handler refuses it) and must not learn of a hit
     // or a hold from the gate, which runs before those checks (tipping-off,
     // QA 2026-10-30).
-    if request
-        .extensions()
-        .get::<AuthUser>()
+    let auth_snapshot = request.extensions().get::<AuthUser>().cloned();
+    if auth_snapshot
+        .as_ref()
         .is_some_and(|auth| auth.role == gmed_domain::role::Role::Patient)
     {
         return next.run(request).await;
@@ -294,6 +340,11 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
         Ok(None) => return next.run(request).await,
         Err(malformed) => return malformed.response(),
     };
+    if let Some(ref auth) = auth_snapshot
+        && !caller_may_reach_risk_route(auth, route)
+    {
+        return next.run(request).await;
+    }
     let (request, body) = if route.needs_body() {
         let (parts, body) = request.into_parts();
         let bytes = match axum::body::to_bytes(body, MAX_GATE_BODY).await {

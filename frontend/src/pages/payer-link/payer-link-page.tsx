@@ -269,9 +269,14 @@ export function PayerLinkPage() {
   const questionnaireChanged = useCallback(
     (questionnaire: PayerQuestionnaire) => {
       if (stale()) return;
+      if (questionnaire.state === "submitted") {
+        // Clear the verified bearer session immediately on submission so it
+        // does not linger in sessionStorage on shared browsers (CAB-09).
+        secrets.set(SESSION_STORAGE_KEY, null);
+      }
       setView((current) => (current.kind === "form" ? { ...current, questionnaire } : current));
     },
-    [stale],
+    [secrets, stale],
   );
 
   const linkProblem = useCallback(

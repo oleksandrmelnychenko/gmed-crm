@@ -890,7 +890,13 @@ async fn upload_attachment(
         }
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }
-    let (encrypted, nonce, key_id) = match state.message_keys.encrypt(&data) {
+    let attachment_id = Uuid::new_v4();
+    let aad = format!("concierge_task_attachments:{item_id}:{attachment_id}");
+    let (encrypted, nonce, key_id) = match state.message_keys.encrypt_aad(
+        crate::crypto::Domain::ConciergeTaskAttachments,
+        aad.as_bytes(),
+        &data,
+    ) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, item_id = %item_id, "encrypt operational task attachment");
@@ -917,7 +923,6 @@ async fn upload_attachment(
             return response;
         }
     };
-    let attachment_id = Uuid::new_v4();
     if let Err(error) = sqlx::query(
         r#"INSERT INTO concierge_operational_task_attachments (
                id, task_id, file_name, mime_type, file_size, storage_key,
@@ -1067,7 +1072,14 @@ async fn download_attachment(
         Ok(value) => value,
         Err(_) => return err(StatusCode::NOT_FOUND, "File not found"),
     };
-    let decrypted = match state.message_keys.decrypt(&key_id, &encrypted, &nonce) {
+    let aad = format!("concierge_task_attachments:{item_id}:{attachment_id}");
+    let decrypted = match state.message_keys.decrypt_aad(
+        &key_id,
+        crate::crypto::Domain::ConciergeTaskAttachments,
+        aad.as_bytes(),
+        &encrypted,
+        &nonce,
+    ) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, attachment_id = %attachment_id, "decrypt operational task attachment");

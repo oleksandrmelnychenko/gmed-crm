@@ -527,24 +527,41 @@ async fn reverse_company_financial_account_transfer(
         .try_get::<String, _>("currency")
         .unwrap_or_default();
     // The reversal takes the amount back from the original target: a cash
-    // box that has spent it cannot give it back below zero.
-    let target_type = match sqlx::query_scalar::<_, String>(
-        "SELECT account_type FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
+    // box that has spent it cannot give it back below zero. Lock both accounts
+    // in deterministic id order (matching transfer creation and the DB trigger).
+    let accounts = match sqlx::query(
+        r#"SELECT id, account_type
+           FROM company_financial_accounts
+           WHERE id IN ($1, $2)
+           ORDER BY id
+           FOR UPDATE"#,
     )
+    .bind(source_account_id)
     .bind(target_account_id)
-    .fetch_optional(&mut *transaction)
+    .fetch_all(&mut *transaction)
     .await
     {
-        Ok(Some(value)) => value,
-        Ok(None) => return err(StatusCode::NOT_FOUND, "Financial account not found"),
+        Ok(rows) => rows,
         Err(error) => {
-            tracing::error!(error = %error, transfer_id = %transfer_id, "lock reversal account");
+            tracing::error!(error = %error, transfer_id = %transfer_id, "lock reversal accounts");
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to reverse internal transfer",
             );
         }
     };
+    if accounts.len() != 2 {
+        return err(StatusCode::NOT_FOUND, "Financial account not found");
+    }
+    let Some(target) = accounts
+        .iter()
+        .find(|row| row.try_get::<Uuid, _>("id").ok() == Some(target_account_id))
+    else {
+        return err(StatusCode::NOT_FOUND, "Financial account not found");
+    };
+    let target_type = target
+        .try_get::<String, _>("account_type")
+        .unwrap_or_default();
     if target_type == "cash" {
         let balance = match account_balance(&mut transaction, target_account_id).await {
             Ok(value) => value,

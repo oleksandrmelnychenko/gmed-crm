@@ -94,6 +94,9 @@ pub const CHAT_ATTACHMENT_STORAGE_BYTES: &str = "gmed_chat_attachment_storage_by
 /// Counter: chat messages accepted, labelled by payload kind and E2E status.
 pub const CHAT_MESSAGES_ACCEPTED_TOTAL: &str = "gmed_chat_messages_accepted_total";
 
+/// Counter: asynchronous audit events dropped due to mpsc channel saturation.
+pub const AUDIT_EVENTS_DROPPED_TOTAL: &str = "gmed_audit_events_dropped_total";
+
 // --- Descriptions ---------------------------------------------------------
 
 /// Register `# HELP` text for every metric defined in this module.
@@ -159,5 +162,10 @@ pub fn describe_all() {
         CHAT_MESSAGES_ACCEPTED_TOTAL,
         Unit::Count,
         "Accepted chat messages, labelled only by text or attachment kind and E2E status."
+    );
+    describe_counter!(
+        AUDIT_EVENTS_DROPPED_TOTAL,
+        Unit::Count,
+        "Asynchronous audit_log events dropped because the background writer channel was saturated."
     );
 }

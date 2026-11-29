@@ -25,12 +25,28 @@ const DEV_CONSOLE: &str = "https://console-dev.gmed-health.com";
 
 static DEV_SKIP_TOTP: AtomicBool = AtomicBool::new(false);
 
+fn is_loopback_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    trimmed.starts_with("http://localhost")
+        || trimmed.starts_with("https://localhost")
+        || trimmed.starts_with("http://127.0.0.1")
+        || trimmed.starts_with("https://127.0.0.1")
+        || trimmed.starts_with("http://[::1]")
+        || trimmed.starts_with("https://[::1]")
+        || trimmed == "capacitor://localhost"
+        || trimmed == "ionic://localhost"
+}
+
 /// Whether `GMED_DEV_SKIP_TOTP` may act for a server with this console origin
 /// (owner 2026-10-27: no second factor on DEV): only behind the DEV console
-/// or a local one (no https console at all), never when the PROD console is
-/// the console or among the CORS origins.
+/// or a strictly loopback-only local setup, never when the PROD console or an
+/// unrecognized remote origin is configured.
 pub fn dev_skip_totp_allowed(console_url: Option<&str>, cors_origin: &str) -> bool {
-    let same = |url: &str, expected: &str| url.trim().trim_end_matches('/') == expected;
+    let same = |url: &str, expected: &str| {
+        url.trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(expected)
+    };
     if console_url.is_some_and(|url| same(url, PROD_CONSOLE))
         || cors_origin
             .split(',')
@@ -38,7 +54,17 @@ pub fn dev_skip_totp_allowed(console_url: Option<&str>, cors_origin: &str) -> bo
     {
         return false;
     }
-    console_url.is_none_or(|url| same(url, DEV_CONSOLE))
+    match console_url {
+        Some(url) => same(url, DEV_CONSOLE),
+        None => {
+            let origins: Vec<&str> = cors_origin
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            !origins.is_empty() && origins.into_iter().all(is_loopback_origin)
+        }
+    }
 }
 
 /// Set once at start-up from the configuration (`Config::dev_skip_totp`).

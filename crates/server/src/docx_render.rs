@@ -229,6 +229,34 @@ fn fill_paragraph(
     out
 }
 
+fn is_dangerous_field_instruction(text: &str) -> bool {
+    let upper = text.to_ascii_uppercase();
+    [
+        "INCLUDETEXT",
+        "INCLUDEPICTURE",
+        "DDEAUTO",
+        "DDE ",
+        "DDE\t",
+        "IMPORT ",
+        "DATABASE ",
+        "LINK ",
+        "EMBED ",
+        "RD ",
+    ]
+    .iter()
+    .any(|keyword| upper.contains(keyword))
+}
+
+fn is_stripped_document_element(element: &BytesStart<'_>) -> bool {
+    match element.local_name().as_ref() {
+        "headerReference" | "footerReference" | "titlePg" | "altChunk" | "control" | "object"
+        | "OLEObject" => true,
+        "fldSimple" => attribute_value(element, "instr")
+            .is_some_and(|instr| is_dangerous_field_instruction(&instr)),
+        _ => false,
+    }
+}
+
 fn rewrite_document_xml(
     xml: &str,
     frame: PageFrame,
@@ -239,23 +267,55 @@ fn rewrite_document_xml(
     let mut writer = Writer::new(Vec::new());
     // The paragraph being buffered and how deep in nested paragraphs it is.
     let mut paragraph: Option<(usize, Vec<Event<'static>>)> = None;
+    let mut skip_depth = 0usize;
+    let mut instr_text_depth = 0usize;
     let mut events = 0usize;
     loop {
         events += 1;
         if events > MAX_XML_EVENTS {
             return Err("The Word file is too large");
         }
-        let event = match reader.read_event().map_err(|_| INVALID_DOCX)? {
+        let raw_event = reader.read_event().map_err(|_| INVALID_DOCX)?;
+        if skip_depth > 0 {
+            match raw_event {
+                Event::Eof => return Err(INVALID_DOCX),
+                Event::Start(_) => skip_depth += 1,
+                Event::End(_) => skip_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        let event = match raw_event {
             Event::Eof => break,
             Event::DocType(_) => return Err(INVALID_DOCX),
-            // The letterhead is the only header and footer.
-            Event::Empty(element)
-                if matches!(
-                    element.local_name().as_ref(),
-                    "headerReference" | "footerReference" | "titlePg"
-                ) =>
-            {
+            // The letterhead is the only header and footer; strip embedded/external
+            // active content (altChunk, OLE objects, controls, external fields).
+            Event::Empty(element) if is_stripped_document_element(&element) => {
                 continue;
+            }
+            Event::Start(element) if is_stripped_document_element(&element) => {
+                skip_depth = 1;
+                continue;
+            }
+            Event::Start(element) if element.local_name().as_ref() == "instrText" => {
+                instr_text_depth += 1;
+                Event::Start(element)
+            }
+            Event::End(element) if element.local_name().as_ref() == "instrText" => {
+                instr_text_depth = instr_text_depth.saturating_sub(1);
+                Event::End(element)
+            }
+            Event::Text(text) if instr_text_depth > 0 => {
+                if is_dangerous_field_instruction(&text.xml10_content()) {
+                    return Err(INVALID_DOCX);
+                }
+                Event::Text(text)
+            }
+            Event::CData(data) if instr_text_depth > 0 => {
+                if is_dangerous_field_instruction(&data) {
+                    return Err(INVALID_DOCX);
+                }
+                Event::CData(data)
             }
             Event::Empty(element) => match letterhead_page_element(&element, frame) {
                 Some(replaced) => Event::Empty(replaced),
@@ -293,38 +353,139 @@ fn rewrite_document_xml(
             _ => writer.write_event(event).map_err(|_| INVALID_DOCX)?,
         }
     }
-    if paragraph.is_some() {
+    if paragraph.is_some() || skip_depth > 0 {
         return Err(INVALID_DOCX);
     }
     Ok(writer.into_inner())
 }
 
+fn is_blocked_relationship(element: &BytesStart<'_>) -> bool {
+    if element.local_name().as_ref() != "Relationship" {
+        return false;
+    }
+    let target = attribute_value(element, "Target").unwrap_or_default();
+    let trimmed_target = target.trim();
+    let lower_target = trimmed_target.to_ascii_lowercase();
+    let is_external_mode = attribute_value(element, "TargetMode")
+        .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("External"));
+    let looks_external_target = lower_target.starts_with("http://")
+        || lower_target.starts_with("https://")
+        || lower_target.starts_with("file:")
+        || lower_target.starts_with("ftp://")
+        || lower_target.starts_with("smb:")
+        || lower_target.starts_with("ldap:")
+        || lower_target.starts_with("gopher:")
+        || lower_target.starts_with("data:")
+        || lower_target.starts_with("javascript:")
+        || trimmed_target.starts_with("\\\\")
+        || trimmed_target.starts_with("//");
+    if !is_external_mode && !looks_external_target {
+        return false;
+    }
+    let is_safe_hyperlink = attribute_value(element, "Type")
+        .is_some_and(|kind| kind.trim().ends_with("/hyperlink"))
+        && (lower_target.starts_with("https://")
+            || lower_target.starts_with("http://")
+            || lower_target.starts_with("mailto:")
+            || trimmed_target.starts_with('#'));
+    !is_safe_hyperlink
+}
+
 /// A relationship part without the links that would make the converter
 /// fetch something from outside (images, templates, embedded objects);
-/// ordinary hyperlinks in the text stay.
+/// ordinary web/mailto hyperlinks in the text stay.
 fn strip_external_relationships(xml: &str) -> Result<Vec<u8>, &'static str> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut writer = Writer::new(Vec::new());
+    let mut skip_depth = 0usize;
     let mut events = 0usize;
     loop {
         events += 1;
         if events > MAX_XML_EVENTS {
             return Err("The Word file is too large");
         }
-        match reader.read_event().map_err(|_| INVALID_DOCX)? {
+        let raw_event = reader.read_event().map_err(|_| INVALID_DOCX)?;
+        if skip_depth > 0 {
+            match raw_event {
+                Event::Eof => return Err(INVALID_DOCX),
+                Event::Start(_) => skip_depth += 1,
+                Event::End(_) => skip_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match raw_event {
             Event::Eof => break,
             Event::DocType(_) => return Err(INVALID_DOCX),
-            Event::Empty(element)
-                if element.local_name().as_ref() == "Relationship"
-                    && attribute_value(&element, "TargetMode")
-                        .is_some_and(|mode| mode.eq_ignore_ascii_case("External"))
-                    && !attribute_value(&element, "Type")
-                        .is_some_and(|kind| kind.ends_with("/hyperlink")) => {}
+            Event::Empty(element) if is_blocked_relationship(&element) => {}
+            Event::Start(element) if is_blocked_relationship(&element) => {
+                skip_depth = 1;
+            }
             event => writer.write_event(event).map_err(|_| INVALID_DOCX)?,
         }
     }
+    if skip_depth > 0 {
+        return Err(INVALID_DOCX);
+    }
     Ok(writer.into_inner())
+}
+
+/// Rejects `<!DOCTYPE>` (XXE / entity expansion) across all auxiliary XML
+/// parts and strips `<w:attachedTemplate>` references in settings parts.
+fn sanitize_auxiliary_xml(xml: &str) -> Result<Vec<u8>, &'static str> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut writer = Writer::new(Vec::new());
+    let mut skip_depth = 0usize;
+    let mut events = 0usize;
+    loop {
+        events += 1;
+        if events > MAX_XML_EVENTS {
+            return Err("The Word file is too large");
+        }
+        let raw_event = reader.read_event().map_err(|_| INVALID_DOCX)?;
+        if skip_depth > 0 {
+            match raw_event {
+                Event::Eof => return Err(INVALID_DOCX),
+                Event::Start(_) => skip_depth += 1,
+                Event::End(_) => skip_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match raw_event {
+            Event::Eof => break,
+            Event::DocType(_) => return Err(INVALID_DOCX),
+            Event::Empty(element)
+                if matches!(
+                    element.local_name().as_ref(),
+                    "attachedTemplate" | "altChunk" | "control" | "OLEObject"
+                ) => {}
+            Event::Start(element)
+                if matches!(
+                    element.local_name().as_ref(),
+                    "attachedTemplate" | "altChunk" | "control" | "OLEObject"
+                ) =>
+            {
+                skip_depth = 1;
+            }
+            event => writer.write_event(event).map_err(|_| INVALID_DOCX)?,
+        }
+    }
+    if skip_depth > 0 {
+        return Err(INVALID_DOCX);
+    }
+    Ok(writer.into_inner())
+}
+
+fn is_disallowed_docx_part(lower_name: &str) -> bool {
+    lower_name.ends_with("vbaproject.bin")
+        || lower_name.ends_with("vbadata.xml")
+        || lower_name.ends_with(".bin")
+        || lower_name.starts_with("word/embeddings/")
+        || lower_name.starts_with("word/activex/")
+        || lower_name.starts_with("customxml/")
 }
 
 /// The Word file made to fit the letterhead (see the module comment). With
@@ -363,8 +524,8 @@ pub(crate) fn prepare_docx(
             return Err("The Word file is too large");
         }
         let lower = name.to_ascii_lowercase();
-        // Macros are never carried along.
-        if lower.ends_with("vbaproject.bin") || lower.ends_with("vbadata.xml") {
+        // Macros, ActiveX controls, embedded OLE objects and customXml are never carried along.
+        if is_disallowed_docx_part(&lower) {
             continue;
         }
         let data = if name == "word/document.xml" {
@@ -374,6 +535,9 @@ pub(crate) fn prepare_docx(
         } else if lower.ends_with(".rels") {
             let xml = std::str::from_utf8(&data).map_err(|_| INVALID_DOCX)?;
             strip_external_relationships(xml)?
+        } else if lower.ends_with(".xml") {
+            let xml = std::str::from_utf8(&data).map_err(|_| INVALID_DOCX)?;
+            sanitize_auxiliary_xml(xml)?
         } else {
             data
         };
@@ -426,65 +590,97 @@ pub(crate) async fn converter_available() -> bool {
         .is_ok_and(|status| status.success())
 }
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create_private_dir_all(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
 /// The Word file as a PDF, laid out by LibreOffice.
 pub(crate) async fn docx_to_pdf(docx: &[u8]) -> Result<Vec<u8>, ConvertError> {
     let _guard = CONVERSION.lock().await;
     let root = conversion_root();
     let work = root.join(Uuid::new_v4().to_string());
+    let profile = work.join("profile");
+    let out_dir = work.join("out");
     let failed =
         |context: &str, error: std::io::Error| ConvertError::Failed(format!("{context}: {error}"));
-    tokio::fs::create_dir_all(work.join("out"))
-        .await
+    create_private_dir_all(&root).map_err(|error| failed("prepare conversion root", error))?;
+    // RAII guard ensures unencrypted temp files & ephemeral LibreOffice profile
+    // are always deleted, even if the async request future is cancelled.
+    let _cleanup = TempDirGuard(work.clone());
+    create_private_dir_all(&out_dir)
         .map_err(|error| failed("prepare conversion directory", error))?;
+    create_private_dir_all(&profile)
+        .map_err(|error| failed("prepare conversion profile", error))?;
     let input = work.join("document.docx");
-    let result = async {
-        tokio::fs::write(&input, docx)
-            .await
-            .map_err(|error| failed("write conversion input", error))?;
-        let mut command = tokio::process::Command::new(soffice_binary());
-        command
-            .args([
-                "--headless",
-                "--norestore",
-                "--nolockcheck",
-                "--nodefault",
-                "--nofirststartwizard",
-            ])
-            .arg(format!(
-                "-env:UserInstallation=file://{}",
-                root.join("profile").display()
-            ))
-            .args(["--convert-to", "pdf", "--outdir"])
-            .arg(work.join("out"))
-            .arg(&input)
-            .env("HOME", &root)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let output = match tokio::time::timeout(CONVERSION_TIMEOUT, command.output()).await {
-            Err(_) => return Err(ConvertError::Failed("conversion timed out".to_string())),
-            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(ConvertError::Unavailable);
-            }
-            Ok(Err(error)) => return Err(failed("start LibreOffice", error)),
-            Ok(Ok(output)) => output,
-        };
-        match tokio::fs::read(work.join("out").join("document.pdf")).await {
-            Ok(pdf) if pdf.starts_with(b"%PDF-") => Ok(pdf),
-            _ => Err(ConvertError::Failed(format!(
-                "LibreOffice produced no PDF (exit {:?}): {}",
-                output.status.code(),
-                String::from_utf8_lossy(&output.stderr)
-                    .chars()
-                    .take(400)
-                    .collect::<String>()
-            ))),
+    write_private_file(&input, docx).map_err(|error| failed("write conversion input", error))?;
+
+    let mut command = tokio::process::Command::new(soffice_binary());
+    command
+        .args([
+            "--headless",
+            "--norestore",
+            "--nolockcheck",
+            "--nodefault",
+            "--nofirststartwizard",
+        ])
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            profile.display()
+        ))
+        .args(["--convert-to", "pdf", "--outdir"])
+        .arg(&out_dir)
+        .arg(&input)
+        .env("HOME", &work)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let output = match tokio::time::timeout(CONVERSION_TIMEOUT, command.output()).await {
+        Err(_) => return Err(ConvertError::Failed("conversion timed out".to_string())),
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ConvertError::Unavailable);
         }
+        Ok(Err(error)) => return Err(failed("start LibreOffice", error)),
+        Ok(Ok(output)) => output,
+    };
+    match tokio::fs::read(out_dir.join("document.pdf")).await {
+        Ok(pdf) if pdf.starts_with(b"%PDF-") => Ok(pdf),
+        _ => Err(ConvertError::Failed(format!(
+            "LibreOffice produced no PDF (exit {:?}): {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(400)
+                .collect::<String>()
+        ))),
     }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&work).await;
-    result
 }
 
 // ---------------------------------------------------------------------------
@@ -773,5 +969,67 @@ mod tests {
     fn twips_follow_millimetres() {
         assert_eq!(mm_to_twips(25.4), 1440);
         assert_eq!(mm_to_twips(36.5), 2069);
+    }
+
+    #[test]
+    fn strips_non_empty_external_relationships_and_active_parts() {
+        let non_empty_rels = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://attacker.invalid/ssrf.png" TargetMode="External"></Relationship>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///etc/passwd" TargetMode="External"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/" TargetMode="External"></Relationship>
+</Relationships>"#;
+        let doc_with_elements = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>OK</w:t></w:r></w:p>
+    <w:altChunk r:id="rId9"/>
+    <w:sectPr><w:headerReference w:type="default" r:id="rId7"></w:headerReference></w:sectPr>
+  </w:body>
+</w:document>"#;
+        let docx = docx_with(&[
+            ("word/document.xml", doc_with_elements),
+            ("word/_rels/document.xml.rels", non_empty_rels),
+            ("word/embeddings/oleObject1.bin", "ole"),
+            ("word/activeX/activeX1.xml", "<ax/>"),
+            ("customXml/item1.xml", "<custom/>"),
+            (
+                "word/settings.xml",
+                r#"<?xml version="1.0"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:attachedTemplate r:id="rId4"/></w:settings>"#,
+            ),
+        ]);
+        let prepared = prepare_docx(&docx, FRAME, None).unwrap();
+        let rels = part(&prepared, "word/_rels/document.xml.rels").unwrap();
+        assert!(rels.contains("rId1") && rels.contains("rId4"), "{rels}");
+        assert!(!rels.contains("rId2") && !rels.contains("rId3"), "{rels}");
+        let doc = part(&prepared, "word/document.xml").unwrap();
+        assert!(
+            !doc.contains("headerReference") && !doc.contains("altChunk"),
+            "{doc}"
+        );
+        let settings = part(&prepared, "word/settings.xml").unwrap();
+        assert!(!settings.contains("attachedTemplate"), "{settings}");
+        assert!(part(&prepared, "word/embeddings/oleObject1.bin").is_none());
+        assert!(part(&prepared, "word/activeX/activeX1.xml").is_none());
+        assert!(part(&prepared, "customXml/item1.xml").is_none());
+    }
+
+    #[test]
+    fn rejects_doctype_in_auxiliary_xml_and_includetext_fields() {
+        let with_xxe = docx_with(&[
+            ("word/document.xml", DOCUMENT),
+            (
+                "word/styles.xml",
+                r#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><w:styles/>"#,
+            ),
+        ]);
+        assert!(prepare_docx(&with_xxe, FRAME, None).is_err());
+
+        let with_includetext = docx_with(&[(
+            "word/document.xml",
+            r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:instrText> INCLUDETEXT "/etc/passwd" </w:instrText></w:r></w:p></w:body></w:document>"#,
+        )]);
+        assert!(prepare_docx(&with_includetext, FRAME, None).is_err());
     }
 }

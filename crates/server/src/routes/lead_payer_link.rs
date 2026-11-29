@@ -452,26 +452,18 @@ fn code_hash(link_id: Uuid, code: &str) -> String {
     hash_token(&format!("{link_id}:{code}"))
 }
 
-/// Compares two hashes without stopping at the first difference.
+/// Compares two hashes in constant time without stopping at the first difference.
 pub(crate) fn same_hash(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .bytes()
-            .zip(right.bytes())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
+    use subtle::ConstantTimeEq;
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    left_bytes.len() == right_bytes.len() && bool::from(left_bytes.ct_eq(right_bytes))
 }
 
-/// The client IP as the login derives it (first `X-Forwarded-For` entry,
-/// else `X-Real-IP`), only when it is an IP address.
+/// Derives the client IP using right-to-left proxy hop peeling instead of
+/// blindly trusting a spoofable leftmost `X-Forwarded-For` entry (CAB-09).
 fn client_ip(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-forwarded-for")
-        .or_else(|| headers.get("x-real-ip"))
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(',').next().unwrap_or(value).trim())
-        .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
-        .map(str::to_string)
+    crate::rate_limit::extract_forwarded_client_ip(headers).map(|ip| ip.to_string())
 }
 
 fn normalized_email(value: Option<&str>) -> Option<String> {
@@ -2610,6 +2602,7 @@ struct Link {
     code_sent_at: Option<DateTime<Utc>>,
     code_expires_at: Option<DateTime<Utc>>,
     code_attempts: i32,
+    code_delivery_channel: String,
     failed_attempts: i32,
     locked_at: Option<DateTime<Utc>>,
     session_hash: Option<String>,
@@ -2620,7 +2613,7 @@ struct Link {
 
 const LINK_COLUMNS: &str = "k.id, k.lead_id, k.email, k.language, k.payer_key, k.sent_by, \
      k.created_at, k.expires_at, k.opened_at, k.verified_at, k.code_hash, k.code_sent_at, \
-     k.code_expires_at, k.code_attempts, k.failed_attempts, k.locked_at, k.session_hash, \
+     k.code_expires_at, k.code_attempts, k.code_delivery_channel, k.failed_attempts, k.locked_at, k.session_hash, \
      k.session_expires_at, k.revoked_at, k.revoked_reason";
 
 impl Link {
@@ -2640,6 +2633,11 @@ impl Link {
             code_sent_at: row.try_get("code_sent_at")?,
             code_expires_at: row.try_get("code_expires_at")?,
             code_attempts: row.try_get("code_attempts")?,
+            code_delivery_channel: row
+                .try_get::<Option<String>, _>("code_delivery_channel")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "email".to_string()),
             failed_attempts: row.try_get("failed_attempts")?,
             locked_at: row.try_get("locked_at")?,
             session_hash: row.try_get("session_hash")?,
@@ -3843,7 +3841,8 @@ async fn send_code(State(state): State<AppState>, headers: HeaderMap, body: Byte
     let code = new_code();
     if let Err(error) = sqlx::query(
         r#"UPDATE lead_payer_links
-           SET code_hash = $2, code_sent_at = $3, code_expires_at = $4, code_attempts = 0
+           SET code_hash = $2, code_sent_at = $3, code_expires_at = $4, code_attempts = 0,
+               code_delivery_channel = 'email'
            WHERE id = $1"#,
     )
     .bind(link.id)
@@ -4112,8 +4111,12 @@ async fn verify_code(State(state): State<AppState>, headers: HeaderMap, body: By
         .bind(now)
         .execute(&mut *tx)
         .await?;
-        // The statement belongs to this payer: the address the code went
-        // to is confirmed.
+        // Only a code actually delivered by e-mail proves control of the
+        // payer's inbox (CAB-09). A phone/manual fallback code opens the
+        // session without falsely marking `confirmed_email` / `email_confirmed_at`.
+        let email_verified = link.code_delivery_channel == "email";
+        let confirmed_email: Option<&str> = email_verified.then_some(link.email.as_str());
+        let email_confirmed_at: Option<DateTime<Utc>> = email_verified.then_some(now);
         sqlx::query(
             r#"INSERT INTO lead_payer_statements
                    (lead_id, source, link_id, payer_key, confirmed_email, email_confirmed_at)
@@ -4123,19 +4126,20 @@ async fn verify_code(State(state): State<AppState>, headers: HeaderMap, body: By
                    link_id = EXCLUDED.link_id,
                    payer_key = EXCLUDED.payer_key,
                    email_confirmed_at = CASE
+                       WHEN EXCLUDED.confirmed_email IS NULL THEN lead_payer_statements.email_confirmed_at
                        WHEN lead_payer_statements.confirmed_email
                                 IS DISTINCT FROM EXCLUDED.confirmed_email
                             OR lead_payer_statements.email_confirmed_at IS NULL
                            THEN EXCLUDED.email_confirmed_at
                        ELSE lead_payer_statements.email_confirmed_at
                    END,
-                   confirmed_email = EXCLUDED.confirmed_email"#,
+                   confirmed_email = COALESCE(EXCLUDED.confirmed_email, lead_payer_statements.confirmed_email)"#,
         )
         .bind(link.lead_id)
         .bind(link.id)
         .bind(&link.payer_key)
-        .bind(&link.email)
-        .bind(now)
+        .bind(confirmed_email)
+        .bind(email_confirmed_at)
         .execute(&mut *tx)
         .await?;
         audit::write_in_transaction(
@@ -4144,7 +4148,10 @@ async fn verify_code(State(state): State<AppState>, headers: HeaderMap, body: By
                 "payer_link_verified",
                 "lead",
                 link.lead_id,
-                json!({ "first": link.verified_at.is_none() }),
+                json!({
+                    "first": link.verified_at.is_none(),
+                    "delivery_channel": link.code_delivery_channel,
+                }),
             ),
         )
         .await?;
@@ -4156,12 +4163,14 @@ async fn verify_code(State(state): State<AppState>, headers: HeaderMap, body: By
     }
     publish(&state, None, link.lead_id, Some("payer")).await;
     match questionnaire_json(&state, link.lead_id, Viewer::Payer).await {
-        Ok(questionnaire) => Json(json!({
-            "session": session,
-            "session_expires_at": session_expires_at,
-            "questionnaire": questionnaire,
-        }))
-        .into_response(),
+        Ok(questionnaire) => crate::routes::lead_portal_account::with_no_store(
+            Json(json!({
+                "session": session,
+                "session_expires_at": session_expires_at,
+                "questionnaire": questionnaire,
+            }))
+            .into_response(),
+        ),
         Err(error) => intake::internal(error, "load payer questionnaire"),
     }
 }
@@ -4175,7 +4184,9 @@ async fn get_questionnaire(State(state): State<AppState>, headers: HeaderMap) ->
     if let Err(error) = tx.commit().await {
         return intake::internal(error, "commit payer session");
     }
-    questionnaire_response(&state, link.lead_id, Viewer::Payer, StatusCode::OK).await
+    crate::routes::lead_portal_account::with_no_store(
+        questionnaire_response(&state, link.lead_id, Viewer::Payer, StatusCode::OK).await,
+    )
 }
 
 fn link_writer(state: &AppState, link: &Link, headers: &HeaderMap) -> Writer {
@@ -4196,21 +4207,26 @@ async fn give_consent(State(state): State<AppState>, headers: HeaderMap, body: B
         Ok(None) => return Refusal::LinkRevoked.into_response(),
         Err(error) => return intake::internal(error, "load payer link lead"),
     };
-    if context.statement.is_none()
-        && let Err(error) = sqlx::query(
+    if context.statement.is_none() {
+        let email_verified = link.code_delivery_channel == "email";
+        let confirmed_email: Option<&str> = email_verified.then_some(link.email.as_str());
+        let email_confirmed_at: Option<DateTime<Utc>> = email_verified.then_some(Utc::now());
+        if let Err(error) = sqlx::query(
             r#"INSERT INTO lead_payer_statements
                    (lead_id, source, link_id, payer_key, confirmed_email, email_confirmed_at)
-               VALUES ($1, 'link', $2, $3, $4, now())
+               VALUES ($1, 'link', $2, $3, $4, $5)
                ON CONFLICT (lead_id) DO NOTHING"#,
         )
         .bind(link.lead_id)
         .bind(link.id)
         .bind(&link.payer_key)
-        .bind(&link.email)
+        .bind(confirmed_email)
+        .bind(email_confirmed_at)
         .execute(&mut *tx)
         .await
-    {
-        return intake::internal(error, "create payer statement");
+        {
+            return intake::internal(error, "create payer statement");
+        }
     }
     let writer = link_writer(&state, &link, &headers);
     let ip = client_ip(&headers);
@@ -4477,6 +4493,56 @@ async fn recognize_upload(
         Ok(found) => found,
         Err(response) => return response,
     };
+    // Reject OCR recognition after submission (CAB-09) and cap total
+    // OCR calls per payer link to bound CPU/OCR abuse.
+    let submitted: bool = match sqlx::query_scalar(
+        "SELECT submitted_at IS NOT NULL FROM lead_payer_statements WHERE lead_id = $1",
+    )
+    .bind(link.lead_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(v)) => v,
+        Ok(None) => false,
+        Err(error) => return intake::internal(error, "check payer submission state"),
+    };
+    if submitted {
+        return refuse(
+            tx,
+            coded(
+                StatusCode::CONFLICT,
+                "payer_submitted",
+                "The questionnaire has already been submitted",
+                json!({}),
+            ),
+        )
+        .await;
+    }
+    const MAX_RECOGNITIONS_PER_LINK: i64 = 10;
+    let recognition_count: i64 = match sqlx::query_scalar(
+        r#"SELECT count(*) FROM audit_log
+           WHERE action = 'identity_document_recognized'
+             AND context->>'link_id' = $1"#,
+    )
+    .bind(link.id.to_string())
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => return intake::internal(error, "count payer recognitions"),
+    };
+    if recognition_count >= MAX_RECOGNITIONS_PER_LINK {
+        return refuse(
+            tx,
+            coded(
+                StatusCode::TOO_MANY_REQUESTS,
+                "recognition_rate_limited",
+                "Recognition limit reached for this link; please enter the details manually",
+                json!({}),
+            ),
+        )
+        .await;
+    }
     let upload = match sqlx::query(
         r#"SELECT d.storage_key, d.mime_type
            FROM lead_portal_uploads u
@@ -5890,6 +5956,18 @@ async fn staff_send(
     if let Err(response) = auth.require_capability(Capability::LeadsEdit) {
         return response;
     }
+    // Defense-in-depth sanctions gate alongside router middleware (CAB-01).
+    match crate::sanctions::gate::evaluate(
+        &state,
+        crate::sanctions::gate::Scope::lead(lead_id),
+        crate::sanctions::gate::GateAction::OrderContractWork,
+    )
+    .await
+    {
+        Ok(Some(block)) => return block.response(),
+        Ok(None) => {}
+        Err(error) => return intake::internal(error, "evaluate sanctions gate for payer link"),
+    }
     let body: Value = if body.iter().all(u8::is_ascii_whitespace) {
         json!({})
     } else {
@@ -6430,7 +6508,8 @@ async fn staff_manual_code(
         // still on its way (`send_code`) from clearing this code.
         sqlx::query(
             r#"UPDATE lead_payer_links
-               SET code_hash = $2, code_sent_at = $3, code_expires_at = $4, code_attempts = 0
+               SET code_hash = $2, code_sent_at = $3, code_expires_at = $4, code_attempts = 0,
+                   code_delivery_channel = 'manual_phone'
                WHERE id = $1"#,
         )
         .bind(link.id)

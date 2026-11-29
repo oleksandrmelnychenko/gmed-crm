@@ -146,6 +146,11 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       setPaymentError(paymentErrorLabel("company_invoice"));
       return;
     }
+    const normalizedPaidOn = paidOn.trim();
+    if (!normalizedPaidOn || paidOnRefused) {
+      setPaymentError(paymentErrorLabel("invalid_date"));
+      return;
+    }
     setPaymentBusy(true);
     setPaymentError(null);
     setError(null);
@@ -153,7 +158,7 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     try {
       await apiFetch(`/external-invoices/${row.id}/patient-payment`, {
         method: "POST",
-        body: JSON.stringify({ request_id: crypto.randomUUID(), paid, paid_on: paidOn }),
+        body: JSON.stringify({ request_id: crypto.randomUUID(), paid, paid_on: normalizedPaidOn }),
       });
       setRefresh((value) => value + 1);
       onChanged();
@@ -202,7 +207,7 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       emptyState={tx("Входящих счетов пока нет", "Noch keine Eingangsrechnungen")}
       rowActionsWidth={canManage ? 225 : 55} rowActions={row => <div className="flex items-center gap-2">
         {row.source_document_id ? <Button type="button" size="icon-sm" variant="outline" disabled={Boolean(opening)} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-4 animate-spin" /> : <Eye className="size-4" />}</Button> : null}
-        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="sm" variant={row.paid_by === "unpaid" ? "default" : "outline"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
+        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="sm" variant={row.paid_by === "unpaid" ? "default" : "outline"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
       </div>} />
     <ProviderSettlementDialog liability={selected} accounts={accounts} locale={locale} onClose={() => setSelected(null)} onChanged={() => { setRefresh(value => value + 1); onChanged(); }} />
     <Dialog open={Boolean(paymentChoice)} onOpenChange={(open) => { if (!open && !paymentBusy) { setPaymentError(null); setPaymentChoice(null); } }}>
@@ -216,27 +221,30 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
           </DialogDescription>
         </DialogHeader>
         {paymentChoice ? <div className="space-y-4 p-4 sm:p-5">
-          <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
-            <span>{tx("Дата оплаты", "Zahlungsdatum")}</span>
-            <GuardedDateInput className="h-9 rounded-md bg-background text-sm text-foreground" max={appDateKey()} value={paidOn} disabled={paymentBusy} onRefusedChange={setPaidOnRefused} onChange={(event) => setPaidOn(event.target.value)} />
-          </label>
           {paymentError ? <Banner tone="error">{paymentError}</Banner> : null}
           {paymentChoice.status === "received" ? <Banner tone="warning"><div className="flex flex-wrap items-center justify-between gap-3"><span>{tx("Сначала подтвердите реквизиты входящего счёта.", "Prüfen Sie zuerst die Eingangsrechnung.")}</span><Button type="button" size="sm" variant="outline" disabled={paymentBusy} onClick={() => void approvePaymentChoice(paymentChoice)}>{paymentBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}{tx("Подтвердить счёт", "Rechnung freigeben")}</Button></div></Banner> : null}
           {!canMarkInvoicePaidByPatient(paymentChoice) ? <Banner tone="warning">{tx("Это расход компании без привязки к пациенту. Его можно оплатить только через GMED.", "Dies ist eine Unternehmensausgabe ohne Patientenzuordnung. Sie kann nur über GMED bezahlt werden.")}</Banner> : null}
+          {canMarkInvoicePaidByPatient(paymentChoice) && paymentChoice.paid_by !== "agency" ? (
+            <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
+              <span>{paymentChoice.paid_by === "patient" ? tx("Дата отмены оплаты пациентом", "Datum der Rücknahme (Patientenzahlung)") : tx("Дата оплаты пациентом", "Zahlungsdatum (Patient)")}</span>
+              <GuardedDateInput key={paymentChoice.id} className="h-9 rounded-md bg-background text-sm text-foreground" max={appDateKey()} value={paidOn} disabled={paymentBusy} onRefusedChange={setPaidOnRefused} onChange={(event) => { setPaidOn(event.target.value); setPaymentError(null); }} />
+            </label>
+          ) : null}
           <fieldset className="space-y-2">
             <legend><SectionHeading icon={UserRoundCheck}>{tx("Кто оплатил счёт?", "Wer hat die Rechnung bezahlt?")}</SectionHeading></legend>
             <div className={`grid gap-3 ${canMarkInvoicePaidByPatient(paymentChoice) ? "sm:grid-cols-2" : "sm:grid-cols-1"}`}>
-              {canMarkInvoicePaidByPatient(paymentChoice) ? <button type="button" disabled={paymentBusy || paidOnRefused || paymentChoice.status === "received" || paymentChoice.paid_by === "agency"}
+              {canMarkInvoicePaidByPatient(paymentChoice) ? <button type="button" disabled={paymentBusy || !paidOn.trim() || paidOnRefused || paymentChoice.status === "received" || paymentChoice.paid_by === "agency"}
                 className="group flex min-h-32 flex-col rounded-lg border border-border/70 bg-card p-3.5 text-left shadow-sm transition-colors hover:border-sky-300 hover:bg-sky-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 dark:hover:border-sky-800 dark:hover:bg-sky-950/20"
                 onClick={() => void updatePatientPayment(paymentChoice, paymentChoice.paid_by !== "patient")}>
                 <span className="mb-3 flex items-center text-foreground"><UserRound className="size-5" /></span>
                 <span className="block text-sm font-semibold text-foreground">{paymentChoice.paid_by === "patient" ? tx("Снова не оплачен", "Wieder unbezahlt") : tx("Пациент оплатил сам", "Patient hat selbst bezahlt")}</span>
               </button> : null}
-              <button type="button" disabled={paymentBusy || paidOnRefused || paymentChoice.paid_by === "patient" || ["received", "expected"].includes(paymentChoice.status)}
+              <button type="button" disabled={paymentBusy || paymentChoice.paid_by === "patient" || ["received", "expected"].includes(paymentChoice.status)}
                 className="group flex min-h-32 flex-col rounded-lg border border-border/70 bg-card p-3.5 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => { setPaymentError(null); setPendingSettlement(paymentChoice); setPaymentChoice(null); }}>
                 <span className="mb-3 flex items-center text-foreground"><Building2 className="size-5" /></span>
                 <span className="block text-sm font-semibold text-foreground">{Number(paymentChoice.company_paid_gross) > 0 ? tx("История оплат GMED", "GMED-Zahlungsverlauf") : tx("Оплатила GMED", "Von GMED bezahlt")}</span>
+                <span className="mt-1 block text-xs text-muted-foreground">{tx("Дата, счёт и сумма выплаты указываются далее.", "Datum, Konto und Betrag werden im nächsten Schritt erfasst.")}</span>
               </button>
             </div>
           </fieldset>

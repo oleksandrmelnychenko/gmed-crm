@@ -42,10 +42,12 @@ export function OrderConciergeServicesList({
   orderId,
   patientId,
   lang,
+  reloadNonce = 0,
 }: {
   orderId: string;
   patientId: string | null;
   lang: Lang;
+  reloadNonce?: number;
 }) {
   const copy = COPY[lang === "de" ? "de" : "ru"];
   const [services, setServices] = useState<OrderConciergeService[] | null>(null);
@@ -62,6 +64,7 @@ export function OrderConciergeServicesList({
     setFailed(false);
     apiFetch<OrderConciergeService[]>(
       `/concierge-services?patient_id=${encodeURIComponent(patientId)}`,
+      { forceFresh: reloadNonce > 0 },
     )
       .then((rows) => {
         if (!cancelled) setServices(orderConciergeServices(Array.isArray(rows) ? rows : [], orderId));
@@ -75,7 +78,7 @@ export function OrderConciergeServicesList({
     return () => {
       cancelled = true;
     };
-  }, [orderId, patientId]);
+  }, [orderId, patientId, reloadNonce]);
 
   // A role without the services page (the server refuses the list) sees nothing here.
   if (services === null || failed) return null;

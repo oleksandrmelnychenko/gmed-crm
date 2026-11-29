@@ -47,7 +47,7 @@ mod dunning_blocks;
 mod dunning_letters;
 pub(crate) mod final_delivery;
 mod final_preview;
-mod ledger_text;
+pub(crate) mod ledger_text;
 pub(crate) mod line_comments;
 pub(crate) mod line_terms;
 pub(crate) mod online_payment;
@@ -634,12 +634,13 @@ struct CreateInvoiceCreditNoteRequest {
 impl CreateInvoiceCreditNoteRequest {
     fn selection(&self) -> Result<credit_notes::CreditSelection, &'static str> {
         let amount = match &self.amount_gross {
-            Some(value) => Some(
-                value
-                    .parse_decimal()
-                    .ok_or("Invalid credit-note amount")?
-                    .round_cents(),
-            ),
+            Some(value) => {
+                let raw = value.parse_decimal().ok_or("Invalid credit-note amount")?;
+                if raw != raw.round_cents() {
+                    return Err("Invalid credit-note amount");
+                }
+                Some(raw.round_cents())
+            }
             None => None,
         };
         if let Some(lines) = &self.lines {
@@ -650,10 +651,11 @@ impl CreateInvoiceCreditNoteRequest {
             for line in lines {
                 let amount = match &line.amount_gross {
                     Some(value) => {
-                        let amount = value
-                            .parse_decimal()
-                            .ok_or("Invalid credit-note amount")?
-                            .round_cents();
+                        let raw = value.parse_decimal().ok_or("Invalid credit-note amount")?;
+                        if raw != raw.round_cents() {
+                            return Err("Invalid credit-note amount");
+                        }
+                        let amount = raw.round_cents();
                         if amount <= Decimal::ZERO {
                             return Err("Credit-note amount must be greater than zero");
                         }
@@ -765,6 +767,7 @@ struct InvoiceCreationSnapshot {
     total_gross: Decimal,
     line_items: Value,
     allocations: Vec<InvoiceLineAllocationSnapshot>,
+    consumption_ids: Vec<Uuid>,
 }
 
 struct InvoiceLineAllocationSnapshot {
@@ -1235,6 +1238,12 @@ fn is_valid_invoice_payment_method(value: &str) -> bool {
     )
 }
 
+/// Methods accepted when recording a manual refund; includes `mollie` so
+/// billing can mirror refunds issued in the Mollie Dashboard.
+fn is_valid_invoice_refund_method(value: &str) -> bool {
+    is_valid_invoice_payment_method(value) || value == "mollie"
+}
+
 fn invoice_is_patient_visible(status: &str) -> bool {
     status != "draft"
 }
@@ -1287,7 +1296,7 @@ fn row_invoice_portal_visibility(row: &sqlx::postgres::PgRow) -> Value {
 /// advances available for crediting, the supporting documents list, the
 /// contract link, the credit-note form data, credit transfers (internal
 /// notes, other invoices) and the patient's relatives offered as payers.
-const STAFF_ONLY_INVOICE_KEYS: [&str; 17] = [
+const STAFF_ONLY_INVOICE_KEYS: [&str; 18] = [
     "advance_categories",
     "expected_prepayment_gross",
     "release_advance_rest_gross",
@@ -1305,6 +1314,7 @@ const STAFF_ONLY_INVOICE_KEYS: [&str; 17] = [
     "advance_settlement",
     "payment_proofs",
     "supplier_cost_allocated_gross",
+    "mollie_issues",
 ];
 
 /// Internal pricing and sourcing fields of an invoice line (VAT source
@@ -1380,6 +1390,13 @@ fn redact_patient_invoice_payload(invoice: &mut Value) {
         }
         // Each credited advance carries its amount.
         map.insert("prepayment_allocations".to_string(), serde_json::json!([]));
+        // Money received before the invoice repeats an amount (Portal-3).
+        if let Some(received) = map
+            .get_mut("payment_received")
+            .and_then(Value::as_object_mut)
+        {
+            received.insert("amount_gross".to_string(), Value::Null);
+        }
         // The cancellation document repeats the invoice's amounts (QA 2026-10-31).
         if let Some(storno) = map
             .get_mut("storno_document")
@@ -1552,7 +1569,7 @@ async fn write_invoice_audit_tx(
 }
 
 async fn insert_accounting_entry(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     entry: AccountingEntryInsert<'_>,
 ) -> Result<(), sqlx::Error> {
     if entry.amount_gross == Decimal::ZERO
@@ -1588,14 +1605,14 @@ async fn insert_accounting_entry(
     .bind(entry.currency)
     .bind(entry.metadata)
     .bind(entry.created_by)
-    .execute(&state.db)
+    .execute(&mut *conn)
     .await?;
 
     Ok(())
 }
 
 async fn load_external_invoice_accounting_context(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     external_invoice_id: Uuid,
 ) -> Result<Option<ExternalInvoiceAccountingContext>, sqlx::Error> {
     sqlx::query(
@@ -1605,7 +1622,7 @@ async fn load_external_invoice_accounting_context(
            WHERE id = $1"#,
     )
     .bind(external_invoice_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *conn)
     .await
     .map(|row| {
         row.map(|row| ExternalInvoiceAccountingContext {
@@ -1636,7 +1653,7 @@ async fn load_external_invoice_accounting_context(
 }
 
 async fn total_accounted_external_invoice_gross(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     external_invoice_id: Uuid,
 ) -> Result<Decimal, sqlx::Error> {
     sqlx::query_scalar(
@@ -1646,12 +1663,12 @@ async fn total_accounted_external_invoice_gross(
              AND entry_kind = 'external_invoice_payment'"#,
     )
     .bind(external_invoice_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *conn)
     .await
 }
 
 async fn provider_payment_journal_target_gross(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     external_invoice_id: Uuid,
 ) -> Result<Option<Decimal>, sqlx::Error> {
     let row = sqlx::query(
@@ -1664,7 +1681,7 @@ async fn provider_payment_journal_target_gross(
            WHERE external_invoice_id = $1"#,
     )
     .bind(external_invoice_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *conn)
     .await?;
     let transaction_count = row.try_get::<i64, _>("transaction_count").unwrap_or(0);
     Ok((transaction_count > 0).then(|| {
@@ -2046,53 +2063,87 @@ async fn lock_invoice_cash_accounts(
     {
         account_ids.push(account_id);
     }
-    if let Some(payment_id) = original_payment_id {
-        account_ids.extend(
-            sqlx::query_scalar::<_, Uuid>(
-                r#"SELECT DISTINCT financial_account_id
-                   FROM accounting_entries
-                   WHERE source_invoice_payment_transaction_id = $1
-                     AND financial_account_id IS NOT NULL"#,
-            )
-            .bind(payment_id)
-            .fetch_all(&mut **transaction)
-            .await?,
-        );
-    }
+    account_ids.extend(
+        sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT DISTINCT financial_account_id
+               FROM accounting_entries
+               WHERE financial_account_id IS NOT NULL
+                 AND (
+                     ($1::uuid IS NOT NULL AND source_invoice_payment_transaction_id = $1)
+                     OR (
+                         source_invoice_id = $2
+                         AND source_invoice_payment_transaction_id IS NULL
+                     )
+                 )"#,
+        )
+        .bind(original_payment_id)
+        .bind(context.invoice_id)
+        .fetch_all(&mut **transaction)
+        .await?,
+    );
     crate::routes::company_financial_accounts::CashAccountGuard::lock(transaction, &account_ids)
         .await
 }
 
-pub async fn sync_external_invoice_accounting_entries_from_current_state(
-    state: &AppState,
+/// Synchronises `external_invoice_payment` accounting entries for an external
+/// invoice inside the caller's transaction while guarding any affected GMED
+/// cash accounts (`Kasse`) against going negative.
+///
+/// Returns `Ok(Some(available))` when the expense booking would take a guarded
+/// cash account below zero (the caller must roll back or return 422), or
+/// `Ok(None)` when the sync succeeded or no delta was needed.
+pub async fn sync_external_invoice_accounting_entries_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     external_invoice_id: Uuid,
     actor_id: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
+) -> Result<Option<Decimal>, sqlx::Error> {
     let Some(context) =
-        load_external_invoice_accounting_context(state, external_invoice_id).await?
+        load_external_invoice_accounting_context(&mut *tx, external_invoice_id).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     let already_accounted =
-        total_accounted_external_invoice_gross(state, external_invoice_id).await?;
+        total_accounted_external_invoice_gross(&mut *tx, external_invoice_id).await?;
     let target_gross =
-        match provider_payment_journal_target_gross(state, external_invoice_id).await? {
+        match provider_payment_journal_target_gross(&mut *tx, external_invoice_id).await? {
             Some(value) => value,
             None if context.status == "paid" && context.paid_by == "agency" => context.amount_gross,
             None => Decimal::ZERO,
         };
     let delta_gross = round_accounting_money(target_gross - already_accounted);
     if delta_gross == Decimal::ZERO {
-        return Ok(());
+        return Ok(None);
     }
+
+    let mut account_ids = Vec::new();
+    if let Some(account_id) =
+        crate::routes::company_financial_accounts::default_account_id(&mut *tx, &context.currency)
+            .await?
+    {
+        account_ids.push(account_id);
+    }
+    account_ids.extend(
+        sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT DISTINCT financial_account_id
+               FROM accounting_entries
+               WHERE source_external_invoice_id = $1
+                 AND financial_account_id IS NOT NULL"#,
+        )
+        .bind(external_invoice_id)
+        .fetch_all(&mut **tx)
+        .await?,
+    );
+    let cash_guard =
+        crate::routes::company_financial_accounts::CashAccountGuard::lock(&mut *tx, &account_ids)
+            .await?;
 
     let delta_vat = proportional_share(delta_gross, context.amount_vat, context.amount_gross);
     let delta_net = delta_gross - delta_vat;
     let entry_date = crate::app_time::date_of(context.paid_at.unwrap_or_else(Utc::now));
 
     insert_accounting_entry(
-        state,
+        &mut *tx,
         AccountingEntryInsert {
             entry_kind: "external_invoice_payment",
             direction: "expense",
@@ -2111,16 +2162,32 @@ pub async fn sync_external_invoice_accounting_entries_from_current_state(
             amount_gross: delta_gross,
             currency: &context.currency,
             metadata: serde_json::json!({
-            "external_invoice_number": context.external_invoice_number,
-            "payment_delta_gross": decimal_to_string(delta_gross),
-            "paid_by": context.paid_by,
+                "external_invoice_number": context.external_invoice_number,
+                "payment_delta_gross": decimal_to_string(delta_gross),
+                "paid_by": context.paid_by,
             }),
             created_by: actor_id,
         },
     )
     .await?;
 
-    Ok(())
+    cash_guard.refused(&mut *tx).await
+}
+
+pub async fn sync_external_invoice_accounting_entries_from_current_state(
+    state: &AppState,
+    external_invoice_id: Uuid,
+    actor_id: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    if let Some(available) =
+        sync_external_invoice_accounting_entries_tx(&mut tx, external_invoice_id, actor_id).await?
+    {
+        return Err(sqlx::Error::Protocol(format!(
+            "Cash account cannot go below zero (available: {available})"
+        )));
+    }
+    tx.commit().await
 }
 
 fn validate_dunning_level_transition(
@@ -2454,40 +2521,59 @@ pub async fn run_auto_dunning_scheduler_once(
         }
 
         if candidate.status != "overdue" {
-            // The status change and its audit row are one transaction; a block
-            // set meanwhile keeps the invoice as it is.
+            // The status change and its audit row are one transaction; lock
+            // the invoice first and re-verify live status, dunning block, and
+            // amount to pay so a concurrent payment/credit/block cannot race.
             let mut transaction = state.db.begin().await?;
-            let result = sqlx::query(
-                "UPDATE invoices
-                 SET status = 'overdue'
-                 WHERE id = $1
-                   AND status NOT IN ('draft', 'paid', 'cancelled', 'overdue')
-                   AND NOT EXISTS (
-                       SELECT 1 FROM invoice_dunning_blocks block
-                       WHERE block.invoice_id = invoices.id AND block.cleared_at IS NULL
-                   )",
+            let locked_status = sqlx::query_scalar::<_, String>(
+                "SELECT status::text FROM invoices WHERE id = $1 FOR UPDATE",
             )
             .bind(candidate.invoice_id)
-            .execute(&mut *transaction)
+            .fetch_optional(&mut *transaction)
             .await?;
-            let marked = result.rows_affected() > 0;
-            if marked {
-                write_system_invoice_audit_tx(
-                    &mut transaction,
-                    "auto_mark_invoice_overdue",
+            let mut marked = false;
+            let mut live_overdue_balance = balance_due;
+            if let Some(status) = locked_status
+                && !matches!(status.as_str(), "draft" | "paid" | "cancelled" | "overdue")
+                && !dunning_blocks::is_blocked(&mut transaction, candidate.invoice_id).await?
+            {
+                let live_due = advance_application::invoice_amount_to_pay_on(
+                    &mut *transaction,
                     candidate.invoice_id,
-                    serde_json::json!({
-                        "trigger": AUTO_DUNNING_TRIGGER,
-                        "due_date": candidate.due_date.to_string(),
-                        "balance_due": decimal_to_string(balance_due),
-                    }),
                 )
-                .await?;
+                .await?
+                .unwrap_or(Decimal::ZERO);
+                if live_due > Decimal::ZERO {
+                    live_overdue_balance = live_due;
+                    let result = sqlx::query(
+                        "UPDATE invoices
+                         SET status = 'overdue'
+                         WHERE id = $1
+                           AND status NOT IN ('draft', 'paid', 'cancelled', 'overdue')",
+                    )
+                    .bind(candidate.invoice_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                    marked = result.rows_affected() > 0;
+                    if marked {
+                        write_system_invoice_audit_tx(
+                            &mut transaction,
+                            "auto_mark_invoice_overdue",
+                            candidate.invoice_id,
+                            serde_json::json!({
+                                "trigger": AUTO_DUNNING_TRIGGER,
+                                "due_date": candidate.due_date.to_string(),
+                                "balance_due": decimal_to_string(live_overdue_balance),
+                            }),
+                        )
+                        .await?;
+                    }
+                }
             }
             transaction.commit().await?;
 
             if marked {
-                summary.overdue_marked += result.rows_affected();
+                summary.overdue_marked += 1;
                 crate::realtime::publish_invoice_event(
                     state,
                     None,
@@ -2497,7 +2583,7 @@ pub async fn run_auto_dunning_scheduler_once(
                         "trigger": AUTO_DUNNING_TRIGGER,
                         "status": "overdue",
                         "due_date": candidate.due_date.to_string(),
-                        "balance_due": decimal_to_string(balance_due),
+                        "balance_due": decimal_to_string(live_overdue_balance),
                     }),
                 )
                 .await;
@@ -2518,10 +2604,29 @@ pub async fn run_auto_dunning_scheduler_once(
         }
 
         // The event, its letter and its audit row are written together: a
-        // dunning step without the letter it sends is not recorded. The
-        // system sends it: no author, no note (the UI words it by level).
+        // dunning step without the letter it sends is not recorded. Lock the
+        // invoice first and re-verify live status, block, and amount to pay
+        // inside the transaction.
         let mut transaction = state.db.begin().await?;
-        if dunning_blocks::is_blocked(&mut transaction, candidate.invoice_id).await? {
+        let Some(locked_status) = sqlx::query_scalar::<_, String>(
+            "SELECT status::text FROM invoices WHERE id = $1 FOR UPDATE",
+        )
+        .bind(candidate.invoice_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        else {
+            continue;
+        };
+        if matches!(locked_status.as_str(), "draft" | "paid" | "cancelled")
+            || dunning_blocks::is_blocked(&mut transaction, candidate.invoice_id).await?
+        {
+            continue;
+        }
+        let live_balance_due =
+            advance_application::invoice_amount_to_pay_on(&mut *transaction, candidate.invoice_id)
+                .await?
+                .unwrap_or(Decimal::ZERO);
+        if live_balance_due <= Decimal::ZERO {
             continue;
         }
         let payment_due_date = dunning_letters::dunning_payment_due_date(
@@ -2539,7 +2644,7 @@ pub async fn run_auto_dunning_scheduler_once(
         .bind(candidate.invoice_id)
         .bind(level)
         .bind(Some(candidate.due_date))
-        .bind(balance_due)
+        .bind(live_balance_due)
         .bind(payment_due_date)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -2566,7 +2671,7 @@ pub async fn run_auto_dunning_scheduler_once(
                 serde_json::json!({
                     "trigger": AUTO_DUNNING_TRIGGER,
                     "level": level,
-                    "balance_due": decimal_to_string(balance_due),
+                    "balance_due": decimal_to_string(live_balance_due),
                     "due_date_snapshot": candidate.due_date.to_string(),
                     "payment_due_date": payment_due_date.to_string(),
                     "dunning_event_id": inserted,
@@ -2598,7 +2703,7 @@ pub async fn run_auto_dunning_scheduler_once(
                 serde_json::json!({
                     "trigger": AUTO_DUNNING_TRIGGER,
                     "level": level,
-                    "balance_due": decimal_to_string(balance_due),
+                    "balance_due": decimal_to_string(live_balance_due),
                     "due_date_snapshot": candidate.due_date.to_string(),
                 }),
             )
@@ -4281,6 +4386,17 @@ async fn load_quote_invoice_context(
     state: &AppState,
     quote_id: Uuid,
 ) -> Result<Option<QuoteInvoiceContext>, axum::response::Response> {
+    let mut conn = state.db.acquire().await.map_err(|e| {
+        tracing::error!(error = %e, quote_id = %quote_id, "acquire connection for invoice quote");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load quote")
+    })?;
+    load_quote_invoice_context_on(&mut conn, quote_id).await
+}
+
+async fn load_quote_invoice_context_on(
+    conn: &mut sqlx::PgConnection,
+    quote_id: Uuid,
+) -> Result<Option<QuoteInvoiceContext>, axum::response::Response> {
     let row = sqlx::query(
         r#"SELECT q.id, q.order_id, q.quote_number, q.status, q.total_net, q.total_vat, q.total_gross,
                   q.line_items, q.notes, o.patient_id, o.order_number, o.contract_id,
@@ -4303,7 +4419,7 @@ async fn load_quote_invoice_context(
            WHERE q.id = $1"#,
     )
     .bind(quote_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, quote_id = %quote_id, "load invoice quote");
@@ -4583,6 +4699,20 @@ async fn load_allocated_quote_quantities(
     state: &AppState,
     quote_id: Uuid,
 ) -> Result<BTreeMap<usize, Decimal>, axum::response::Response> {
+    let mut conn = state.db.acquire().await.map_err(|e| {
+        tracing::error!(error = %e, quote_id = %quote_id, "acquire connection for allocated invoice quantities");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load remaining invoice quantities",
+        )
+    })?;
+    load_allocated_quote_quantities_on(&mut conn, quote_id).await
+}
+
+async fn load_allocated_quote_quantities_on(
+    conn: &mut sqlx::PgConnection,
+    quote_id: Uuid,
+) -> Result<BTreeMap<usize, Decimal>, axum::response::Response> {
     // Includes what other quotes of the order (e.g. one this quote superseded)
     // already invoiced for the same order service.
     let rows = sqlx::query(
@@ -4591,7 +4721,7 @@ async fn load_allocated_quote_quantities(
            WHERE quantity > 0"#,
     )
     .bind(quote_id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, quote_id = %quote_id, "load allocated invoice quantities");
@@ -4619,6 +4749,22 @@ async fn build_selected_invoice_snapshot(
     invoice_type: &str,
     requested_items: Option<&[CreateInvoiceLineSelection]>,
 ) -> Result<InvoiceCreationSnapshot, axum::response::Response> {
+    let mut conn = state.db.acquire().await.map_err(|e| {
+        tracing::error!(error = %e, quote_id = %ctx.quote_id, "acquire connection for invoice snapshot");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load remaining invoice quantities",
+        )
+    })?;
+    build_selected_invoice_snapshot_on(&mut conn, ctx, invoice_type, requested_items).await
+}
+
+async fn build_selected_invoice_snapshot_on(
+    conn: &mut sqlx::PgConnection,
+    ctx: &QuoteInvoiceContext,
+    invoice_type: &str,
+    requested_items: Option<&[CreateInvoiceLineSelection]>,
+) -> Result<InvoiceCreationSnapshot, axum::response::Response> {
     let quote_items = ctx.line_items.as_array().ok_or_else(|| {
         err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -4632,9 +4778,9 @@ async fn build_selected_invoice_snapshot(
         ));
     }
 
-    let allocated = load_allocated_quote_quantities(state, ctx.quote_id).await?;
-    let allocated = drafts::without_own_allocations(state, ctx, allocated).await?;
-    let billed_amounts = load_billed_quote_lines(&state.db, ctx.quote_id, ctx.editing_invoice_id)
+    let allocated = load_allocated_quote_quantities_on(&mut *conn, ctx.quote_id).await?;
+    let allocated = drafts::without_own_allocations_on(&mut *conn, ctx, allocated).await?;
+    let billed_amounts = load_billed_quote_lines(&mut *conn, ctx.quote_id, ctx.editing_invoice_id)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, quote_id = %ctx.quote_id, "load billed quote line amounts");
@@ -5089,8 +5235,8 @@ async fn build_selected_invoice_snapshot(
         // to land on: an interim invoice without lines bills it alone (QA
         // 2026-11-01, X3 NEW-1).
         if invoice_type == "interim" && requested_items.is_none() {
-            let snapshot = build_invoice_snapshot_with_approved_package_overages(
-                state,
+            let snapshot = build_invoice_snapshot_with_approved_package_overages_on(
+                &mut *conn,
                 ctx.patient_id,
                 ctx.order_id,
                 ctx.editing_invoice_id,
@@ -5139,8 +5285,8 @@ async fn build_selected_invoice_snapshot(
             }
             (ctx.total_net, ctx.total_vat, ctx.total_gross, stored_lines)
         };
-        let mut snapshot = build_invoice_snapshot_with_approved_package_overages(
-            state,
+        let mut snapshot = build_invoice_snapshot_with_approved_package_overages_on(
+            &mut *conn,
             ctx.patient_id,
             ctx.order_id,
             ctx.editing_invoice_id,
@@ -5157,6 +5303,7 @@ async fn build_selected_invoice_snapshot(
         total_gross,
         line_items: Value::Array(selected_items),
         allocations,
+        consumption_ids: Vec::new(),
     })
 }
 
@@ -5179,7 +5326,7 @@ const ADVANCE_SHARE_OVER_OPEN: &str = "advance_share_over_open_group";
 /// group has open (quote less interim invoices and the order's other
 /// advances), with the quote row locked so a parallel draft change waits.
 async fn advance_shares_exceed_open_groups(
-    state: &AppState,
+    _state: &AppState,
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
@@ -5223,13 +5370,14 @@ async fn advance_shares_exceed_open_groups(
         .execute(&mut **transaction)
         .await
         .map_err(failed)?;
-    let Some(mut ctx) = load_quote_invoice_context(state, quote_id).await? else {
+    let Some(mut ctx) = load_quote_invoice_context_on(transaction, quote_id).await? else {
         return Ok(false);
     };
     ctx.editing_invoice_id = Some(invoice_id);
-    let groups = match load_prepayment_advance_groups(state, &ctx).await {
+    let groups = match load_prepayment_advance_groups_on(transaction, &ctx).await {
         Ok((groups, _)) => groups,
-        Err(_) => return Ok(true),
+        Err(response) if response.status() == StatusCode::CONFLICT => return Ok(true),
+        Err(response) => return Err(response),
     };
     Ok(shares.iter().any(|(key, gross)| {
         let open: Decimal = groups
@@ -5279,12 +5427,11 @@ async fn order_advances_billed(
 /// (their rows after credit notes, less what they already deducted on
 /// settlement invoices): a further advance covers the rest (own services
 /// first) and never bills own services twice (money QA 2026-11-15, S1-1).
-async fn order_advances_pending_rows(
-    state: &AppState,
+async fn order_advances_pending_rows_on(
+    conn: &mut sqlx::PgConnection,
     order_id: Uuid,
     except: Option<Uuid>,
 ) -> Result<Vec<document::VatBreakdownRow>, sqlx::Error> {
-    let mut conn = state.db.acquire().await?;
     let advance_ids = sqlx::query_scalar::<_, Uuid>(
         r#"SELECT id FROM invoices
            WHERE order_id = $1
@@ -5299,9 +5446,9 @@ async fn order_advances_pending_rows(
     .await?;
     let mut pending = Vec::new();
     for advance_id in advance_ids {
-        let rows = advance_rows::advance_rows(&mut conn, advance_id).await?;
+        let rows = advance_rows::advance_rows(&mut *conn, advance_id).await?;
         let mut deducted = Vec::new();
-        for allocation in advance_rows::allocation_rows(&mut conn, advance_id, true).await? {
+        for allocation in advance_rows::allocation_rows(&mut *conn, advance_id, true).await? {
             advance_rows::add_rows(&mut deducted, &allocation.rows);
         }
         advance_rows::add_rows(&mut pending, &advance_rows::subtract_rows(&rows, &deducted));
@@ -5376,9 +5523,23 @@ async fn load_prepayment_advance_groups(
     state: &AppState,
     ctx: &QuoteInvoiceContext,
 ) -> Result<(Vec<drafts::AdvanceGroup>, bool), axum::response::Response> {
+    let mut conn = state.db.acquire().await.map_err(|e| {
+        tracing::error!(error = %e, quote_id = %ctx.quote_id, "acquire connection for prepayment advance groups");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load remaining invoice quantities",
+        )
+    })?;
+    load_prepayment_advance_groups_on(&mut conn, ctx).await
+}
+
+async fn load_prepayment_advance_groups_on(
+    conn: &mut sqlx::PgConnection,
+    ctx: &QuoteInvoiceContext,
+) -> Result<(Vec<drafts::AdvanceGroup>, bool), axum::response::Response> {
     // The prepayment is measured against what no invoice bills yet: beside an
     // interim invoice the whole quote would be billed twice (QA 2026-11-01, Y2 B1).
-    let allocated = load_billed_quote_lines(&state.db, ctx.quote_id, None)
+    let allocated = load_billed_quote_lines(&mut *conn, ctx.quote_id, None)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, quote_id = %ctx.quote_id, "load billed quote line amounts");
@@ -5438,7 +5599,7 @@ async fn load_prepayment_advance_groups(
     }
     // What the order's other advances still hold per category is no longer
     // open for a further advance (money QA 2026-11-15, S1-1).
-    let pending = order_advances_pending_rows(state, ctx.order_id, ctx.editing_invoice_id)
+    let pending = order_advances_pending_rows_on(&mut *conn, ctx.order_id, ctx.editing_invoice_id)
         .await
         .map_err(|error| {
             tracing::error!(%error, quote_id = %ctx.quote_id, "load pending order advances");
@@ -5537,6 +5698,7 @@ fn prepayment_advance_snapshot(
         total_gross: total_gross.round_cents(),
         line_items: Value::Array(line_items),
         allocations: Vec::new(),
+        consumption_ids: Vec::new(),
     }
 }
 
@@ -5549,8 +5711,8 @@ fn package_overage_description(package_name: &str, item_description: &str) -> St
 /// An overage recorded without an order belongs to the order of its tariff
 /// (`COALESCE(spc.order_id, psp.order_id)`): it was approved and then billed by
 /// nothing (QA 2026-11-01, T3-4).
-async fn build_invoice_snapshot_with_approved_package_overages(
-    state: &AppState,
+async fn build_invoice_snapshot_with_approved_package_overages_on(
+    conn: &mut sqlx::PgConnection,
     patient_id: Uuid,
     order_id: Uuid,
     // A draft being rebuilt takes back the overages it already holds.
@@ -5594,7 +5756,7 @@ async fn build_invoice_snapshot_with_approved_package_overages(
     .bind(patient_id)
     .bind(order_id)
     .bind(editing_invoice_id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, %order_id, "load approved package overages for invoice");
@@ -5604,6 +5766,7 @@ async fn build_invoice_snapshot_with_approved_package_overages(
         )
     })?;
 
+    let mut consumption_ids = Vec::with_capacity(overage_rows.len());
     for row in overage_rows {
         let quantity = row
             .try_get::<Decimal, _>("overage_quantity")
@@ -5659,6 +5822,9 @@ async fn build_invoice_snapshot_with_approved_package_overages(
         total_vat = (total_vat + line_vat).round_cents();
         total_gross = (total_gross + line_gross).round_cents();
 
+        let consumption_id = row.try_get::<Uuid, _>("consumption_id").unwrap_or_default();
+        consumption_ids.push(consumption_id);
+
         line_items.push(json!({
             "description": package_overage_description(&package_name, &item_description),
             "quantity": decimal_to_string(quantity),
@@ -5670,7 +5836,7 @@ async fn build_invoice_snapshot_with_approved_package_overages(
             "line_gross": decimal_to_string(line_gross),
             "is_cost_passthrough": false,
             "source": "service_package_overage",
-            "source_package_consumption_id": row.try_get::<Uuid, _>("consumption_id").unwrap_or_default(),
+            "source_package_consumption_id": consumption_id,
             "patient_service_package_id": row.try_get::<Uuid, _>("patient_service_package_id").unwrap_or_default(),
             "package_item_id": row.try_get::<Option<Uuid>, _>("package_item_id").unwrap_or_default(),
             "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
@@ -5695,6 +5861,7 @@ async fn build_invoice_snapshot_with_approved_package_overages(
         total_gross,
         line_items: Value::Array(line_items),
         allocations: Vec::new(),
+        consumption_ids,
     })
 }
 
@@ -5935,27 +6102,26 @@ async fn validate_invoice_creation_for_quote(
     Ok(())
 }
 
-/// Links the order's unbilled package consumptions to the invoice that bills
-/// their overage; cancelling the invoice clears the link again.
+/// Links the exact package consumptions captured in an invoice snapshot to the
+/// invoice that bills their overage; cancelling the invoice clears the link.
 async fn link_package_consumptions_tx(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
-    patient_id: Uuid,
-    order_id: Uuid,
+    consumption_ids: &[Uuid],
 ) -> Result<(), sqlx::Error> {
+    if consumption_ids.is_empty() {
+        return Ok(());
+    }
     sqlx::query(
-        r#"UPDATE service_package_consumptions consumption
+        r#"UPDATE service_package_consumptions
            SET invoice_id = $1
-           FROM patient_service_packages patient_package
-           WHERE consumption.patient_service_package_id = patient_package.id
-             AND patient_package.patient_id = $2
-             AND COALESCE(consumption.order_id, patient_package.order_id) = $3
-             AND consumption.invoice_id IS NULL
-             AND consumption.approval_status IN ('not_required', 'approved')"#,
+           WHERE id = ANY($2)
+             AND invoice_id IS NULL
+             AND approval_status = 'approved'
+             AND overage_quantity > 0"#,
     )
     .bind(invoice_id)
-    .bind(patient_id)
-    .bind(order_id)
+    .bind(consumption_ids)
     .execute(&mut **transaction)
     .await
     .map(|_| ())
@@ -6031,33 +6197,71 @@ async fn advance_detail_figures(
             return Ok((Value::Null, None));
         };
         let sql = format!(
-            r#"SELECT advance.id
+            r#"SELECT advance.id,
+                      invoice_recipient_identity(advance.recipient_snapshot) AS advance_identity,
+                      advance.recipient_snapshot ->> 'name' AS advance_name,
+                      advance.recipient_snapshot ->> 'payer_role' AS advance_role,
+                      invoice_recipient_identity(resolved_final.recipient) AS final_identity,
+                      resolved_final.recipient ->> 'name' AS final_name,
+                      COALESCE(final_invoice.payer_role, resolved_final.recipient ->> 'payer_role') AS final_role
                FROM invoices final_invoice
+               CROSS JOIN LATERAL (
+                   SELECT COALESCE(final_invoice.recipient_snapshot, invoice_recipient_resolve(
+                       final_invoice.patient_id, final_invoice.payer_patient_id,
+                       final_invoice.payer_patient_relation_id,
+                       final_invoice.payer_contact_name, final_invoice.payer_contact_email,
+                       final_invoice.payer_address_street, final_invoice.payer_address_zip,
+                       final_invoice.payer_address_city, final_invoice.payer_address_country)) AS recipient
+               ) resolved_final
                JOIN invoices advance
                  ON advance.order_id = final_invoice.order_id
                 AND advance.patient_id = final_invoice.patient_id
                 AND advance.invoice_type = 'advance'
                 AND advance.status NOT IN ('draft', 'cancelled')
                 AND advance.paid_amount > 0
-                AND invoice_recipient_identity(advance.recipient_snapshot)
-                    IS NOT DISTINCT FROM invoice_recipient_identity(
-                        COALESCE(final_invoice.recipient_snapshot, invoice_recipient_resolve(
-                            final_invoice.patient_id, final_invoice.payer_patient_id,
-                            final_invoice.payer_patient_relation_id,
-                            final_invoice.payer_contact_name, final_invoice.payer_contact_email,
-                            final_invoice.payer_address_street, final_invoice.payer_address_zip,
-                            final_invoice.payer_address_city, final_invoice.payer_address_country)))
                 AND {covers}
                WHERE final_invoice.id = $1 AND advance.order_id = $2
                ORDER BY advance.release_sequence NULLS FIRST, advance.issued_at, advance.id"#,
             covers = advance_settlement::FINAL_QUOTE_COVERS_ADVANCE,
         );
-        let advance_ids = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe::<&str>(&sql))
+        let candidate_rows = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
             .bind(invoice_id)
             .bind(order_id)
             .fetch_all(&mut *conn)
             .await
             .map_err(failed)?;
+        let advance_ids: Vec<Uuid> = candidate_rows
+            .into_iter()
+            .filter_map(|candidate| {
+                let adv_id: Uuid = candidate.try_get("id").ok()?;
+                let adv_ident: Option<String> =
+                    candidate.try_get("advance_identity").unwrap_or_default();
+                let final_ident: Option<String> =
+                    candidate.try_get("final_identity").unwrap_or_default();
+                let same_ident = adv_ident == final_ident;
+                let same_person = if same_ident {
+                    true
+                } else {
+                    let adv_name: Option<String> =
+                        candidate.try_get("advance_name").unwrap_or_default();
+                    let adv_role: Option<String> =
+                        candidate.try_get("advance_role").unwrap_or_default();
+                    let final_name: String = candidate
+                        .try_get::<Option<String>, _>("final_name")
+                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    let final_role: Option<String> =
+                        candidate.try_get("final_role").unwrap_or_default();
+                    payer::advance_names_same_person(
+                        adv_name.as_deref(),
+                        adv_role.as_deref(),
+                        &final_name,
+                        final_role.as_deref(),
+                    )
+                };
+                same_person.then_some(adv_id)
+            })
+            .collect();
         let Some(target_open) = advance_rows::target_open_rows(&mut conn, invoice_id)
             .await
             .map_err(failed)?
@@ -6713,10 +6917,44 @@ async fn load_invoice_detail(
             })?
     };
 
+    let mollie_issues = sqlx::query(
+        r#"SELECT id, mollie_id, status, amount_gross, currency,
+                  booking_problem, amount_refunded, amount_charged_back, updated_at
+           FROM mollie_payments
+           WHERE invoice_id = $1
+             AND (booking_problem IS NOT NULL
+                  OR amount_refunded > 0
+                  OR amount_charged_back > 0)
+           ORDER BY updated_at DESC"#,
+    )
+    .bind(invoice_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice mollie issues");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load invoice")
+    })?
+    .into_iter()
+    .map(|issue| {
+        json!({
+            "id": issue.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "mollie_id": issue.try_get::<String, _>("mollie_id").unwrap_or_default(),
+            "status": issue.try_get::<String, _>("status").unwrap_or_default(),
+            "amount_gross": decimal_to_string(issue.try_get::<Decimal, _>("amount_gross").unwrap_or(Decimal::ZERO)),
+            "currency": issue.try_get::<String, _>("currency").unwrap_or_else(|_| invoice_currency.clone()),
+            "booking_problem": issue.try_get::<Option<String>, _>("booking_problem").unwrap_or_default(),
+            "amount_refunded": decimal_to_string(issue.try_get::<Decimal, _>("amount_refunded").unwrap_or(Decimal::ZERO)),
+            "amount_charged_back": decimal_to_string(issue.try_get::<Decimal, _>("amount_charged_back").unwrap_or(Decimal::ZERO)),
+            "updated_at": issue.try_get::<DateTime<Utc>, _>("updated_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
+        })
+    })
+    .collect::<Vec<_>>();
+
     let mut detail = serde_json::json!({
         "advance_categories": advance_categories,
         "expected_prepayment_gross": expected_prepayment.map(decimal_to_string),
         "release_advance_rest_gross": decimal_to_string(release_advance_rest),
+        "mollie_issues": mollie_issues,
         "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
         "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
         "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
@@ -7129,10 +7367,23 @@ async fn load_invoice_pdf_context_on(
             row.try_get::<Decimal, _>("total_gross")
                 .unwrap_or(Decimal::ZERO),
         ),
-        prepayment_applied_amount: decimal_to_string(
-            row.try_get::<Decimal, _>("prepayment_applied_amount")
-                .unwrap_or(Decimal::ZERO),
-        ),
+        prepayment_applied_amount: {
+            let stored = row
+                .try_get::<Decimal, _>("prepayment_applied_amount")
+                .unwrap_or(Decimal::ZERO);
+            let released = row.try_get::<bool, _>("released").unwrap_or(false);
+            let effective = if !released && stored == Decimal::ZERO && !deducted_advances.is_empty()
+            {
+                deducted_advances
+                    .iter()
+                    .flat_map(|advance| advance.rows.iter().map(|row| row.gross))
+                    .sum::<Decimal>()
+                    .round_cents()
+            } else {
+                stored
+            };
+            decimal_to_string(effective)
+        },
         deducted_advances,
         advance_rests,
         previous_interims,
@@ -7539,6 +7790,27 @@ fn invoice_pdf_issue_and_due_dates(context: &InvoicePdfContext) -> (NaiveDate, O
     (today, due_date)
 }
 
+/// Splits a long URL (no spaces) into lines that fit within `max_width_mm`.
+fn wrap_invoice_url_lines(url: &str, font_size_pt: f32, max_width_mm: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for ch in url.chars() {
+        let mut candidate = current.clone();
+        candidate.push(ch);
+        if !current.is_empty() && invoice_pdf_text_width_mm(&candidate, font_size_pt) > max_width_mm
+        {
+            lines.push(current);
+            current = ch.to_string();
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
 /// The Mollie pay link as a QR code with the link beside it (owner
 /// 2026-11-28): 25 mm square, kept on one page with its caption.
 fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url: &str) {
@@ -7548,10 +7820,18 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
         return;
     };
     const SIZE_MM: f32 = 25.0;
+    const GAP_MM: f32 = 4.0;
+    const URL_FONT_PT: f32 = 7.5;
+    const URL_LINE_STEP_MM: f32 = 3.5;
+    let text_width_mm = (INVOICE_PDF_CONTENT_WIDTH_MM - SIZE_MM - GAP_MM).max(60.0);
+    let url_lines = wrap_invoice_url_lines(url, URL_FONT_PT, text_width_mm);
+    let text_bottom_mm = 17.5 + (url_lines.len().saturating_sub(1) as f32) * URL_LINE_STEP_MM + 2.5;
+    let block_height_mm = SIZE_MM.max(text_bottom_mm);
+
     // The quiet zone the scanners need: two modules each side.
     let modules = code.width();
     let module_mm = SIZE_MM / (modules as f32 + 4.0);
-    layout.ensure_space(SIZE_MM + 4.0);
+    layout.ensure_space(block_height_mm + 4.0);
     let top_mm = layout.y_mm;
     let left_mm = INVOICE_PDF_LEFT_MARGIN_MM;
     // Pure black on white: scanners need the contrast.
@@ -7571,7 +7851,7 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
             dark.clone(),
         );
     }
-    let text_left_mm = left_mm + SIZE_MM + 4.0;
+    let text_left_mm = left_mm + SIZE_MM + GAP_MM;
     let regular = layout.regular_font.clone();
     let bold = layout.bold_font.clone();
     append_invoice_pdf_text_line(
@@ -7592,16 +7872,18 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
         &regular,
         InvoicePdfColor::Muted,
     );
-    append_invoice_pdf_text_line(
-        &mut layout.page_ops,
-        url,
-        text_left_mm,
-        top_mm - 17.5,
-        8.0,
-        &regular,
-        InvoicePdfColor::Body,
-    );
-    layout.y_mm = top_mm - SIZE_MM - 4.0;
+    for (index, line) in url_lines.iter().enumerate() {
+        append_invoice_pdf_text_line(
+            &mut layout.page_ops,
+            line,
+            text_left_mm,
+            top_mm - 17.5 - (index as f32) * URL_LINE_STEP_MM,
+            URL_FONT_PT,
+            &regular,
+            InvoicePdfColor::Body,
+        );
+    }
+    layout.y_mm = top_mm - block_height_mm - 4.0;
 }
 
 fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static str> {
@@ -8212,6 +8494,13 @@ async fn list_my_invoices(
         Err(resp) => return resp,
     };
 
+    let filter_advance_covered = query.status.as_deref() == Some("advance_covered");
+    let sql_status_filter = if filter_advance_covered {
+        None
+    } else {
+        query.status.clone()
+    };
+
     match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT i.id, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
                   i.status, i.issued_at, i.due_date, i.total_net, i.total_vat, i.total_gross,
@@ -8278,14 +8567,24 @@ async fn list_my_invoices(
     )))
     .bind(auth.user_id)
     .bind(patient_id)
-    .bind(query.status)
+    .bind(sql_status_filter)
     .fetch_all(&state.db)
     .await
     {
         Ok(rows) => {
+            let invoice_ids: Vec<Uuid> = rows
+                .iter()
+                .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
+                .collect();
+            let amounts_to_pay =
+                advance_application::invoice_amounts_to_pay(&state.db, &invoice_ids)
+                    .await
+                    .unwrap_or_default();
             let mut items = rows
                 .into_iter()
-                .map(|row| {
+                .filter_map(|row| {
+                    let id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+                    let status_str = row.try_get::<String, _>("status").unwrap_or_default();
                     let total_gross = row
                         .try_get::<Decimal, _>("total_gross")
                         .unwrap_or(Decimal::ZERO);
@@ -8298,9 +8597,30 @@ async fn list_my_invoices(
                     let prepayment_applied_amount = row
                         .try_get::<Decimal, _>("prepayment_applied_amount")
                         .unwrap_or(Decimal::ZERO);
+                    let balance_due = invoice_balance_due(
+                        &status_str,
+                        total_gross,
+                        credited_amount,
+                        paid_amount,
+                        prepayment_applied_amount,
+                    );
+                    let amount_to_pay = amounts_to_pay
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(balance_due)
+                        .clamp(Decimal::ZERO, balance_due);
+                    let advance_credit_available =
+                        (balance_due - amount_to_pay).max(Decimal::ZERO).round_cents();
+                    if filter_advance_covered
+                        && !(balance_due > Decimal::ZERO
+                            && amount_to_pay == Decimal::ZERO
+                            && advance_credit_available > Decimal::ZERO)
+                    {
+                        return None;
+                    }
 
                     let mut invoice = serde_json::json!({
-                        "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                        "id": id,
                         "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
                         "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
                         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
@@ -8309,9 +8629,9 @@ async fn list_my_invoices(
                         "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
                         "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
                         "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
-                    "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
-                        "status": row.try_get::<String, _>("status").unwrap_or_default(),
-                        "display_status": invoice_display_status(&row.try_get::<String, _>("status").unwrap_or_default(), total_gross, credited_amount),
+                        "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
+                        "status": status_str,
+                        "display_status": invoice_display_status(&status_str, total_gross, credited_amount),
                         "has_storno_document": row.try_get::<bool, _>("has_storno_document").unwrap_or(false),
                         "issued_at": row.try_get::<DateTime<Utc>, _>("issued_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
                         "due_date": row.try_get::<Option<NaiveDate>, _>("due_date").unwrap_or_default().map(|value| value.to_string()),
@@ -8322,7 +8642,9 @@ async fn list_my_invoices(
                         "adjusted_total_gross": decimal_to_string((total_gross - credited_amount).max(Decimal::ZERO)),
                         "paid_amount": decimal_to_string(paid_amount),
                         "prepayment_applied_amount": decimal_to_string(prepayment_applied_amount),
-                        "balance_due": decimal_to_string(invoice_balance_due(&row.try_get::<String, _>("status").unwrap_or_default(), total_gross, credited_amount, paid_amount, prepayment_applied_amount)),
+                        "balance_due": decimal_to_string(balance_due),
+                        "advance_credit_available": decimal_to_string(advance_credit_available),
+                        "amount_to_pay": decimal_to_string(amount_to_pay),
                         "credit_balance": decimal_to_string((paid_amount + prepayment_applied_amount - (total_gross - credited_amount)).max(Decimal::ZERO)),
                         "paid_at": row.try_get::<Option<DateTime<Utc>>, _>("paid_at").unwrap_or_default().map(|value| value.to_rfc3339()),
                         "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
@@ -8349,7 +8671,7 @@ async fn list_my_invoices(
                         Value::Null
                     };
                     redact_patient_invoice_payload(&mut invoice);
-                    invoice
+                    Some(invoice)
                 })
                 .collect::<Vec<_>>();
             online_payment::mark_online_payment(&state, auth.user_id, patient_id, &mut items).await;
@@ -8416,7 +8738,7 @@ async fn get_my_invoice(
                   max(created_at) AS last_payment_proof_at
            FROM documents
            WHERE patient_id = $1
-             AND order_id = $2
+             AND order_id IS NOT DISTINCT FROM $2
              AND uploaded_by = $3
              AND ursprung = 'patient_portal'
              AND art = 'payment_proof'
@@ -8447,6 +8769,13 @@ async fn get_my_invoice(
     };
 
     if let Some(map) = invoice.as_object_mut() {
+        let has_storno_document = map
+            .get("storno_document")
+            .is_some_and(|value| !value.is_null());
+        map.insert(
+            "has_storno_document".to_string(),
+            serde_json::json!(has_storno_document),
+        );
         map.insert(
             "payment_proof_count".to_string(),
             serde_json::json!(
@@ -9472,7 +9801,7 @@ async fn create_patient_billing_invoice(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
-    Json(body): Json<CreatePatientBillingInvoiceRequest>,
+    body: JsonBody<CreatePatientBillingInvoiceRequest>,
 ) -> axum::response::Response {
     if !can_create_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
@@ -9480,6 +9809,10 @@ async fn create_patient_billing_invoice(
     if let Err(response) = ensure_patient_access(&state, &auth, patient_id).await {
         return response;
     }
+    let body = match read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
 
     match sqlx::query_scalar::<_, Uuid>(
         "SELECT invoice_id FROM patient_billing_invoice_requests WHERE request_id = $1 AND patient_id = $2",
@@ -9597,6 +9930,7 @@ async fn create_patient_billing_invoice(
             total_gross: Decimal::ZERO,
             line_items: Value::Array(Vec::new()),
             allocations: Vec::new(),
+            consumption_ids: Vec::new(),
         }
     };
 
@@ -9919,6 +10253,12 @@ async fn create_patient_billing_invoice(
     snapshot.total_net = concierge_totals.0;
     snapshot.total_vat = concierge_totals.1;
     snapshot.total_gross = concierge_totals.2;
+    if snapshot.total_gross < Decimal::ZERO {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invoice total cannot be negative; issue a credit note on the interim invoice instead",
+        );
+    }
     let Some(currency) = currency else {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -10086,10 +10426,10 @@ async fn create_patient_billing_invoice(
 
     // The draft reserves its services through the allocations; they become
     // `invoiced` when the invoice is released.
-    if invoice_snapshot_has_package_overage(&snapshot)
-        && let Some(order_id) = body.order_id
+    if !snapshot.consumption_ids.is_empty()
         && let Err(error) =
-            link_package_consumptions_tx(&mut transaction, invoice_id, patient_id, order_id).await
+            link_package_consumptions_tx(&mut transaction, invoice_id, &snapshot.consumption_ids)
+                .await
     {
         tracing::error!(%error, %invoice_id, "link patient billing package consumption");
         return err(
@@ -10221,11 +10561,15 @@ async fn create_invoice_from_quote(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(quote_id): Path<Uuid>,
-    Json(body): Json<CreateInvoiceRequest>,
+    body: JsonBody<CreateInvoiceRequest>,
 ) -> axum::response::Response {
     if !can_create_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
 
     let Some(ctx) = (match load_quote_invoice_context(&state, quote_id).await {
         Ok(value) => value,
@@ -10322,6 +10666,7 @@ async fn create_invoice_from_quote(
             total_gross: Decimal::ZERO,
             line_items: Value::Array(Vec::new()),
             allocations: Vec::new(),
+            consumption_ids: Vec::new(),
         })
     } else {
         build_selected_invoice_snapshot(&state, &ctx, &invoice_type, body.line_items.as_deref())
@@ -10389,6 +10734,12 @@ async fn create_invoice_from_quote(
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Select at least one invoice item",
+        );
+    }
+    if invoice_snapshot.total_gross < Decimal::ZERO {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invoice total cannot be negative; issue a credit note on the interim invoice instead",
         );
     }
     // Without an amount the money received is what is left to pay at the
@@ -10555,12 +10906,11 @@ async fn create_invoice_from_quote(
 
             // The draft reserves its services through the allocations; they
             // become `invoiced` when the invoice is released.
-            if invoice_snapshot_has_package_overage(&invoice_snapshot)
+            if !invoice_snapshot.consumption_ids.is_empty()
                 && let Err(e) = link_package_consumptions_tx(
                     &mut transaction,
                     invoice_id,
-                    ctx.patient_id,
-                    ctx.order_id,
+                    &invoice_snapshot.consumption_ids,
                 )
                 .await
             {
@@ -10810,12 +11160,12 @@ async fn recompute_invoice_settlement_status(
                           -- paid_amount carries the partial settlement. Marking a late
                           -- invoice overdue in the first place stays with the dunning job.
                           WHEN locked.status = 'overdue'
-                           AND (locked.due_date IS NULL OR locked.due_date < CURRENT_DATE)
+                           AND (locked.due_date IS NULL OR locked.due_date < $2)
                               THEN 'overdue'
                           WHEN cash.paid_amount - refund.refunded_amount + locked.prepayment_applied_amount > 0
                               THEN 'partially_paid'
                           WHEN locked.status IN ('paid', 'partially_paid')
-                           AND locked.due_date < CURRENT_DATE
+                           AND locked.due_date < $2
                            AND NOT EXISTS (
                                SELECT 1 FROM invoice_dunning_blocks block
                                WHERE block.invoice_id = locked.id AND block.cleared_at IS NULL
@@ -10841,6 +11191,7 @@ async fn recompute_invoice_settlement_status(
            WHERE invoice.id = computed.id"#,
     )
     .bind(invoice_id)
+    .bind(crate::app_time::today())
     .execute(&mut **transaction)
     .await?;
     undo_reimbursed_documents_tx(transaction, invoice_id).await
@@ -10903,13 +11254,19 @@ async fn apply_invoice_prepayment(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let Some(amount_gross) = body.amount_gross.parse_decimal() else {
+    let Some(raw_amount_gross) = body.amount_gross.parse_decimal() else {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Invalid prepayment amount",
         );
     };
-    let amount_gross = amount_gross.round_cents();
+    let amount_gross = raw_amount_gross.round_cents();
+    if amount_gross != raw_amount_gross {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Prepayment amount must have at most two decimal places",
+        );
+    }
     if amount_gross <= Decimal::ZERO {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -11684,7 +12041,7 @@ async fn list_my_invoice_payments(
         Err(resp) => return resp,
     };
     let invoice = match sqlx::query(
-        r#"SELECT patient_id, status, portal_visible, hide_amounts_from_patient
+        r#"SELECT patient_id, status, released_at, portal_visible, hide_amounts_from_patient
            FROM invoices
            WHERE id = $1"#,
     )
@@ -11706,6 +12063,10 @@ async fn list_my_invoice_payments(
         .try_get::<Uuid, _>("patient_id")
         .map(|value| value != patient_id)
         .unwrap_or(true)
+        || invoice
+            .try_get::<Option<DateTime<Utc>>, _>("released_at")
+            .unwrap_or_default()
+            .is_none()
         || !invoice
             .try_get::<bool, _>("portal_visible")
             .unwrap_or(false)
@@ -11929,7 +12290,7 @@ async fn list_my_invoice_credit_notes(
         Err(resp) => return resp,
     };
     let invoice = match sqlx::query(
-        r#"SELECT patient_id, status, portal_visible, hide_amounts_from_patient,
+        r#"SELECT patient_id, status, released_at, portal_visible, hide_amounts_from_patient,
                   line_items_visible_to_patient, pdf_visible_to_patient
            FROM invoices WHERE id = $1"#,
     )
@@ -11951,6 +12312,10 @@ async fn list_my_invoice_credit_notes(
         .try_get::<Uuid, _>("patient_id")
         .map(|value| value != patient_id)
         .unwrap_or(true)
+        || invoice
+            .try_get::<Option<DateTime<Utc>>, _>("released_at")
+            .unwrap_or_default()
+            .is_none()
         || !invoice
             .try_get::<bool, _>("portal_visible")
             .unwrap_or(false)
@@ -12759,14 +13124,14 @@ async fn reverse_invoice_payment(
         Ok(None) => crate::app_time::today(),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid reversal date"),
     };
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
-        "SELECT patient_id FROM invoices WHERE id = $1",
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
     .fetch_optional(&state.db)
     .await
     {
-        Ok(Some(patient_id)) => patient_id,
+        Ok(Some(value)) => value,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(e) => {
             tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice reversal access");
@@ -12790,6 +13155,15 @@ async fn reverse_invoice_payment(
             );
         }
     };
+    if let Some(order_id) = order_id
+        && let Err(e) = advance_rows::lock_order_advances(&mut transaction, order_id).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "lock order advances for payment reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse payment",
+        );
+    }
     let row = match sqlx::query(
         r#"SELECT payment.amount_gross, payment.payment_method, payment.received_on,
                   payment.payment_reference, payment.transaction_type,
@@ -12824,6 +13198,17 @@ async fn reverse_invoice_payment(
             );
         }
     };
+    if matches!(
+        row.try_get::<String, _>("status")
+            .unwrap_or_default()
+            .as_str(),
+        "draft" | "cancelled"
+    ) {
+        return err(
+            StatusCode::CONFLICT,
+            "Payment reversals require an active released invoice",
+        );
+    }
     if row
         .try_get::<String, _>("transaction_type")
         .unwrap_or_default()
@@ -13089,10 +13474,16 @@ async fn correct_invoice_payment(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let Some(amount_gross) = body.amount_gross.parse_decimal() else {
+    let Some(raw_amount_gross) = body.amount_gross.parse_decimal() else {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid payment amount");
     };
-    let amount_gross = amount_gross.round_cents();
+    let amount_gross = raw_amount_gross.round_cents();
+    if raw_amount_gross != amount_gross {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Payment amount must have at most 2 decimal places",
+        );
+    }
     if amount_gross <= Decimal::ZERO {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -13120,14 +13511,14 @@ async fn correct_invoice_payment(
     let payment_reference = normalize_optional(body.payment_reference.as_deref());
     let note = normalize_optional(body.note.as_deref());
 
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
-        "SELECT patient_id FROM invoices WHERE id = $1",
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
     .fetch_optional(&state.db)
     .await
     {
-        Ok(Some(patient_id)) => patient_id,
+        Ok(Some(value)) => value,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(e) => {
             tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice correction access");
@@ -13145,6 +13536,12 @@ async fn correct_invoice_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
+    if let Some(order_id) = order_id
+        && let Err(e) = advance_rows::lock_order_advances(&mut transaction, order_id).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "lock order advances for payment correction");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+    }
     let row = match sqlx::query(
         r#"SELECT payment.amount_gross, payment.payment_method, payment.received_on,
                   payment.payment_reference, payment.note, payment.transaction_type,
@@ -13281,6 +13678,12 @@ async fn correct_invoice_payment(
         return err(
             StatusCode::CONFLICT,
             "A credit transfer is corrected by reversing the transfer",
+        );
+    }
+    if original_method == "mollie" {
+        return err(
+            StatusCode::CONFLICT,
+            "Online Mollie payments cannot be edited; reverse them instead",
         );
     }
     if original_amount == amount_gross
@@ -13571,6 +13974,19 @@ async fn correct_invoice_payment(
         tracing::error!(error = %e, invoice_id = %invoice_id, "recompute invoice after payment correction");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
+    let applied_advances = if invoice_type == "advance" && amount_gross > original_amount {
+        match apply_advances_to_open_final_invoices(&mut transaction, invoice_id, auth.user_id)
+            .await
+        {
+            Ok(applied) => applied,
+            Err(e) => {
+                tracing::error!(error = %e, invoice_id = %invoice_id, "apply increased advance payment to open final invoices");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+            }
+        }
+    } else {
+        Vec::new()
+    };
     if let Err(error) = write_invoice_audit_tx(
         &mut transaction,
         auth.user_id,
@@ -13603,11 +14019,32 @@ async fn correct_invoice_payment(
         tracing::error!(%error, "audit payment_corrected");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
+    if !applied_advances.is_empty()
+        && let Err(error) = advance_application::audit_applied_advances_tx(
+            &mut transaction,
+            auth.user_id,
+            "advance_payment_corrected",
+            &applied_advances,
+        )
+        .await
+    {
+        tracing::error!(%error, invoice_id = %invoice_id, "audit applied advances after payment correction");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+    }
     if let Err(e) = transaction.commit().await {
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit payment correction");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
     run_paid_invoice_follow_up(&state, &auth, invoice_id, corrected_id).await;
+    if !applied_advances.is_empty() {
+        advance_application::follow_up_applied_advances(
+            &state,
+            &auth,
+            "advance_payment_corrected",
+            &applied_advances,
+        )
+        .await;
+    }
 
     crate::realtime::publish_invoice_event(
         &state,
@@ -14032,6 +14469,25 @@ async fn issue_credit_note_locked(
     )
     .await?;
     issued.room = room;
+    if let Err(error) = advance_settlement::link_reversed_allocations_to_credit_note_tx(
+        transaction,
+        &issued.room.reversed_allocation_ids,
+        issued.id,
+    )
+    .await
+    {
+        tracing::error!(
+            %error,
+            invoice_id = %context.invoice_id,
+            credit_note_id = %issued.id,
+            "link reversed supplier allocations to credit note"
+        );
+        issued.discard_document().await;
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create credit note",
+        ));
+    }
     // A credit note on a final that released advance money: the money is
     // applied to what the same final still asks first (owner 2026-11-17,
     // QA3 B S1-2): the advance's unused share is VAT-corrected and moved onto
@@ -14504,6 +14960,158 @@ async fn reverse_credit_note_tx(
             "Reversal date cannot precede the credit-note date",
         ));
     }
+    // If this credit note released supplier-receipt allocations back to the
+    // Billing Builder pool, verify each supplier receipt is still open and
+    // re-allocate the released amount so reversing the credit note cannot
+    // cause double re-billing of the same receipt.
+    let reversed_ext_allocations = match sqlx::query(
+        r#"SELECT id, external_invoice_id,
+                  COALESCE(reversed_released_gross, amount_gross) AS restore_gross
+           FROM external_invoice_patient_invoice_allocations
+           WHERE reversed_by_credit_note_id = $1
+             AND patient_invoice_id = $2
+           ORDER BY external_invoice_id, id"#,
+    )
+    .bind(credit_note_id)
+    .bind(invoice_id)
+    .fetch_all(&mut **transaction)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(
+                %error,
+                invoice_id = %invoice_id,
+                credit_note_id = %credit_note_id,
+                "load supplier allocations released by credit note"
+            );
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to reverse credit note",
+            ));
+        }
+    };
+    let mut supplier_restores: BTreeMap<Uuid, Decimal> = BTreeMap::new();
+    for alloc_row in &reversed_ext_allocations {
+        let external_id = alloc_row
+            .try_get::<Uuid, _>("external_invoice_id")
+            .unwrap_or_default();
+        let restore_gross = alloc_row
+            .try_get::<Decimal, _>("restore_gross")
+            .unwrap_or(Decimal::ZERO);
+        if restore_gross > Decimal::ZERO {
+            *supplier_restores
+                .entry(external_id)
+                .or_insert(Decimal::ZERO) += restore_gross;
+        }
+    }
+    if !supplier_restores.is_empty() {
+        let external_ids: Vec<Uuid> = supplier_restores.keys().copied().collect();
+        let locked_externals = match sqlx::query(
+            r#"SELECT ei.id, ei.status,
+                      COALESCE(bal.remaining_receivable_gross, 0) AS remaining_receivable_gross
+               FROM external_invoices ei
+               LEFT JOIN external_invoice_receivable_balances bal
+                      ON bal.external_invoice_id = ei.id
+               WHERE ei.id = ANY($1)
+               ORDER BY ei.id
+               FOR UPDATE OF ei"#,
+        )
+        .bind(&external_ids)
+        .fetch_all(&mut **transaction)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    invoice_id = %invoice_id,
+                    credit_note_id = %credit_note_id,
+                    "lock supplier receipts for credit-note reversal"
+                );
+                return Err(err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to reverse credit note",
+                ));
+            }
+        };
+        let mut locked_by_id: std::collections::HashMap<Uuid, (String, Decimal)> =
+            std::collections::HashMap::with_capacity(locked_externals.len());
+        for ext_row in &locked_externals {
+            let ext_id = ext_row.try_get::<Uuid, _>("id").unwrap_or_default();
+            let status = ext_row.try_get::<String, _>("status").unwrap_or_default();
+            let remaining = ext_row
+                .try_get::<Decimal, _>("remaining_receivable_gross")
+                .unwrap_or(Decimal::ZERO);
+            locked_by_id.insert(ext_id, (status, remaining));
+        }
+        for (&ext_id, &restore_amount) in &supplier_restores {
+            let ok = locked_by_id
+                .get(&ext_id)
+                .is_some_and(|(status, remaining)| {
+                    status != "cancelled" && *remaining >= restore_amount
+                });
+            if !ok {
+                return Err(coded_err(
+                    StatusCode::CONFLICT,
+                    "credit_note_external_invoice_rebilled",
+                    "A supplier receipt released by this credit note was already re-billed, waived, or cancelled",
+                    json!({ "external_invoice_id": ext_id }),
+                ));
+            }
+        }
+        for (&ext_id, &restore_amount) in &supplier_restores {
+            if let Err(error) = sqlx::query(
+                r#"INSERT INTO external_invoice_patient_invoice_allocations (
+                       external_invoice_id, patient_invoice_id, amount_gross, created_by
+                   ) VALUES ($1, $2, $3, $4)"#,
+            )
+            .bind(ext_id)
+            .bind(invoice_id)
+            .bind(restore_amount)
+            .bind(actor_id)
+            .execute(&mut **transaction)
+            .await
+            {
+                tracing::error!(
+                    %error,
+                    invoice_id = %invoice_id,
+                    external_invoice_id = %ext_id,
+                    "restore supplier allocation on credit-note reversal"
+                );
+                return Err(coded_err(
+                    StatusCode::CONFLICT,
+                    "credit_note_external_invoice_rebilled",
+                    "A supplier receipt released by this credit note was already re-billed, waived, or cancelled",
+                    json!({ "external_invoice_id": ext_id }),
+                ));
+            }
+            if let Err(error) = audit::write_in_transaction(
+                transaction,
+                &audit::domain_event(
+                    "restore_external_invoice_receivable_allocation",
+                    Some(actor_id),
+                    "external_invoice",
+                    Some(ext_id),
+                    json!({
+                        "patient_invoice_id": invoice_id,
+                        "credit_note_transaction_id": credit_note_id,
+                        "amount_gross": decimal_to_string(restore_amount),
+                        "automatic": true,
+                        "trigger": "credit_note_reversal",
+                    }),
+                ),
+            )
+            .await
+            {
+                tracing::error!(%error, external_invoice_id = %ext_id, "audit restored supplier allocation");
+                return Err(err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to reverse credit note",
+                ));
+            }
+        }
+    }
     let amount_net = row
         .try_get::<Decimal, _>("amount_net")
         .unwrap_or(Decimal::ZERO);
@@ -14598,7 +15206,7 @@ async fn reverse_credit_note_tx(
             "Failed to reverse credit note",
         ));
     }
-    let document = match credit_note_pdf::store_issued_credit_note(
+    let mut document = match credit_note_pdf::store_issued_credit_note(
         transaction,
         invoice_id,
         reversal_id,
@@ -14626,13 +15234,16 @@ async fn reverse_credit_note_tx(
         }),
     )
     .await;
-    audited.map_err(|e| {
+    if let Err(e) = audited {
+        if let Some(blob) = document.blob.take() {
+            blob.discard().await;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "audit credit-note reversal");
-        err(
+        return Err(err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to reverse credit note",
-        )
-    })?;
+        ));
+    }
     Ok(ReversedCreditNote {
         reversal_id,
         amount_gross,
@@ -14968,7 +15579,7 @@ async fn list_my_invoice_refunds(
         Err(resp) => return resp,
     };
     let invoice = match sqlx::query(
-        r#"SELECT patient_id, status, portal_visible, hide_amounts_from_patient
+        r#"SELECT patient_id, status, released_at, portal_visible, hide_amounts_from_patient
            FROM invoices WHERE id = $1"#,
     )
     .bind(invoice_id)
@@ -14986,6 +15597,10 @@ async fn list_my_invoice_refunds(
         .try_get::<Uuid, _>("patient_id")
         .map(|value| value != patient_id)
         .unwrap_or(true)
+        || invoice
+            .try_get::<Option<DateTime<Utc>>, _>("released_at")
+            .unwrap_or_default()
+            .is_none()
         || !invoice
             .try_get::<bool, _>("portal_visible")
             .unwrap_or(false)
@@ -15024,10 +15639,16 @@ async fn create_invoice_refund(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let Some(amount_gross) = body.amount_gross.parse_decimal() else {
+    let Some(raw_amount_gross) = body.amount_gross.parse_decimal() else {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid refund amount");
     };
-    let amount_gross = amount_gross.round_cents();
+    let amount_gross = raw_amount_gross.round_cents();
+    if raw_amount_gross != amount_gross {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Refund amount must have at most 2 decimal places",
+        );
+    }
     if amount_gross <= Decimal::ZERO {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -15035,7 +15656,7 @@ async fn create_invoice_refund(
         );
     }
     let payment_method = body.payment_method.trim();
-    if !is_valid_invoice_payment_method(payment_method) || payment_method == "legacy_import" {
+    if !is_valid_invoice_refund_method(payment_method) || payment_method == "legacy_import" {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid refund method");
     }
     let refunded_on = match parse_optional_date(Some(body.refunded_on.as_str())) {
@@ -15374,14 +15995,14 @@ async fn reverse_invoice_refund(
         Ok(None) => crate::app_time::today(),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid reversal date"),
     };
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
-        "SELECT patient_id FROM invoices WHERE id = $1",
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
     .fetch_optional(&state.db)
     .await
     {
-        Ok(Some(patient_id)) => patient_id,
+        Ok(Some(value)) => value,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(e) => {
             tracing::error!(error = %e, invoice_id = %invoice_id, "load refund reversal access");
@@ -15405,11 +16026,21 @@ async fn reverse_invoice_refund(
             );
         }
     };
+    if let Some(order_id) = order_id
+        && let Err(e) = advance_rows::lock_order_advances(&mut transaction, order_id).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "lock order advances for refund reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse refund",
+        );
+    }
     let row = match sqlx::query(
         r#"SELECT refund.amount_gross, refund.payment_method,
                   refund.payment_reference, refund.refunded_on,
                   refund.transaction_type,
                   invoice.order_id, invoice.invoice_number, invoice.status,
+                  invoice.invoice_type,
                   invoice.total_vat, invoice.total_gross,
                   invoice.credited_amount, invoice.prepayment_applied_amount,
                   invoice.line_items, invoice.currency,
@@ -15439,6 +16070,18 @@ async fn reverse_invoice_refund(
             );
         }
     };
+    if matches!(
+        row.try_get::<String, _>("status")
+            .unwrap_or_default()
+            .as_str(),
+        "draft" | "cancelled"
+    ) {
+        return err(
+            StatusCode::CONFLICT,
+            "Refund reversals require an active released invoice",
+        );
+    }
+    let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
     if row
         .try_get::<String, _>("transaction_type")
         .unwrap_or_default()
@@ -15565,6 +16208,22 @@ async fn reverse_invoice_refund(
             "Failed to reverse refund",
         );
     }
+    let applied_advances = if invoice_type == "advance" {
+        match apply_advances_to_open_final_invoices(&mut transaction, invoice_id, auth.user_id)
+            .await
+        {
+            Ok(applied) => applied,
+            Err(e) => {
+                tracing::error!(error = %e, invoice_id = %invoice_id, "apply restored advance cash to open final invoices");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to reverse refund",
+                );
+            }
+        }
+    } else {
+        Vec::new()
+    };
     if let Err(error) = write_invoice_audit_tx(
         &mut transaction,
         auth.user_id,
@@ -15586,12 +16245,36 @@ async fn reverse_invoice_refund(
             "Failed to reverse refund",
         );
     }
+    if !applied_advances.is_empty()
+        && let Err(error) = advance_application::audit_applied_advances_tx(
+            &mut transaction,
+            auth.user_id,
+            "advance_refund_reversed",
+            &applied_advances,
+        )
+        .await
+    {
+        tracing::error!(%error, invoice_id = %invoice_id, "audit applied advances after refund reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse refund",
+        );
+    }
     if let Err(e) = transaction.commit().await {
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit refund reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to reverse refund",
         );
+    }
+    if !applied_advances.is_empty() {
+        advance_application::follow_up_applied_advances(
+            &state,
+            &auth,
+            "advance_refund_reversed",
+            &applied_advances,
+        )
+        .await;
     }
 
     crate::realtime::publish_invoice_event(
@@ -16160,13 +16843,13 @@ async fn download_invoice_zugferd_xml(
     if !can_read_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    let patient_id =
-        match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
+    let row =
+        match sqlx::query("SELECT patient_id, released_at, status FROM invoices WHERE id = $1")
             .bind(invoice_id)
             .fetch_optional(&state.db)
             .await
         {
-            Ok(Some(patient_id)) => patient_id,
+            Ok(Some(row)) => row,
             Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
             Err(error) => {
                 tracing::error!(%error, %invoice_id, "load zugferd access context");
@@ -16176,8 +16859,19 @@ async fn download_invoice_zugferd_xml(
                 );
             }
         };
+    let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
     if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
         return resp;
+    }
+    let released_at = row
+        .try_get::<Option<DateTime<Utc>>, _>("released_at")
+        .unwrap_or_default();
+    let status = row.try_get::<String, _>("status").unwrap_or_default();
+    if released_at.is_none() || status == "draft" {
+        return err(
+            StatusCode::CONFLICT,
+            "E-invoice is available only for released invoices",
+        );
     }
     let mut conn = match state.db.acquire().await {
         Ok(conn) => conn,
@@ -16609,11 +17303,69 @@ async fn create_dunning_event(
         }
     };
     // The event, the overdue status, the letter it sends and the audit row
-    // are one step.
+    // are one step. Re-lock the invoice row and re-check live balance inside
+    // the transaction so a concurrent payment/storno/credit note cannot race
+    // with dunning creation.
     let mut transaction = match state.db.begin().await {
         Ok(transaction) => transaction,
         Err(error) => return failed(error),
     };
+    let locked = match sqlx::query(
+        r#"SELECT status, due_date, total_gross, credited_amount,
+                  paid_amount, prepayment_applied_amount
+           FROM invoices
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(invoice_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => return failed(error),
+    };
+    let locked_status = locked.try_get::<String, _>("status").unwrap_or_default();
+    if matches!(locked_status.as_str(), "draft" | "paid" | "cancelled") {
+        return err(
+            StatusCode::CONFLICT,
+            "Invoice is no longer eligible for dunning",
+        );
+    }
+    let Some(locked_due_date) = locked
+        .try_get::<Option<NaiveDate>, _>("due_date")
+        .unwrap_or_default()
+        .filter(|value| *value < today)
+    else {
+        return err(
+            StatusCode::CONFLICT,
+            "Invoice is no longer overdue for dunning",
+        );
+    };
+    let locked_open_balance = (locked
+        .try_get::<Decimal, _>("total_gross")
+        .unwrap_or(Decimal::ZERO)
+        - locked
+            .try_get::<Decimal, _>("credited_amount")
+            .unwrap_or(Decimal::ZERO)
+        - locked
+            .try_get::<Decimal, _>("paid_amount")
+            .unwrap_or(Decimal::ZERO)
+        - locked
+            .try_get::<Decimal, _>("prepayment_applied_amount")
+            .unwrap_or(Decimal::ZERO))
+    .max(Decimal::ZERO);
+    let live_balance_due =
+        match advance_application::invoice_amount_to_pay_on(&mut *transaction, invoice_id).await {
+            Ok(value) => value.unwrap_or(locked_open_balance),
+            Err(error) => return failed(error),
+        };
+    if live_balance_due <= Decimal::ZERO {
+        return err(
+            StatusCode::CONFLICT,
+            "Invoice has no remaining unpaid balance for dunning",
+        );
+    }
     match dunning_blocks::is_blocked(&mut transaction, invoice_id).await {
         Ok(false) => {}
         Ok(true) => {
@@ -16643,8 +17395,8 @@ async fn create_dunning_event(
     .bind(invoice_id)
     .bind(body.level.clone())
     .bind(body.note.clone())
-    .bind(Some(due_date))
-    .bind(balance_due)
+    .bind(Some(locked_due_date))
+    .bind(live_balance_due)
     .bind(auth.user_id)
     .bind(payment_due_date)
     .fetch_one(&mut *transaction)
@@ -16688,8 +17440,8 @@ async fn create_dunning_event(
         serde_json::json!({
             "level": body.level,
             "dunning_event_id": dunning_event_id,
-            "balance_due": decimal_to_string(balance_due),
-            "due_date_snapshot": due_date.to_string(),
+            "balance_due": decimal_to_string(live_balance_due),
+            "due_date_snapshot": locked_due_date.to_string(),
             "payment_due_date": payment_due_date.to_string(),
             "letter_file_name": letter.file_name,
             "letter_sha256": letter_sha256,
@@ -16717,8 +17469,8 @@ async fn create_dunning_event(
             "dunning_event_id": dunning_event_id,
             "level": body.level,
             "status": "overdue",
-            "balance_due": decimal_to_string(balance_due),
-            "due_date_snapshot": due_date.to_string(),
+            "balance_due": decimal_to_string(live_balance_due),
+            "due_date_snapshot": locked_due_date.to_string(),
             "payment_due_date": payment_due_date.to_string(),
         }),
     )
@@ -16956,11 +17708,15 @@ async fn update_invoice_internal_note(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<UpdateInvoiceInternalNoteRequest>,
+    body: JsonBody<UpdateInvoiceInternalNoteRequest>,
 ) -> axum::response::Response {
     if !can_create_invoices(auth.role) && !can_manage_invoice_finance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let internal_note = match normalize_internal_note(body.internal_note.as_deref()) {
         Ok(value) => value,
         Err(_) => return internal_note_too_long(),
@@ -17052,20 +17808,35 @@ async fn update_invoice_visibility(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<UpdateInvoiceVisibilityRequest>,
+    body: JsonBody<UpdateInvoiceVisibilityRequest>,
 ) -> axum::response::Response {
     if !can_manage_invoice_visibility(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
 
+    let mut transaction = match state.db.begin().await {
+        Ok(transaction) => transaction,
+        Err(e) => {
+            tracing::error!(error = %e, invoice_id = %invoice_id, "begin invoice visibility update");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update invoice visibility",
+            );
+        }
+    };
     let current = match sqlx::query(
         r#"SELECT patient_id, portal_visible, hide_amounts_from_patient,
                   line_items_visible_to_patient, pdf_visible_to_patient
            FROM invoices
-           WHERE id = $1"#,
+           WHERE id = $1
+           FOR UPDATE"#,
     )
     .bind(invoice_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *transaction)
     .await
     {
         Ok(Some(row)) => row,
@@ -17130,12 +17901,12 @@ async fn update_invoice_visibility(
     .bind(pdf_visible)
     .bind(visibility_note.clone())
     .bind(auth.user_id)
-    .execute(&state.db)
+    .execute(&mut *transaction)
     .await
     {
         Ok(result) if result.rows_affected() > 0 => {
-            write_invoice_audit(
-                &state,
+            if let Err(e) = write_invoice_audit_tx(
+                &mut transaction,
                 auth.user_id,
                 "invoice_visibility_changed",
                 invoice_id,
@@ -17148,7 +17919,21 @@ async fn update_invoice_visibility(
                     "visibility_note": visibility_note,
                 }),
             )
-            .await;
+            .await
+            {
+                tracing::error!(error = %e, invoice_id = %invoice_id, "audit invoice visibility change");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update invoice visibility",
+                );
+            }
+            if let Err(e) = transaction.commit().await {
+                tracing::error!(error = %e, invoice_id = %invoice_id, "commit invoice visibility change");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update invoice visibility",
+                );
+            }
 
             crate::realtime::publish_invoice_event(
                 &state,
@@ -17580,6 +18365,12 @@ async fn update_invoice_status(
         return response;
     }
     let invoice_date = invoice_document_date(Utc::now());
+    if locked_released && due_date.is_some_and(|value| Some(value) != locked_due_date) {
+        return err(
+            StatusCode::CONFLICT,
+            "Due date cannot be changed after the invoice is released",
+        );
+    }
     let release_due_date = if releasing {
         let payment_term_days =
             match release::load_invoice_payment_term_days(&mut transaction).await {
@@ -17775,13 +18566,14 @@ async fn update_invoice_status(
                     payment_reference, received_on, note, created_by
                ) VALUES (
                     $1, 'payment', $2, 'legacy_import', 'legacy-status-api',
-                    CURRENT_DATE, 'Imported from deprecated invoice status payment field', $3
+                    $4, 'Imported from deprecated invoice status payment field', $3
                )
                RETURNING id"#,
         )
         .bind(invoice_id)
         .bind(payment_delta)
         .bind(auth.user_id)
+        .bind(crate::app_time::today())
         .fetch_one(&mut *transaction)
         .await
         {
@@ -17891,6 +18683,24 @@ async fn update_invoice_status(
     // without it.
     if releasing {
         if locked_invoice_type == "advance" {
+            match release::advance_on_closed_order(&mut transaction, invoice_id).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    return coded_err(
+                        StatusCode::CONFLICT,
+                        release::ADVANCE_ON_CLOSED_ORDER,
+                        "The order is already cancelled or completed; cancel this advance draft",
+                        json!({}),
+                    );
+                }
+                Err(error) => {
+                    tracing::error!(%error, %invoice_id, "check the order status of an advance");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to update invoice",
+                    );
+                }
+            }
             // A draft advance left behind when the final invoice was made
             // would bill the amount twice (QA 2026-11-01, X1 N1).
             match release::active_final_invoice_on_quote(&mut transaction, invoice_id).await {
@@ -18186,6 +18996,12 @@ async fn update_invoice_status(
                              JOIN quotes quote ON quote.id = allocation.quote_id
                              WHERE allocation.order_leistung_id = service.id
                                AND active_invoice.status <> 'cancelled'
+                               AND active_invoice.released_at IS NOT NULL
+                               AND active_invoice.invoice_type <> 'advance'
+                               AND NOT invoice_quote_line_credited(
+                                   active_invoice.id,
+                                   allocation.quote_line_index
+                               )
                              GROUP BY allocation.quote_id, allocation.quote_line_index,
                                       quote.line_items
                              HAVING SUM(allocation.quantity) >= COALESCE(
@@ -18368,6 +19184,28 @@ async fn update_invoice_status(
                     "Failed to update invoice",
                 );
             }
+            let legacy_applied_advances = if legacy_payment_transaction_id.is_some()
+                && locked_invoice_type == "advance"
+            {
+                match apply_advances_to_open_final_invoices(
+                    &mut transaction,
+                    invoice_id,
+                    auth.user_id,
+                )
+                .await
+                {
+                    Ok(applied) => applied,
+                    Err(e) => {
+                        tracing::error!(error = %e, invoice_id = %invoice_id, "apply legacy advance payment to open final invoices");
+                        return err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to update invoice",
+                        );
+                    }
+                }
+            } else {
+                Vec::new()
+            };
 
             // With the final cancelled and its deductions released, the
             // Storno reverses the credit notes its release issued on its
@@ -18653,6 +19491,13 @@ async fn update_invoice_status(
                     "final_invoice_released",
                     &applied_advances,
                 )
+                .await?;
+                advance_application::audit_applied_advances_tx(
+                    &mut transaction,
+                    auth.user_id,
+                    "advance_paid",
+                    &legacy_applied_advances,
+                )
                 .await
             }
             .await;
@@ -18686,6 +19531,15 @@ async fn update_invoice_status(
                 &applied_advances,
             )
             .await;
+            if !legacy_applied_advances.is_empty() {
+                advance_application::follow_up_applied_advances(
+                    &state,
+                    &auth,
+                    "advance_paid",
+                    &legacy_applied_advances,
+                )
+                .await;
+            }
             for credit in &advance_credit_notes {
                 credit.publish(&state, auth.user_id).await;
             }
@@ -18770,7 +19624,11 @@ async fn update_invoice_status(
                 )
                 .await
             {
-                return resp;
+                tracing::error!(
+                    %invoice_id,
+                    status = %resp.status(),
+                    "invoice status committed, but reimbursed financial document follow-up failed"
+                );
             }
 
             crate::realtime::publish_invoice_event(
@@ -18819,8 +19677,9 @@ async fn update_invoice_status(
 #[cfg(test)]
 mod tests {
     use super::{
-        InvoicePdfAgency, InvoicePdfContext, build_invoice_pdf, document, invoice_pdf_filename,
-        invoice_pdf_footer_line,
+        INVOICE_PDF_CONTENT_WIDTH_MM, InvoicePdfAgency, InvoicePdfContext, build_invoice_pdf,
+        document, invoice_pdf_filename, invoice_pdf_footer_line, invoice_pdf_text_width_mm,
+        wrap_invoice_url_lines,
     };
     use chrono::{NaiveDate, Utc};
     use uuid::Uuid;
@@ -18906,12 +19765,35 @@ mod tests {
     fn the_pay_link_prints_as_qr_code_with_caption_and_link() {
         let mut context = sample_context();
         context.language = "de".to_string();
-        let url = format!("https://console.gmed-health.com/pay/{}", "ab".repeat(32));
+        let url = format!(
+            "https://console-dev.gmed-health.com/pay/{}",
+            "ab".repeat(32)
+        );
         context.pay_link_url = Some(url.clone());
         let text = pdf_text(&context);
         assert!(text.contains("Online bezahlen"), "{text}");
         assert!(text.contains("QR-Code scannen oder Link öffnen"), "{text}");
-        assert!(text.contains(&url), "{text}");
+        let joined: String = text.split_whitespace().collect();
+        assert!(joined.contains(&url), "{text}");
+        let max_width = INVOICE_PDF_CONTENT_WIDTH_MM - 29.0;
+        for line in wrap_invoice_url_lines(&url, 7.5, max_width) {
+            assert!(
+                invoice_pdf_text_width_mm(&line, 7.5) <= max_width,
+                "line overflows right margin: {line}"
+            );
+        }
+        let long_url = format!(
+            "https://console-staging-long-domain.gmed-health.com/pay/{}",
+            "ab".repeat(32)
+        );
+        let wrapped = wrap_invoice_url_lines(&long_url, 7.5, max_width);
+        assert!(wrapped.len() >= 2, "{wrapped:?}");
+        for line in &wrapped {
+            assert!(
+                invoice_pdf_text_width_mm(line, 7.5) <= max_width,
+                "wrapped line overflows right margin: {line}"
+            );
+        }
 
         context.pay_link_url = None;
         assert!(!pdf_text(&context).contains("Online bezahlen"));

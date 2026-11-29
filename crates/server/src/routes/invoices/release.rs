@@ -62,6 +62,28 @@ pub(super) async fn cancelled_services_on_draft(
         .collect())
 }
 
+/// Error code of an advance draft refused because its order is already cancelled or completed.
+pub(super) const ADVANCE_ON_CLOSED_ORDER: &str = "advance_on_closed_order";
+
+/// Whether the order linked to an advance draft is already cancelled or completed.
+pub(super) async fn advance_on_closed_order(
+    conn: &mut PgConnection,
+    invoice_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM invoices advance
+               JOIN orders o ON o.id = advance.order_id
+               WHERE advance.id = $1
+                 AND o.status IN ('cancelled', 'completed')
+           )"#,
+    )
+    .bind(invoice_id)
+    .fetch_one(conn)
+    .await
+}
+
 /// Error code of an advance draft refused because a final invoice bills its quote.
 pub(super) const ADVANCE_BESIDE_FINAL: &str = "advance_beside_final_invoice";
 
@@ -99,7 +121,7 @@ pub(super) async fn advance_exceeds_unbilled_quote(
     invoice_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
     let Some(advance) = sqlx::query(
-        r#"SELECT advance.total_gross, quote.id AS quote_id, quote.line_items
+        r#"SELECT advance.total_gross, quote.id AS quote_id, quote.order_id, quote.line_items
            FROM invoices advance
            JOIN quotes quote ON quote.id = advance.quote_id
            WHERE advance.id = $1"#,
@@ -111,14 +133,41 @@ pub(super) async fn advance_exceeds_unbilled_quote(
         return Ok(false);
     };
     let quote_id: Uuid = advance.try_get("quote_id")?;
+    let order_id: Uuid = advance.try_get("order_id")?;
     let billed = billed_quote_lines(conn, quote_id).await?;
-    if billed.is_empty() {
+    let cancelled: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM order_leistungen WHERE order_id = $1 AND status = 'cancelled'",
+    )
+    .bind(order_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let existing_advances: Decimal = sqlx::query_scalar(
+        r#"SELECT COALESCE(SUM(GREATEST(
+               other.total_gross - other.credited_amount - COALESCE(allocated.amount, 0),
+               0
+           )), 0)::NUMERIC
+           FROM invoices other
+           LEFT JOIN LATERAL (
+               SELECT SUM(allocation.amount_gross) AS amount
+               FROM invoice_prepayment_allocations allocation
+               WHERE allocation.advance_invoice_id = other.id
+           ) allocated ON TRUE
+           WHERE other.quote_id = $1
+             AND other.id <> $2
+             AND other.invoice_type = 'advance'
+             AND other.status NOT IN ('draft', 'cancelled')"#,
+    )
+    .bind(quote_id)
+    .bind(invoice_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if billed.is_empty() && cancelled.is_empty() && existing_advances <= Decimal::ZERO {
         return Ok(false);
     }
     let lines: Value = advance.try_get("line_items")?;
-    let unbilled = unbilled_quote_gross(&lines, &billed, &[]);
+    let unbilled = unbilled_quote_gross(&lines, &billed, &cancelled);
     let total: Decimal = advance.try_get("total_gross")?;
-    Ok(total.round_cents() > unbilled)
+    Ok((existing_advances + total).round_cents() > unbilled)
 }
 
 async fn billed_quote_lines(

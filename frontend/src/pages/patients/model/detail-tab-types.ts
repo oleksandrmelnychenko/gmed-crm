@@ -41,6 +41,8 @@ export type AppointmentItem = {
   status: string;
   provider_name?: string | null;
   doctor_name?: string | null;
+  order_id?: string | null;
+  order_number?: string | null;
   /** The booked interpreter and their answer; `null` on a blocked slot. */
   interpreter_id?: string | null;
   interpreter_response?: string | null;
@@ -214,6 +216,7 @@ export type InvoiceItem = {
   credit_balance?: string | null;
   order_number?: string | null;
   quote_number?: string | null;
+  notes?: string | null;
   portal_visible?: boolean;
   hide_amounts_from_patient?: boolean;
   line_items_visible_to_patient?: boolean;

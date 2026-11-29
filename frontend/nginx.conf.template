@@ -22,6 +22,8 @@ server {
     proxy_pass $gmed_backend_upstream;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     add_header Referrer-Policy no-referrer always;
@@ -33,6 +35,8 @@ server {
     proxy_read_timeout 120s;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
   }
@@ -43,6 +47,34 @@ server {
     proxy_read_timeout 180s;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  # Multi-page invoice OCR runs on CPU and may take up to 190s in the parser.
+  location = /api/v1/invoices/import-preview {
+    client_max_body_size 30m;
+    proxy_pass $gmed_backend_upstream;
+    proxy_read_timeout 210s;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  # Invoice document upload may validate structured XML through the parser.
+  location = /api/v1/invoices/import-document {
+    client_max_body_size 30m;
+    proxy_pass $gmed_backend_upstream;
+    proxy_read_timeout 120s;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
   }
@@ -54,6 +86,8 @@ server {
     proxy_pass $gmed_backend_upstream;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Upgrade $http_upgrade;

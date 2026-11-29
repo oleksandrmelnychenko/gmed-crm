@@ -9,7 +9,7 @@
 # shared_vocabulary.json per model) and is mounted read-only; a routed package
 # that is missing falls back to the baseline with a warning.
 #
-# Roll back: move /home/gmed/mt-models-ft away and rerun
+# Roll back: move /opt/gmed/mt-models-ft away and rerun
 # `sudo -n /opt/gmed/repo/scripts/deploy-prod.sh --upgrade-only`.
 
 services:
@@ -19,7 +19,7 @@ services:
       MT_MODEL_ROUTES: "de>uk:de-zle-opus_ft_clean_0_3,uk>de:zle-de-opus_ft_clean_0_3,ru>de:zle-de-opus_ft_clean_0_3"
     volumes:
       - type: bind
-        source: /home/gmed/mt-models-ft
+        source: /opt/gmed/mt-models-ft
         target: /app/mt-models-ft
         read_only: true
         bind:

@@ -727,9 +727,10 @@ async fn users_list_exposes_second_factor_session_and_reset_state() {
 /// unlock has to lift it.
 #[tokio::test]
 async fn users_list_shows_a_sign_in_pause_and_the_unlock_lifts_it() {
-    let Some((app, pool, admin_id)) = test_context().await else {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
         return;
     };
+    let (app, pool, admin_id) = (ctx.app, ctx.pool, ctx.admin_id);
     let bearer = auth_header_for(admin_id, "ceo");
     let target_id = seed_user(&pool, "users-api-paused", "sales").await;
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
@@ -741,7 +742,7 @@ async fn users_list_shows_a_sign_in_pause_and_the_unlock_lifts_it() {
         r#"INSERT INTO login_attempt_throttle (subject_hash, ip_hash, lock_level, locked_until)
            VALUES ($1, 'users-api-paused-address', 1, now() + interval '30 minutes')"#,
     )
-    .bind(gmed_server::auth::login_throttle::subject_hash(&email))
+    .bind(ctx.state.audit_sender.hash_login_subject(&email))
     .execute(&pool)
     .await
     .unwrap();

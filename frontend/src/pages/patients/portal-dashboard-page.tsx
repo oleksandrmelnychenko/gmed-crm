@@ -128,7 +128,7 @@ function isOpenInvoice(invoice: PortalInvoiceItem) {
   // A third party's invoice, and the other parent's for a parent who does not
   // pay it, are not the viewer's to pay (owner decisions 2026-11-12, 2026-11-13).
   if (portalInvoiceIsThirdParty(invoice)) return false;
-  if (invoiceAmountsVisible(invoice)) return Number(invoice.balance_due ?? 0) > 0;
+  if (invoiceAmountsVisible(invoice)) return Number(invoice.amount_to_pay ?? invoice.balance_due ?? 0) > 0;
   return ["sent", "partially_paid", "overdue"].includes(invoice.display_status ?? invoice.status);
 }
 
@@ -580,7 +580,7 @@ function usePatientDashboardPageContent() {
                     <StatusChip tone={isOpenInvoice(item) ? "warning" : "success"}>
                       {t.portal_dashboard_open}:{" "}
                       {invoiceAmountsVisible(item)
-                        ? formatPortalCurrency(item.balance_due, item.currency)
+                        ? formatPortalCurrency(item.amount_to_pay ?? item.balance_due, item.currency)
                         : t.portal_invoices_hidden}
                     </StatusChip>
                   )}
@@ -632,7 +632,7 @@ function usePatientDashboardPageContent() {
                           item.kind === "recommendation" ? <PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip> : <PortalDateChip timestamp={item.due_at} />
                         ) : null}
                         {item.amount ? (
-                          <StatusChip tone="warning">{t.portal_dashboard_amount}: {formatPortalCurrency(item.amount)}</StatusChip>
+                          <StatusChip tone="warning">{t.portal_dashboard_amount}: {formatPortalCurrency(item.amount, item.currency)}</StatusChip>
                         ) : null}
                       </div>
                     ) : null}

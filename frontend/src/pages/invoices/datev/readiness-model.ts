@@ -5,7 +5,10 @@ export type ReadinessCheck = { id: "company" | "numbers" | "modules" | "version"
 
 export function profileNumbersValid(profile: DatevProfile) {
   return (!profile.consultant_number && !profile.client_number)
-    || (/^\d{1,7}$/.test(profile.consultant_number) && /^\d{1,5}$/.test(profile.client_number));
+    || (/^\d{1,7}$/.test(profile.consultant_number)
+      && Number(profile.consultant_number) > 0
+      && /^\d{1,5}$/.test(profile.client_number)
+      && Number(profile.client_number) > 0);
 }
 
 // These checks describe declared preparation, never externally granted access.

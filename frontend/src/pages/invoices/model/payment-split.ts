@@ -36,19 +36,52 @@ export function paymentSplitOffered(categories: AdvanceCategory[] | undefined, a
   return open.length > 1 && toCents(amount) > 0 && toCents(amount) < openTotal;
 }
 
-/** Pro rata over the open amounts, the last category taking the cents. */
+/** Pro rata over the open amounts in integer cents (largest-remainder), strictly within [0, open_gross]. */
 export function proRataSplit(categories: AdvanceCategory[] | undefined, amount: number): PaymentSplitValues {
   const open = openCategories(categories);
-  const total = open.reduce((sum, category) => sum + Number(category.open_gross), 0);
   const values: PaymentSplitValues = {};
-  let left = roundCents(amount);
-  open.forEach((category, index) => {
-    const share = index === open.length - 1 || total <= 0
-      ? left
-      : roundCents((amount * Number(category.open_gross)) / total);
-    left = roundCents(left - share);
-    values[categoryKey(category)] = moneyInputText(share);
+  if (open.length === 0) return values;
+
+  const caps = open.map((category) => toCents(Number(category.open_gross)));
+  const totalCap = caps.reduce((sum, cap) => sum + cap, 0);
+  const targetCents = Math.max(0, Math.min(Number.isFinite(amount) ? toCents(amount) : 0, totalCap));
+
+  if (totalCap <= 0 || targetCents === 0) {
+    open.forEach((category) => {
+      values[categoryKey(category)] = moneyInputText(0);
+    });
+    return values;
+  }
+
+  const denom = BigInt(totalCap);
+  const target = BigInt(targetCents);
+  const items = open.map((category, index) => {
+    const numerator = target * BigInt(caps[index]);
+    const share = Math.min(caps[index], Number(numerator / denom));
+    return {
+      category,
+      index,
+      cap: caps[index],
+      share,
+      remainder: numerator % denom,
+    };
   });
+
+  let leftover = targetCents - items.reduce((sum, item) => sum + item.share, 0);
+  if (leftover > 0) {
+    const ranked = items
+      .filter((item) => item.share < item.cap)
+      .sort((a, b) => (b.remainder > a.remainder ? 1 : b.remainder < a.remainder ? -1 : a.index - b.index));
+    for (const item of ranked) {
+      if (leftover <= 0) break;
+      item.share += 1;
+      leftover -= 1;
+    }
+  }
+
+  for (const item of items) {
+    values[categoryKey(item.category)] = moneyInputText(item.share / 100);
+  }
   return values;
 }
 

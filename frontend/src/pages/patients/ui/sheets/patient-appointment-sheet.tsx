@@ -80,8 +80,17 @@ function doctorLabel(doctor: DoctorOption, lang: SpecializationLabelLang) {
   return specialty ? `${doctor.name} (${specialty})` : doctor.name;
 }
 
+type PatientOrderOption = {
+  id: string;
+  order_number: string;
+  status: string;
+  intake_state?: string | null;
+  needs_description?: string | null;
+};
+
 type FormState = {
   title: string;
+  orderId: string;
   appointmentType: AppointmentKind;
   carePathKind: CarePathKind;
   providerId: string;
@@ -100,9 +109,10 @@ type PatientAppointmentFormSetter = (
   value: FormState | ((current: FormState) => FormState),
 ) => void;
 
-function blankForm(): FormState {
+function blankForm(defaultOrderId = ""): FormState {
   return {
     title: "",
+    orderId: defaultOrderId,
     appointmentType: "medical",
     carePathKind: "regular",
     providerId: "",
@@ -120,19 +130,22 @@ const appointmentTextareaClassName = cn(textareaClass, "min-h-[96px]");
 
 export function PatientAppointmentSheet({
   patientId,
+  defaultOrderId,
   open,
   onOpenChange,
   onSaved,
 }: {
   patientId: string;
+  defaultOrderId?: string;
   open: boolean;
   onOpenChange: (value: boolean) => void;
   onSaved: () => void;
 }) {
   return (
     <PatientAppointmentSheetContent
-      key={`${patientId}:${open ? "open" : "closed"}`}
+      key={`${patientId}:${defaultOrderId ?? ""}:${open ? "open" : "closed"}`}
       patientId={patientId}
+      defaultOrderId={defaultOrderId}
       open={open}
       onOpenChange={onOpenChange}
       onSaved={onSaved}
@@ -142,15 +155,24 @@ export function PatientAppointmentSheet({
 
 function PatientAppointmentBasicsSection({
   form,
+  orders,
+  ordersLoading,
   providers,
   setForm,
   l,
+  lang,
 }: {
   form: FormState;
+  orders: PatientOrderOption[];
+  ordersLoading: boolean;
   providers: ProviderSummary[];
   setForm: PatientAppointmentFormSetter;
   l: PatientAppointmentText;
+  lang: string;
 }) {
+  const de = lang === "de";
+  const showUnlinkedPortalWarning =
+    form.appointmentType !== "internal" && !form.orderId && orders.length > 0;
   return (
     <FormSection icon={CalendarDays} title={l("patients_appointment")}>
       <FormField label={l("patients_title")} htmlFor="patient-appointment-title">
@@ -164,6 +186,49 @@ function PatientAppointmentBasicsSection({
           required
         />
       </FormField>
+
+      <FormField
+        label={de ? "Auftrag" : "Заказ"}
+        htmlFor="patient-appointment-order"
+      >
+        <NativeComboboxSelect
+          id="patient-appointment-order"
+          value={form.orderId}
+          disabled={ordersLoading && orders.length === 0}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, orderId: event.target.value }))
+          }
+          className={cn("w-full", selectClass)}
+        >
+          <option value="">
+            {ordersLoading
+              ? de
+                ? "Aufträge werden geladen…"
+                : "Загружаем заказы…"
+              : de
+                ? "Ohne Auftrag (außerhalb eines Behandlungsplans)"
+                : "Без заказа (вне плана лечения)"}
+          </option>
+          {orders.map((order) => {
+            const summary = order.needs_description?.trim();
+            return (
+              <option key={order.id} value={order.id}>
+                {summary ? `${order.order_number} · ${summary}` : order.order_number}
+              </option>
+            );
+          })}
+        </NativeComboboxSelect>
+      </FormField>
+      {showUnlinkedPortalWarning ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+        >
+          {de
+            ? "Ohne zugeordneten Auftrag erscheint dieser Termin nicht im Behandlungsplan und ist sofort im Patientenportal sichtbar. Wählen Sie einen Auftrag, um die Planfreigabe beizubehalten."
+            : "Без привязки к заказу этот приём не попадёт в план лечения и сразу станет виден в портале пациента. Выберите заказ, чтобы приём публиковался только после показа плана."}
+        </div>
+      ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">
         <FormField label={l("patients_appointment_type")} htmlFor="patient-appointment-type">
@@ -436,19 +501,23 @@ function PatientAppointmentAdditionalSection({
 
 function PatientAppointmentSheetContent({
   patientId,
+  defaultOrderId,
   open,
   onOpenChange,
   onSaved,
 }: {
   patientId: string;
+  defaultOrderId?: string;
   open: boolean;
   onOpenChange: (value: boolean) => void;
   onSaved: () => void;
 }) {
   const { t, lang } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
-  const [form, setForm] = useState<FormState>(blankForm);
+  const [form, setForm] = useState<FormState>(() => blankForm(defaultOrderId ?? ""));
   const [busy, setBusy] = useState(false);
+  const [orders, setOrders] = useState<PatientOrderOption[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [providersLoading, setProvidersLoading] = useState(false);
   const taxonomyNodes = useProviderTaxonomyNodes();
@@ -477,6 +546,7 @@ function PatientAppointmentSheetContent({
 
     let active = true;
     setProvidersLoading(true);
+    setOrdersLoading(true);
     void apiFetch<ProviderSummary[]>("/providers", {
       cacheTtlMs: 60_000,
       forceFresh: true,
@@ -491,10 +561,38 @@ function PatientAppointmentSheetContent({
         if (active) setProvidersLoading(false);
       });
 
+    void apiFetch<PatientOrderOption[]>(`/orders?patient_id=${patientId}`, {
+      forceFresh: true,
+    })
+      .then((rows) => {
+        if (!active) return;
+        const openOrders = (Array.isArray(rows) ? rows : []).filter(
+          (order) =>
+            order.status !== "cancelled" &&
+            order.status !== "completed" &&
+            order.intake_state !== "draft",
+        );
+        setOrders(openOrders);
+        // Auto-link when there is a single active order so appointments from
+        // the patient card stay inside the treatment plan and respect portal
+        // release gating instead of leaking immediately to the patient portal.
+        if (!defaultOrderId && openOrders.length === 1) {
+          setForm((current) =>
+            current.orderId ? current : { ...current, orderId: openOrders[0].id },
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setOrders([]);
+      })
+      .finally(() => {
+        if (active) setOrdersLoading(false);
+      });
+
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [defaultOrderId, open, patientId]);
 
   useEffect(() => {
     if (!form.providerId) return;
@@ -538,6 +636,7 @@ function PatientAppointmentSheetContent({
         method: "POST",
         body: JSON.stringify({
           patient_id: patientId,
+          order_id: form.orderId || null,
           provider_id: form.providerId || null,
           doctor_id: form.doctorId || null,
           owner_user_id: null,
@@ -601,9 +700,12 @@ function PatientAppointmentSheetContent({
     >
       <PatientAppointmentBasicsSection
         form={form}
+        orders={orders}
+        ordersLoading={ordersLoading}
         providers={providers}
         setForm={setForm}
         l={l}
+        lang={lang}
       />
       <PatientAppointmentScheduleSection
         doctors={doctors}

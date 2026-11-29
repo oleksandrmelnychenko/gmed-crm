@@ -62,11 +62,11 @@ use uuid::Uuid;
 
 use super::{
     CreateInvoiceLineSelection, InvoiceCreationSnapshot, MoneyInput,
-    build_invoice_snapshot_with_approved_package_overages, build_selected_invoice_snapshot,
+    build_invoice_snapshot_with_approved_package_overages_on, build_selected_invoice_snapshot_on,
     can_access_patient, can_create_invoices, can_manage_invoice_finance, can_read_invoices,
     compute_invoice_line_parts, decimal_to_string, ensure_patient_access, err,
     invoice_json_decimal, invoice_snapshot_has_package_overage, link_package_consumptions_tx,
-    load_allocated_quote_quantities, load_invoice_detail, load_quote_invoice_context,
+    load_allocated_quote_quantities_on, load_invoice_detail, load_quote_invoice_context_on,
     package_overage_description, payer, write_invoice_audit_tx,
 };
 use crate::audit;
@@ -382,8 +382,9 @@ pub(crate) async fn compute_order_settlement(
     .await?;
 
     // What the order's non-cancelled settlement invoices (drafts included)
-    // already bill, line by line; legacy lines without a service link are
-    // matched by name, price and VAT rate.
+    // already bill, line by line, excluding fully-credited invoices and lines
+    // credited in full; legacy lines without a service link are matched by
+    // name, price and VAT rate.
     let invoiced_lines = sqlx::query_scalar::<_, Value>(
         r#"SELECT item.value
            FROM invoices invoice
@@ -394,6 +395,31 @@ pub(crate) async fn compute_order_settlement(
            WHERE invoice.order_id = $1
              AND invoice.invoice_type <> 'advance'
              AND invoice.status <> 'cancelled'
+             AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
+             AND (
+                 COALESCE(item.value ->> 'quote_line_index', '') !~ '^[0-9]+$'
+                 OR NOT invoice_quote_line_credited(
+                     invoice.id,
+                     (item.value ->> 'quote_line_index')::INTEGER
+                 )
+             )
+             AND (
+                 COALESCE(NULLIF(item.value ->> 'line_gross', '')::NUMERIC, 0) <= 0
+                 OR COALESCE(NULLIF(item.value ->> 'line_gross', '')::NUMERIC, 0) > COALESCE((
+                     SELECT SUM(
+                         CASE WHEN credit.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                         * COALESCE(NULLIF(credit_line.value ->> 'line_gross', '')::NUMERIC, 0)
+                     )
+                     FROM invoice_credit_note_transactions credit
+                     CROSS JOIN LATERAL jsonb_array_elements(
+                         CASE WHEN jsonb_typeof(credit.line_items) = 'array'
+                              THEN credit.line_items ELSE '[]'::jsonb END
+                     ) AS credit_line(value)
+                     WHERE credit.invoice_id = invoice.id
+                       AND NULLIF(credit_line.value ->> 'invoice_line_index', '')::INTEGER
+                           = (item.position - 1)::INTEGER
+                 ), 0)
+             )
            ORDER BY invoice.issued_at, invoice.created_at, invoice.id, item.position"#,
     )
     .bind(order_id)
@@ -449,6 +475,7 @@ pub(crate) async fn compute_order_settlement(
                  AND invoice.released_at IS NOT NULL
                  AND invoice.status <> 'cancelled'
                  AND invoice.invoice_type <> 'advance'
+                 AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
                  AND COALESCE(item.value ->> 'source_order_leistung_id', '') <> ''
            ), credited AS (
                SELECT credit.invoice_id,
@@ -573,7 +600,7 @@ pub(crate) async fn compute_order_settlement(
             status: status.clone(),
             due_in_full,
             is_cost_passthrough,
-            uninvoiced_quantity: if status == "invoiced" {
+            uninvoiced_quantity: if status == "invoiced" && !accrued {
                 Decimal::ZERO
             } else {
                 (quantity - allocated).max(Decimal::ZERO)
@@ -1790,6 +1817,7 @@ async fn create_termination_final_invoice(
                  WHERE invoice.quote_id = quote.id
                    AND invoice.invoice_type = 'final'
                    AND invoice.status <> 'cancelled'
+                   AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
              )
            ORDER BY quote.created_at DESC, quote.id DESC
            LIMIT 1
@@ -1809,15 +1837,16 @@ async fn create_termination_final_invoice(
         total_gross: Decimal::ZERO,
         line_items: Value::Array(Vec::new()),
         allocations: Vec::new(),
+        consumption_ids: Vec::new(),
     };
     let mut invoice_quote_id = None;
     if let Some(quote_id) = anchor_quote_id {
-        let context = match load_quote_invoice_context(&state, quote_id).await {
+        let context = match load_quote_invoice_context_on(&mut transaction, quote_id).await {
             Ok(Some(value)) => value,
             Ok(None) => return err(StatusCode::CONFLICT, "Quote changed; reload and try again"),
             Err(response) => return response,
         };
-        let allocated = match load_allocated_quote_quantities(&state, quote_id).await {
+        let allocated = match load_allocated_quote_quantities_on(&mut transaction, quote_id).await {
             Ok(value) => value,
             Err(response) => return response,
         };
@@ -1862,8 +1891,8 @@ async fn create_termination_final_invoice(
             });
         }
         if !selections.is_empty() {
-            snapshot = match build_selected_invoice_snapshot(
-                &state,
+            snapshot = match build_selected_invoice_snapshot_on(
+                &mut transaction,
                 &context,
                 "final",
                 Some(selections.as_slice()),
@@ -1974,8 +2003,8 @@ async fn create_termination_final_invoice(
     // A cancelled order's quote already brought them along.
     if !invoice_snapshot_has_package_overage(&snapshot) {
         let line_items = snapshot.line_items.as_array().cloned().unwrap_or_default();
-        let with_overages = match build_invoice_snapshot_with_approved_package_overages(
-            &state,
+        let with_overages = match build_invoice_snapshot_with_approved_package_overages_on(
+            &mut transaction,
             patient_id,
             order_id,
             None,
@@ -2126,9 +2155,10 @@ async fn create_termination_final_invoice(
             );
         }
     }
-    if invoice_snapshot_has_package_overage(&snapshot)
+    if !snapshot.consumption_ids.is_empty()
         && let Err(error) =
-            link_package_consumptions_tx(&mut transaction, invoice_id, patient_id, order_id).await
+            link_package_consumptions_tx(&mut transaction, invoice_id, &snapshot.consumption_ids)
+                .await
     {
         return failed(error);
     }
@@ -2204,11 +2234,15 @@ async fn settle_termination_settlement(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
-    Json(body): Json<SettleTerminationSettlementRequest>,
+    body: super::JsonBody<SettleTerminationSettlementRequest>,
 ) -> axum::response::Response {
     if !can_manage_invoice_finance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let patient_id = match load_settlement_patient(&state, order_id).await {
         Ok(value) => value,
         Err(response) => return response,

@@ -102,13 +102,16 @@ async fn list_ready_concierge_services(
            LEFT JOIN appointments appointment ON appointment.id = service.appointment_id
            LEFT JOIN orders linked_order
              ON linked_order.id = COALESCE(service.order_id, appointment.order_id)
-           -- A live draft that already bills the service (F-C8).
+           -- A live draft or uncredited invoice that already bills the service (F-C8).
            LEFT JOIN LATERAL (
                SELECT link.invoice_id
                FROM invoice_concierge_service_lines link
                JOIN invoices invoice ON invoice.id = link.invoice_id
                WHERE link.concierge_service_id = service.id
                  AND invoice.status <> 'cancelled'
+                 AND (invoice.status = 'draft'
+                      OR invoice.total_gross <= 0
+                      OR invoice.credited_amount < invoice.total_gross)
                ORDER BY link.created_at DESC
                LIMIT 1
            ) reservation ON true
@@ -126,6 +129,9 @@ async fn list_ready_concierge_services(
                JOIN invoices invoice ON invoice.id = allocation.patient_invoice_id
                WHERE receipt_service.concierge_service_id = service.id
                  AND invoice.status <> 'cancelled'
+                 AND (invoice.status = 'draft'
+                      OR invoice.total_gross <= 0
+                      OR invoice.credited_amount < invoice.total_gross)
                ORDER BY allocation.created_at DESC
                LIMIT 1
            ) receipt_rebilling ON true

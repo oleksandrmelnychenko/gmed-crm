@@ -318,20 +318,44 @@ async fn audit_contexts(pool: &PgPool, user_id: Uuid, peer_id: Uuid, action: &st
     .unwrap()
 }
 
-async fn upsert_message_key(app: &axum::Router, bearer: &str, public_key: &[u8]) -> Value {
-    let (status, payload) = json_request(
-        app,
-        "POST",
-        "/api/v1/messages/e2e-key",
-        bearer,
-        Some(json!({
-            "algorithm": "p256-hkdf-aes256gcm-v1",
-            "public_key": BASE64.encode(public_key),
-        })),
+async fn seed_legacy_message_key(pool: &PgPool, user_id: Uuid, public_key: &[u8]) -> Value {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(public_key);
+    let fingerprint = hex::encode(hasher.finalize());
+    sqlx::query(
+        "UPDATE user_message_keys SET is_active = false WHERE user_id = $1 AND revoked_at IS NULL",
     )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    payload
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let row = sqlx::query(
+        r#"INSERT INTO user_message_keys (user_id, fingerprint, algorithm, public_key, is_active)
+           VALUES ($1, $2, 'p256-hkdf-aes256gcm-v1', $3, true)
+           RETURNING id, user_id, fingerprint, algorithm, public_key, is_active, created_at"#,
+    )
+    .bind(user_id)
+    .bind(&fingerprint)
+    .bind(public_key)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    json!({
+        "id": row.try_get::<Uuid, _>("id").unwrap(),
+        "user_id": user_id,
+        "fingerprint": fingerprint,
+        "algorithm": "p256-hkdf-aes256gcm-v1",
+        "public_key": BASE64.encode(public_key),
+        "is_active": true,
+    })
+}
+
+fn seal_legacy_e2e(key: &[u8; 32], nonce: &[u8; 12], plaintext: &[u8]) -> Vec<u8> {
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
+    let cipher = Aes256Gcm::new_from_slice(key).unwrap();
+    let nonce = Nonce::from(*nonce);
+    cipher.encrypt(&nonce, plaintext).unwrap()
 }
 
 #[tokio::test]
@@ -458,13 +482,31 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
     let patient_auth = auth_header_for(patient_user_id, "patient");
     let pm_auth = auth_header_for(patient_manager_id, "patient_manager");
 
-    let patient_key = upsert_message_key(&app, &patient_auth, &[1u8; 65]).await;
-    let pm_key = upsert_message_key(&app, &pm_auth, &[2u8; 65]).await;
+    // New E2E device key registration and new E2E message sends are retired (410 Gone).
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/v1/messages/e2e-key",
+        &patient_auth,
+        Some(json!({
+            "algorithm": "p256-hkdf-aes256gcm-v1",
+            "public_key": BASE64.encode([1u8; 65]),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE);
 
-    let nonce = BASE64.encode([9u8; 12]);
-    let salt = BASE64.encode([7u8; 16]);
-    let ciphertext = BASE64.encode(b"opaque-e2e-ciphertext");
-    let (status, body) = json_request(
+    let patient_key = seed_legacy_message_key(&pool, patient_user_id, &[1u8; 65]).await;
+    let pm_key = seed_legacy_message_key(&pool, patient_manager_id, &[2u8; 65]).await;
+
+    let nonce_bytes = [9u8; 12];
+    let salt_bytes = [7u8; 16];
+    let raw_key = [0x42_u8; 32];
+    let ciphertext_bytes = seal_legacy_e2e(&raw_key, &nonce_bytes, b"legacy e2e text");
+    let nonce = BASE64.encode(nonce_bytes);
+    let salt = BASE64.encode(salt_bytes);
+    let ciphertext = BASE64.encode(&ciphertext_bytes);
+    let (status, _) = json_request(
         &app,
         "POST",
         &format!("/api/v1/messages/{patient_manager_id}"),
@@ -479,8 +521,25 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["is_e2e"], true);
+    assert_eq!(status, StatusCode::GONE);
+
+    // Pre-existing legacy E2E rows in the database remain readable for rescue.
+    sqlx::query(
+        r#"INSERT INTO direct_messages (
+               from_user, to_user, e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
+               sender_key_fingerprint, recipient_key_fingerprint
+           ) VALUES ($1, $2, 'p256-hkdf-aes256gcm-v1', $3, $4, $5, $6, $7)"#,
+    )
+    .bind(patient_user_id)
+    .bind(patient_manager_id)
+    .bind(&ciphertext_bytes)
+    .bind(nonce_bytes.as_slice())
+    .bind(salt_bytes.as_slice())
+    .bind(patient_key["fingerprint"].as_str().unwrap())
+    .bind(pm_key["fingerprint"].as_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let (status, conversation) = json_request(
         &app,
@@ -495,7 +554,7 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
     let e2e_message = messages
         .iter()
         .find(|item| item["is_e2e"] == true)
-        .expect("expected e2e message in conversation");
+        .expect("expected legacy e2e message in conversation");
     assert!(e2e_message["message"].is_null());
     assert_eq!(
         e2e_message["sender_key_fingerprint"],
@@ -506,33 +565,6 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
         pm_key["fingerprint"]
     );
     assert_eq!(e2e_message["e2e_ciphertext"], ciphertext);
-
-    let row = sqlx::query(
-        r#"SELECT message, message_ciphertext, e2e_ciphertext
-           FROM direct_messages
-           WHERE from_user = $1
-             AND to_user = $2
-           ORDER BY created_at DESC
-           LIMIT 1"#,
-    )
-    .bind(patient_user_id)
-    .bind(patient_manager_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-
-    let plain_message = row
-        .try_get::<Option<String>, _>("message")
-        .unwrap_or_default();
-    let legacy_ciphertext = row
-        .try_get::<Option<Vec<u8>>, _>("message_ciphertext")
-        .unwrap_or_default();
-    let e2e_ciphertext = row
-        .try_get::<Option<Vec<u8>>, _>("e2e_ciphertext")
-        .unwrap_or_default();
-    assert!(plain_message.is_none());
-    assert!(legacy_ciphertext.is_none());
-    assert!(e2e_ciphertext.is_some());
 }
 
 #[tokio::test]
@@ -552,8 +584,8 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     let patient_auth = auth_header_for(patient_user_id, "patient");
     let pm_auth = auth_header_for(patient_manager_id, "patient_manager");
 
-    let patient_key = upsert_message_key(&app, &patient_auth, &[3u8; 65]).await;
-    let pm_key = upsert_message_key(&app, &pm_auth, &[4u8; 65]).await;
+    let patient_key = seed_legacy_message_key(&pool, patient_user_id, &[3u8; 65]).await;
+    let pm_key = seed_legacy_message_key(&pool, patient_manager_id, &[4u8; 65]).await;
 
     let file_ciphertext = b"opaque-e2e-attachment-ciphertext";
     let attachment_nonce = BASE64.encode([5u8; 12]);
@@ -564,7 +596,8 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     let sender_fingerprint = patient_key["fingerprint"].as_str().unwrap().to_string();
     let recipient_fingerprint = pm_key["fingerprint"].as_str().unwrap().to_string();
 
-    let (status, body) = multipart_request_with_extra_fields(
+    // New E2E attachment uploads are retired (410 Gone) so uploads cannot bypass ClamAV/magic-bytes.
+    let (status, _) = multipart_request_with_extra_fields(
         &app,
         &format!("/api/v1/messages/{patient_manager_id}/upload"),
         &patient_auth,
@@ -588,31 +621,37 @@ async fn patient_attachments_can_use_e2e_envelopes() {
         },
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["attachment_is_e2e"], true);
-    assert_eq!(body["attachment_size"], 16);
-    let attachment_key = body["attachment_key"].as_str().unwrap();
+    assert_eq!(status, StatusCode::GONE);
 
-    let (status, conversation) = json_request(
-        &app,
-        "GET",
-        &format!("/api/v1/messages/{patient_user_id}"),
-        &pm_auth,
-        None,
+    // Pre-existing legacy E2E attachments remain downloadable for rescue.
+    let attachment_key = format!("{}_secure-result.pdf", Uuid::new_v4());
+    std::fs::create_dir_all(gmed_server::routes::messages::CHAT_UPLOAD_DIR).unwrap();
+    std::fs::write(chat_upload_path(&attachment_key), file_ciphertext).unwrap();
+    sqlx::query(
+        r#"INSERT INTO direct_messages (
+               from_user, to_user, e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
+               sender_key_fingerprint, recipient_key_fingerprint,
+               attachment_filename, attachment_mime, attachment_size, attachment_key,
+               attachment_e2e_algorithm, attachment_e2e_nonce, attachment_e2e_salt
+           ) VALUES (
+               $1, $2, 'p256-hkdf-aes256gcm-v1', $3, $4, $5, $6, $7,
+               'secure-result.pdf', 'application/pdf', 16, $8,
+               'p256-hkdf-aes256gcm-v1', $9, $10
+           )"#,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let messages = conversation.as_array().unwrap();
-    let e2e_attachment = messages
-        .iter()
-        .find(|item| item["attachment_key"] == attachment_key)
-        .expect("expected E2E attachment message");
-    assert_eq!(e2e_attachment["attachment_is_e2e"], true);
-    assert_eq!(e2e_attachment["attachment_e2e_nonce"], attachment_nonce);
-    assert_eq!(e2e_attachment["attachment_e2e_salt"], attachment_salt);
-    assert_eq!(e2e_attachment["is_e2e"], true);
-    assert_eq!(e2e_attachment["e2e_ciphertext"], caption_ciphertext);
-    assert!(e2e_attachment["message"].is_null());
+    .bind(patient_user_id)
+    .bind(patient_manager_id)
+    .bind(b"opaque-e2e-caption".as_slice())
+    .bind([7u8; 12].as_slice())
+    .bind([8u8; 16].as_slice())
+    .bind(&sender_fingerprint)
+    .bind(&recipient_fingerprint)
+    .bind(&attachment_key)
+    .bind([5u8; 12].as_slice())
+    .bind([6u8; 16].as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let (status, downloaded) = bytes_request(
         &app,
@@ -623,68 +662,7 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(downloaded, file_ciphertext);
-
-    let row = sqlx::query(
-        r#"SELECT message_ciphertext, message_nonce, e2e_ciphertext, attachment_nonce,
-                  attachment_e2e_algorithm, attachment_e2e_nonce, attachment_e2e_salt,
-                  sender_key_fingerprint, recipient_key_fingerprint
-           FROM direct_messages
-           WHERE attachment_key = $1
-           LIMIT 1"#,
-    )
-    .bind(attachment_key)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("message_ciphertext")
-            .unwrap_or_default()
-            .is_none()
-    );
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("message_nonce")
-            .unwrap_or_default()
-            .is_none()
-    );
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("e2e_ciphertext")
-            .unwrap_or_default()
-            .is_some()
-    );
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("attachment_nonce")
-            .unwrap_or_default()
-            .is_none()
-    );
-    assert_eq!(
-        row.try_get::<Option<String>, _>("attachment_e2e_algorithm")
-            .unwrap_or_default()
-            .as_deref(),
-        Some("p256-hkdf-aes256gcm-v1")
-    );
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("attachment_e2e_nonce")
-            .unwrap_or_default()
-            .is_some()
-    );
-    assert!(
-        row.try_get::<Option<Vec<u8>>, _>("attachment_e2e_salt")
-            .unwrap_or_default()
-            .is_some()
-    );
-    assert_eq!(
-        row.try_get::<Option<String>, _>("sender_key_fingerprint")
-            .unwrap_or_default()
-            .as_deref(),
-        Some(sender_fingerprint.as_str())
-    );
-    assert_eq!(
-        row.try_get::<Option<String>, _>("recipient_key_fingerprint")
-            .unwrap_or_default()
-            .as_deref(),
-        Some(recipient_fingerprint.as_str())
-    );
+    let _ = std::fs::remove_file(chat_upload_path(&attachment_key));
 }
 
 #[tokio::test]
@@ -1011,7 +989,7 @@ async fn message_key_fingerprint_cannot_be_claimed_by_another_account() {
     let second_auth = auth_header_for(second_user, "concierge");
     let public_key = [42_u8; 91];
 
-    let first_key = upsert_message_key(&app, &first_auth, &public_key).await;
+    let first_key = seed_legacy_message_key(&pool, first_user, &public_key).await;
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1023,7 +1001,7 @@ async fn message_key_fingerprint_cannot_be_claimed_by_another_account() {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(status, StatusCode::GONE, "{body}");
 
     let (status, persisted) =
         json_request(&app, "GET", "/api/v1/messages/e2e-key", &first_auth, None).await;
@@ -1066,9 +1044,10 @@ async fn chat_conversion_fixture(prefix: &str) -> Option<ChatConversionFixture> 
     patient_public_key[..16].copy_from_slice(patient_user_id.as_bytes());
     let mut concierge_public_key = [1_u8; 91];
     concierge_public_key[..16].copy_from_slice(concierge_id.as_bytes());
-    let patient_key = upsert_message_key(&suite.app, &patient_auth, &patient_public_key).await;
+    let patient_key =
+        seed_legacy_message_key(&suite.pool, patient_user_id, &patient_public_key).await;
     let concierge_key =
-        upsert_message_key(&suite.app, &concierge_auth, &concierge_public_key).await;
+        seed_legacy_message_key(&suite.pool, concierge_id, &concierge_public_key).await;
 
     Some(ChatConversionFixture {
         suite,
@@ -1148,11 +1127,19 @@ async fn plain_text_and_attachment_are_server_encrypted_even_with_old_device_key
         "the plaintext must not appear in the stored column"
     );
     assert_eq!(key_id, fx.suite.state.message_keys.active_id());
+    let body_aad =
+        gmed_server::routes::messages::message_body_aad(fx.patient_user_id, fx.concierge_id);
     assert_eq!(
         fx.suite
             .state
             .message_keys
-            .decrypt_to_string(&key_id, &ciphertext, &nonce)
+            .decrypt_to_string_aad(
+                &key_id,
+                gmed_server::crypto::Domain::DirectMessages,
+                body_aad.as_bytes(),
+                &ciphertext,
+                &nonce,
+            )
             .unwrap(),
         text
     );
@@ -1255,26 +1242,35 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
     let app = &fx.suite.app;
     let pool = &fx.suite.pool;
     let text = "Synthetic: please bring the vaccination card.";
+    let msg_key = [0x33_u8; 32];
+    let msg_key_b64 = BASE64.encode(msg_key);
+    let wrong_key_b64 = BASE64.encode([0x99_u8; 32]);
+    let nonce = [3_u8; 12];
+    let salt = [4_u8; 16];
+    let e2e_ct = seal_legacy_e2e(&msg_key, &nonce, text.as_bytes());
 
-    let (status, sent) = json_request(
-        app,
-        "POST",
-        &format!("/api/v1/messages/{}", fx.concierge_id),
-        &fx.patient_auth,
-        Some(json!({
-            "e2e_algorithm": "p256-hkdf-aes256gcm-v1",
-            "e2e_ciphertext": BASE64.encode(b"opaque-old-e2e-ciphertext"),
-            "e2e_nonce": BASE64.encode([3_u8; 12]),
-            "e2e_salt": BASE64.encode([4_u8; 16]),
-            "sender_key_fingerprint": fx.patient_key["fingerprint"],
-            "recipient_key_fingerprint": fx.concierge_key["fingerprint"],
-        })),
+    let row = sqlx::query(
+        r#"INSERT INTO direct_messages (
+               from_user, to_user, e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
+               sender_key_fingerprint, recipient_key_fingerprint
+           ) VALUES ($1, $2, 'p256-hkdf-aes256gcm-v1', $3, $4, $5, $6, $7)
+           RETURNING id, created_at"#,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{sent}");
-    assert_eq!(sent["is_e2e"], true);
-    let message_id = sent["id"].as_str().unwrap().to_string();
-    let created_at = sent["created_at"].as_str().unwrap().to_string();
+    .bind(fx.patient_user_id)
+    .bind(fx.concierge_id)
+    .bind(&e2e_ct)
+    .bind(nonce.as_slice())
+    .bind(salt.as_slice())
+    .bind(fx.patient_key["fingerprint"].as_str().unwrap())
+    .bind(fx.concierge_key["fingerprint"].as_str().unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let message_id = row.try_get::<Uuid, _>("id").unwrap().to_string();
+    let created_at = row
+        .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
+        .unwrap()
+        .to_rfc3339();
     let convert_path = format!("/api/v1/messages/{message_id}/convert-from-e2e");
 
     // Not a participant: indistinguishable from a missing message.
@@ -1283,7 +1279,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         "POST",
         &convert_path,
         &fx.outsider_auth,
-        Some(json!({ "text": "forged" })),
+        Some(json!({ "text": "forged", "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1292,7 +1288,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         "POST",
         &format!("/api/v1/messages/{}/convert-from-e2e", Uuid::new_v4()),
         &fx.patient_auth,
-        Some(json!({ "text": text })),
+        Some(json!({ "text": text, "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1301,22 +1297,40 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         "POST",
         &convert_path,
         &fx.concierge_auth,
-        Some(json!({ "text": "   " })),
+        Some(json!({ "text": "   ", "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The recipient's browser still holds its key and hands the text back.
+    // Forged plaintext, missing key, or wrong key must all be rejected (CHAT-CRIT-01).
+    for bad_body in [
+        json!({ "text": text }),
+        json!({ "text": text, "e2e_key": wrong_key_b64 }),
+        json!({ "text": "Forged medical instruction", "e2e_key": msg_key_b64 }),
+    ] {
+        let (status, _) = json_request(
+            app,
+            "POST",
+            &convert_path,
+            &fx.concierge_auth,
+            Some(bad_body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // The recipient's browser proves authenticity with K_msg and hands the text back.
     let (status, converted) = json_request(
         app,
         "POST",
         &convert_path,
         &fx.concierge_auth,
-        Some(json!({ "text": text })),
+        Some(json!({ "text": text, "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{converted}");
     assert!(converted["converted_from_e2e_at"].is_string());
+    assert_eq!(converted["converted_by"], fx.concierge_id.to_string());
 
     // Only once: the sender's later attempt finds no end-to-end envelope.
     let (status, _) = json_request(
@@ -1324,7 +1338,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         "POST",
         &convert_path,
         &fx.patient_auth,
-        Some(json!({ "text": "a different text" })),
+        Some(json!({ "text": "a different text", "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -1346,6 +1360,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
         assert_eq!(item["message"], text);
         assert!(item["e2e_ciphertext"].is_null());
         assert!(item["converted_from_e2e_at"].is_string());
+        assert_eq!(item["converted_by"], fx.concierge_id.to_string());
         assert_eq!(
             chrono::DateTime::parse_from_rfc3339(item["created_at"].as_str().unwrap()).unwrap(),
             chrono::DateTime::parse_from_rfc3339(&created_at).unwrap(),
@@ -1395,14 +1410,18 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
             .windows(text.len())
             .any(|window| window == text.as_bytes())
     );
+    let body_aad =
+        gmed_server::routes::messages::message_body_aad(fx.patient_user_id, fx.concierge_id);
     assert_eq!(
         fx.suite
             .state
             .message_keys
-            .decrypt_to_string(
+            .decrypt_to_string_aad(
                 &row.try_get::<Option<String>, _>("encryption_key_id")
                     .unwrap()
                     .unwrap(),
+                gmed_server::crypto::Domain::DirectMessages,
+                body_aad.as_bytes(),
                 &ciphertext,
                 &row.try_get::<Option<Vec<u8>>, _>("message_nonce")
                     .unwrap()
@@ -1454,7 +1473,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
             plain["id"].as_str().unwrap()
         ),
         &fx.patient_auth,
-        Some(json!({ "text": "Overwritten" })),
+        Some(json!({ "text": "Overwritten", "e2e_key": msg_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -1468,53 +1487,66 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
     let app = &fx.suite.app;
     let pool = &fx.suite.pool;
     let plaintext = b"Synthetic lab value: haemoglobin 13.5 g/dl".to_vec();
-    let opaque_ciphertext = vec![0x5a_u8; plaintext.len() + 16];
-    let plaintext_size = plaintext.len().to_string();
-    let attachment_nonce = BASE64.encode([5_u8; 12]);
-    let attachment_salt = BASE64.encode([6_u8; 16]);
-    let caption_ciphertext = BASE64.encode(b"opaque-old-caption");
-    let caption_nonce = BASE64.encode([7_u8; 12]);
-    let caption_salt = BASE64.encode([8_u8; 16]);
+    let caption = "Synthetic caption: lab results";
+    let att_key = [0x51_u8; 32];
+    let att_key_b64 = BASE64.encode(att_key);
+    let caption_key = [0x52_u8; 32];
+    let caption_key_b64 = BASE64.encode(caption_key);
+    let attachment_nonce = [5_u8; 12];
+    let attachment_salt = [6_u8; 16];
+    let caption_nonce = [7_u8; 12];
+    let caption_salt = [8_u8; 16];
+    let att_ciphertext = seal_legacy_e2e(&att_key, &attachment_nonce, &plaintext);
+    let caption_ciphertext = seal_legacy_e2e(&caption_key, &caption_nonce, caption.as_bytes());
     let sender_fingerprint = fx.patient_key["fingerprint"].as_str().unwrap().to_string();
     let recipient_fingerprint = fx.concierge_key["fingerprint"]
         .as_str()
         .unwrap()
         .to_string();
 
-    let (status, uploaded) = multipart_request_with_extra_fields(
-        app,
-        &format!("/api/v1/messages/{}/upload", fx.concierge_id),
-        &fx.patient_auth,
-        MultipartMessageUpload {
-            file_content: &opaque_ciphertext,
-            filename: "lab-result.txt",
-            mime: "application/octet-stream",
-            message: None,
-            extra_fields: &[
-                ("attachment_plaintext_size", plaintext_size.as_str()),
-                ("attachment_e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                ("attachment_e2e_nonce", attachment_nonce.as_str()),
-                ("attachment_e2e_salt", attachment_salt.as_str()),
-                ("e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                ("e2e_ciphertext", caption_ciphertext.as_str()),
-                ("e2e_nonce", caption_nonce.as_str()),
-                ("e2e_salt", caption_salt.as_str()),
-                ("sender_key_fingerprint", sender_fingerprint.as_str()),
-                ("recipient_key_fingerprint", recipient_fingerprint.as_str()),
-            ],
-        },
+    let old_key = format!("{}_lab-result.txt", Uuid::new_v4());
+    std::fs::create_dir_all(gmed_server::routes::messages::CHAT_UPLOAD_DIR).unwrap();
+    std::fs::write(chat_upload_path(&old_key), &att_ciphertext).unwrap();
+
+    let message_id: String = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO direct_messages (
+               from_user, to_user, e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
+               sender_key_fingerprint, recipient_key_fingerprint,
+               attachment_filename, attachment_mime, attachment_size, attachment_key,
+               attachment_e2e_algorithm, attachment_e2e_nonce, attachment_e2e_salt
+           ) VALUES (
+               $1, $2, 'p256-hkdf-aes256gcm-v1', $3, $4, $5, $6, $7,
+               'lab-result.txt', 'text/plain', $8, $9,
+               'p256-hkdf-aes256gcm-v1', $10, $11
+           ) RETURNING id"#,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{uploaded}");
-    assert_eq!(uploaded["attachment_is_e2e"], true);
-    let message_id = uploaded["id"].as_str().unwrap().to_string();
-    let old_key = uploaded["attachment_key"].as_str().unwrap().to_string();
+    .bind(fx.patient_user_id)
+    .bind(fx.concierge_id)
+    .bind(&caption_ciphertext)
+    .bind(caption_nonce.as_slice())
+    .bind(caption_salt.as_slice())
+    .bind(&sender_fingerprint)
+    .bind(&recipient_fingerprint)
+    .bind(plaintext.len() as i64)
+    .bind(&old_key)
+    .bind(attachment_nonce.as_slice())
+    .bind(attachment_salt.as_slice())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+    .to_string();
+
     let attachment_path = format!("/api/v1/messages/{message_id}/convert-attachment-from-e2e");
-    let upload_plaintext = |auth: &str, bytes: &[u8]| {
+    let upload_plaintext = |auth: &str, bytes: &[u8], key: Option<&str>| {
         let auth = auth.to_string();
         let bytes = bytes.to_vec();
         let path = attachment_path.clone();
+        let key = key.map(str::to_string);
         async move {
+            let extra: Vec<(&str, &str)> = key
+                .as_deref()
+                .map(|k| vec![("e2e_key", k)])
+                .unwrap_or_default();
             multipart_request_with_extra_fields(
                 app,
                 &path,
@@ -1524,7 +1556,7 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
                     filename: "lab-result.txt",
                     mime: "text/plain",
                     message: None,
-                    extra_fields: &[],
+                    extra_fields: &extra,
                 },
             )
             .await
@@ -1532,7 +1564,12 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
     };
 
     // The caption is still end-to-end encrypted, so it has to come first.
-    let (status, body) = upload_plaintext(fx.concierge_auth.as_str(), plaintext.as_slice()).await;
+    let (status, body) = upload_plaintext(
+        fx.concierge_auth.as_str(),
+        plaintext.as_slice(),
+        Some(&att_key_b64),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     let (status, body) = json_request(
@@ -1540,7 +1577,7 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
         "POST",
         &format!("/api/v1/messages/{message_id}/convert-from-e2e"),
         &fx.patient_auth,
-        Some(json!({ "caption": "Synthetic caption: lab results" })),
+        Some(json!({ "caption": caption, "e2e_key": caption_key_b64 })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1561,13 +1598,40 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
         "the still encrypted attachment keeps its key fingerprints"
     );
 
-    let (status, _) = upload_plaintext(fx.outsider_auth.as_str(), plaintext.as_slice()).await;
+    let (status, _) = upload_plaintext(
+        fx.outsider_auth.as_str(),
+        plaintext.as_slice(),
+        Some(&att_key_b64),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = upload_plaintext(fx.concierge_auth.as_str(), &plaintext[1..]).await;
+    let (status, body) = upload_plaintext(
+        fx.concierge_auth.as_str(),
+        &plaintext[1..],
+        Some(&att_key_b64),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    let (status, converted) =
-        upload_plaintext(fx.concierge_auth.as_str(), plaintext.as_slice()).await;
+    // Forged same-length attachment bytes or missing e2e_key are rejected (CHAT-CRIT-01).
+    let forged_same_len = vec![b'X'; plaintext.len()];
+    let (status, _) = upload_plaintext(
+        fx.concierge_auth.as_str(),
+        &forged_same_len,
+        Some(&att_key_b64),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) =
+        upload_plaintext(fx.concierge_auth.as_str(), plaintext.as_slice(), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, converted) = upload_plaintext(
+        fx.concierge_auth.as_str(),
+        plaintext.as_slice(),
+        Some(&att_key_b64),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{converted}");
     let new_key = converted["attachment_key"].as_str().unwrap().to_string();
     assert_ne!(new_key, old_key);
@@ -1582,7 +1646,12 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
             .any(|window| window == b"haemoglobin")
     );
 
-    let (status, again) = upload_plaintext(fx.patient_auth.as_str(), plaintext.as_slice()).await;
+    let (status, again) = upload_plaintext(
+        fx.patient_auth.as_str(),
+        plaintext.as_slice(),
+        Some(&att_key_b64),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{again}");
 
     for (auth, peer) in [
@@ -1601,7 +1670,7 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
         assert_eq!(item["attachment_is_e2e"], false);
         assert_eq!(item["is_e2e"], false);
         assert_eq!(item["attachment_key"], new_key.as_str());
-        assert_eq!(item["message"], "Synthetic caption: lab results");
+        assert_eq!(item["message"], caption);
         assert!(item["attachment_converted_from_e2e_at"].is_string());
         assert!(item["sender_key_fingerprint"].is_null());
 
@@ -1677,12 +1746,12 @@ async fn e2e_send_rejects_a_retired_recipient_key() {
     seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
 
     let patient_auth = auth_header_for(patient_user_id, "patient");
-    let concierge_auth = auth_header_for(concierge_id, "concierge");
-    let sender_key = upsert_message_key(&app, &patient_auth, &[9_u8; 91]).await;
-    let retired_key = upsert_message_key(&app, &concierge_auth, &[10_u8; 91]).await;
-    let active_key = upsert_message_key(&app, &concierge_auth, &[11_u8; 91]).await;
+    let sender_key = seed_legacy_message_key(&pool, patient_user_id, &[9_u8; 91]).await;
+    let retired_key = seed_legacy_message_key(&pool, concierge_id, &[10_u8; 91]).await;
+    let active_key = seed_legacy_message_key(&pool, concierge_id, &[11_u8; 91]).await;
     assert_ne!(retired_key["fingerprint"], active_key["fingerprint"]);
 
+    // New E2E sends are retired (410 Gone).
     let (status, body) = json_request(
         &app,
         "POST",
@@ -1698,8 +1767,7 @@ async fn e2e_send_rejects_a_retired_recipient_key() {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "Recipient message key is not active");
+    assert_eq!(status, StatusCode::GONE, "{body}");
 }
 
 #[tokio::test]
@@ -1774,6 +1842,27 @@ async fn first_run_patient_email_link_still_supports_assigned_chat() {
     .await
     .unwrap();
     seed_patient_assignment(&pool, patient_id, concierge_id, admin_id).await;
+
+    // Mismatched account vs patient name must NOT silently auto-link on email match alone (CAB-07).
+    let (mismatch_status, mismatch_body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/messages/{concierge_id}"),
+        &auth_header_for(patient_user_id, "patient"),
+        None,
+    )
+    .await;
+    assert_eq!(mismatch_status, StatusCode::FORBIDDEN, "{mismatch_body}");
+
+    // Once the portal account carries the patient's own name, first-run compatibility link works.
+    sqlx::query(
+        "UPDATE users SET name = (SELECT btrim(concat_ws(' ', first_name, last_name)) FROM patients WHERE id = $1) WHERE id = $2",
+    )
+    .bind(patient_id)
+    .bind(patient_user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let (status, body) = json_request(
         &app,
@@ -2182,41 +2271,23 @@ async fn e2e_attachment_upload_enforces_plaintext_size_and_body_limit() {
     seed_patient_assignment(&pool, patient_id, patient_manager_id, admin_id).await;
 
     let patient_auth = auth_header_for(patient_user_id, "patient");
-    let patient_key = upsert_message_key(&app, &patient_auth, &[21u8; 65]).await;
-    let pm_auth = auth_header_for(patient_manager_id, "patient_manager");
-    let pm_key = upsert_message_key(&app, &pm_auth, &[22u8; 65]).await;
-    let sender_fingerprint = patient_key["fingerprint"].as_str().unwrap().to_string();
-    let recipient_fingerprint = pm_key["fingerprint"].as_str().unwrap().to_string();
-    let nonce = BASE64.encode([23u8; 12]);
-    let salt = BASE64.encode([24u8; 16]);
     for size_megabytes in [1_usize, 2, 19] {
-        let plaintext_size = size_megabytes * 1024 * 1024;
-        let plaintext_size_field = plaintext_size.to_string();
-        let ciphertext = vec![0x5a; plaintext_size + 16];
+        let mut pdf_bytes = vec![b' '; size_megabytes * 1024 * 1024];
+        pdf_bytes[..8].copy_from_slice(b"%PDF-1.4");
         let filename = format!("{size_megabytes}-megabytes.pdf");
 
-        let (status, body) = multipart_request_with_extra_fields(
+        let (status, body) = multipart_request(
             &app,
             &format!("/api/v1/messages/{patient_manager_id}/upload"),
             &patient_auth,
-            MultipartMessageUpload {
-                file_content: &ciphertext,
-                filename: filename.as_str(),
-                mime: "application/octet-stream",
-                message: None,
-                extra_fields: &[
-                    ("attachment_plaintext_size", plaintext_size_field.as_str()),
-                    ("attachment_e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                    ("attachment_e2e_nonce", nonce.as_str()),
-                    ("attachment_e2e_salt", salt.as_str()),
-                    ("sender_key_fingerprint", sender_fingerprint.as_str()),
-                    ("recipient_key_fingerprint", recipient_fingerprint.as_str()),
-                ],
-            },
+            &pdf_bytes,
+            filename.as_str(),
+            "application/pdf",
+            None,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "upload response: {body:?}");
-        assert_eq!(body["attachment_size"], plaintext_size as i64);
+        assert_eq!(body["attachment_size"], pdf_bytes.len() as i64);
 
         let message_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
         let (status, _) = json_request(
@@ -2236,8 +2307,8 @@ async fn e2e_attachment_upload_enforces_plaintext_size_and_body_limit() {
         &format!("/api/v1/messages/{patient_manager_id}/upload"),
         &patient_auth,
         &oversized,
-        "twenty-one-megabytes.bin",
-        "application/octet-stream",
+        "twenty-one-megabytes.pdf",
+        "application/pdf",
         None,
     )
     .await;
@@ -2258,63 +2329,19 @@ async fn e2e_attachment_upload_rejects_forged_size_and_exhausted_user_quota() {
     seed_patient_assignment(&pool, patient_id, patient_manager_id, admin_id).await;
 
     let patient_auth = auth_header_for(patient_user_id, "patient");
-    let patient_key = upsert_message_key(&app, &patient_auth, &[31u8; 65]).await;
-    let pm_auth = auth_header_for(patient_manager_id, "patient_manager");
-    let pm_key = upsert_message_key(&app, &pm_auth, &[32u8; 65]).await;
-    let sender_fingerprint = patient_key["fingerprint"].as_str().unwrap().to_string();
-    let recipient_fingerprint = pm_key["fingerprint"].as_str().unwrap().to_string();
-    let nonce = BASE64.encode([33u8; 12]);
-    let salt = BASE64.encode([34u8; 16]);
-    let ciphertext = vec![0x7b; 32];
+    let pdf_bytes = b"%PDF-1.4\nquota check".to_vec();
 
-    let (status, body) = multipart_request_with_extra_fields(
+    let (status, _) = multipart_request(
         &app,
         &format!("/api/v1/messages/{patient_manager_id}/upload"),
         &patient_auth,
-        MultipartMessageUpload {
-            file_content: &ciphertext,
-            filename: "blocked.exe",
-            mime: "application/octet-stream",
-            message: None,
-            extra_fields: &[
-                ("attachment_plaintext_size", "16"),
-                ("attachment_e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                ("attachment_e2e_nonce", nonce.as_str()),
-                ("attachment_e2e_salt", salt.as_str()),
-                ("sender_key_fingerprint", sender_fingerprint.as_str()),
-                ("recipient_key_fingerprint", recipient_fingerprint.as_str()),
-            ],
-        },
+        b"MZ\x90\x00fake-executable",
+        "blocked.exe",
+        "application/octet-stream",
+        None,
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(body["message"], "Encrypted attachment type is not allowed");
-
-    let (status, body) = multipart_request_with_extra_fields(
-        &app,
-        &format!("/api/v1/messages/{patient_manager_id}/upload"),
-        &patient_auth,
-        MultipartMessageUpload {
-            file_content: &ciphertext,
-            filename: "forged-size.pdf",
-            mime: "application/octet-stream",
-            message: None,
-            extra_fields: &[
-                ("attachment_plaintext_size", "1"),
-                ("attachment_e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                ("attachment_e2e_nonce", nonce.as_str()),
-                ("attachment_e2e_salt", salt.as_str()),
-                ("sender_key_fingerprint", sender_fingerprint.as_str()),
-                ("recipient_key_fingerprint", recipient_fingerprint.as_str()),
-            ],
-        },
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        body["message"],
-        "Encrypted attachment size does not match plaintext size"
-    );
 
     sqlx::query(
         r#"INSERT INTO direct_messages (
@@ -2334,24 +2361,14 @@ async fn e2e_attachment_upload_rejects_forged_size_and_exhausted_user_quota() {
     .await
     .unwrap();
 
-    let (status, body) = multipart_request_with_extra_fields(
+    let (status, body) = multipart_request(
         &app,
         &format!("/api/v1/messages/{patient_manager_id}/upload"),
         &patient_auth,
-        MultipartMessageUpload {
-            file_content: &ciphertext,
-            filename: "over-quota.pdf",
-            mime: "application/octet-stream",
-            message: None,
-            extra_fields: &[
-                ("attachment_plaintext_size", "16"),
-                ("attachment_e2e_algorithm", "p256-hkdf-aes256gcm-v1"),
-                ("attachment_e2e_nonce", nonce.as_str()),
-                ("attachment_e2e_salt", salt.as_str()),
-                ("sender_key_fingerprint", sender_fingerprint.as_str()),
-                ("recipient_key_fingerprint", recipient_fingerprint.as_str()),
-            ],
-        },
+        &pdf_bytes,
+        "over-quota.pdf",
+        "application/pdf",
+        None,
     )
     .await;
     assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);

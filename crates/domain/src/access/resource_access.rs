@@ -112,6 +112,17 @@ pub fn passes_absolute_resource_boundary(role: Role, request: &ResourceAccessReq
         return false;
     }
 
+    // IT Admin is strictly a technical administrator (RBAC-03 / TOM): explicit
+    // resource grants may never open patient records or documents to it_admin.
+    if role == Role::ItAdmin
+        && matches!(
+            request.resource_type,
+            ResourceType::Patient | ResourceType::Document
+        )
+    {
+        return false;
+    }
+
     // Provider directory metadata is not clinical content. Patient fields are
     // still filtered separately by field_access_policies. Medical documents,
     // however, remain unavailable to roles without medical-data visibility.
@@ -163,6 +174,14 @@ mod tests {
         assert!(!passes_absolute_resource_boundary(
             Role::Patient,
             &request(ResourceType::Provider, false),
+        ));
+        assert!(!passes_absolute_resource_boundary(
+            Role::ItAdmin,
+            &request(ResourceType::Patient, false),
+        ));
+        assert!(!passes_absolute_resource_boundary(
+            Role::ItAdmin,
+            &request(ResourceType::Document, false),
         ));
     }
 }

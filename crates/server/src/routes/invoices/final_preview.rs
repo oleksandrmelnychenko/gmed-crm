@@ -62,12 +62,16 @@ pub(super) async fn preview_final_invoice(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(quote_id): Path<Uuid>,
-    Json(body): Json<FinalPreviewRequest>,
+    body: super::JsonBody<FinalPreviewRequest>,
 ) -> axum::response::Response {
     const FAILED: &str = "Failed to preview the final invoice";
     if !can_create_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let ctx = match load_quote_invoice_context(&state, quote_id).await {
         Ok(Some(value)) => value,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Quote not found"),
@@ -297,6 +301,33 @@ pub(super) async fn planned_draft_deductions(
     let total_gross = draft.try_get::<Decimal, _>("total_gross")?;
     let advances = sqlx::query(
         r#"SELECT advance.id, advance.invoice_number, advance.issued_at,
+                  (invoice_recipient_identity(advance.recipient_snapshot)
+                      IS NOT DISTINCT FROM invoice_recipient_identity(
+                          COALESCE(
+                              draft.recipient_snapshot,
+                              invoice_recipient_resolve(
+                                  draft.patient_id, draft.payer_patient_id,
+                                  draft.payer_patient_relation_id,
+                                  draft.payer_contact_name, draft.payer_contact_email,
+                                  draft.payer_address_street, draft.payer_address_zip,
+                                  draft.payer_address_city, draft.payer_address_country
+                              )
+                          )
+                      )
+                  ) AS same_recipient,
+                  advance.recipient_snapshot ->> 'name' AS advance_recipient_name,
+                  advance.payer_role AS advance_payer_role,
+                  COALESCE(
+                      draft.recipient_snapshot,
+                      invoice_recipient_resolve(
+                          draft.patient_id, draft.payer_patient_id,
+                          draft.payer_patient_relation_id,
+                          draft.payer_contact_name, draft.payer_contact_email,
+                          draft.payer_address_street, draft.payer_address_zip,
+                          draft.payer_address_city, draft.payer_address_country
+                      )
+                  ) ->> 'name' AS draft_recipient_name,
+                  draft.payer_role AS draft_payer_role,
                   GREATEST(
                       LEAST(advance.paid_amount, advance.total_gross - advance.credited_amount)
                       - COALESCE((
@@ -306,15 +337,18 @@ pub(super) async fn planned_draft_deductions(
                       ), 0),
                       0
                   ) AS available_amount
-           FROM invoices advance
-           WHERE advance.order_id = $1
-             AND advance.patient_id = $2
-             AND advance.invoice_type = 'advance'
-             AND advance.status NOT IN ('draft', 'cancelled')
+           FROM invoices draft
+           JOIN invoices advance
+             ON advance.order_id = draft.order_id
+            AND advance.patient_id = draft.patient_id
+            AND upper(advance.currency) = upper(draft.currency)
+            AND advance.invoice_type = 'advance'
+            AND advance.status NOT IN ('draft', 'cancelled')
+           WHERE draft.id = $1
              -- The release's filter (`preview_final_invoice`).
              AND (
                  advance.quote_id IS NULL
-                 OR advance.quote_id = $3
+                 OR advance.quote_id = draft.quote_id
                  OR EXISTS (SELECT 1 FROM orders settled_order
                             WHERE settled_order.id = advance.order_id
                               AND settled_order.status = 'cancelled')
@@ -324,11 +358,28 @@ pub(super) async fn planned_draft_deductions(
              )
            ORDER BY advance.release_sequence NULLS FIRST, advance.issued_at, advance.id"#,
     )
-    .bind(draft.try_get::<Uuid, _>("order_id")?)
-    .bind(draft.try_get::<Uuid, _>("patient_id")?)
-    .bind(draft.try_get::<Option<Uuid>, _>("quote_id")?)
+    .bind(invoice_id)
     .fetch_all(&mut *conn)
-    .await?;
+    .await?
+    .into_iter()
+    .filter(|advance| {
+        let text = |column: &str| {
+            advance
+                .try_get::<Option<String>, _>(column)
+                .unwrap_or_default()
+        };
+        advance
+            .try_get::<Option<bool>, _>("same_recipient")
+            .unwrap_or_default()
+            .unwrap_or(false)
+            || super::payer::advance_names_same_person(
+                text("advance_recipient_name").as_deref(),
+                text("advance_payer_role").as_deref(),
+                text("draft_recipient_name").as_deref().unwrap_or_default(),
+                text("draft_payer_role").as_deref(),
+            )
+    })
+    .collect::<Vec<_>>();
     let mut set_off = Vec::with_capacity(advances.len());
     for advance in &advances {
         let advance_id = advance.try_get::<Uuid, _>("id")?;

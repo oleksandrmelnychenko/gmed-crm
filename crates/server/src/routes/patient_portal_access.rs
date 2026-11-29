@@ -27,8 +27,9 @@ use crate::auth::middleware::AuthUser;
 use crate::auth::{password, password_policy};
 use crate::mail::coded;
 use crate::routes::lead_portal_account::{
-    email_owner, email_taken_response, is_unique_violation, may_issue_portal_password,
-    normalize_portal_email, share_released_documents_in_tx,
+    email_owner, email_taken_response_for_caller, is_unique_violation, may_issue_portal_password,
+    normalize_portal_email, require_credential_management_scope, share_released_documents_in_tx,
+    with_no_store,
 };
 use crate::state::AppState;
 
@@ -175,6 +176,11 @@ async fn issue_patient_portal_access(
 
     // A linked login gets a new password.
     if let Some(user_id) = login_user {
+        if let Err(response) =
+            require_credential_management_scope(&state, &auth, user_id, Some(patient_id)).await
+        {
+            return response;
+        }
         if !login_active {
             return coded(
                 StatusCode::CONFLICT,
@@ -183,7 +189,41 @@ async fn issue_patient_portal_access(
             );
         }
         let one_time_password = password_policy::generate_one_time_password();
-        match password_policy::replace_password(&state.db, user_id, &one_time_password, false).await
+        let mut reset_tx = match state.db.begin().await {
+            Ok(tx) => tx,
+            Err(error) => return internal(error, patient_id, "begin password reset"),
+        };
+        if let Err(error) = sqlx::query(
+            "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
+             WHERE user_id = $1 AND status IN ('pending', 'approved')",
+        )
+        .bind(user_id)
+        .execute(&mut *reset_tx)
+        .await
+        {
+            return internal(error, patient_id, "reject pending logins");
+        }
+        if let Err(error) = audit::write_in_transaction(
+            &mut reset_tx,
+            &audit::domain_event(
+                "reset_patient_portal_password",
+                Some(auth.user_id),
+                "patient",
+                Some(patient_id),
+                json!({ "portal_user_id": user_id, "sessions_revoked": true }),
+            ),
+        )
+        .await
+        {
+            return internal(error, patient_id, "audit password reset");
+        }
+        match password_policy::replace_password_in_tx(
+            &mut reset_tx,
+            user_id,
+            &one_time_password,
+            false,
+        )
+        .await
         {
             Ok(()) => {}
             Err(password_policy::PasswordChangeError::Rejected(message)) => {
@@ -204,29 +244,25 @@ async fn issue_patient_portal_access(
                 return coded(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed");
             }
         }
-        let _ = sqlx::query(
-            "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
-             WHERE user_id = $1 AND status IN ('pending', 'approved')",
-        )
-        .bind(user_id)
-        .execute(&state.db)
-        .await;
-        crate::auth::tokens::revoke_all_families(&state.db, user_id, "password_reset").await;
-        state.audit_sender.try_send(audit::domain_event(
-            "reset_patient_portal_password",
-            Some(auth.user_id),
-            "patient",
-            Some(patient_id),
-            json!({ "portal_user_id": user_id, "sessions_revoked": true }),
-        ));
-        return Json(json!({
-            "user_id": user_id,
-            "email": login_email,
-            "created": false,
-            "linked_request_login": linked_request_login,
-            "one_time_password": one_time_password,
-        }))
-        .into_response();
+        if let Err(error) =
+            crate::auth::tokens::revoke_all_families_in_tx(&mut reset_tx, user_id, "password_reset")
+                .await
+        {
+            return internal(error, patient_id, "revoke sessions");
+        }
+        if let Err(error) = reset_tx.commit().await {
+            return internal(error, patient_id, "commit password reset");
+        }
+        return with_no_store(
+            Json(json!({
+                "user_id": user_id,
+                "email": login_email,
+                "created": false,
+                "linked_request_login": linked_request_login,
+                "one_time_password": one_time_password,
+            }))
+            .into_response(),
+        );
     }
 
     let Some(email) = normalize_portal_email(
@@ -308,11 +344,14 @@ async fn issue_patient_portal_access(
     }
     match email_owner(&mut *tx, &email, None).await {
         Ok(None) => {}
-        Ok(Some(owner)) => return email_taken_response(owner),
+        Ok(Some(owner)) => {
+            drop(tx);
+            return email_taken_response_for_caller(&state, &auth, owner).await;
+        }
         Err(error) => return internal(error, patient_id, "email owner"),
     }
     let one_time_password = password_policy::generate_one_time_password();
-    let hash = match password::hash_password(&one_time_password) {
+    let hash = match password::hash_password_async(one_time_password.clone()).await {
         Ok(hash) => hash,
         Err(error) => return internal(error, patient_id, "hash password"),
     };
@@ -329,8 +368,9 @@ async fn issue_patient_portal_access(
     {
         Ok(id) => id,
         Err(error) if is_unique_violation(&error) => {
+            drop(tx);
             return match email_owner(&state.db, &email, None).await {
-                Ok(Some(owner)) => email_taken_response(owner),
+                Ok(Some(owner)) => email_taken_response_for_caller(&state, &auth, owner).await,
                 _ => coded(
                     StatusCode::CONFLICT,
                     "portal_email_taken",
@@ -371,16 +411,18 @@ async fn issue_patient_portal_access(
     if let Err(error) = tx.commit().await {
         return internal(error, patient_id, "commit");
     }
-    (
-        StatusCode::CREATED,
-        Json(json!({
-            "user_id": user_id,
-            "email": email,
-            "created": true,
-            "one_time_password": one_time_password,
-        })),
+    with_no_store(
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "user_id": user_id,
+                "email": email,
+                "created": true,
+                "one_time_password": one_time_password,
+            })),
+        )
+            .into_response(),
     )
-        .into_response()
 }
 
 /// Links the own login of the patient's converted request

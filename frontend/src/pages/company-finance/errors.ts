@@ -183,6 +183,167 @@ const MESSAGES: Record<string, Pair> = {
     "Diese Zahlung wurde bereits mit anderen Angaben gesendet. Seite neu laden.",
     "Эта операция уже отправлена с другими данными. Обновите страницу.",
   ],
+  "request_id was already used with different transfer data": [
+    "Diese Umbuchung wurde bereits mit anderen Angaben gesendet. Seite neu laden.",
+    "Этот перевод уже отправлен с другими данными. Обновите страницу.",
+  ],
+  // Unassigned supplier invoice correction & cancellation (unassigned_invoices.rs).
+  "invoice supplier is required (at most 500 characters)": [
+    "Bitte einen Lieferanten angeben (höchstens 500 Zeichen).",
+    "Укажите поставщика (не более 500 символов).",
+  ],
+  "external invoice number is required (at most 250 characters)": [
+    "Bitte eine Rechnungsnummer angeben (höchstens 250 Zeichen).",
+    "Укажите номер счёта (не более 250 символов).",
+  ],
+  "invoice notes are too long": [
+    "Die Notizen zur Rechnung sind zu lang.",
+    "Комментарий к счёту слишком длинный.",
+  ],
+  "invoice currency must be a three-letter code": [
+    "Die Währung muss ein dreistelliger ISO-Code sein (z. B. EUR).",
+    "Валюта должна быть трёхбуквенным кодом (например, EUR).",
+  ],
+  "invalid currency; expected a three-letter iso code": [
+    "Ungültige Währung; erwartet wird ein dreistelliger ISO-Code.",
+    "Недопустимая валюта; требуется трёхбуквенный ISO-код.",
+  ],
+  "from cannot be later than to": [
+    "Das Startdatum darf nicht nach dem Enddatum liegen.",
+    "Дата начала периода не может быть позже даты окончания.",
+  ],
+  "invalid from; expected yyyy-mm-dd": [
+    "Bitte ein gültiges Startdatum angeben.",
+    "Укажите корректную дату начала периода.",
+  ],
+  "invalid to; expected yyyy-mm-dd": [
+    "Bitte ein gültiges Enddatum angeben.",
+    "Укажите корректную дату окончания периода.",
+  ],
+  "failed to load provider statement": [
+    "Die Zahlungsübersicht konnte nicht geladen werden.",
+    "Не удалось загрузить взаиморасчёты с поставщиком.",
+  ],
+  "provider not found": [
+    "Der Leistungserbringer wurde nicht gefunden.",
+    "Поставщик не найден.",
+  ],
+  "doctor does not belong to provider": [
+    "Der gewählte Arzt gehört nicht zu diesem Leistungserbringer.",
+    "Выбранный врач не относится к этому поставщику.",
+  ],
+  "doctor_id requires provider_id": [
+    "Für die Auswahl eines Arztes muss ein Leistungserbringer angegeben werden.",
+    "Для выбора врача необходимо указать поставщика.",
+  ],
+  "invoice date cannot be in the future": [
+    "Das Rechnungsdatum darf nicht in der Zukunft liegen.",
+    "Дата счёта не может быть в будущем.",
+  ],
+  "invalid date (yyyy-mm-dd)": [
+    "Bitte ein gültiges Datum angeben.",
+    "Укажите корректную дату.",
+  ],
+  "invoice net amount must be a finite amount": [
+    "Bitte einen gültigen Nettobetrag eingeben.",
+    "Введите корректную сумму нетто.",
+  ],
+  "invoice vat amount must be a finite amount": [
+    "Bitte einen gültigen USt.-Betrag eingeben.",
+    "Введите корректную сумму НДС.",
+  ],
+  "invoice gross amount must be a finite amount": [
+    "Bitte einen gültigen Bruttobetrag eingeben.",
+    "Введите корректную сумму брутто.",
+  ],
+  "invoice net amount is outside the supported amount range": [
+    "Der Nettobetrag liegt außerhalb des zulässigen Bereichs.",
+    "Сумма нетто выходит за допустимый диапазон.",
+  ],
+  "invoice vat amount is outside the supported amount range": [
+    "Der USt.-Betrag liegt außerhalb des zulässigen Bereichs.",
+    "Сумма НДС выходит за допустимый диапазон.",
+  ],
+  "invoice gross amount is outside the supported amount range": [
+    "Der Bruttobetrag liegt außerhalb des zulässigen Bereichs.",
+    "Сумма брутто выходит за допустимый диапазон.",
+  ],
+  "invoice amounts cannot be negative": [
+    "Rechnungsbeträge dürfen nicht negativ sein.",
+    "Суммы счёта не могут быть отрицательными.",
+  ],
+  "invoice is outside the supported amount range": [
+    "Der Rechnungsbetrag liegt außerhalb des zulässigen Bereichs.",
+    "Сумма счёта выходит за допустимый диапазон.",
+  ],
+  "invoice gross amount must equal net amount plus vat": [
+    "Brutto muss genau der Summe aus Netto und USt. entsprechen.",
+    "Сумма брутто должна равняться сумме нетто и НДС.",
+  ],
+  "invoice not found": [
+    "Die Rechnung wurde nicht gefunden. Seite neu laden.",
+    "Счёт не найден. Обновите страницу.",
+  ],
+  "this invoice belongs to an order; edit it on the order": [
+    "Diese Rechnung gehört zu einem Auftrag; bitte direkt im Auftrag bearbeiten.",
+    "Этот счёт относится к заказу — редактируйте его в заказе.",
+  ],
+  "this invoice belongs to an order; cancel it on the order": [
+    "Diese Rechnung gehört zu einem Auftrag; bitte direkt im Auftrag stornieren.",
+    "Этот счёт относится к заказу — отменяйте его в заказе.",
+  ],
+  "the invoice changed meanwhile; reload it and try again": [
+    "Die Rechnung wurde inzwischen geändert. Bitte neu laden und erneut versuchen.",
+    "Счёт был изменён в другом окне. Обновите данные и повторите попытку.",
+  ],
+  "only an unpaid, not cancelled invoice can be edited": [
+    "Nur eine unbezahlte, nicht stornierte Rechnung kann korrigiert werden.",
+    "Исправлять можно только неоплаченный и неотменённый счёт.",
+  ],
+  "an invoice with this supplier and number already exists": [
+    "Eine Rechnung mit diesem Lieferanten und dieser Rechnungsnummer existiert bereits.",
+    "Счёт с таким поставщиком и номером уже существует.",
+  ],
+  "a cancellation reason of 3 to 1000 characters is required": [
+    "Bitte einen Stornogrund mit 3 bis 1000 Zeichen angeben.",
+    "Укажите причину отмены длиной от 3 до 1000 символов.",
+  ],
+  "the invoice is already cancelled": [
+    "Diese Rechnung wurde bereits storniert.",
+    "Этот счёт уже отменён.",
+  ],
+  "reverse the company payments of this invoice first": [
+    "Stornieren Sie zuerst die Zahlungen des Unternehmens zu dieser Rechnung.",
+    "Сначала отмените выплаты компании по этому счёту.",
+  ],
+  "a paid invoice cannot be cancelled; reopen the payment first": [
+    "Eine bezahlte Rechnung kann nicht storniert werden; bitte zuerst die Zahlung zurücknehmen.",
+    "Оплаченный счёт нельзя отменить — сначала отмените оплату.",
+  ],
+  "reverse the patient-invoice allocations of this supplier invoice before cancelling it": [
+    "Stornieren Sie zuerst die Zuordnungen dieser Rechnung zu Patientenrechnungen.",
+    "Сначала сторнируйте распределения этого счёта на счета пациентов.",
+  ],
+  "reverse or reassign active patient-invoice allocations first": [
+    "Stornieren oder ändern Sie zuerst die aktiven Zuordnungen zu Patientenrechnungen.",
+    "Сначала сторнируйте или перераспределите активные привязки к счетам пациентов.",
+  ],
+  "this invoice comes from a posted concierge receipt; reverse the receipt review first": [
+    "Diese Rechnung stammt aus einem verbuchten Concierge-Beleg; bitte zuerst die Belegprüfung stornieren.",
+    "Этот счёт создан из проведённого расхода Concierge — сначала отмените проведение расхода.",
+  ],
+  "external invoice economics data is inconsistent with the selected order service": [
+    "Die Rechnungsdaten passen nicht zur gewählten Auftragsposition.",
+    "Данные входящего счёта не соответствуют выбранной позиции заказа.",
+  ],
+  "failed to update invoice": [
+    "Die Korrektur konnte nicht gespeichert werden.",
+    "Не удалось сохранить исправление счёта.",
+  ],
+  "failed to cancel invoice": [
+    "Die Rechnung konnte nicht storniert werden.",
+    "Не удалось отменить счёт.",
+  ],
   // Concierge receipt review and storno (QA 2026-11-12 C-5).
   "reverse the patient invoice allocation before reversing this expense": [
     "Der Beleg ist bereits in einer Patientenrechnung weiterberechnet. Zuerst diese Rechnung stornieren oder gutschreiben, dann die Auslage stornieren.",
@@ -275,24 +436,32 @@ export function companyFinanceErrorBalance(
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function companyFinanceErrorCurrency(error: unknown, fallbackCurrency?: string): string {
+  const bodyCurrency = errorBody(error)?.currency;
+  const candidate = (typeof bodyCurrency === "string" ? bodyCurrency : "") || (fallbackCurrency ?? "");
+  const normalized = candidate.trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(normalized) ? normalized : "EUR";
+}
+
 export function localizeCompanyFinanceError(
   error: unknown,
   lang: string,
   fallback: string,
-  currency = "EUR",
+  currency?: string,
 ): string {
   const de = lang === "de";
+  const resolvedCurrency = companyFinanceErrorCurrency(error, currency);
   const code = companyFinanceErrorCode(error);
   if (code === "cash_account_insufficient_balance") {
     const available = companyFinanceErrorBalance(error);
-    const amount = available === null ? "" : ` ${formatMoneyAmount(available, currency)}`;
+    const amount = available === null ? "" : ` ${formatMoneyAmount(available, resolvedCurrency)}`;
     return de
       ? `Eine Kasse kann nicht ins Minus gehen. Verfügbar:${amount || " –"}.`
       : `Касса не может уйти в минус. Доступно:${amount || " –"}.`;
   }
   if (code === "account_negative_balance_confirmation_required") {
     const after = companyFinanceErrorBalance(error, "balance_after");
-    const amount = after === null ? "" : ` (${formatMoneyAmount(after, currency)})`;
+    const amount = after === null ? "" : ` (${formatMoneyAmount(after, resolvedCurrency)})`;
     return de
       ? `Das Konto geht damit ins Minus${amount}. Bitte bestätigen.`
       : `После перевода счёт уйдёт в минус${amount}. Подтвердите перевод.`;

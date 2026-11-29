@@ -31,19 +31,7 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  # Read-only repo access — no contents:write needed.
-  contents: read
-  # GHCR pushes use the workflow token; packages:write gives it the
-  # `push` scope for the org/user's container registry.
-  packages: write
-  # Required for cosign keyless: GHA mints an OIDC token that
-  # Sigstore Fulcio exchanges for a short-lived signing cert.
-  id-token: write
-  # Required to upload Trivy SARIF results to the repo's Security tab.
-  # Without this the scan still runs and gates the workflow; only the
-  # nice in-UI presentation is lost.
-  security-events: write
+permissions: {}
 
 env:
   REGISTRY: ghcr.io
@@ -341,6 +329,10 @@ jobs:
     # fleet moves back to CAX/ARM or you intentionally run mixed hosts.
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -535,6 +527,9 @@ jobs:
       - build-and-scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      packages: write
+      id-token: write
     steps:
       - name: Download digests and tags
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -1,0 +1,892 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CalendarDays,
+  CalendarRange,
+  CheckCircle2,
+  Eye,
+  FileText,
+  Languages,
+  LoaderCircle,
+  Plus,
+  Send,
+  SlidersHorizontal,
+} from "lucide-react";
+
+import { StaffLink } from "@/components/staff-link";
+import { Banner, StatusBadge } from "@/components/ui-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { apiFetch } from "@/lib/api";
+import type { Lang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+import { updateOrderPlanningPreparation } from "../data/order-api";
+import {
+  orderBlockingReasonAnchor,
+  orderBlockingReasonPlanningStep,
+  PLANNING_ANCHOR_IDS,
+} from "../model/blocking-reasons";
+import { interpreterPlanningLine } from "../model/interpreter-assignment";
+import { unreleasedPlanCount } from "../model/order-planned-appointments";
+import {
+  localizePipelineAppointments,
+  type OrderPipeline,
+  type OrderPipelineAppointment,
+} from "../model/order-pipeline";
+import { storedPlannerDraftCount } from "../model/order-visit-planner";
+import type { OrderDetail, OrderPlanningFormState } from "../model/types";
+import type { OrderPlanningStep } from "../sections";
+import { OrderConciergeServicesList } from "./order-concierge-services";
+import { OrderInterpreterCallout } from "./order-interpreter-callout";
+import { OrderInterpretersByDay } from "./order-interpreters-by-day";
+import { OrderPlanAgreement } from "./order-plan-agreement";
+import {
+  OrderPlannedAppointments,
+  PlanReleaseButton,
+} from "./order-planned-appointments";
+
+export type OrderPlanningWorkspaceProps = {
+  orderDetail: OrderDetail;
+  lang: Lang;
+  reloadNonce: number;
+  activeStep: OrderPlanningStep;
+  planningReadinessApplicable: boolean;
+  canManagePhase: boolean;
+  canReleaseOrderPlan: boolean;
+  canDraftOrderPlan: boolean;
+  canEditPlanAgreement: boolean;
+  orderStepsLocked: boolean;
+  interpretersByDayShown: boolean;
+  interpreterDaysEmpty: boolean;
+  detailPatientId: string | null;
+  detailLeadId: string | null;
+  detailAppointmentsHref: string;
+  detailNewAppointmentHref: string;
+  detailDocumentsHref: string;
+  newAppointmentLabel: string;
+  planningForm: OrderPlanningFormState;
+  planningBusy: boolean;
+  planningError: string | null;
+  selectClassName: string;
+  checkboxClass: string;
+  l: (key: string, values?: Record<string, string | number>) => string;
+  treatmentPlanStatusLabel: (status: string) => string;
+  preparationDocumentStatusLabel: (status: string) => string;
+  interpreterBriefingStatusLabel: (status: string) => string;
+  localizedBlockingReason: (reason: string) => string;
+  onStepChange: (step: OrderPlanningStep) => void;
+  onScrollToAnchor: (anchorId: string) => void;
+  onNavigate: (href: string) => void;
+  onReload: () => void;
+  onInterpreterDaysEmptyChange: (empty: boolean) => void;
+  onAddToEstimate?: (appointment: OrderPipelineAppointment) => void;
+  onPlanningFormChange: (
+    updater: (current: OrderPlanningFormState) => OrderPlanningFormState,
+  ) => void;
+  onSavePrepAndBriefing: () => void;
+};
+
+export function OrderPlanningWorkspace({
+  orderDetail,
+  lang,
+  reloadNonce,
+  activeStep,
+  planningReadinessApplicable,
+  canManagePhase,
+  canReleaseOrderPlan,
+  canDraftOrderPlan,
+  canEditPlanAgreement,
+  orderStepsLocked,
+  interpretersByDayShown,
+  interpreterDaysEmpty,
+  detailPatientId,
+  detailLeadId,
+  detailAppointmentsHref,
+  detailNewAppointmentHref,
+  detailDocumentsHref,
+  newAppointmentLabel,
+  planningForm,
+  planningBusy,
+  planningError,
+  selectClassName,
+  checkboxClass,
+  l,
+  treatmentPlanStatusLabel,
+  preparationDocumentStatusLabel,
+  interpreterBriefingStatusLabel,
+  localizedBlockingReason,
+  onStepChange,
+  onScrollToAnchor,
+  onNavigate,
+  onReload,
+  onInterpreterDaysEmptyChange,
+  onAddToEstimate,
+  onPlanningFormChange,
+  onSavePrepAndBriefing,
+}: OrderPlanningWorkspaceProps) {
+  const planning = orderDetail.planning_preparation;
+  const de = lang === "de";
+  const tx = (ru: string, german: string) => (de ? german : ru);
+
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const [scopeError, setScopeError] = useState<string | null>(null);
+  const [portalState, setPortalState] = useState<{
+    unreleased: number;
+    pendingDrafts: number;
+  }>({
+    unreleased: 0,
+    pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
+  });
+  const [releasingPortal, setReleasingPortal] = useState(false);
+  const [confirmPortalRelease, setConfirmPortalRelease] = useState(false);
+  const [portalReleaseError, setPortalReleaseError] = useState<string | null>(null);
+  const releasingPortalRef = useRef(false);
+
+  // Keep unreleased count accurate even when landing directly on step=plan or step=interpreters.
+  useEffect(() => {
+    if (!detailPatientId) {
+      setPortalState({ unreleased: 0, pendingDrafts: 0 });
+      return;
+    }
+    let cancelled = false;
+    apiFetch<OrderPipeline>(`/orders/${orderDetail.id}/pipeline`)
+      .then((pipeline) => {
+        if (cancelled) return;
+        const localized = localizePipelineAppointments(pipeline).appointments;
+        setPortalState({
+          unreleased: unreleasedPlanCount(localized),
+          pendingDrafts: storedPlannerDraftCount(orderDetail.id),
+        });
+      })
+      .catch(() => {
+        // Ignore; Step 1 also reports live counts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailPatientId, orderDetail.id, reloadNonce]);
+
+  const handlePortalStateChange = useCallback(
+    (next: { unreleased: number; pendingDrafts: number }) => {
+      setPortalState((current) =>
+        current.unreleased === next.unreleased &&
+        current.pendingDrafts === next.pendingDrafts
+          ? current
+          : next,
+      );
+    },
+    [],
+  );
+
+  if (!planning) return null;
+
+  const canEditScope = canManagePhase && !orderStepsLocked;
+  const medicalRequired = planning.medical_required ?? true;
+
+  const toggleScope = async (patch: {
+    medical_required?: boolean;
+    non_medical_required?: boolean;
+    interpreter_required?: boolean;
+  }) => {
+    if (!canEditScope || scopeSaving) return;
+    setScopeSaving(true);
+    setScopeError(null);
+    try {
+      const payload: Record<string, unknown> = { ...patch };
+      if (patch.interpreter_required === false) {
+        payload.interpreter_briefing_status = "not_needed";
+      } else if (
+        patch.interpreter_required === true &&
+        planning.interpreter_briefing_status === "not_needed"
+      ) {
+        payload.interpreter_briefing_status = "pending";
+      }
+      await updateOrderPlanningPreparation(orderDetail.id, payload);
+      onReload();
+    } catch (error) {
+      setScopeError(
+        error instanceof Error ? error.message : l("orders_error_update_planning"),
+      );
+    } finally {
+      setScopeSaving(false);
+    }
+  };
+
+  const handleReleaseToPortal = () => {
+    setConfirmPortalRelease(false);
+    if (releasingPortalRef.current || portalState.pendingDrafts > 0) return;
+    releasingPortalRef.current = true;
+    setReleasingPortal(true);
+    setPortalReleaseError(null);
+    apiFetch(`/orders/${orderDetail.id}/appointments/release-to-portal`, {
+      method: "POST",
+    })
+      .then(() => {
+        onReload();
+      })
+      .catch((reason: unknown) => {
+        setPortalReleaseError(
+          reason instanceof Error ? reason.message : String(reason),
+        );
+      })
+      .finally(() => {
+        releasingPortalRef.current = false;
+        setReleasingPortal(false);
+      });
+  };
+
+  const prepDirty =
+    planningForm.preparationDocumentsStatus !==
+      (planning.preparation_documents_status ?? "pending") ||
+    (planning.interpreter_required &&
+      planningForm.interpreterBriefingStatus !==
+        (planning.interpreter_briefing_status ?? "pending"));
+
+  // Compute step badges
+  const step1Ready =
+    (!medicalRequired ||
+      (planning.medical_total > 0 &&
+        planning.medical_confirmed === planning.medical_total)) &&
+    (!planning.non_medical_required || planning.non_medical_confirmed > 0);
+  const step1Badge = medicalRequired
+    ? `${planning.medical_confirmed}/${planning.medical_total} ${tx("подтв.", "best.")}`
+    : tx("не треб.", "n. erf.");
+
+  const planDone =
+    planning.treatment_plan_status === "finalized" ||
+    planning.treatment_plan_status === "agreed";
+  const step2Ready = planDone && portalState.unreleased === 0;
+  const step2Badge =
+    portalState.unreleased > 0
+      ? `${treatmentPlanStatusLabel(planning.treatment_plan_status)} · ${tx(`скрыто ${portalState.unreleased}`, `${portalState.unreleased} verb.`)}`
+      : treatmentPlanStatusLabel(planning.treatment_plan_status);
+
+  const interpreterReady =
+    !planning.interpreter_required ||
+    (planning.interpreter_confirmed > 0 &&
+      planning.interpreter_briefing_status === "completed");
+  const prepDocsReady = planning.preparation_documents_status !== "pending";
+  const step3Ready = interpreterReady && prepDocsReady;
+  const step3Badge = step3Ready
+    ? tx("Готово", "Bereit")
+    : tx("Требует действий", "Offen");
+
+  const showBlockers =
+    (planningReadinessApplicable || orderDetail.phase === "discovery") &&
+    planning.blocking_reasons.length > 0;
+
+  const conciergeCreateHref = detailPatientId
+    ? `/services?patient=${encodeURIComponent(detailPatientId)}&order=${encodeURIComponent(orderDetail.id)}`
+    : "";
+
+  const handlePlanningBlockerClick = (reason: string) => {
+    const step = orderBlockingReasonPlanningStep(reason);
+    const anchor = orderBlockingReasonAnchor(reason);
+    if (step && step !== activeStep) {
+      onStepChange(step);
+    }
+    if (anchor) {
+      onScrollToAnchor(anchor);
+    }
+  };
+
+  return (
+    <section
+      data-testid="order-planning-workspace"
+      className="@container space-y-3 rounded-xl border border-border/70 bg-card p-4"
+    >
+      {/* Top header + Calendar actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold text-foreground">
+            <SectionHeading icon={CalendarRange}>
+              {tx("План и приёмы", "Plan & Termine")}
+            </SectionHeading>
+          </h2>
+          <Badge
+            variant="outline"
+            className={cn(
+              "rounded-full",
+              !planningReadinessApplicable
+                ? "border-border bg-muted/50 text-muted-foreground"
+                : planning.planning_ready
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-amber-200 bg-amber-50 text-amber-700",
+            )}
+          >
+            {!planningReadinessApplicable
+              ? l("orders_nicht_verfugbar")
+              : planning.planning_ready
+                ? l("orders_bereit")
+                : l("orders_blockiert")}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {detailAppointmentsHref ? (
+            <StaffLink
+              to={detailAppointmentsHref}
+              data-testid="order-planning-open-calendar"
+              data-slot="button"
+              data-variant="outline"
+              data-size="sm"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              <CalendarDays className="size-3.5" />
+              {tx("Открыть в календаре", "Im Kalender öffnen")}
+              <ArrowUpRight className="size-3.5" />
+            </StaffLink>
+          ) : null}
+          {detailNewAppointmentHref ? (
+            <StaffLink
+              to={detailNewAppointmentHref}
+              data-slot="button"
+              data-variant="default"
+              data-size="sm"
+              className={buttonVariants({ size: "sm" })}
+            >
+              <Plus className="size-4" />
+              {newAppointmentLabel}
+            </StaffLink>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Slim 1-row Scope Toggle Bar */}
+      <div
+        data-testid="order-planning-scope-bar"
+        className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs"
+      >
+        <span className="font-semibold text-muted-foreground">
+          {tx("Состав плана:", "Planumfang:")}
+        </span>
+        {canEditScope ? (
+          <>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={medicalRequired}
+                disabled={scopeSaving}
+                onChange={(event) =>
+                  void toggleScope({ medical_required: event.target.checked })
+                }
+              />
+              {tx("Мед. приёмы", "Med. Termine")}
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={planning.non_medical_required}
+                disabled={scopeSaving}
+                onChange={(event) =>
+                  void toggleScope({ non_medical_required: event.target.checked })
+                }
+              />
+              {tx("Немед. услуги", "Nicht-med. Services")}
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-foreground">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={planning.interpreter_required}
+                disabled={scopeSaving}
+                onChange={(event) =>
+                  void toggleScope({ interpreter_required: event.target.checked })
+                }
+              />
+              {tx("Переводчик", "Dolmetscher")}
+            </label>
+            {scopeSaving ? (
+              <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" />
+            ) : null}
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge tone={medicalRequired ? "info" : "neutral"}>
+              {tx("Мед. приёмы", "Med. Termine")}:{" "}
+              {medicalRequired ? tx("да", "ja") : tx("нет", "nein")}
+            </StatusBadge>
+            <StatusBadge tone={planning.non_medical_required ? "info" : "neutral"}>
+              {tx("Немед. услуги", "Nicht-med. Services")}:{" "}
+              {planning.non_medical_required ? tx("да", "ja") : tx("нет", "nein")}
+            </StatusBadge>
+            <StatusBadge tone={planning.interpreter_required ? "info" : "neutral"}>
+              {tx("Переводчик", "Dolmetscher")}:{" "}
+              {planning.interpreter_required ? tx("да", "ja") : tx("нет", "nein")}
+            </StatusBadge>
+          </div>
+        )}
+      </div>
+
+      {!planning.non_medical_required && planning.non_medical_total > 0 ? (
+        <div
+          data-testid="order-planning-non-medical-hint"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"
+        >
+          {tx(
+            `В плане немедицинских приёмов: ${planning.non_medical_total}. Если их нужно подтвердить до исполнения, включите «Немед. услуги».`,
+            `Im Plan: ${planning.non_medical_total} nicht-medizinische(r) Termin(e). Sollen sie vor der Durchführung bestätigt sein, „Nicht-med. Services“ einschalten.`,
+          )}
+        </div>
+      ) : null}
+
+      {scopeError ? <Banner tone="error">{scopeError}</Banner> : null}
+      {planningError ? <Banner tone="error">{planningError}</Banner> : null}
+
+      {/* Clickable Planning Blockers */}
+      {showBlockers ? (
+        <div
+          data-testid="order-planning-readiness-reasons"
+          className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs leading-5 text-amber-900"
+        >
+          <div className="font-semibold text-foreground">
+            {tx(
+              "Для готовности планирования ещё нужно:",
+              "Für die Planungsfreigabe fehlt noch:",
+            )}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {planning.blocking_reasons.map((reason) => {
+              const hasTarget = Boolean(
+                orderBlockingReasonPlanningStep(reason) ||
+                  orderBlockingReasonAnchor(reason),
+              );
+              return hasTarget ? (
+                <button
+                  key={reason}
+                  type="button"
+                  data-testid="order-planning-blocker"
+                  onClick={() => handlePlanningBlockerClick(reason)}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-left text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
+                >
+                  <span>{localizedBlockingReason(reason)}</span>
+                  <ArrowRight aria-hidden className="size-3 shrink-0" />
+                </button>
+              ) : (
+                <span
+                  key={reason}
+                  className="inline-flex items-center rounded-full border border-amber-200 bg-white/80 px-2.5 py-0.5 text-xs text-amber-900"
+                >
+                  {localizedBlockingReason(reason)}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ) : planningReadinessApplicable ? (
+        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="size-4 shrink-0" />
+          {l("orders_planung_und_vorbereitung_sind_fur_die_durchfuhrung_volls")}
+        </div>
+      ) : null}
+
+      {/* 3 Numbered Sub-Step Tabs */}
+      <div
+        role="tablist"
+        aria-label={tx("Шаги планирования", "Planungsschritte")}
+        data-testid="order-planning-steps"
+        className="grid gap-2 @min-[42rem]:grid-cols-3"
+      >
+        {(
+          [
+            {
+              key: "appointments" as const,
+              number: "1",
+              title: tx("Приёмы и клиники", "Termine & Kliniken"),
+              badge: step1Badge,
+              ready: step1Ready,
+              icon: CalendarDays,
+            },
+            {
+              key: "plan" as const,
+              number: "2",
+              title: tx("План пациенту и портал", "Plan & Patientenportal"),
+              badge: step2Badge,
+              ready: step2Ready,
+              icon: Send,
+            },
+            {
+              key: "interpreters" as const,
+              number: "3",
+              title: tx("Переводчики и подготовка", "Dolmetscher & Vorbereitung"),
+              badge: step3Badge,
+              ready: step3Ready,
+              icon: Languages,
+            },
+          ] as const
+        ).map((step) => {
+          const isActive = activeStep === step.key;
+          const Icon = step.icon;
+          return (
+            <button
+              key={step.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-testid={`order-planning-step-tab-${step.key}`}
+              onClick={() => onStepChange(step.key)}
+              className={cn(
+                "flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                isActive
+                  ? "border-primary bg-primary/5 shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                  : "border-border/70 bg-background hover:border-border hover:bg-muted/30",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+                    isActive
+                      ? "bg-primary text-primary-foreground"
+                      : step.ready
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {step.ready && !isActive ? (
+                    <CheckCircle2 className="size-3.5" />
+                  ) : (
+                    step.number
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{step.title}</span>
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-0.5 truncate text-[11px] font-medium",
+                      step.ready
+                        ? "text-emerald-700 dark:text-emerald-400"
+                        : "text-amber-700 dark:text-amber-400",
+                    )}
+                  >
+                    {step.badge}
+                  </div>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Step 1: Appointments & Clinics (+ Concierge when enabled) */}
+      {activeStep === "appointments" ? (
+        <div className="space-y-3" data-testid="order-planning-step-panel-appointments">
+          <div id={PLANNING_ANCHOR_IDS.appointments} className="scroll-mt-4">
+            <OrderPlannedAppointments
+              key={orderDetail.id}
+              orderId={orderDetail.id}
+              lang={lang}
+              reloadNonce={reloadNonce}
+              appointmentsHref={detailAppointmentsHref}
+              canReleasePlan={canReleaseOrderPlan}
+              showReleaseButton={false}
+              onPortalStateChange={handlePortalStateChange}
+              canPlan={Boolean(detailNewAppointmentHref)}
+              canDraft={canDraftOrderPlan}
+              onAddToEstimate={onAddToEstimate}
+              leadId={detailLeadId}
+              patientId={detailPatientId}
+              onChanged={onReload}
+            />
+          </div>
+
+          {canReleaseOrderPlan && portalState.unreleased > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+              <span>
+                {tx(
+                  `В портале пациента ещё не показаны приёмы: ${portalState.unreleased}. Опубликуйте план и зафиксируйте согласование на шаге 2.`,
+                  `Noch nicht im Patientenportal sichtbar: ${portalState.unreleased} Termin(e). Im Schritt 2 freigeben und abstimmen.`,
+                )}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 rounded-md bg-white text-xs"
+                onClick={() => onStepChange("plan")}
+              >
+                {tx("Перейти к шагу 2", "Zu Schritt 2")}
+                <ArrowRight className="size-3.5" />
+              </Button>
+            </div>
+          ) : null}
+
+          {detailPatientId &&
+          (planning.non_medical_required || planning.non_medical_total > 0) ? (
+            <div className="rounded-lg border border-border bg-card p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  {tx("Немедицинские услуги и консьерж", "Nicht-medizinische Services & Concierge")}
+                </span>
+                {conciergeCreateHref ? (
+                  <StaffLink
+                    to={conciergeCreateHref}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    {tx("Открыть консьерж-сервисы", "Concierge-Services öffnen")}
+                    <ArrowUpRight className="size-3.5" />
+                  </StaffLink>
+                ) : null}
+              </div>
+              <OrderConciergeServicesList
+                orderId={orderDetail.id}
+                patientId={detailPatientId}
+                lang={lang}
+                reloadNonce={reloadNonce}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Step 2: Plan for Patient & Portal Release (Unified single source of truth!) */}
+      {activeStep === "plan" ? (
+        <div className="space-y-3" data-testid="order-planning-step-panel-plan">
+          {/* Portal Visibility Card right alongside PDF & Agreement */}
+          {detailPatientId ? (
+            <section
+              data-testid="order-plan-portal-card"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/15 px-3.5 py-3"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Eye className="size-3.5 text-muted-foreground" />
+                  {tx("Видимость плана в портале пациента", "Sichtbarkeit im Patientenportal")}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {portalState.unreleased > 0
+                    ? tx(
+                        `Скрыто от пациента приёмов: ${portalState.unreleased}. Нажмите «Показать план пациенту», чтобы пациент увидел расписание в портале.`,
+                        `Noch für den Patienten verborgen: ${portalState.unreleased} Termin(e). Mit «Plan dem Patienten zeigen» im Portal freigeben.`,
+                      )
+                    : tx(
+                        "Все запланированные приёмы уже видны пациенту в портале.",
+                        "Alle geplanten Termine sind für den Patienten im Portal sichtbar.",
+                      )}
+                </p>
+                {portalReleaseError ? (
+                  <p className="text-xs font-medium text-destructive">{portalReleaseError}</p>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {portalState.unreleased === 0 && portalState.pendingDrafts === 0 ? (
+                  <StatusBadge tone="success">
+                    {tx("Опубликовано в портале", "Im Portal freigegeben")}
+                  </StatusBadge>
+                ) : null}
+                {canReleaseOrderPlan ? (
+                  <PlanReleaseButton
+                    count={portalState.unreleased}
+                    busy={releasingPortal}
+                    lang={lang}
+                    onRelease={() => setConfirmPortalRelease(true)}
+                    pendingDrafts={portalState.pendingDrafts}
+                    onShowDrafts={() => onStepChange("appointments")}
+                  />
+                ) : null}
+              </div>
+
+              <DirtyDismissConfirmDialog
+                open={
+                  confirmPortalRelease &&
+                  portalState.unreleased > 0 &&
+                  portalState.pendingDrafts === 0
+                }
+                title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
+                message={tx(
+                  `Пациент увидит в портале приёмы плана (${portalState.unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
+                  `Der Patient sieht die Termine des Plans (${portalState.unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
+                )}
+                cancelLabel={tx("Отмена", "Abbrechen")}
+                confirmLabel={tx("Показать", "Zeigen")}
+                confirmDisabled={releasingPortal}
+                onCancel={() => setConfirmPortalRelease(false)}
+                onConfirm={handleReleaseToPortal}
+              />
+            </section>
+          ) : null}
+
+          <div id={PLANNING_ANCHOR_IDS.planAgreement} className="scroll-mt-4">
+            <OrderPlanAgreement
+              key={orderDetail.id}
+              orderId={orderDetail.id}
+              patientId={detailPatientId}
+              lang={lang}
+              status={planning.treatment_plan_status}
+              note={planning.treatment_plan_note}
+              statusUpdatedAt={planning.treatment_plan_status_updated_at}
+              statusUpdatedByName={planning.treatment_plan_status_updated_by_name}
+              appointmentsLastAddedAt={planning.appointments_last_added_at}
+              canEdit={canEditPlanAgreement}
+              reloadNonce={reloadNonce}
+              onChanged={onReload}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {/* Step 3: Interpreters & Preparation (Zero duplicate treatment plan fields!) */}
+      {activeStep === "interpreters" ? (
+        <div className="space-y-3" data-testid="order-planning-step-panel-interpreters">
+          <div
+            id={PLANNING_ANCHOR_IDS.interpreters}
+            className="scroll-mt-4 space-y-2 empty:hidden"
+          >
+            {!interpretersByDayShown || interpreterDaysEmpty ? (
+              <OrderInterpreterCallout
+                orderId={orderDetail.id}
+                patientId={detailPatientId}
+                lang={lang}
+                reloadNonce={reloadNonce}
+                planning={planning}
+                appointmentsHref={detailAppointmentsHref}
+                onNavigate={onNavigate}
+              />
+            ) : null}
+
+            <OrderInterpretersByDay
+              orderId={orderDetail.id}
+              patientId={detailPatientId}
+              lang={lang}
+              reloadNonce={reloadNonce}
+              locked={orderStepsLocked}
+              onChanged={onReload}
+              onEmptyChange={onInterpreterDaysEmptyChange}
+            />
+          </div>
+
+          <div
+            id={PLANNING_ANCHOR_IDS.control}
+            className="scroll-mt-4 rounded-xl border border-border bg-card p-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-foreground">
+                <SectionHeading icon={SlidersHorizontal}>
+                  {tx("Подготовительные документы и брифинг", "Vorbereitungsunterlagen & Briefing")}
+                </SectionHeading>
+              </h3>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>{interpreterPlanningLine(planning, l)}</span>
+                {detailDocumentsHref ? (
+                  <StaffLink
+                    to={detailDocumentsHref}
+                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                  >
+                    <FileText className="size-3.5" />
+                    {tx("Документы заказа", "Auftragsdokumente")}
+                  </StaffLink>
+                ) : null}
+              </div>
+            </div>
+
+            {canManagePhase ? (
+              <div className="mt-3 grid gap-3 @min-[32rem]:grid-cols-2">
+                <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
+                  <span>{l("orders_vorbereitungsunterlagen")}</span>
+                  <NativeComboboxSelect
+                    aria-label={l("orders_vorbereitungsunterlagen")}
+                    value={planningForm.preparationDocumentsStatus}
+                    disabled={orderStepsLocked}
+                    onChange={(event) =>
+                      onPlanningFormChange((current) => ({
+                        ...current,
+                        preparationDocumentsStatus:
+                          event.target.value as OrderPlanningFormState["preparationDocumentsStatus"],
+                      }))
+                    }
+                    className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
+                  >
+                    <option value="pending">
+                      {preparationDocumentStatusLabel("pending")}
+                    </option>
+                    <option value="sent">
+                      {preparationDocumentStatusLabel("sent")}
+                    </option>
+                    <option value="not_required">
+                      {preparationDocumentStatusLabel("not_required")}
+                    </option>
+                  </NativeComboboxSelect>
+                </label>
+
+                <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
+                  <span>{l("orders_dolmetscher_briefing")}</span>
+                  <NativeComboboxSelect
+                    aria-label={l("orders_dolmetscher_briefing")}
+                    value={planningForm.interpreterBriefingStatus}
+                    disabled={!planning.interpreter_required || orderStepsLocked}
+                    onChange={(event) =>
+                      onPlanningFormChange((current) => ({
+                        ...current,
+                        interpreterBriefingStatus:
+                          event.target.value as OrderPlanningFormState["interpreterBriefingStatus"],
+                      }))
+                    }
+                    className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
+                  >
+                    <option value="not_needed">
+                      {interpreterBriefingStatusLabel("not_needed")}
+                    </option>
+                    <option value="pending">
+                      {interpreterBriefingStatusLabel("pending")}
+                    </option>
+                    <option value="completed">
+                      {interpreterBriefingStatusLabel("completed")}
+                    </option>
+                  </NativeComboboxSelect>
+                </label>
+
+                <div className="flex justify-end @min-[32rem]:col-span-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={onSavePrepAndBriefing}
+                    disabled={planningBusy || !prepDirty || orderStepsLocked}
+                  >
+                    {planningBusy ? (
+                      <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
+                    ) : null}
+                    {tx("Сохранить подготовку", "Vorbereitung speichern")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted-foreground">
+                    {l("orders_vorbereitungsunterlagen")}
+                  </dt>
+                  <dd className="mt-0.5 font-medium text-foreground">
+                    {preparationDocumentStatusLabel(
+                      planning.preparation_documents_status,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">
+                    {l("orders_dolmetscher_briefing")}
+                  </dt>
+                  <dd className="mt-0.5 font-medium text-foreground">
+                    {interpreterBriefingStatusLabel(
+                      planning.interpreter_briefing_status,
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

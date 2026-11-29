@@ -9,7 +9,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::get,
@@ -161,9 +161,16 @@ async fn replace_visit_drafts(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
-    Json(body): Json<ReplaceDrafts>,
+    body: Result<Json<ReplaceDrafts>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(resp) = ensure_planner(&state, &auth, order_id).await {
+        return resp;
+    }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
+    if let Err(resp) = super::ensure_order_steps_open(&state, order_id).await {
         return resp;
     }
     if body.items.len() > MAX_DRAFT_ITEMS {
@@ -202,7 +209,16 @@ async fn replace_visit_drafts(
                SELECT $1, $2, doctor.id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
                FROM providers provider
                LEFT JOIN provider_doctors doctor
-                 ON doctor.id = $3 AND doctor.provider_id = provider.id
+                 ON doctor.id = $3
+                AND (
+                    doctor.provider_id = provider.id
+                    OR EXISTS (
+                        SELECT 1
+                        FROM provider_doctor_links link
+                        WHERE link.provider_id = provider.id
+                          AND link.doctor_id = doctor.id
+                    )
+                )
                WHERE provider.id = $2
                  AND ($3::uuid IS NULL OR doctor.id IS NOT NULL)"#,
         )

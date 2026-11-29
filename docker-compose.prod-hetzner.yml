@@ -59,19 +59,16 @@ services:
       # can carry request details that do not belong in the PROD log store.
       # Set GMED_RUST_LOG in the secrets bundle to raise it for a diagnosis.
       RUST_LOG: "${GMED_RUST_LOG:-info}"
+      GMED_ENV: "production"
       INVOICE_PARSER_URL: "http://invoice-parser:8091"
       INVOICE_PARSER_API_KEY: "${GMED_INVOICE_PARSER_API_KEY:?Set the internal invoice parser service key}"
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the internal machine translation service key}"
     networks: [default, invoice-internal, translation-internal]
     # Publish the metrics-only listener (9091) for Prometheus scrape
-    # over the tailnet. The main API port (3000) stays internal to
-    # the docker network — Caddy is the only public ingress for /api.
-    # The Hetzner firewall keeps 9091 closed to the public internet.
-    # The bind address comes from GMED_METRICS_BIND_ADDR in the env file.
-    # Unset = 0.0.0.0, every IPv4 interface as before. Set to the host's
-    # Tailscale IPv4 address, the port is published on the tailnet only and
-    # no longer depends on the cloud firewall alone.
+    # over the tailnet. Default to loopback (never 0.0.0.0) if unset so
+    # metrics can never be exposed publicly on misconfiguration.
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9091:9091"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9091:9091"
     logging:
       driver: json-file
       options:
@@ -86,6 +83,8 @@ services:
         max-file: "5"
 
   clinical-document-parser:
+    environment:
+      GMED_ENV: "production"
     logging:
       driver: json-file
       options:
@@ -93,6 +92,9 @@ services:
         max-file: "5"
 
   machine-translation:
+    environment:
+      GMED_ENV: "production"
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the internal machine translation service key}"
     logging:
       driver: json-file
       options:
@@ -165,7 +167,10 @@ services:
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|var/lib/docker)($$|/)'
       # Host network: the listen address is the bind address. Empty default
       # = every interface (as before); GMED_METRICS_BIND_ADDR = tailnet only.
-      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-}:9100'
+      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9100'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     logging:
       driver: json-file
       options:
@@ -177,9 +182,11 @@ services:
     container_name: gmed-cadvisor
     restart: unless-stopped
     network_mode: host
-    privileged: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     devices:
-      - /dev/kmsg
+      - /dev/kmsg:/dev/kmsg:r
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -188,8 +195,7 @@ services:
       - /etc/machine-id:/etc/machine-id:ro
     command:
       - '--port=9080'
-      # Empty default = every interface (as before); see GMED_METRICS_BIND_ADDR.
-      - '--listen_ip=${GMED_METRICS_BIND_ADDR:-}'
+      - '--listen_ip=${GMED_METRICS_BIND_ADDR:-127.0.0.1}'
       # Disable cAdvisor's own UI — we only want the /metrics endpoint
       # exposed to Prometheus over the tailnet.
       - '--disable_metrics=disk,referenced_memory,udp,advtcp,sched,hugetlb,process'
@@ -209,6 +215,9 @@ services:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
     container_name: gmed-postgres-exporter
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     environment:
       # Dedicated read-only user with the pg_monitor role — created
       # idempotently by scripts/ensure-prod-metrics-user.sh during
@@ -219,7 +228,7 @@ services:
       PG_EXPORTER_WEB_LISTEN_ADDRESS: ":9187"
     # Same bind address rule as the backend metrics port above.
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9187:9187"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9187:9187"
     depends_on:
       postgres:
         condition: service_healthy
@@ -229,27 +238,68 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  docker-socket-proxy:
+    # Narrow read-only Docker API proxy for Promtail container discovery so
+    # Promtail never receives a direct /var/run/docker.sock mount.
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: gmed-docker-socket-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONTAINERS: "1"
+      EVENTS: "1"
+      POST: "0"
+      AUTH: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      DISTRIBUTION: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      INFO: "0"
+      NETWORKS: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SECRETS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+      VOLUMES: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-proxy-internal]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   promtail:
     # Ships every container's Docker JSON log file to Loki on the
     # monitoring host (via tailnet — see promtail-config.yml).
-    #
-    # SECURITY NOTE: `docker.sock` is mounted read-only so promtail can
-    # use `docker_sd_configs` to discover containers and label streams
-    # with the container name + image. A `:ro` socket mount still
-    # exposes a fair Docker API surface (a kernel exploit in
-    # containerd would let promtail enumerate / read other containers).
-    # Hardening path: replace with `tecnativa/docker-socket-proxy`
-    # restricting endpoints to /containers and /events only.
+    # Container metadata is fetched through docker-socket-proxy (read-only
+    # /containers and /events only) rather than mounting docker.sock directly.
     image: grafana/promtail:3.3.4
     container_name: gmed-promtail
     restart: unless-stopped
-    user: "0:0"   # needs root to read /var/lib/docker/containers/*/*.log
+    depends_on:
+      - docker-socket-proxy
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     volumes:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/log:/var/log:ro
       - ./monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
       - promtail_positions:/var/lib/promtail
+    networks: [default, docker-proxy-internal]
     command:
       - '-config.file=/etc/promtail/config.yml'
       # Allow the loki URL to come from env so the same config works in
@@ -257,6 +307,7 @@ services:
       - '-config.expand-env=true'
     environment:
       LOKI_URL: "${LOKI_URL:-http://gmed-monitoring:3100/loki/api/v1/push}"
+      DOCKER_HOST: "http://docker-socket-proxy:2375"
       HOST_LABEL: "gmed-prod"
     logging:
       driver: json-file
@@ -269,4 +320,6 @@ volumes:
 
 networks:
   invoice-internal:
+    internal: true
+  docker-proxy-internal:
     internal: true

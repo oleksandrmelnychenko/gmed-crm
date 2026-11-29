@@ -79,6 +79,8 @@ struct FakeMollie {
     payments: Arc<Mutex<HashMap<String, Value>>>,
     created: Arc<Mutex<Vec<Value>>>,
     reads: Arc<Mutex<usize>>,
+    captures: Arc<Mutex<Vec<String>>>,
+    capture_succeeds: Arc<Mutex<bool>>,
 }
 
 impl FakeMollie {
@@ -88,6 +90,15 @@ impl FakeMollie {
         payment["status"] = json!(status);
         if status == "paid" {
             payment["paidAt"] = json!("2026-11-28T23:30:00+00:00");
+        }
+    }
+    fn patch_payment(&self, id: &str, patch: Value) {
+        let mut payments = self.payments.lock().unwrap();
+        let payment = payments.get_mut(id).unwrap();
+        if let (Some(dst), Some(src)) = (payment.as_object_mut(), patch.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
         }
     }
     fn created_count(&self) -> usize {
@@ -152,12 +163,29 @@ async fn fake_get(
     }
 }
 
+async fn fake_capture(
+    State(fake): State<FakeMollie>,
+    Path(id): Path<String>,
+) -> axum::response::Response {
+    fake.captures.lock().unwrap().push(id.clone());
+    if *fake.capture_succeeds.lock().unwrap() {
+        fake.set_status(&id, "paid");
+        return (StatusCode::CREATED, axum::Json(json!({ "id": "cpt_1" }))).into_response();
+    }
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        axum::Json(json!({ "detail": "Manual capture not allowed here" })),
+    )
+        .into_response()
+}
+
 async fn start_fake_mollie() -> (String, FakeMollie) {
     let fake = FakeMollie::default();
     let router = Router::new()
         .route("/methods", get(fake_methods))
         .route("/payments", post(fake_create))
         .route("/payments/{id}", get(fake_get))
+        .route("/payments/{id}/captures", post(fake_capture))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -174,6 +202,7 @@ struct Ctx {
     _turn: tokio::sync::MutexGuard<'static, ()>,
     /// Owns the test database; dropping it drops the database.
     _suite: support::TestSuiteContext,
+    state: gmed_server::state::AppState,
     app: Router,
     pool: PgPool,
     admin_id: Uuid,
@@ -193,10 +222,9 @@ async fn context(console_url: &str) -> Option<Ctx> {
             ..MailConfig::default()
         })
         .with_mollie_api_url(Some(api_url));
-    let app = gmed_server::build_app(state).layer(Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        41100,
-    )))));
+    let app = gmed_server::build_app(state.clone()).layer(Extension(ConnectInfo(
+        SocketAddr::from(([127, 0, 0, 1], 41100)),
+    )));
     // One connection for the whole database: tests of this file share it.
     sqlx::query("DELETE FROM mollie_provider_connection")
         .execute(&suite.pool)
@@ -205,6 +233,7 @@ async fn context(console_url: &str) -> Option<Ctx> {
     Some(Ctx {
         _turn: turn,
         ceo: bearer(suite.admin_id, "ceo"),
+        state,
         app,
         pool: suite.pool.clone(),
         admin_id: suite.admin_id,
@@ -952,6 +981,16 @@ async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_th
     assert_eq!(ctx.fake.created_count(), 1);
 
     ctx.fake.set_status("tr_fake1", "pending");
+    // Unauthenticated plain GET polls within the 10-second debounce window use
+    // cached status instead of hammering Mollie on every reload (FIN-12).
+    let (_, cached_page) = call(&ctx.app, "GET", &path, None, None).await;
+    assert_eq!(cached_page["state"], "payable");
+
+    // Once the debounce window elapses, plain GET polls sync Mollie again.
+    sqlx::query("UPDATE mollie_payments SET last_synced_at = now() - interval '15 seconds' WHERE mollie_id = 'tr_fake1'")
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
     let (_, page) = call(&ctx.app, "GET", &path, None, None).await;
     assert_eq!(page["state"], "processing");
 
@@ -970,4 +1009,251 @@ async fn back_from_the_pay_link_checkout_the_page_reads_the_payment_and_hides_th
         note.as_deref(),
         Some("Online-Zahlung über Mollie (Zahlungslink ohne Anmeldung)")
     );
+}
+
+#[tokio::test]
+async fn non_production_console_refuses_a_live_key() {
+    let Some(ctx) = context("https://console-dev.gmed-health.com").await else {
+        return;
+    };
+    let (status, body) = call(
+        &ctx.app,
+        "POST",
+        "/api/v1/payments/mollie/connection",
+        Some(&ctx.ceo),
+        Some(json!({ "api_key": "live_dHar4XY7LxsDOtmnkVtjNVWXLSlXsM" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "mollie_live_key_on_non_production");
+}
+
+#[tokio::test]
+async fn chargebacks_external_refunds_and_authorized_payments_alert_billing_and_show_on_invoice() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-alerts")).await;
+    let patient = bearer(seeded.patient_user, "patient");
+    let start_path = format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id);
+
+    // 1. Authorized payment whose capture is refused flags billing and stays in progress.
+    let (status, started) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    ctx.fake.patch_payment(
+        "tr_fake1",
+        json!({ "status": "authorized", "captureMode": "manual" }),
+    );
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    assert_eq!(ctx.fake.captures.lock().unwrap().len(), 1);
+    assert_eq!(
+        booking_problem(&ctx.pool, "tr_fake1").await.as_deref(),
+        Some("authorized_capture_required")
+    );
+    // Starting another payment while authorized is blocked.
+    let (status, conflict) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    assert_eq!(conflict["code"], "mollie_payment_in_progress");
+
+    // 2. Once captured -> paid, booking clears `booking_problem` and books once.
+    *ctx.fake.capture_succeeds.lock().unwrap() = true;
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    assert_eq!(booking_problem(&ctx.pool, "tr_fake1").await, None);
+    assert_eq!(
+        mollie_payments_of(&ctx.pool, seeded.invoice_id).await.len(),
+        1
+    );
+
+    // 3. Post-booking webhook with chargeback & external refund alerts billing
+    //    and appears in staff invoice detail (and never in patient detail).
+    ctx.fake.patch_payment(
+        "tr_fake1",
+        json!({
+            "amountChargedBack": { "value": "119.00", "currency": "EUR" },
+            "amountRefunded": { "value": "10.00", "currency": "EUR" }
+        }),
+    );
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+    let (status, staff_detail) = call(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/invoices/{}", seeded.invoice_id),
+        Some(&ctx.ceo),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staff_detail}");
+    let issues = staff_detail["mollie_issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{staff_detail}");
+    assert_eq!(issues[0]["amount_charged_back"], "119");
+    assert_eq!(issues[0]["amount_refunded"], "10");
+
+    let (status, portal_detail) = call(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/me/invoices/{}", seeded.invoice_id),
+        Some(&patient),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        portal_detail.get("mollie_issues").is_none(),
+        "{portal_detail}"
+    );
+
+    let alerts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_notifications WHERE kind = 'mollie_payment_attention' AND entity_id = $1",
+    )
+    .bind(seeded.invoice_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    assert!(alerts >= 2, "expected billing/CEO alerts, got {alerts}");
+}
+
+#[tokio::test]
+async fn mollie_payments_cannot_be_edited_but_manual_mollie_refunds_are_accepted() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-edit-refund")).await;
+    let patient = bearer(seeded.patient_user, "patient");
+    let start_path = format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id);
+    let (status, _) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
+    assert_eq!(status, StatusCode::OK);
+    ctx.fake.patch_payment(
+        "tr_fake1",
+        json!({ "status": "paid", "paidAt": "2026-11-28T12:00:00+00:00" }),
+    );
+    assert_eq!(webhook(&ctx.app, "tr_fake1").await, StatusCode::OK);
+
+    let payment_tx_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM invoice_payment_transactions WHERE invoice_id = $1 AND payment_method = 'mollie'",
+    )
+    .bind(seeded.invoice_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &ctx.app,
+        "POST",
+        &format!(
+            "/api/v1/invoices/{}/payments/{payment_tx_id}/correction",
+            seeded.invoice_id
+        ),
+        Some(&ctx.ceo),
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": 119,
+            "payment_method": "bank_transfer",
+            "received_on": gmed_server::app_time::today().to_string(),
+            "reason": "Should fail"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Issue a credit note first so cash is refundable, then record a manual refund via `mollie`.
+    let (status, cn) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{}/credit-notes", seeded.invoice_id),
+        Some(&ctx.ceo),
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": 50,
+            "reason": "Partial refund",
+            "issued_on": gmed_server::app_time::today().to_string(),
+            "portal_visible": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{cn}");
+    let (status, refund) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{}/refunds", seeded.invoice_id),
+        Some(&ctx.ceo),
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": 50,
+            "payment_method": "mollie",
+            "payment_reference": "re_test1",
+            "refunded_on": gmed_server::app_time::today().to_string(),
+            "reason": "Refunded in Mollie Dashboard"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{refund}");
+}
+
+#[tokio::test]
+async fn expired_open_checkout_is_replaced_and_reconciler_books_missed_webhooks() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let seeded = seed_patient_invoice(&ctx, &tag("mollie-reconcile")).await;
+    let patient = bearer(seeded.patient_user, "patient");
+    let start_path = format!("/api/v1/me/invoices/{}/mollie-payment", seeded.invoice_id);
+
+    // Start checkout, cancel it in Mollie WITHOUT delivering a webhook:
+    // clicking Pay again must verify with Mollie and create a fresh checkout.
+    let (status, first) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    ctx.fake.set_status("tr_fake1", "canceled");
+    let (status, second) = call(&ctx.app, "POST", &start_path, Some(&patient), None).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_ne!(second["payment_id"], first["payment_id"]);
+    assert_eq!(ctx.fake.created_count(), 2);
+
+    // Mark second checkout paid in Mollie without calling the webhook;
+    // the background reconciler picks it up and books it.
+    ctx.fake.set_status("tr_fake2", "paid");
+    let reconciled =
+        gmed_server::payments::mollie_payments::reconcile_pending_payments(&ctx.state, 0).await;
+    assert_eq!(reconciled, 1);
+    assert_eq!(
+        mollie_payments_of(&ctx.pool, seeded.invoice_id).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn key_rotation_rewraps_mollie_connection_onto_the_new_active_key() {
+    let Some(ctx) = context("https://console.example.com").await else {
+        return;
+    };
+    connect(&ctx).await;
+    let old_key_id: String =
+        sqlx::query_scalar("SELECT key_id FROM mollie_provider_connection WHERE singleton")
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    let rotated = gmed_server::crypto::KeyRegistry::from_pairs(
+        vec![
+            (old_key_id.clone(), [0u8; 32]),
+            ("v2".to_string(), [7u8; 32]),
+        ],
+        "v2".to_string(),
+    )
+    .unwrap();
+    let before = gmed_server::routes::key_rotation::collect_key_distribution(&ctx.pool, &rotated)
+        .await
+        .unwrap();
+    assert_eq!(before["row_counts"][&old_key_id], 1);
+
+    let report = gmed_server::routes::key_rotation::rewrap_messages(&ctx.pool, &rotated, 100)
+        .await
+        .unwrap();
+    assert_eq!(report.remaining_old_rows, 0);
+    let new_key_id: String =
+        sqlx::query_scalar("SELECT key_id FROM mollie_provider_connection WHERE singleton")
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(new_key_id, "v2");
 }

@@ -5,6 +5,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use sqlx::Row;
 use uuid::Uuid;
@@ -21,6 +22,21 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/read-all", post(mark_all_read))
 }
 
+async fn effective_notification_patient_id(
+    state: &AppState,
+    auth: &AuthUser,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    if auth.role != Role::Patient {
+        return Ok(None);
+    }
+    // Never trust a raw X-Patient-Id header without verifying the patient
+    // assignment (including coming-of-age checks) on the server.
+    if auth.selected_patient_id.is_none() {
+        return Ok(None);
+    }
+    crate::routes::me::resolve_linked_patient_id(state, auth).await
+}
+
 /// `kind` is the stable code of a notification and `params` its facts; the
 /// staff and patient UI word it in the viewer's language from both
 /// (`frontend/src/lib/notification-copy.ts`). `title`/`body` are the English
@@ -34,10 +50,17 @@ async fn list_notifications(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
+    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let can_view_lead_names =
+        auth.role.can(Capability::LeadsView) || auth.role.can(Capability::RiskReview);
+
     match sqlx::query(
         r#"SELECT n.id, n.kind, n.title, n.body,
                   CASE
-                      WHEN n.kind = 'risk_review_required' AND n.entity_type = 'lead' THEN
+                      WHEN $3::bool AND n.kind = 'risk_review_required' AND n.entity_type = 'lead' THEN
                           COALESCE(n.params, '{}'::jsonb) || jsonb_build_object(
                               'lead_name',
                               (SELECT NULLIF(btrim(concat_ws(' ', l.first_name, l.last_name)), '')
@@ -56,7 +79,8 @@ async fn list_notifications(
            ORDER BY n.created_at DESC LIMIT 50"#,
     )
     .bind(auth.user_id)
-    .bind(auth.selected_patient_id)
+    .bind(patient_scope)
+    .bind(can_view_lead_names)
     .fetch_all(&state.db)
     .await
     {
@@ -96,6 +120,10 @@ async fn unread_count(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
+    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
     let count = match sqlx::query_scalar::<_, i64>(
         r#"SELECT count(*)
            FROM user_notifications
@@ -105,7 +133,7 @@ async fn unread_count(
                   OR user_notification_patient(entity_type, entity_id) = $2)"#,
     )
     .bind(auth.user_id)
-    .bind(auth.selected_patient_id)
+    .bind(patient_scope)
     .fetch_one(&state.db)
     .await
     {
@@ -162,6 +190,10 @@ async fn mark_all_read(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
+    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
     // Only what the portal shows for the selected child (QA 2026-11-01, like the
     // list above): the other child's notices stay unread.
     if let Err(error) = sqlx::query(
@@ -172,7 +204,7 @@ async fn mark_all_read(
                   OR user_notification_patient(entity_type, entity_id) = $2)"#,
     )
     .bind(auth.user_id)
-    .bind(auth.selected_patient_id)
+    .bind(patient_scope)
     .execute(&state.db)
     .await
     {
@@ -200,8 +232,28 @@ async fn online_users(
     if auth.role == Role::Patient {
         return err(StatusCode::FORBIDDEN, "Staff access required");
     }
-    // Staff presence only: patients' portal sessions (and their e-mail
-    // addresses) are not shown to every member of staff.
+    let can_view_emails = auth.role.can(Capability::UsersView);
+    let visible_roles: Vec<String> = if can_view_emails {
+        gmed_domain::access::capabilities::STAFF_ROLES
+            .iter()
+            .copied()
+            .filter_map(crate::access::role_db_name)
+            .map(str::to_string)
+            .collect()
+    } else {
+        gmed_domain::access::capabilities::STAFF_ROLES
+            .iter()
+            .copied()
+            .filter(|peer_role| {
+                *peer_role == auth.role
+                    || super::messages::staff_roles_may_chat(auth.role, *peer_role)
+            })
+            .filter_map(crate::access::role_db_name)
+            .map(str::to_string)
+            .collect()
+    };
+    // Staff presence only: patients' portal sessions are excluded, and staff
+    // e-mail addresses are only returned to roles holding `users.view`.
     match sqlx::query(
         r#"SELECT DISTINCT ON (tf.user_id)
                   tf.user_id, u.name AS user_name, u.email AS user_email, u.role
@@ -210,9 +262,11 @@ async fn online_users(
            WHERE NOT tf.is_revoked
              AND tf.last_activity_at > now() - interval '15 minutes'
              AND u.role <> 'patient'
+             AND u.role = ANY($1)
              AND u.is_active
            ORDER BY tf.user_id, tf.last_activity_at DESC"#,
     )
+    .bind(&visible_roles)
     .fetch_all(&state.db)
     .await
     {
@@ -220,10 +274,16 @@ async fn online_users(
             let data: Vec<serde_json::Value> = rows
                 .into_iter()
                 .map(|r| {
+                    let row_user_id = r.try_get::<Uuid, _>("user_id").ok();
+                    let email = if can_view_emails || row_user_id == Some(auth.user_id) {
+                        r.try_get::<String, _>("user_email").unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     serde_json::json!({
-                        "user_id": r.try_get::<Uuid, _>("user_id").ok(),
+                        "user_id": row_user_id,
                         "user_name": r.try_get::<String, _>("user_name").unwrap_or_default(),
-                        "user_email": r.try_get::<String, _>("user_email").unwrap_or_default(),
+                        "user_email": email,
                         "role": r.try_get::<String, _>("role").unwrap_or_default(),
                     })
                 })

@@ -68,3 +68,41 @@ describe("Concierge receipt storno errors (QA 2026-11-12 C-5)", () => {
     expect(localizeCompanyFinanceError(error, "de", "x")).toContain("Patientenrechnung");
   });
 });
+
+describe("Currency and unassigned supplier invoice errors", () => {
+  it("uses the passed or server-returned currency instead of hardcoding EUR", () => {
+    const cashUsd = apiError(422, {
+      error: "cash_account_insufficient_balance",
+      available_balance: "50",
+    });
+    expect(localizeCompanyFinanceError(cashUsd, "ru", "x", "USD")).toContain("$");
+    expect(localizeCompanyFinanceError(cashUsd, "ru", "x", "USD")).not.toContain("€");
+
+    const overdraftChf = apiError(409, {
+      error: "account_negative_balance_confirmation_required",
+      balance_after: "-75",
+      currency: "CHF",
+    });
+    expect(localizeCompanyFinanceError(overdraftChf, "de", "x")).toContain("CHF");
+    expect(localizeCompanyFinanceError(overdraftChf, "de", "x")).not.toContain("€");
+  });
+
+  it("localizes unassigned invoice update and cancellation errors in RU and DE", () => {
+    const messages = [
+      "An invoice with this supplier and number already exists",
+      "The invoice changed meanwhile; reload it and try again",
+      "Invoice currency must be a three-letter code",
+      "Invoice gross amount must equal net amount plus VAT",
+      "A cancellation reason of 3 to 1000 characters is required",
+      "Reverse the patient-invoice allocations of this supplier invoice before cancelling it",
+      "Reverse the company payments of this invoice first",
+    ];
+    for (const raw of messages) {
+      const error = apiError(409, { error: raw });
+      const ru = localizeCompanyFinanceError(error, "ru", "fallback");
+      const de = localizeCompanyFinanceError(error, "de", "fallback");
+      expect(ru).not.toBe(raw);
+      expect(de).not.toBe(raw);
+    }
+  });
+});

@@ -248,16 +248,20 @@ pub(crate) fn german_date(value: NaiveDate) -> String {
 }
 
 /// A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, tab or CR as
-/// a formula: such text gets a leading apostrophe (as in the personnel
-/// export). A plain signed number ("-12,50") stays numeric.
+/// a formula (even after leading spaces/newlines): such text gets a leading
+/// apostrophe (as in the personnel export). A plain signed number ("-12,50")
+/// stays numeric.
 fn neutralise_csv_formula(value: &str) -> String {
+    let trimmed = value.trim_start();
     let plain_number = value.strip_prefix(['+', '-']).is_some_and(|rest| {
         rest.starts_with(|ch: char| ch.is_ascii_digit())
             && rest
                 .chars()
                 .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',')
     });
-    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !plain_number {
+    if (trimmed.starts_with(['=', '+', '-', '@']) || value.starts_with(['\t', '\r', '\n']))
+        && !plain_number
+    {
         format!("'{value}")
     } else {
         value.to_string()
@@ -292,6 +296,20 @@ mod tests {
             invoice_number,
             external_invoice_number: None,
         }
+    }
+
+    #[test]
+    fn csv_formula_neutralisation_catches_leading_whitespace_and_newlines() {
+        assert_eq!(csv_field(" =SUM(A1:A2)"), "' =SUM(A1:A2)");
+        assert_eq!(
+            csv_field("\n+cmd|' /C calc'!A0"),
+            "\"'\n+cmd|' /C calc'!A0\""
+        );
+        assert_eq!(
+            csv_field("  @HYPERLINK(\"http://x\")"),
+            "\"'  @HYPERLINK(\"\"http://x\"\")\""
+        );
+        assert_eq!(csv_field("-12,50"), "-12,50");
     }
 
     #[test]

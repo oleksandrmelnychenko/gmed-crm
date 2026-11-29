@@ -439,9 +439,11 @@ pub(crate) fn not_delivered_credit_line(
     {
         return None;
     }
-    let vat_rate = json_decimal(quote_line.get("vat_rate"))
+    let is_cost_passthrough = money::json_line_pass_through(quote_line);
+    let raw_vat_rate = json_decimal(quote_line.get("vat_rate"))
         .unwrap_or(Decimal::ZERO)
         .round_commercial(2);
+    let vat_rate = money::billed_vat_rate(is_cost_passthrough, raw_vat_rate);
     let amounts = if credit_quantity >= billed_quantity {
         billed
     } else {
@@ -462,19 +464,28 @@ pub(crate) fn not_delivered_credit_line(
         .get("description")
         .and_then(Value::as_str)
         .unwrap_or("Leistung");
-    let unit_price = json_decimal(quote_line.get("unit_price"))
-        .unwrap_or(Decimal::ZERO)
-        .round_cents();
+    // Store the net discounted unit price (>= 0, EN 16931 BR-27) without a
+    // dangling discount_percent so quantity * unit_price == line_net (BR-CO-10)
+    // holds on the negative credit line.
+    let positive_net = (-amounts.net).round_cents();
+    let candidate_unit = (positive_net / credit_quantity).round_cents();
+    let (stored_quantity, unit_price) = if candidate_unit >= Decimal::ZERO
+        && money::round_cents(-credit_quantity * candidate_unit) == amounts.net
+    {
+        (-credit_quantity, candidate_unit)
+    } else {
+        (-Decimal::ONE, positive_net)
+    };
     let mut line = json!({
         "description": format!("{description} – {NOT_DELIVERED_CREDIT_SUFFIX}"),
-        "quantity": money::money_string(-credit_quantity),
+        "quantity": money::money_string(stored_quantity),
         "unit": quote_line.get("unit").and_then(Value::as_str).unwrap_or("unit"),
         "unit_price": money::money_string(unit_price),
         "vat_rate": money::money_string(vat_rate),
         "line_net": money::money_string(amounts.net),
         "line_vat": money::money_string(amounts.vat),
         "line_gross": money::money_string(amounts.gross),
-        "is_cost_passthrough": money::json_line_pass_through(quote_line),
+        "is_cost_passthrough": is_cost_passthrough,
         "source": NOT_DELIVERED_CREDIT_SOURCE,
         "credited_quote_line_index": line_index,
         "quoted_quantity": "0",
@@ -483,7 +494,7 @@ pub(crate) fn not_delivered_credit_line(
         if let Some(service) = quote_line.get("source_order_leistung_id").cloned() {
             map.insert("credited_order_leistung_id".to_string(), service);
         }
-        for key in ["tax_profile_id", "vat_category", "discount_percent"] {
+        for key in ["tax_profile_id", "vat_category"] {
             if let Some(value) = quote_line.get(key).filter(|value| !value.is_null()) {
                 map.insert(key.to_string(), value.clone());
             }

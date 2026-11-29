@@ -27,27 +27,46 @@
 | Зарахування в рахунок | `routes/invoices/online_payment.rs` → `record_invoice_payment_tx` |
 | Посилання для QR | `payments/pay_link.rs`, таблиця `invoice_pay_links` (лише SHA-256 токена) |
 
-- Сума завжди серверна: `invoice_amount_to_pay`. Відкритий платіж на ту саму суму
-  використовується повторно 30 хвилин.
+- Сума завжди серверна: `invoice_amount_to_pay` (включно з `pay_link_for_pdf` при випуску PDF,
+  щоб проміжний рахунок із покриваючим авансом не отримував порожній QR). Перед створенням нового
+  платежу сервер синкає останній незакритий платіж цього рахунку (по всіх каналах): `pending` /
+  `authorized` блокують дубль (`409 mollie_payment_in_progress`), відкритий платіж на ту саму суму
+  перевикористовується лише після підтвердження в Mollie та з запасом до `expiresAt` (або 15 хв без
+  `expiresAt`).
 - Webhook `POST /api/v1/public/mollie/webhook` отримує лише `id`; сервер сам читає платіж із
-  Mollie своїм ключем. Невідомий id → 200 без змін. Помилка → 503, Mollie повторить.
-- Оплата записується один раз: `mollie_payments.payment_transaction_id` унікальний, рядок
-  блокується `FOR UPDATE`; `request_id` журналу = id рядка `mollie_payments`.
+  Mollie своїм ключем. Невідомий id → 200 без змін. Помилка → 503, Mollie повторить. Окремі
+  rate-limit бакети для `/public/pay/{token}` і `/public/mollie/webhook` + ліміт тіла 8 КБ.
+- Оплата записується один раз в одній транзакції зі зміною `status = 'paid'`:
+  `mollie_payments.payment_transaction_id` унікальний, рядок блокується `FOR UPDATE`; `request_id`
+  журналу = id рядка `mollie_payments`. Редагування автоматичного платежу `mollie` заборонене
+  (лише сторнування); для ручного обліку повернень із Mollie Dashboard доступний метод `mollie`.
 - `payment_method = 'mollie'`, `payment_reference = tr_…`, дата = `paidAt` за Europe/Berlin.
   Більше за відкриту суму → переплата, як у ручної оплати.
+- Статус `authorized` (наприклад Klarna / manual capture): сервер пробує виконати `POST /captures`;
+  якщо платіж лишається `authorized`, позначається `authorized_capture_required`, пишеться аудит і
+  сповіщення для CEO/Billing.
+- Пост-оплатні webhook'и (chargeback або ручне повернення в Mollie): сервер перечитує платіж,
+  фіксує `amount_charged_back` / `amount_refunded`, пише транзакційний аудит і сповіщає CEO/Billing;
+  усі проблемні платежі (`mollie_issues`) показуються банером у деталях рахунку персоналу.
+- Фоновий reconciler (`spawn_reconciler`, кожні 5 хв) досинкує незакриті платежі до 30 днів на
+  випадок пропущеного webhook'а чи повільного SEPA-переказу.
+- Ротація `MESSAGE_ENCRYPTION_KEYS` (`key_rotation.rs`) автоматично перешифровує збережений ключ
+  `mollie_provider_connection`.
 - Автор запису: пацієнт (кнопка в кабінеті) або автор рахунку (посилання без входу).
-- Оплата скасованого рахунку не записується: аудит `mollie_payment_not_booked`, гроші розбирає
-  бухгалтерія.
-- Аудит: `mollie_connection_saved/checked/disconnected`, `mollie_payment_started`, звичайні
-  записи оплати.
+- Оплата скасованого рахунку не записується: транзакційний аудит `mollie_payment_not_booked`,
+  сповіщення для CEO/Billing (`mollie_payment_attention`), банер у рахунку; пацієнту показується
+  попередження замість хибного «Оплату отримано».
+- Аудит: `mollie_connection_saved/checked/disconnected`, `mollie_payment_started`,
+  `mollie_payment_not_booked`, `mollie_payment_chargeback`, `mollie_payment_refunded_externally`,
+  звичайні записи оплати.
 
 ## Середовища
 
 - `GMED_CONSOLE_URL` дає адресу повернення і webhook. Для `localhost`, `*.localhost`, `*.test`,
   `*.local` webhook не передається (Mollie туди не достукається); статус підтягує сторінка
-  повернення.
+  повернення (і портал, і `/pay/:token?done=1` роблять короткий поллінг).
 - `GMED_MOLLIE_API_URL` — лише для тестів (підставний API).
-- DEV — тільки `test_…` ключ.
+- PROD — тільки `live_…` ключ; DEV / не-PROD — тільки `test_…` ключ (`mollie_live_key_on_non_production`).
 
 ## Не зроблено
 

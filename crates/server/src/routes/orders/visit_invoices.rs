@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -137,11 +137,15 @@ async fn set_invoice_appointments(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((order_id, external_invoice_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<SetInvoiceAppointments>,
+    body: Result<Json<SetInvoiceAppointments>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(resp) = ensure_order_readable(&state, &auth, order_id, WRITE_ROLES).await {
         return resp;
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     if body.appointment_ids.len() > 200 {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Too many visits");
     }

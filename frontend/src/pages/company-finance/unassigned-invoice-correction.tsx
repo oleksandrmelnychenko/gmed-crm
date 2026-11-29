@@ -5,9 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Banner as ShellBanner } from "@/components/ui-shell";
 import { useLang } from "@/lib/i18n";
-import { parseMoneyInput } from "@/lib/money";
+import { moneyInputMessage, moneyInputProblem } from "@/lib/money";
 
 import { cancelUnassignedProviderInvoice, updateUnassignedProviderInvoice } from "./data";
+import { localizeCompanyFinanceError } from "./errors";
+import {
+  buildUnassignedInvoiceUpdatePayload,
+  validateUnassignedInvoiceAmounts,
+} from "./unassigned-invoice-model";
 import type { CompanyProviderLiability } from "./types";
 
 const copy = {
@@ -25,8 +30,6 @@ const copy = {
     cancelReason: "Причина отмены (от 3 символов)",
     cancel: "Отменить счёт",
     cancelFailed: "Не удалось отменить счёт.",
-    allocationsFirst: "Сначала сторнируйте распределения этого счёта на счета пациентов.",
-    paymentsFirst: "Сначала отмените выплаты по этому счёту.",
   },
   de: {
     title: "Rechnung korrigieren oder stornieren",
@@ -42,24 +45,24 @@ const copy = {
     cancelReason: "Stornogrund (mindestens 3 Zeichen)",
     cancel: "Rechnung stornieren",
     cancelFailed: "Die Rechnung konnte nicht storniert werden.",
-    allocationsFirst: "Stornieren Sie zuerst die Zuordnungen dieser Rechnung zu Patientenrechnungen.",
-    paymentsFirst: "Stornieren Sie zuerst die Zahlungen dieser Rechnung.",
   },
 } as const;
 
-// German money format like every money field (owner 2026-11-11).
-function parseAmount(value: string) {
-  if (!value.trim()) return null;
-  return parseMoneyInput(value);
-}
-
 type Props = {
   liability: CompanyProviderLiability;
+  currency?: string;
+  updatedAt?: string | null;
   onChanged: () => void;
   onDirtyChange: (dirty: boolean) => void;
 };
 
-export function UnassignedInvoiceCorrection({ liability, onChanged, onDirtyChange }: Props) {
+export function UnassignedInvoiceCorrection({
+  liability,
+  currency = "EUR",
+  updatedAt,
+  onChanged,
+  onDirtyChange,
+}: Props) {
   const { lang } = useLang();
   const text = copy[lang];
   const [form, setForm] = useState({
@@ -74,26 +77,32 @@ export function UnassignedInvoiceCorrection({ liability, onChanged, onDirtyChang
   const [busy, setBusy] = useState<"save" | "cancel" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  function localize(message: string, fallback: string) {
-    if (message.includes("patient-invoice allocations")) return text.allocationsFirst;
-    if (message.includes("company payments")) return text.paymentsFirst;
-    return message || fallback;
-  }
+  const netProblem = moneyInputProblem(form.net, { allowZero: true });
+  const vatProblem = moneyInputProblem(form.vat, { allowZero: true });
+  const grossProblem = moneyInputProblem(form.gross, { allowZero: true });
+  const amountValidation = validateUnassignedInvoiceAmounts(form.net, form.vat, form.gross);
+  const inlineAmountError =
+    amountValidation.kind === "invalid"
+      ? moneyInputMessage(amountValidation.problem, lang)
+      : null;
 
   async function handleSave(event: FormEvent) {
     event.preventDefault();
-    const amounts = [form.net, form.vat, form.gross].map(parseAmount);
-    const amountsGiven = amounts.every((value) => value !== null);
-    const payload: Record<string, unknown> = {
-      external_invoice_number: form.number.trim(),
-      invoice_date: form.invoiceDate || null,
-      due_date: form.dueDate || null,
-    };
-    if (amountsGiven) {
-      payload.amount_net = amounts[0];
-      payload.amount_vat = amounts[1];
-      payload.amount_gross = amounts[2];
+    if (amountValidation.kind === "invalid") {
+      setError(moneyInputMessage(amountValidation.problem, lang));
+      return;
     }
+    if (amountValidation.kind === "partial") {
+      setError(text.amountsHint);
+      return;
+    }
+    const payload = buildUnassignedInvoiceUpdatePayload({
+      number: form.number,
+      invoiceDate: form.invoiceDate,
+      dueDate: form.dueDate,
+      amounts: amountValidation,
+      expectedUpdatedAt: updatedAt ?? liability.updated_at ?? null,
+    });
     setBusy("save");
     setError(null);
     try {
@@ -101,7 +110,7 @@ export function UnassignedInvoiceCorrection({ liability, onChanged, onDirtyChang
       onDirtyChange(false);
       onChanged();
     } catch (saveError) {
-      setError(localize(saveError instanceof Error ? saveError.message : "", text.saveFailed));
+      setError(localizeCompanyFinanceError(saveError, lang, text.saveFailed, currency));
     } finally {
       setBusy(null);
     }
@@ -116,15 +125,12 @@ export function UnassignedInvoiceCorrection({ liability, onChanged, onDirtyChang
       onDirtyChange(false);
       onChanged();
     } catch (cancelError) {
-      setError(localize(cancelError instanceof Error ? cancelError.message : "", text.cancelFailed));
+      setError(localizeCompanyFinanceError(cancelError, lang, text.cancelFailed, currency));
     } finally {
       setBusy(null);
     }
   }
 
-  const amountsPartial =
-    [form.net, form.vat, form.gross].some((value) => value.trim()) &&
-    ![form.net, form.vat, form.gross].every((value) => value.trim());
   const fieldClassName = "grid min-w-0 gap-1.5 text-xs font-medium text-muted-foreground";
   const inputClassName = "h-9 min-w-0 bg-field font-normal text-foreground";
 
@@ -151,20 +157,23 @@ export function UnassignedInvoiceCorrection({ liability, onChanged, onDirtyChang
         </label>
         <label className={fieldClassName}>
           <span>{text.net}</span>
-          <Input className={inputClassName} inputMode="decimal" value={form.net} onChange={(event) => setForm((current) => ({ ...current, net: event.target.value }))} />
+          <Input className={inputClassName} inputMode="decimal" aria-invalid={Boolean(netProblem) || undefined} value={form.net} onChange={(event) => setForm((current) => ({ ...current, net: event.target.value }))} />
         </label>
         <label className={fieldClassName}>
           <span>{text.vat}</span>
-          <Input className={inputClassName} inputMode="decimal" value={form.vat} onChange={(event) => setForm((current) => ({ ...current, vat: event.target.value }))} />
+          <Input className={inputClassName} inputMode="decimal" aria-invalid={Boolean(vatProblem) || undefined} value={form.vat} onChange={(event) => setForm((current) => ({ ...current, vat: event.target.value }))} />
         </label>
         <label className={fieldClassName}>
           <span>{text.gross}</span>
-          <Input className={inputClassName} inputMode="decimal" placeholder={liability.amount_gross} value={form.gross} onChange={(event) => setForm((current) => ({ ...current, gross: event.target.value }))} />
+          <Input className={inputClassName} inputMode="decimal" aria-invalid={Boolean(grossProblem) || undefined} placeholder={liability.amount_gross} value={form.gross} onChange={(event) => setForm((current) => ({ ...current, gross: event.target.value }))} />
         </label>
       </div>
+      {inlineAmountError ? (
+        <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">{inlineAmountError}</p>
+      ) : null}
       <p className="text-[11px] leading-5 text-muted-foreground">{text.amountsHint}</p>
       <div className="flex justify-end">
-        <Button type="submit" size="sm" className="h-8 rounded-md" disabled={busy !== null || amountsPartial || !form.number.trim()}>
+        <Button type="submit" size="sm" className="h-8 rounded-md" disabled={busy !== null || amountValidation.kind === "partial" || amountValidation.kind === "invalid" || !form.number.trim()}>
           {busy === "save" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
           {text.save}
         </Button>

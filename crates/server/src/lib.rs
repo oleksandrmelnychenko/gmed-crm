@@ -96,13 +96,14 @@ fn build_app_inner(app_state: state::AppState) -> Router {
     // A bucket of its own: guessing codes must not share the login's budget.
     let payer_link_public =
         rate_limit::apply_auth_tight(routes::lead_payer_link::public_tight_router());
+    let pay_link_public = rate_limit::apply_pay_link(payments::public_pay_link_router());
+    let payment_webhook_public = rate_limit::apply_webhook(payments::public_webhook_router());
 
     let misc_public = rate_limit::apply_general(
         Router::new()
             .merge(datev::public_router())
             .merge(routes::leads::public_router())
             .merge(routes::lead_payer_link::public_router())
-            .merge(payments::public_router())
             .merge(routes::legal::public_router())
             .merge(routes::messages::public_router())
             .merge(routes::realtime::public_router())
@@ -152,6 +153,8 @@ fn build_app_inner(app_state: state::AppState) -> Router {
 
     let api_router = auth_public
         .merge(payer_link_public)
+        .merge(pay_link_public)
+        .merge(payment_webhook_public)
         .merge(misc_public)
         .merge(protected)
         .fallback(api_not_found);

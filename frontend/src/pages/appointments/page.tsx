@@ -183,6 +183,7 @@ const DEFAULT_FILTERS: FiltersState = {
   carePathKind: "",
   status: "",
   patientId: "",
+  orderId: "",
   providerId: "",
   providerTaxonomyNodeId: "",
   doctorId: "",
@@ -563,6 +564,7 @@ function useStaffAppointmentsPageContent() {
         carePathKind: filters.carePathKind,
         status: filters.status,
         patientId: filters.patientId,
+        orderId: filters.orderId,
         providerId: filters.providerId,
         providerTaxonomyNodeId: filters.providerTaxonomyNodeId,
         doctorId: filters.doctorId,
@@ -578,6 +580,7 @@ function useStaffAppointmentsPageContent() {
       filters.carePathKind,
       filters.status,
       filters.patientId,
+      filters.orderId,
       filters.providerId,
       filters.providerTaxonomyNodeId,
       filters.doctorId,
@@ -1832,6 +1835,29 @@ function useStaffAppointmentsPageContent() {
           appointmentsAuxiliaryError={appointmentsAuxiliaryError}
           metadataError={metadataError}
         />
+
+        {filters.orderId ? (
+          <div
+            data-testid="appointments-order-filter-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200"
+          >
+            <span>
+              {lang === "de"
+                ? "Gefiltert nach dem ausgewählten Auftrag."
+                : "Показаны приёмы только выбранного заказа."}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setFilters((current) => ({ ...current, orderId: "" }));
+                syncQuery({ order: null });
+              }}
+              className="font-semibold underline underline-offset-2 hover:text-sky-950"
+            >
+              {lang === "de" ? "Alle Termine anzeigen" : "Показать все приёмы"}
+            </button>
+          </div>
+        ) : null}
 
         {/* The interpreter's bookings of the next weeks with the answer to
             each: the calendar below shows one week only. */}

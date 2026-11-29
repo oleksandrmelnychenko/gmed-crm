@@ -2,6 +2,7 @@ import { Upload } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Banner } from "@/components/ui-shell";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { needsValidityAttention } from "@/pages/documents/model/document-validity";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 import { DocumentValidityAction, DocumentValidityChip } from "@/pages/documents/ui/document-validity";
@@ -36,8 +37,13 @@ export function OrderExpiringDocuments({
   onChanged: () => void;
 }) {
   const de = lang === "de";
+  const { staffGo } = useStaffNavigate();
   const canRenew = useCanRenewOutdatedDocuments();
-  const renewal = useOutdatedDocumentRenewal({ onRenewed: onChanged });
+  const renewal = useOutdatedDocumentRenewal({
+    onRenewed: onChanged,
+    onNeedsForm: (previousId) =>
+      staffGo(`/documents/${encodeURIComponent(previousId)}?new_version=1`),
+  });
   const expiring = documents.filter((document) => document.order_id === orderId
     && needsValidityAttention(document)
     // The outdated banner already offers the new version.

@@ -405,6 +405,23 @@ impl Mailer {
     }
 }
 
+async fn read_bounded_bytes(mut response: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return None;
+    }
+    let mut buffer = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if buffer.len().saturating_add(chunk.len()) > max_bytes {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk);
+    }
+    Some(buffer)
+}
+
 impl Mailer {
     /// The provider's status of an accepted message (`GET /emails/{id}`).
     /// One attempt: the delivery sync asks again on its next run.
@@ -433,13 +450,9 @@ impl Mailer {
         let status = response.status().as_u16();
         match status {
             200 => {
-                let bytes = response
-                    .bytes()
+                let bytes = read_bounded_bytes(response, MAX_STATUS_RESPONSE_BYTES)
                     .await
-                    .map_err(|_| MailError::InvalidResponse)?;
-                if bytes.len() > MAX_STATUS_RESPONSE_BYTES {
-                    return Err(MailError::InvalidResponse);
-                }
+                    .ok_or(MailError::InvalidResponse)?;
                 let found: StatusResponse =
                     serde_json::from_slice(&bytes).map_err(|_| MailError::InvalidResponse)?;
                 let word = found
@@ -564,8 +577,7 @@ async fn post_once(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
-    let bytes = response.bytes().await.ok();
-    let bytes = bytes.filter(|bytes| bytes.len() <= MAX_RESPONSE_BYTES);
+    let bytes = read_bounded_bytes(response, MAX_RESPONSE_BYTES).await;
     match status {
         // eusend: 201 for a new message, 200 for a repeat of an idempotency
         // key (the id of the first message).

@@ -166,10 +166,6 @@ export function PatientContractsTab({
       <TabsContent value="contracts" className="space-y-4 mt-4 min-h-[400px]">
         {tabLoading ? (
           <TabLoader />
-        ) : contracts.length === 0 ? (
-          <EmptyCell>
-            {l("patients_no_contract_has_been_created_for_this_patient_yet")}
-          </EmptyCell>
         ) : (
           <DataTableSurface
             rows={pagination.pagedRows}

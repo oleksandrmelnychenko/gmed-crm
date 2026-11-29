@@ -71,6 +71,11 @@ def test_totals_mismatch_and_reversed_dates_flag_review():
     assert "due_date_before_invoice_date" in result["warnings"]
 
 
+def test_one_cent_totals_discrepancy_flags_totals_mismatch():
+    result = parse(SAMPLE.replace("119.00", "119.01"))
+    assert "totals_mismatch" in result["warnings"]
+
+
 def test_incomplete_and_low_confidence_are_preserved():
     extraction = extract_document(SAMPLE.encode(), "text/plain")
     page = replace(extraction.metadata.pages[0], source="ocr", route_reason="ocr_timeout_no_text", ocr_confidence=40)

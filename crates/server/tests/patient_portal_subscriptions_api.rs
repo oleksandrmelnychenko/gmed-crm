@@ -458,7 +458,7 @@ async fn portal_subscriptions_are_self_scoped_visible_and_client_safe() {
     let upcoming = find_subscription(items, upcoming_id);
     assert_eq!(upcoming["status"], "paused");
     assert_eq!(upcoming["lifecycle"], "upcoming");
-    assert_eq!(upcoming["financial"]["status"], "open");
+    assert_eq!(upcoming["financial"]["status"], "amount_hidden");
     assert_eq!(
         upcoming["financial"]["balance_disclosure"],
         "hidden_by_invoice"

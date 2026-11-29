@@ -11098,8 +11098,8 @@ async fn deleting_unshared_document_file_removes_stored_file() {
     // At rest the blob is sealed with the key registry, not stored as uploaded.
     let stored_bytes = std::fs::read(&stored_path).unwrap();
     assert!(
-        stored_bytes.starts_with(b"GMEDENC1"),
-        "document blob is stored in plaintext"
+        stored_bytes.starts_with(b"GMEDENC2"),
+        "document blob is not sealed with authenticated GMEDENC2 envelope"
     );
 
     let (status, deleted) = json_request(

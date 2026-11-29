@@ -6,6 +6,7 @@ import {
   conciergeQueueBadge,
   conciergeQueuePatients,
   filterConciergeQueue,
+  mergeConciergeQueuePatients,
   patientBillingHref,
   patientLabel,
   type ConciergeBillingQueueItem,
@@ -57,6 +58,17 @@ describe("concierge billing queue model", () => {
     expect(filterConciergeQueue(rows, "p2").map((row) => row.id)).toEqual(["a", "c"]);
     expect(filterConciergeQueue(rows, "")).toHaveLength(4);
     expect(patientLabel({ patient_name: " ", patient_pid: null })).toBe("—");
+    expect(
+      mergeConciergeQueuePatients(conciergeQueuePatients(rows), [
+        { id: "p2", label: "Duplicate" },
+        { id: "p4", label: "Berta Synth · P-0004" },
+      ]),
+    ).toEqual([
+      { id: "p1", label: "Anna Synth · P-0001" },
+      { id: "p4", label: "Berta Synth · P-0004" },
+      { id: "p3", label: "P-0003" },
+      { id: "p2", label: "Zora Synth · P-0002" },
+    ]);
   });
 
   it("sends an unpriced service to its price, a reserved one to its draft, the rest to billing", () => {

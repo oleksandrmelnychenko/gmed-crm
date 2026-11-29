@@ -73,13 +73,18 @@ pub async fn blacklist_family<'e>(
     Ok(())
 }
 
-/// Returns true if the token's family has been revoked wholesale.
+/// Returns true if the token's family has been revoked wholesale (sentinel row
+/// inserted by [`blacklist_family`] with `user_id = Uuid::nil()`). Individual
+/// access-token revocations (`revoke_token`) use the actual `user_id` and must
+/// not falsely revoke sibling access tokens in the same family.
 pub async fn is_family_revoked(pool: &PgPool, family_id: Uuid) -> Result<bool, sqlx::Error> {
-    let row =
-        sqlx::query("SELECT 1 AS one FROM revoked_access_tokens WHERE family_id = $1 LIMIT 1")
-            .bind(family_id)
-            .fetch_optional(pool)
-            .await?;
+    let row = sqlx::query(
+        "SELECT 1 AS one FROM revoked_access_tokens WHERE family_id = $1 AND user_id = $2 LIMIT 1",
+    )
+    .bind(family_id)
+    .bind(Uuid::nil())
+    .fetch_optional(pool)
+    .await?;
     Ok(row.is_some())
 }
 

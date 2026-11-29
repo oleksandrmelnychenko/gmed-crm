@@ -163,11 +163,26 @@ struct Line {
     tax_profile_id: Option<Uuid>,
 }
 
+/// Normalizes German decimal comma inputs (e.g. `"500,00"`, `"1,5"`, `"1.234,56"`)
+/// into dot-decimal strings accepted by `Decimal::from_str`.
+fn normalize_decimal_input(value: &str) -> String {
+    let trimmed = value.trim().replace([' ', '\u{00a0}'], "");
+    if let Some(last_comma) = trimmed.rfind(',')
+        && trimmed
+            .rfind('.')
+            .is_none_or(|last_dot| last_dot < last_comma)
+    {
+        let integer_part = trimmed[..last_comma].replace('.', "");
+        return format!("{integer_part}.{}", &trimmed[last_comma + 1..]);
+    }
+    trimmed
+}
+
 /// The discount of an intake line: empty is none, else 0–100 % with two
 /// decimals.
 fn line_discount(line: &Line) -> Result<Decimal, Response> {
-    crate::money::discount_percent_input(Some(&Value::String(line.discount_percent.clone())))
-        .map_err(invalid)
+    let normalized = normalize_decimal_input(&line.discount_percent);
+    crate::money::discount_percent_input(Some(&Value::String(normalized))).map_err(invalid)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -425,8 +440,7 @@ async fn initial(
 }
 
 fn money(value: &str) -> Result<Decimal, Response> {
-    value
-        .trim()
+    normalize_decimal_input(value)
         .parse::<Decimal>()
         .ok()
         .filter(|v| *v >= Decimal::ZERO && *v <= Decimal::from(100_000_000))
@@ -680,6 +694,26 @@ async fn save(
         .bind(id).bind(&body.data.needs_description).bind(body.data.date_from).bind(body.data.date_to)
         .bind(body.data.contract_id).bind(body.data.case_id).execute(&mut *tx).await.map_err(db_error)?;
     if body.action == Action::Prepare {
+        let prepayment_amount = if body.data.prepayment_required {
+            Some(money(&body.data.prepayment_amount)?)
+        } else {
+            None
+        };
+        let prepayment_due_at = if body.data.prepayment_required {
+            body.data.prepayment_due_at
+        } else {
+            None
+        };
+        sqlx::query(
+            "UPDATE orders SET prepayment_required=$2,prepayment_amount=$3,prepayment_due_at=$4 WHERE id=$1",
+        )
+        .bind(id)
+        .bind(body.data.prepayment_required)
+        .bind(prepayment_amount)
+        .bind(prepayment_due_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
         sync_services(&mut tx, id, &body.data).await?;
         sqlx::query("UPDATE order_intakes SET prepared_data=data-'step' WHERE order_id=$1")
             .bind(id)
@@ -765,11 +799,40 @@ async fn save(
         sqlx::query("UPDATE order_intakes SET confirmed_at=now(),confirmed_by=$2,confirmation_snapshot=$3 WHERE order_id=$1")
             .bind(id).bind(auth.user_id).bind(json!({"context":context,"checks":checks}))
             .execute(&mut *tx).await.map_err(db_error)?;
-        sqlx::query("UPDATE orders SET intake_state='confirmed',prepayment_required=$2,prepayment_amount=$3,prepayment_due_at=$4,
-            signed_patient=true,signed_agency=true,signed_at=now() WHERE id=$1")
-            .bind(id).bind(body.data.prepayment_required)
-            .bind(if body.data.prepayment_required {Some(money(&body.data.prepayment_amount)?)} else {None})
-            .bind(body.data.prepayment_due_at).execute(&mut *tx).await.map_err(db_error)?;
+        let prepayment_amount = if body.data.prepayment_required {
+            Some(money(&body.data.prepayment_amount)?)
+        } else {
+            None
+        };
+        let prepayment_due_at = if body.data.prepayment_required {
+            body.data.prepayment_due_at
+        } else {
+            None
+        };
+        sqlx::query(
+            "UPDATE orders
+             SET intake_state='confirmed',
+                 prepayment_required=$2,
+                 prepayment_amount=$3,
+                 prepayment_due_at=$4,
+                 signed_patient=true,
+                 signed_agency=true,
+                 signed_at=COALESCE(signed_at, now()),
+                 signed_patient_at=COALESCE(signed_patient_at, now()),
+                 signed_agency_at=COALESCE(signed_agency_at, now()),
+                 client_signed_terms=COALESCE(
+                     client_signed_terms,
+                     order_client_terms(id) || jsonb_build_object('signed_at', now())
+                 )
+             WHERE id=$1",
+        )
+        .bind(id)
+        .bind(body.data.prepayment_required)
+        .bind(prepayment_amount)
+        .bind(prepayment_due_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     }
     tx.commit().await.map_err(db_error)?;
     if body.action != Action::Save {
@@ -820,17 +883,6 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
                 return Err(invalid("Service no longer exists"));
             }
         }
-        if let Some(version) = l.agency_service_price_version_id {
-            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agency_service_price_versions WHERE id=$1 AND agency_service_id=$2
-                AND unit_price=$3 AND vat_rate=$4 AND upper(currency)='EUR')")
-                .bind(version).bind(l.agency_service_id).bind(price).bind(vat)
-                .fetch_one(&mut *conn).await.map_err(db_error)?;
-            if !valid {
-                return Err(invalid(
-                    "Price version does not match the service or amount",
-                ));
-            }
-        }
         let discount = line_discount(l)?;
         // The position's tax profile (owner 2026-11-19): staff's choice, else
         // the catalogue item's, else the one of the rate.
@@ -858,19 +910,54 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
             Ok(profile) => profile,
             Err(message) => return Err(invalid(message)),
         };
-        let line_rate = crate::money::round_commercial(vat, 2);
-        if let Some(profile) = profile.as_ref()
-            && l.tax_profile_id.is_some()
-            && profile.vat_rate != line_rate
+        // When staff picks an explicit tax profile, its rate governs the line.
+        let effective_vat = if l.tax_profile_id.is_some()
+            && let Some(profile) = profile.as_ref()
         {
-            return Err(invalid("The VAT rate does not match the tax profile"));
+            profile.vat_rate
+        } else {
+            vat
+        };
+        let line_rate = crate::money::round_commercial(effective_vat, 2);
+        let mut effective_price_version_id = l.agency_service_price_version_id;
+        if let Some(version) = effective_price_version_id {
+            let belongs: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM agency_service_price_versions WHERE id=$1 AND agency_service_id=$2 AND upper(currency)='EUR')",
+            )
+            .bind(version)
+            .bind(l.agency_service_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db_error)?;
+            if !belongs {
+                return Err(invalid(
+                    "Price version does not match the service or amount",
+                ));
+            }
+            let exact_match: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM agency_service_price_versions WHERE id=$1 AND agency_service_id=$2
+                 AND unit_price=$3 AND vat_rate=$4 AND upper(currency)='EUR')",
+            )
+            .bind(version)
+            .bind(l.agency_service_id)
+            .bind(price)
+            .bind(effective_vat)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db_error)?;
+            if !exact_match {
+                // Staff customized unit price or switched the tax profile (e.g.
+                // 0 % exemption on a 19 % catalog service): detach the stale
+                // catalog price version instead of rejecting with 422.
+                effective_price_version_id = None;
+            }
         }
         // A catalogue profile whose rate is not the line's (an older price)
         // is not forced onto it: the INSERT trigger takes the one of the rate.
         let profile_id = profile
             .filter(|profile| l.tax_profile_id.is_some() || profile.vat_rate == line_rate)
             .map(|profile| profile.id);
-        total += crate::money::line_amounts(qty, price, vat, discount).gross;
+        total += crate::money::line_amounts(qty, price, effective_vat, discount).gross;
         let key = format!("order-intake:{id}:{}", l.id);
         let note = d.catalog_snapshot["services"]
             .as_array()
@@ -903,8 +990,8 @@ async fn sync_services(conn: &mut PgConnection, id: Uuid, d: &Draft) -> Result<(
                 agency_service_id=EXCLUDED.agency_service_id,agency_service_price_version_id=EXCLUDED.agency_service_price_version_id,notes=EXCLUDED.notes,
                 vat_source=EXCLUDED.vat_source,tax_profile_id=EXCLUDED.tax_profile_id
             RETURNING id")
-            .bind(id).bind(l.description.trim()).bind(qty).bind(price).bind(vat).bind(key)
-            .bind(l.agency_service_id).bind(l.agency_service_price_version_id).bind(note).bind(discount).bind(profile_id)
+            .bind(id).bind(l.description.trim()).bind(qty).bind(price).bind(effective_vat).bind(key)
+            .bind(l.agency_service_id).bind(effective_price_version_id).bind(note).bind(discount).bind(profile_id)
             .fetch_one(&mut *conn).await.map_err(db_error)?;
         ids.push(service_id);
     }
@@ -1239,6 +1326,24 @@ mod document_review_tests {
             );
             assert_eq!(check["expiry"], json!(expiry));
         }
+    }
+
+    #[test]
+    fn money_and_discount_accept_german_decimal_commas() {
+        assert_eq!(money("125,50").unwrap(), Decimal::new(12550, 2));
+        assert_eq!(money("1.234,56").unwrap(), Decimal::new(123456, 2));
+        let line = Line {
+            id: Uuid::nil(),
+            description: "Beratung".into(),
+            quantity: "1".into(),
+            unit_price: "100,00".into(),
+            vat_rate: "19".into(),
+            discount_percent: "12,5".into(),
+            agency_service_id: None,
+            agency_service_price_version_id: None,
+            tax_profile_id: None,
+        };
+        assert_eq!(line_discount(&line).unwrap(), Decimal::new(125, 1));
     }
 }
 

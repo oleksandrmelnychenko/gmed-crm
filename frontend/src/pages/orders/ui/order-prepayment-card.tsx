@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Banknote, LoaderCircle, Wallet } from "lucide-react";
+import { Banknote, LoaderCircle, ReceiptText, Wallet } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { Banner } from "@/components/record-workspace/recipes/banner";
-import { Button } from "@/components/ui/button";
+import { StaffLink } from "@/components/staff-link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -45,6 +46,7 @@ export function OrderPrepaymentCard({
   canEdit,
   lang,
   onSaved,
+  advanceInvoiceHref,
 }: {
   order: {
     id: string;
@@ -59,6 +61,8 @@ export function OrderPrepaymentCard({
   canEdit: boolean;
   lang: Lang;
   onSaved: () => void;
+  /** Optional link to issue or inspect the advance invoice for this order. */
+  advanceInvoiceHref?: string | null;
 }) {
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const formLang = lang === "de" ? "de" : "ru";
@@ -146,21 +150,36 @@ export function OrderPrepaymentCard({
             </span>
           </Banner>
         ) : null}
-        {canEdit ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 rounded-md"
-            data-testid="order-prepayment-edit"
-            onClick={() => {
-              setError("");
-              setForm(stored);
-            }}
-          >
-            {tx("Изменить предоплату", "Vorauszahlung ändern")}
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {stored.prepayment_required && paymentStatus !== "paid" && advanceInvoiceHref ? (
+            <StaffLink
+              to={advanceInvoiceHref}
+              data-testid="order-prepayment-advance-invoice"
+              data-slot="button"
+              data-variant="default"
+              data-size="sm"
+              className={buttonVariants({ variant: "default", size: "sm" })}
+            >
+              <ReceiptText className="size-3.5" />
+              {tx("Авансовый счёт", "Anzahlungsrechnung")}
+            </StaffLink>
+          ) : null}
+          {canEdit ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md"
+              data-testid="order-prepayment-edit"
+              onClick={() => {
+                setError("");
+                setForm(stored);
+              }}
+            >
+              {tx("Изменить предоплату", "Vorauszahlung ändern")}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <Dialog
         open={form !== null}
@@ -191,6 +210,8 @@ export function OrderPrepaymentCard({
             >
               <OrderPrepaymentFields
                 value={form}
+                maxAmount={orderTotal ?? undefined}
+                currency={currency}
                 lang={formLang}
                 onChange={(patch) => setForm((current) => (current ? { ...current, ...patch } : current))}
               />

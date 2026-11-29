@@ -105,7 +105,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     if (!open || optionsBusy || optionsError || !selectedQuote || isQuoteAvailableForInvoice(selectedQuote, form.invoiceType)) return;
     const draft = quoteHeldByDraft(selectedQuote, form.invoiceType);
     setHeldQuote(draft ? { quoteNumber: selectedQuote.quote_number, draftId: draft.id, invoiceType: form.invoiceType } : null);
-    onFormChange((current) => ({ ...current, quoteId: "", selectedLineIndexes: [], lineQuantities: {}, lineComments: {} }));
+    onFormChange((current) => ({ ...current, quoteId: "", selectedLineIndexes: [], lineQuantities: {}, lineComments: {}, orderServiceQuantities: {} }));
   }, [open, optionsBusy, optionsError, selectedQuote, form.invoiceType, onFormChange]);
   useEffect(() => {
     if (!open) setHeldQuote(null);
@@ -264,6 +264,10 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const availableCount = final
     ? lines.length + extras.length
     : lines.filter((line) => invoiceLineQuantityAvailable(line, form.invoiceType) > 0).length + interimExtras.length;
+  const selectedInterimExtrasCount = interimExtras.filter((extra) => {
+    const quantity = finalServiceQuantity(form, extra.order_leistung_id);
+    return Number.isFinite(quantity) && quantity > 0;
+  }).length;
   const selectableQuotes = quotes.filter((quote) => isQuoteAvailableForInvoice(quote, form.invoiceType));
   // An open quote this type cannot bill is listed disabled with the reason
   // (QA2 D S2-4: a second positions advance silently vanished).
@@ -508,11 +512,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                 <section aria-label={de ? "Rechnungspositionen" : "Позиции счёта"} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5">
                     <h3 className={cn(tokens.text.sectionTitle, "flex items-center gap-2")}><SectionHeading icon={ListOrdered}>{de ? "Rechnungspositionen" : "Позиции счёта"}</SectionHeading>
-                      {selectedQuote && !final ? <CountBadge>{form.selectedLineIndexes.length} / {availableCount}</CountBadge> : null}
+                      {selectedQuote && !final ? <CountBadge>{form.selectedLineIndexes.length + selectedInterimExtrasCount} / {availableCount}</CountBadge> : null}
                     </h3>
                     {selectedQuote && !final && availableCount > 0 ? (
                       <Button type="button" variant="ghost" size="sm" disabled={busy}
-                        onClick={() => onFormChange((current) => ({ ...current, ...createInvoiceLineSelection(lines, current.invoiceType) }))}>
+                        onClick={() => onFormChange((current) => ({ ...current, ...createInvoiceLineSelection(lines, current.invoiceType, extras) }))}>
                         {de ? "Alle auswählen" : "Выбрать все"}
                       </Button>
                     ) : null}
@@ -660,7 +664,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                     <div className="flex justify-between gap-3"><dt className="text-muted-foreground">{t.invoices_vat}</dt><dd>{money(totals.vat)}</dd></div>
                     <div className="flex justify-between gap-3 border-t border-border pt-3 font-semibold"><dt>{t.invoices_total}</dt><dd className="text-lg">{money(totals.gross)}</dd></div>
                   </dl>
-                  {selectedQuote && form.invoiceType !== "advance" ? <OrderBudgetIndicator orderId={orderId} lang={lang} basis="invoiced" variant="pill" deltaGross={ownServicesGrossOfSelection(lines, form.selectedLineIndexes, totals.lineGrossByIndex, packageOverage.gross) + (final ? finalOwnExtrasGross(form, extras) : 0)} testId="invoice-create-budget" /> : null}
+                  {selectedQuote && form.invoiceType !== "advance" ? <OrderBudgetIndicator orderId={orderId} lang={lang} basis="invoiced" variant="pill" deltaGross={roundCents(ownServicesGrossOfSelection(lines, form.selectedLineIndexes, totals.lineGrossByIndex, packageOverage.gross) + finalOwnExtrasGross(form, final ? extras : interimExtras))} testId="invoice-create-budget" /> : null}
                   {selectedQuote && final ? <FinalInvoiceSettlement open={open} quote={selectedQuote} extras={extras} form={form} money={money} onDueChange={setFinalDue} /> : null}
                   {selectedQuote && !prepaymentMode && !final && availableCount > 0 && !form.selectedLineIndexes.length && !(interimExtrasTotals.gross > 0) ? <p role="status" className="text-xs text-destructive">{de ? "Wählen Sie mindestens eine Position." : "Выберите хотя бы одну позицию."}</p> : null}
                 </div>

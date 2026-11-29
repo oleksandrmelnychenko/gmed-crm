@@ -3196,7 +3196,6 @@ pub async fn run_medication_expiry_scheduler_once(
             serde_json::json!({
                 "medication_expiry_event_id": medication_expiry_event_id,
                 "patient_medication_id": candidate.patient_medication_id,
-                "medication_name": candidate.medication_name,
                 "expiry_date": candidate.expiry_date.to_string(),
             }),
         )

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 pub const MOLLIE_DEFAULT_API_URL: &str = "https://api.mollie.com/v2";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_MOLLIE_RESPONSE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub enum MollieError {
@@ -46,6 +47,10 @@ pub struct MolliePayment {
     pub currency: String,
     pub checkout_url: Option<String>,
     pub paid_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub amount_refunded: Decimal,
+    pub amount_charged_back: Decimal,
+    pub capture_mode: Option<String>,
     pub metadata: Value,
 }
 
@@ -119,10 +124,24 @@ impl MollieClient {
                 MollieError::Unavailable
             })?;
         let status = response.status();
-        let body = response
-            .bytes()
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_MOLLIE_RESPONSE_BYTES as u64)
+        {
+            return Err(MollieError::Unavailable);
+        }
+        let mut response = response;
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|_| MollieError::Unavailable)?;
+            .map_err(|_| MollieError::Unavailable)?
+        {
+            if body.len().saturating_add(chunk.len()) > MAX_MOLLIE_RESPONSE_BYTES {
+                return Err(MollieError::Unavailable);
+            }
+            body.extend_from_slice(&chunk);
+        }
         let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         if status.as_u16() == 401 || status.as_u16() == 403 {
             return Err(MollieError::Unauthorized);
@@ -181,6 +200,26 @@ impl MollieClient {
         parse_payment(&value).ok_or(MollieError::Unavailable)
     }
 
+    /// Captures the full authorized amount of a manual-capture payment
+    /// (`POST /v2/payments/{id}/captures`).
+    pub async fn capture_payment(&self, id: &str) -> Result<(), MollieError> {
+        if !is_payment_id(id) {
+            return Err(MollieError::Rejected {
+                status: 404,
+                detail: String::new(),
+            });
+        }
+        self.send(
+            self.client
+                .post(format!("{}/payments/{id}/captures", self.api_url))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .header("Idempotency-Key", format!("capture-{id}"))
+                .body("{}"),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The payment methods enabled on the profile (also proves the key).
     pub async fn list_methods(&self) -> Result<Vec<String>, MollieError> {
         let value = self
@@ -205,6 +244,23 @@ impl MollieClient {
     }
 }
 
+fn parse_optional_amount(value: &Value, pointer: &str) -> Decimal {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .and_then(|raw| Decimal::from_str(raw).ok())
+        .map(|amount| crate::money::round_cents(amount).max(Decimal::ZERO))
+        .unwrap_or(Decimal::ZERO)
+}
+
+fn parse_optional_timestamp(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .map(|value| value.with_timezone(&Utc))
+}
+
 fn parse_payment(value: &Value) -> Option<MolliePayment> {
     let id = value.get("id")?.as_str()?.to_string();
     let amount = value.pointer("/amount/value")?.as_str()?;
@@ -222,11 +278,14 @@ fn parse_payment(value: &Value) -> Option<MolliePayment> {
             .pointer("/_links/checkout/href")
             .and_then(Value::as_str)
             .map(str::to_string),
-        paid_at: value
-            .get("paidAt")
+        paid_at: parse_optional_timestamp(value, "paidAt"),
+        expires_at: parse_optional_timestamp(value, "expiresAt"),
+        amount_refunded: parse_optional_amount(value, "/amountRefunded/value"),
+        amount_charged_back: parse_optional_amount(value, "/amountChargedBack/value"),
+        capture_mode: value
+            .get("captureMode")
             .and_then(Value::as_str)
-            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-            .map(|value| value.with_timezone(&Utc)),
+            .map(str::to_string),
         metadata: value.get("metadata").cloned().unwrap_or(Value::Null),
     })
 }
@@ -271,16 +330,24 @@ mod tests {
         let payment = parse_payment(&json!({
             "id": "tr_abc", "status": "paid", "mode": "test",
             "amount": { "value": "10.50", "currency": "EUR" },
+            "amountRefunded": { "value": "2.00", "currency": "EUR" },
+            "amountChargedBack": { "value": "10.50", "currency": "EUR" },
+            "captureMode": "manual",
             "paidAt": "2026-11-28T22:30:00+00:00",
+            "expiresAt": "2026-11-28T22:45:00+00:00",
             "metadata": { "invoice_id": "x" },
             "_links": { "checkout": { "href": "https://www.mollie.com/checkout/x" } }
         }))
         .unwrap();
         assert_eq!(payment.amount, Decimal::new(1050, 2));
+        assert_eq!(payment.amount_refunded, Decimal::new(200, 2));
+        assert_eq!(payment.amount_charged_back, Decimal::new(1050, 2));
+        assert_eq!(payment.capture_mode.as_deref(), Some("manual"));
         assert_eq!(
             payment.checkout_url.as_deref(),
             Some("https://www.mollie.com/checkout/x")
         );
         assert!(payment.paid_at.is_some());
+        assert!(payment.expires_at.is_some());
     }
 }

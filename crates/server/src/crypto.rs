@@ -1,20 +1,22 @@
-//! AES-256-GCM message encryption with named-key rotation support.
+//! AES-256-GCM encryption with HKDF-SHA256 domain separation, AAD binding,
+//! and named-key rotation support.
 //!
 //! Operational model:
-//! - A `KeyRegistry` holds many keys, each with a short string id (`v1`, `v2`,
-//!   `legacy`). One id is marked "active" and used for all new encryption.
-//! - Every ciphertext is paired with its key id (stored on the same DB row).
-//!   Decryption looks up the key by id, so old rows keep working after a key
-//!   rotation.
-//! - To rotate: load both old and new keys, flip active to the new id,
-//!   restart, then run the rewrap sweep to migrate stored rows. After the
-//!   sweep finishes the old key can be removed from the registry.
-//!
-//! True forward secrecy (per-message ephemeral keys) is not achievable with
-//! server-side encryption — the server has to decrypt to serve reads. What
-//! this module provides is the next-best thing: time-bounded keys plus a
-//! crash-safe rotation path, so a compromise of the current key only exposes
-//! traffic since the last rotation.
+//! - A `KeyRegistry` holds many master keys, each with a short string id (`v1`,
+//!   `v2`, `legacy`). One id is marked "active" and used for all new encryption.
+//! - Each storage domain (`Domain`) derives an independent 256-bit subkey via
+//!   HKDF-SHA256 (`info = "gmed-kdf-v1:<domain>"`), so compromising or misusing
+//!   one domain's ciphertexts cannot cross-decrypt another domain.
+//! - Versioned database ciphertexts start with the 4-byte prefix `GA2\0` and
+//!   authenticate caller-supplied AAD (typically `table:row_id[:column]`) under
+//!   the domain subkey, preventing row-to-row or cross-table transplantation.
+//!   Legacy ciphertexts without `GA2\0` continue to decrypt under the raw master
+//!   key until the key rotation sweep upgrades them.
+//! - Uploaded document blobs use the `GMEDENC2` envelope (`GMEDENC2` + 1-byte
+//!   key-id length + key id + 12-byte nonce + AES-256-GCM ciphertext under the
+//!   `documents` HKDF subkey with the entire header+nonce bound as AAD). Legacy
+//!   `GMEDENC1` blobs remain readable and are upgraded by the document rewrap
+//!   sweep.
 //!
 //! Env format (all base64-encoded 32-byte keys):
 //! ```text
@@ -27,13 +29,81 @@ use std::collections::HashMap;
 
 use aes_gcm::{
     Aes256Gcm, Nonce,
-    aead::{Aead, Generate, KeyInit},
+    aead::{Aead, Generate, KeyInit, Payload},
 };
+use hkdf::Hkdf;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 pub const NONCE_LEN: usize = 12;
 
 /// Id used for rows that were encrypted before the registry existed.
 pub const LEGACY_KEY_ID: &str = "legacy";
+
+/// Prefix for HKDF-domain-separated, AAD-bound database ciphertexts.
+const V2_CIPHERTEXT_PREFIX: &[u8; 4] = b"GA2\0";
+
+/// SHA-256 hex digest of the decoded 32-byte key committed in `.env.dev`.
+/// Never allowed on non-local environments.
+const COMMITTED_DEV_KEY_SHA256: &str =
+    "b5e7d2274a0ea91f922f78ffcb990d897b27dffea0954551b05ea20c4a09cd4c";
+
+/// Cryptographic key-separation domains derived from each master key via
+/// HKDF-SHA256. Keep every `kdf_info()` string immutable once deployed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Domain {
+    DirectMessages,
+    ChatAttachments,
+    Documents,
+    Totp,
+    MailCredentials,
+    SignatureCredentials,
+    MollieCredentials,
+    DatevCredentials,
+    DatevOauthPending,
+    InternalNoteAttachments,
+    InternalNotes,
+    ConciergeTaskAttachments,
+    NotificationChannels,
+    LoginThrottle,
+    AuditIpSalt,
+}
+
+impl Domain {
+    pub const fn kdf_info(self) -> &'static [u8] {
+        match self {
+            Domain::DirectMessages => b"gmed-kdf-v1:direct_messages",
+            Domain::ChatAttachments => b"gmed-kdf-v1:chat_attachments",
+            Domain::Documents => b"gmed-kdf-v1:documents",
+            Domain::Totp => b"gmed-kdf-v1:totp",
+            Domain::MailCredentials => b"gmed-kdf-v1:mail_credentials",
+            Domain::SignatureCredentials => b"gmed-kdf-v1:signature_credentials",
+            Domain::MollieCredentials => b"gmed-kdf-v1:mollie_credentials",
+            Domain::DatevCredentials => b"gmed-kdf-v1:datev_credentials",
+            Domain::DatevOauthPending => b"gmed-kdf-v1:datev_oauth_pending",
+            Domain::InternalNoteAttachments => b"gmed-kdf-v1:internal_note_attachments",
+            Domain::InternalNotes => b"gmed-kdf-v1:internal_notes",
+            Domain::ConciergeTaskAttachments => b"gmed-kdf-v1:concierge_task_attachments",
+            Domain::NotificationChannels => b"gmed-kdf-v1:notification_channels",
+            Domain::LoginThrottle => b"gmed-kdf-v1:login_throttle",
+            Domain::AuditIpSalt => b"gmed-kdf-v1:audit_ip_salt",
+        }
+    }
+}
+
+/// Derives a 32-byte key from `ikm` using HKDF-SHA256 with the given context `info`.
+pub fn derive_hkdf_sha256(ikm: &[u8], info: &[u8]) -> Zeroizing<[u8; 32]> {
+    let hk = Hkdf::<Sha256>::new(None, ikm);
+    let mut out = Zeroizing::new([0u8; 32]);
+    hk.expand(info, &mut *out)
+        .expect("32-byte HKDF-SHA256 output is always valid");
+    out
+}
+
+/// Returns `true` if `ciphertext` uses the v2 HKDF+AAD envelope (`GA2\0`).
+pub fn is_v2_ciphertext(ciphertext: &[u8]) -> bool {
+    ciphertext.starts_with(V2_CIPHERTEXT_PREFIX)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CryptoError {
@@ -45,6 +115,12 @@ pub enum CryptoError {
     BadNonce,
     #[error("unknown encryption key id: {0}")]
     UnknownKeyId(String),
+    #[error("decrypted payload is not valid UTF-8")]
+    InvalidUtf8,
+    #[error("malformed sealed blob header")]
+    MalformedBlob,
+    #[error("unencrypted document blobs are disallowed")]
+    PlaintextBlobRejected,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,19 +129,48 @@ pub enum KeyRegistryError {
     Empty,
     #[error("entry {0} is not in `id:base64` format")]
     BadEntry(String),
+    #[error("invalid key id: {0}")]
+    BadKeyId(String),
     #[error("key {0} is not valid base64: {1}")]
     BadBase64(String, String),
     #[error("key {0} must decode to exactly 32 bytes, got {1}")]
     BadLength(String, usize),
+    #[error("key {0} is weak (all-zero or low-entropy material)")]
+    WeakKey(String),
     #[error("active key id `{0}` is not present in the registry")]
     UnknownActive(String),
     #[error("duplicate key id: {0}")]
     Duplicate(String),
 }
 
+fn is_valid_key_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 #[derive(Clone)]
 struct KeyEntry {
-    cipher: Aes256Gcm,
+    raw_key: Zeroizing<[u8; 32]>,
+    legacy_cipher: Aes256Gcm,
+}
+
+impl KeyEntry {
+    fn new(key: [u8; 32]) -> Self {
+        let raw_key = Zeroizing::new(key);
+        let legacy_cipher = Aes256Gcm::new((&*raw_key).into());
+        Self {
+            raw_key,
+            legacy_cipher,
+        }
+    }
+
+    fn derive_cipher(&self, domain: Domain) -> Aes256Gcm {
+        let subkey = derive_hkdf_sha256(&*self.raw_key, domain.kdf_info());
+        Aes256Gcm::new((&*subkey).into())
+    }
 }
 
 pub struct KeyRegistry {
@@ -84,15 +189,13 @@ impl KeyRegistry {
         }
         let mut entries = HashMap::new();
         for (id, key) in pairs {
+            if !is_valid_key_id(&id) {
+                return Err(KeyRegistryError::BadKeyId(id));
+            }
             if entries.contains_key(&id) {
                 return Err(KeyRegistryError::Duplicate(id));
             }
-            entries.insert(
-                id,
-                KeyEntry {
-                    cipher: Aes256Gcm::new((&key).into()),
-                },
-            );
+            entries.insert(id, KeyEntry::new(key));
         }
         if !entries.contains_key(&active) {
             return Err(KeyRegistryError::UnknownActive(active));
@@ -113,37 +216,50 @@ impl KeyRegistry {
                     .split_once(':')
                     .ok_or_else(|| KeyRegistryError::BadEntry(entry.to_string()))?;
                 let id = id.trim().to_string();
-                let bytes = STANDARD
-                    .decode(b64.trim())
-                    .map_err(|e| KeyRegistryError::BadBase64(id.clone(), e.to_string()))?;
+                if !is_valid_key_id(&id) {
+                    return Err(KeyRegistryError::BadKeyId(id));
+                }
+                let bytes = Zeroizing::new(
+                    STANDARD
+                        .decode(b64.trim())
+                        .map_err(|e| KeyRegistryError::BadBase64(id.clone(), e.to_string()))?,
+                );
                 if bytes.len() != 32 {
                     return Err(KeyRegistryError::BadLength(id, bytes.len()));
                 }
-                let mut key = [0u8; 32];
+                let mut key = Zeroizing::new([0u8; 32]);
                 key.copy_from_slice(&bytes);
+                if *key == [0u8; 32] {
+                    return Err(KeyRegistryError::WeakKey(id));
+                }
                 if first_id.is_none() {
                     first_id = Some(id.clone());
                 }
-                pairs.push((id, key));
+                pairs.push((id, *key));
             }
         }
 
         // Backward-compat: bare MESSAGE_ENCRYPTION_KEY counts as the legacy id.
-        if let Ok(legacy) = std::env::var("MESSAGE_ENCRYPTION_KEY") {
-            let bytes = STANDARD.decode(legacy.trim()).map_err(|e| {
+        if let Ok(legacy) = std::env::var("MESSAGE_ENCRYPTION_KEY")
+            && !legacy.trim().is_empty()
+        {
+            let bytes = Zeroizing::new(STANDARD.decode(legacy.trim()).map_err(|e| {
                 KeyRegistryError::BadBase64(LEGACY_KEY_ID.to_string(), e.to_string())
-            })?;
+            })?);
             if bytes.len() != 32 {
                 return Err(KeyRegistryError::BadLength(
                     LEGACY_KEY_ID.to_string(),
                     bytes.len(),
                 ));
             }
-            let mut key = [0u8; 32];
+            let mut key = Zeroizing::new([0u8; 32]);
             key.copy_from_slice(&bytes);
+            if *key == [0u8; 32] {
+                return Err(KeyRegistryError::WeakKey(LEGACY_KEY_ID.to_string()));
+            }
             // Only insert legacy if it isn't already in MESSAGE_ENCRYPTION_KEYS.
             if !pairs.iter().any(|(id, _)| id == LEGACY_KEY_ID) {
-                pairs.push((LEGACY_KEY_ID.to_string(), key));
+                pairs.push((LEGACY_KEY_ID.to_string(), *key));
                 if first_id.is_none() {
                     first_id = Some(LEGACY_KEY_ID.to_string());
                 }
@@ -152,10 +268,32 @@ impl KeyRegistry {
 
         let active = std::env::var("MESSAGE_ENCRYPTION_KEY_ACTIVE")
             .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
             .or(first_id)
             .ok_or(KeyRegistryError::Empty)?;
 
         Self::from_pairs(pairs, active)
+    }
+
+    /// Refuses weak, constant-byte, or committed `.env.dev` keys on hosted/production
+    /// deployments.
+    pub fn validate_for_hosted_environment(&self) -> Result<(), String> {
+        for (id, entry) in &self.entries {
+            let bytes = &*entry.raw_key;
+            if bytes.iter().all(|&b| b == bytes[0]) {
+                return Err(format!(
+                    "encryption key `{id}` has constant-byte material and cannot be used in a hosted environment"
+                ));
+            }
+            let digest = hex::encode(Sha256::digest(bytes));
+            if digest == COMMITTED_DEV_KEY_SHA256 {
+                return Err(format!(
+                    "encryption key `{id}` matches the committed .env.dev key — rotate immediately"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Returns the id new ciphertexts should be sealed with.
@@ -170,19 +308,111 @@ impl KeyRegistry {
 
     /// All known ids, useful for status reporting.
     pub fn known_ids(&self) -> Vec<String> {
-        self.entries.keys().cloned().collect()
+        let mut ids: Vec<String> = self.entries.keys().cloned().collect();
+        ids.sort();
+        ids
     }
 
-    fn get(&self, id: &str) -> Result<&Aes256Gcm, CryptoError> {
+    fn entry(&self, id: &str) -> Result<&KeyEntry, CryptoError> {
         self.entries
             .get(id)
-            .map(|e| &e.cipher)
             .ok_or_else(|| CryptoError::UnknownKeyId(id.to_string()))
     }
 
-    /// Encrypts plaintext with the active key. Returns `(ciphertext, nonce, key_id)`.
+    /// Encrypts `plaintext` with an HKDF-derived subkey for `domain` and binds
+    /// `aad` into the GCM authentication tag (`GA2\0` envelope).
+    pub fn encrypt_aad(
+        &self,
+        domain: Domain,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>, String), CryptoError> {
+        let cipher = self.entry(&self.active)?.derive_cipher(domain);
+        let nonce = Nonce::generate();
+        let ct = cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .map_err(|_| CryptoError::Encrypt)?;
+        let mut out = Vec::with_capacity(V2_CIPHERTEXT_PREFIX.len() + ct.len());
+        out.extend_from_slice(V2_CIPHERTEXT_PREFIX);
+        out.extend_from_slice(&ct);
+        Ok((out, nonce.to_vec(), self.active.clone()))
+    }
+
+    pub fn encrypt_str_aad(
+        &self,
+        domain: Domain,
+        aad: &[u8],
+        plaintext: &str,
+    ) -> Result<(Vec<u8>, Vec<u8>, String), CryptoError> {
+        self.encrypt_aad(domain, aad, plaintext.as_bytes())
+    }
+
+    /// Decrypts a ciphertext that may be either a v2 HKDF+AAD envelope (`GA2\0`)
+    /// or a legacy unscoped ciphertext sealed before domain separation existed.
+    /// A `GA2\0` payload NEVER falls back to legacy decryption.
+    pub fn decrypt_aad(
+        &self,
+        key_id: &str,
+        domain: Domain,
+        aad: &[u8],
+        ciphertext: &[u8],
+        nonce: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        if nonce.len() != NONCE_LEN {
+            return Err(CryptoError::BadNonce);
+        }
+        let entry = self.entry(key_id)?;
+        let nonce = Nonce::try_from(nonce).map_err(|_| CryptoError::BadNonce)?;
+        if let Some(v2_ct) = ciphertext.strip_prefix(V2_CIPHERTEXT_PREFIX) {
+            let cipher = entry.derive_cipher(domain);
+            cipher
+                .decrypt(&nonce, Payload { msg: v2_ct, aad })
+                .map_err(|_| CryptoError::Decrypt)
+        } else {
+            entry
+                .legacy_cipher
+                .decrypt(&nonce, ciphertext)
+                .map_err(|_| CryptoError::Decrypt)
+        }
+    }
+
+    /// Same as [`Self::decrypt_aad`], returning a buffer that zeroes itself on drop.
+    pub fn decrypt_aad_zeroizing(
+        &self,
+        key_id: &str,
+        domain: Domain,
+        aad: &[u8],
+        ciphertext: &[u8],
+        nonce: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        self.decrypt_aad(key_id, domain, aad, ciphertext, nonce)
+            .map(Zeroizing::new)
+    }
+
+    /// Decrypts a UTF-8 string using domain-separated HKDF+AAD (or legacy format).
+    /// Fails closed on invalid UTF-8 instead of silently replacing bytes.
+    pub fn decrypt_to_string_aad(
+        &self,
+        key_id: &str,
+        domain: Domain,
+        aad: &[u8],
+        ciphertext: &[u8],
+        nonce: &[u8],
+    ) -> Result<String, CryptoError> {
+        let bytes = self.decrypt_aad(key_id, domain, aad, ciphertext, nonce)?;
+        String::from_utf8(bytes).map_err(|_| CryptoError::InvalidUtf8)
+    }
+
+    /// Legacy unscoped encryption retained for backward compatibility with
+    /// older callers and tests; prefer [`Self::encrypt_aad`].
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>, String), CryptoError> {
-        let cipher = self.get(&self.active)?;
+        let cipher = &self.entry(&self.active)?.legacy_cipher;
         let nonce = Nonce::generate();
         let ct = cipher
             .encrypt(&nonce, plaintext)
@@ -194,7 +424,7 @@ impl KeyRegistry {
         self.encrypt(plaintext.as_bytes())
     }
 
-    /// Decrypts using the key id stored alongside the ciphertext.
+    /// Decrypts a legacy unscoped ciphertext using the key id stored alongside it.
     pub fn decrypt(
         &self,
         key_id: &str,
@@ -204,7 +434,7 @@ impl KeyRegistry {
         if nonce.len() != NONCE_LEN {
             return Err(CryptoError::BadNonce);
         }
-        let cipher = self.get(key_id)?;
+        let cipher = &self.entry(key_id)?.legacy_cipher;
         let nonce = Nonce::try_from(nonce).map_err(|_| CryptoError::BadNonce)?;
         cipher
             .decrypt(&nonce, ciphertext)
@@ -218,7 +448,192 @@ impl KeyRegistry {
         nonce: &[u8],
     ) -> Result<String, CryptoError> {
         let bytes = self.decrypt(key_id, ciphertext, nonce)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        String::from_utf8(bytes).map_err(|_| CryptoError::InvalidUtf8)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Document blobs at rest
+//
+// Uploaded files share the key registry without adding DB columns:
+// - Legacy v1: `GMEDENC1` + 1-byte key-id len + key id + 12-byte nonce + ct
+//   (raw key, empty AAD).
+// - Current v2: `GMEDENC2` + 1-byte key-id len + key id + 12-byte nonce + ct
+//   (HKDF-SHA256 `gmed-kdf-v1:documents` subkey, AAD = full header + nonce).
+// Any buffer starting with `GMEDENC1` or `GMEDENC2` ALWAYS fails closed on
+// malformed/truncated headers instead of falling back to plaintext.
+// ---------------------------------------------------------------------------
+
+pub const BLOB_MAGIC_V1: &[u8; 8] = b"GMEDENC1";
+pub const BLOB_MAGIC_V2: &[u8; 8] = b"GMEDENC2";
+
+static SHARED_REGISTRY: std::sync::OnceLock<std::sync::Arc<KeyRegistry>> =
+    std::sync::OnceLock::new();
+
+/// Makes the registry reachable from code paths that only see file names, such
+/// as the document storage helpers. The first installed registry wins.
+pub fn install_shared_registry(registry: std::sync::Arc<KeyRegistry>) {
+    let _ = SHARED_REGISTRY.set(registry);
+}
+
+pub fn shared_registry() -> Option<std::sync::Arc<KeyRegistry>> {
+    SHARED_REGISTRY.get().cloned()
+}
+
+/// Whether unencrypted legacy blobs should be refused on read (`REQUIRE_ENCRYPTED_BLOBS=true`).
+pub fn require_encrypted_blobs() -> bool {
+    std::env::var("REQUIRE_ENCRYPTED_BLOBS")
+        .ok()
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+}
+
+/// Returns `true` if `bytes` begins with a sealed-blob magic (`GMEDENC1` or `GMEDENC2`),
+/// even if the remainder of the header is truncated or corrupt.
+pub fn is_sealed_blob_prefix(bytes: &[u8]) -> bool {
+    bytes.starts_with(BLOB_MAGIC_V2) || bytes.starts_with(BLOB_MAGIC_V1)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobState {
+    Plaintext,
+    /// Legacy `GMEDENC1` format without HKDF/AAD — needs rewrap to `GMEDENC2`.
+    LegacyV1 {
+        active_key: bool,
+    },
+    /// Current `GMEDENC2` format with HKDF + header-authenticated AAD.
+    Sealed {
+        active_key: bool,
+    },
+    /// Begins with a sealed magic prefix but has a truncated or corrupt header.
+    Malformed,
+}
+
+fn parse_blob_header(bytes: &[u8]) -> Result<Option<(u8, &str, usize)>, CryptoError> {
+    let version = if bytes.starts_with(BLOB_MAGIC_V2) {
+        2u8
+    } else if bytes.starts_with(BLOB_MAGIC_V1) {
+        1u8
+    } else {
+        return Ok(None);
+    };
+    let rest = &bytes[8..];
+    let (&len_byte, rest) = rest.split_first().ok_or(CryptoError::MalformedBlob)?;
+    let id_len = usize::from(len_byte);
+    if id_len == 0 {
+        return Err(CryptoError::MalformedBlob);
+    }
+    let id_bytes = rest.get(..id_len).ok_or(CryptoError::MalformedBlob)?;
+    let key_id = std::str::from_utf8(id_bytes).map_err(|_| CryptoError::MalformedBlob)?;
+    if !is_valid_key_id(key_id) {
+        return Err(CryptoError::MalformedBlob);
+    }
+    let body_offset = 8 + 1 + id_len;
+    Ok(Some((version, key_id, body_offset)))
+}
+
+pub fn blob_key_id(bytes: &[u8]) -> Option<&str> {
+    match parse_blob_header(bytes) {
+        Ok(Some((_, key_id, _))) => Some(key_id),
+        _ => None,
+    }
+}
+
+impl KeyRegistry {
+    pub fn blob_state(&self, bytes: &[u8]) -> BlobState {
+        match parse_blob_header(bytes) {
+            Ok(Some((2, id, _))) => BlobState::Sealed {
+                active_key: self.is_active(id),
+            },
+            Ok(Some((1, id, _))) => BlobState::LegacyV1 {
+                active_key: self.is_active(id),
+            },
+            Ok(Some((_, _, _))) => BlobState::Malformed,
+            Ok(None) => BlobState::Plaintext,
+            Err(_) => BlobState::Malformed,
+        }
+    }
+
+    /// Seals `plaintext` in the authenticated `GMEDENC2` envelope using the
+    /// `Domain::Documents` HKDF subkey and binding `magic || key_id_len || key_id || nonce`
+    /// as AES-256-GCM AAD.
+    pub fn seal_blob(&self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let entry = self.entry(&self.active)?;
+        let cipher = entry.derive_cipher(Domain::Documents);
+        let key_id = self.active.as_bytes();
+        let key_id_len = u8::try_from(key_id.len()).map_err(|_| CryptoError::Encrypt)?;
+        let nonce = Nonce::generate();
+
+        let header_len = BLOB_MAGIC_V2.len() + 1 + key_id.len() + NONCE_LEN;
+        let mut header = Vec::with_capacity(header_len);
+        header.extend_from_slice(BLOB_MAGIC_V2);
+        header.push(key_id_len);
+        header.extend_from_slice(key_id);
+        header.extend_from_slice(&nonce);
+
+        let ciphertext = cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: plaintext,
+                    aad: &header,
+                },
+            )
+            .map_err(|_| CryptoError::Encrypt)?;
+
+        let mut out = Vec::with_capacity(header.len() + ciphertext.len());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&ciphertext);
+        Ok(out)
+    }
+
+    /// Returns the plaintext of a `GMEDENC2` or legacy `GMEDENC1` blob, or the
+    /// bytes unchanged when the file predates encryption (unless
+    /// `REQUIRE_ENCRYPTED_BLOBS` is enabled). Any buffer starting with a sealed
+    /// magic always fails closed on header corruption.
+    pub fn open_blob(&self, bytes: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.open_blob_with_policy(bytes, require_encrypted_blobs())
+    }
+
+    pub fn open_blob_with_policy(
+        &self,
+        bytes: &[u8],
+        reject_plaintext: bool,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let Some((version, key_id, body_offset)) = parse_blob_header(bytes)? else {
+            if reject_plaintext {
+                return Err(CryptoError::PlaintextBlobRejected);
+            }
+            return Ok(bytes.to_vec());
+        };
+        let body = &bytes[body_offset..];
+        if body.len() < NONCE_LEN {
+            return Err(CryptoError::BadNonce);
+        }
+        let (nonce, ciphertext) = body.split_at(NONCE_LEN);
+        match version {
+            2 => {
+                let entry = self.entry(key_id)?;
+                let cipher = entry.derive_cipher(Domain::Documents);
+                let aad = &bytes[..body_offset + NONCE_LEN];
+                let nonce = Nonce::try_from(nonce).map_err(|_| CryptoError::BadNonce)?;
+                cipher
+                    .decrypt(
+                        &nonce,
+                        Payload {
+                            msg: ciphertext,
+                            aad,
+                        },
+                    )
+                    .map_err(|_| CryptoError::Decrypt)
+            }
+            1 => self.decrypt(key_id, ciphertext, nonce),
+            _ => Err(CryptoError::MalformedBlob),
+        }
     }
 }
 
@@ -247,17 +662,69 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_hkdf_aad_blocks_cross_domain_and_cross_row_transplantation() {
+        let reg = registry_with("v1", &[("v1", [7u8; 32])]);
+        let (ct, nonce, key_id) = reg
+            .encrypt_str_aad(Domain::Totp, b"user_totp:alice", "JBSWY3DPEHPK3PXP")
+            .unwrap();
+        assert!(is_v2_ciphertext(&ct));
+        assert_eq!(
+            reg.decrypt_to_string_aad(&key_id, Domain::Totp, b"user_totp:alice", &ct, &nonce)
+                .unwrap(),
+            "JBSWY3DPEHPK3PXP"
+        );
+        // Transplanting to another user's row (wrong AAD) must fail.
+        assert!(
+            reg.decrypt_to_string_aad(&key_id, Domain::Totp, b"user_totp:bob", &ct, &nonce)
+                .is_err()
+        );
+        // Transplanting to another cryptographic domain must fail.
+        assert!(
+            reg.decrypt_to_string_aad(
+                &key_id,
+                Domain::DirectMessages,
+                b"user_totp:alice",
+                &ct,
+                &nonce
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn legacy_ciphertext_decrypts_via_decrypt_aad_and_invalid_utf8_fails_closed() {
+        let reg = registry_with("v1", &[("v1", [7u8; 32])]);
+        let (ct, nonce, key_id) = reg.encrypt_str("legacy row").unwrap();
+        assert!(!is_v2_ciphertext(&ct));
+        assert_eq!(
+            reg.decrypt_to_string_aad(&key_id, Domain::DirectMessages, b"row:1", &ct, &nonce)
+                .unwrap(),
+            "legacy row"
+        );
+
+        let (bad_ct, bad_nonce, bad_key) = reg
+            .encrypt_aad(Domain::DirectMessages, b"row:2", &[0xFF, 0xFE, 0xFD])
+            .unwrap();
+        assert!(matches!(
+            reg.decrypt_to_string_aad(
+                &bad_key,
+                Domain::DirectMessages,
+                b"row:2",
+                &bad_ct,
+                &bad_nonce
+            ),
+            Err(CryptoError::InvalidUtf8)
+        ));
+    }
+
+    #[test]
     fn rotation_preserves_old_reads() {
-        // v1 is the original key; encrypt a row.
         let reg_v1 = registry_with("v1", &[("v1", [7u8; 32])]);
         let (ct, nonce, key_id) = reg_v1.encrypt_str("yesterday").unwrap();
 
-        // Operator adds v2 and flips active. Old key still in registry.
         let reg_v2 = registry_with("v2", &[("v2", [9u8; 32]), ("v1", [7u8; 32])]);
-        // New writes use v2.
         let (_, _, new_id) = reg_v2.encrypt_str("today").unwrap();
         assert_eq!(new_id, "v2");
-        // But the old row still decrypts via its stored key id.
         let pt = reg_v2.decrypt_to_string(&key_id, &ct, &nonce).unwrap();
         assert_eq!(pt, "yesterday");
     }
@@ -272,10 +739,8 @@ mod tests {
 
     #[test]
     fn cross_key_decrypt_fails() {
-        // A row encrypted with v1 cannot be decrypted by claiming key id v2.
         let reg = registry_with("v2", &[("v1", [7u8; 32]), ("v2", [9u8; 32])]);
         let (ct, nonce, _) = reg.encrypt_str("secret").unwrap();
-        // ct was produced with active=v2; lying that it's v1 must fail.
         assert!(reg.decrypt("v1", &ct, &nonce).is_err());
     }
 
@@ -323,83 +788,17 @@ mod tests {
         );
         assert!(matches!(result, Err(KeyRegistryError::Duplicate(_))));
     }
-}
 
-// ---------------------------------------------------------------------------
-// Document blobs at rest
-//
-// Uploaded patient files used to lie in `uploads/documents` as plain bytes,
-// protected only by file permissions. They now share the message key registry.
-// The file itself carries everything needed to open it, so no database column
-// changes: `GMEDENC1` + key-id length + key id + 12-byte nonce + ciphertext.
-// A file without the magic is a legacy plaintext blob and is read as such; the
-// background sweep seals those and re-seals blobs on retired keys.
-// ---------------------------------------------------------------------------
-
-const BLOB_MAGIC: &[u8; 8] = b"GMEDENC1";
-
-static SHARED_REGISTRY: std::sync::OnceLock<std::sync::Arc<KeyRegistry>> =
-    std::sync::OnceLock::new();
-
-/// Makes the registry reachable from code paths that only see file names, such
-/// as the document storage helpers. The first installed registry wins.
-pub fn install_shared_registry(registry: std::sync::Arc<KeyRegistry>) {
-    let _ = SHARED_REGISTRY.set(registry);
-}
-
-pub fn shared_registry() -> Option<std::sync::Arc<KeyRegistry>> {
-    SHARED_REGISTRY.get().cloned()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlobState {
-    Plaintext,
-    Sealed { active_key: bool },
-}
-
-pub fn blob_key_id(bytes: &[u8]) -> Option<&str> {
-    let rest = bytes.strip_prefix(BLOB_MAGIC)?;
-    let (len, rest) = rest.split_first()?;
-    let id = rest.get(..usize::from(*len))?;
-    std::str::from_utf8(id).ok()
-}
-
-impl KeyRegistry {
-    pub fn blob_state(&self, bytes: &[u8]) -> BlobState {
-        match blob_key_id(bytes) {
-            Some(id) => BlobState::Sealed {
-                active_key: self.is_active(id),
-            },
-            None => BlobState::Plaintext,
+    #[test]
+    fn hosted_validation_rejects_weak_constant_keys() {
+        let weak = registry_with("v1", &[("v1", [0u8; 32])]);
+        assert!(weak.validate_for_hosted_environment().is_err());
+        let mut strong = [0u8; 32];
+        for (idx, byte) in strong.iter_mut().enumerate() {
+            *byte = (idx as u8).wrapping_mul(37).wrapping_add(11);
         }
-    }
-
-    pub fn seal_blob(&self, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let (ciphertext, nonce, key_id) = self.encrypt(plaintext)?;
-        let key_id = key_id.as_bytes();
-        let mut out = Vec::with_capacity(
-            BLOB_MAGIC.len() + 1 + key_id.len() + nonce.len() + ciphertext.len(),
-        );
-        out.extend_from_slice(BLOB_MAGIC);
-        out.push(u8::try_from(key_id.len()).map_err(|_| CryptoError::Encrypt)?);
-        out.extend_from_slice(key_id);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&ciphertext);
-        Ok(out)
-    }
-
-    /// Returns the plaintext of a sealed blob, or the bytes unchanged when the
-    /// file predates encryption.
-    pub fn open_blob(&self, bytes: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let Some(key_id) = blob_key_id(bytes) else {
-            return Ok(bytes.to_vec());
-        };
-        let body = &bytes[BLOB_MAGIC.len() + 1 + key_id.len()..];
-        if body.len() < NONCE_LEN {
-            return Err(CryptoError::BadNonce);
-        }
-        let (nonce, ciphertext) = body.split_at(NONCE_LEN);
-        self.decrypt(key_id, ciphertext, nonce)
+        let ok = registry_with("v1", &[("v1", strong)]);
+        assert!(ok.validate_for_hosted_environment().is_ok());
     }
 }
 
@@ -415,10 +814,22 @@ mod blob_tests {
         .unwrap()
     }
 
+    fn seal_legacy_v1(reg: &KeyRegistry, plaintext: &[u8]) -> Vec<u8> {
+        let (ct, nonce, key_id) = reg.encrypt(plaintext).unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(BLOB_MAGIC_V1);
+        out.push(key_id.len() as u8);
+        out.extend_from_slice(key_id.as_bytes());
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct);
+        out
+    }
+
     #[test]
     fn sealed_blob_round_trips_and_names_its_key() {
         let registry = registry();
         let sealed = registry.seal_blob(b"%PDF-1.7 patient file").unwrap();
+        assert!(sealed.starts_with(BLOB_MAGIC_V2));
         assert_eq!(blob_key_id(&sealed), Some("v2"));
         assert_eq!(
             registry.blob_state(&sealed),
@@ -431,10 +842,56 @@ mod blob_tests {
     }
 
     #[test]
-    fn plaintext_blob_is_returned_unchanged() {
+    fn legacy_v1_blob_still_opens_and_reports_legacy_state() {
+        let old =
+            KeyRegistry::from_pairs(vec![("v1".to_string(), [7u8; 32])], "v1".to_string()).unwrap();
+        let legacy = seal_legacy_v1(&old, b"legacy scan");
+        let registry = registry();
+        assert_eq!(
+            registry.blob_state(&legacy),
+            BlobState::LegacyV1 { active_key: false }
+        );
+        assert_eq!(registry.open_blob(&legacy).unwrap(), b"legacy scan");
+    }
+
+    #[test]
+    fn truncated_sealed_blob_fails_closed_instead_of_returning_plaintext() {
+        let registry = registry();
+        let truncated = b"GMEDENC2\x05v2";
+        assert!(is_sealed_blob_prefix(truncated));
+        assert_eq!(registry.blob_state(truncated), BlobState::Malformed);
+        assert!(matches!(
+            registry.open_blob(truncated),
+            Err(CryptoError::MalformedBlob)
+        ));
+    }
+
+    #[test]
+    fn header_tampering_on_v2_blob_is_rejected_by_aad() {
+        let same_key = KeyRegistry::from_pairs(
+            vec![("v1".to_string(), [7u8; 32]), ("v2".to_string(), [7u8; 32])],
+            "v2".to_string(),
+        )
+        .unwrap();
+        let mut sealed = same_key.seal_blob(b"sensitive").unwrap();
+        // Flip key id byte from '2' to '1' even though both map to the same key bytes.
+        let idx = BLOB_MAGIC_V2.len() + 2;
+        sealed[idx] = b'1';
+        assert!(same_key.open_blob(&sealed).is_err());
+    }
+
+    #[test]
+    fn plaintext_blob_respects_policy() {
         let registry = registry();
         assert_eq!(registry.blob_state(b"%PDF-1.7"), BlobState::Plaintext);
-        assert_eq!(registry.open_blob(b"%PDF-1.7").unwrap(), b"%PDF-1.7");
+        assert_eq!(
+            registry.open_blob_with_policy(b"%PDF-1.7", false).unwrap(),
+            b"%PDF-1.7"
+        );
+        assert!(matches!(
+            registry.open_blob_with_policy(b"%PDF-1.7", true),
+            Err(CryptoError::PlaintextBlobRejected)
+        ));
     }
 
     #[test]

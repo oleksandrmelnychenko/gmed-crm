@@ -33,6 +33,31 @@ describe("payment split of an advance (owner 2026-11-15)", () => {
     expect(paymentSplitProblem(categories, 669, values, "ru")).toBeNull();
   });
 
+  it("never produces negative shares or exceeds open_gross on rounding edge cases", () => {
+    const four: AdvanceCategory[] = [
+      { kind: "taxed", vat_rate: "19", gross: "100.00", paid_gross: "0", open_gross: "100.00" },
+      { kind: "taxed", vat_rate: "7", gross: "100.00", paid_gross: "0", open_gross: "100.00" },
+      { kind: "zero_rated", vat_rate: "0", gross: "100.00", paid_gross: "0", open_gross: "100.00" },
+      { kind: "passthrough", vat_rate: "0", gross: "0.01", paid_gross: "0", open_gross: "0.01" },
+    ];
+    const values = proRataSplit(four, 100.01);
+    expect(values).toEqual({
+      "taxed:19": "33,34",
+      "taxed:7": "33,34",
+      "zero_rated:0": "33,33",
+      "passthrough:0": "0,00",
+    });
+    expect(paymentSplitProblem(four, 100.01, values, "ru")).toBeNull();
+
+    const nearFull: AdvanceCategory[] = [
+      { kind: "taxed", vat_rate: "19", gross: "100.00", paid_gross: "0", open_gross: "100.00" },
+      { kind: "zero_rated", vat_rate: "0", gross: "100.00", paid_gross: "0", open_gross: "100.00" },
+      { kind: "passthrough", vat_rate: "0", gross: "0.01", paid_gross: "0", open_gross: "0.01" },
+    ];
+    const nearFullValues = proRataSplit(nearFull, 200.0);
+    expect(paymentSplitProblem(nearFull, 200.0, nearFullValues, "de")).toBeNull();
+  });
+
   it("names the first problem in one sentence", () => {
     expect(paymentSplitProblem(categories, 669, { "taxed:19": "119", "zero_rated:0": "550" }, "ru")).toBeNull();
     expect(paymentSplitProblem(categories, 669, { "taxed:19": "200", "zero_rated:0": "469" }, "de"))

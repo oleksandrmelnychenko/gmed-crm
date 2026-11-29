@@ -233,6 +233,35 @@ describe("final draft against the estimate", () => {
     expect(draftFinalLineComparison(finalDraft, finalDraft.quote_lines[0], form)).toMatchObject({ actual: 0, notDelivered: true, difference: -3 });
     expect(isFinalDraft(positions)).toBe(false);
   });
+
+  it("keeps linked extra services out of the estimate line actual and prices fractional gross differences as one line", () => {
+    const linkedAndFractional: DraftEditorPayload = {
+      ...finalDraft,
+      quote_lines: [
+        {
+          ...finalDraft.quote_lines[0],
+          unit_price: "85.5",
+          vat_rate: "19",
+          quoted_quantity: "3",
+          open_quantity: "0.5",
+          selected_quantity: "0.5",
+        },
+      ],
+      order_service_lines: [
+        { order_leistung_id: "svc-linked", selected_quantity: "2", unit_price: "85.5", vat_rate: "19", quote_line_index: 0 },
+      ],
+    };
+    const form = draftFormFrom(linkedAndFractional);
+    // Actual is 0.5 h (not 0.5 + 2); −2.5 h at 85.50 € net + 19% VAT = −254.36 € (not 2.5 × 101.75 = −254.38 €).
+    expect(draftFinalLineComparison(linkedAndFractional, linkedAndFractional.quote_lines[0], form)).toMatchObject({
+      estimate: 3,
+      actual: 0.5,
+      difference: -2.5,
+      differenceGross: -254.36,
+      aboveEstimate: false,
+      notDelivered: false,
+    });
+  });
 });
 
 describe("advance split rounding like the server (QA2 A S3-6)", () => {

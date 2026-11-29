@@ -41,6 +41,9 @@ services:
       GMED_OPENAI_MODEL: "${GMED_OPENAI_MODEL:-}"
       # Offline OPUS-MT drafts; document text never leaves the host.
       GMED_MACHINE_TRANSLATION_URL: "${GMED_MACHINE_TRANSLATION_URL:-http://machine-translation:8092}"
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:-}"
+      GMED_ENV: "${GMED_ENV:-}"
+      GMED_CLAMD_ADDR: "${GMED_CLAMD_ADDR:-}"
       DOCUMENT_SIGNATURES_ENABLED: "${GMED_DOCUMENT_SIGNATURES_ENABLED:-false}"
       DOCUMENT_SIGNATURES_MODE: "${GMED_DOCUMENT_SIGNATURES_MODE:-demo}"
       SKRIBBLE_USERNAME: "${GMED_SKRIBBLE_USERNAME:-}"
@@ -62,6 +65,13 @@ services:
     # Must match the fixed identity baked into both document-writing images.
     # The named uploads volume persists numeric ownership across deployments.
     user: "100:101"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=512m
     restart: unless-stopped
     networks: [default, translation-internal]
     volumes:
@@ -139,6 +149,8 @@ services:
     environment:
       MT_THREADS: "${GMED_MT_THREADS:-2}"
       MT_MAX_LOADED_MODELS: "${GMED_MT_MAX_LOADED_MODELS:-2}"
+      GMED_ENV: "${GMED_ENV:-}"
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:-}"
     networks: [translation-internal]
     read_only: true
     tmpfs:
@@ -170,6 +182,13 @@ services:
       GMED_BACKEND_UPSTREAM: "${GMED_FRONTEND_BACKEND_UPSTREAM:-http://backend:3000}"
     ports:
       - "${FRONTEND_PORT:-8080}:8080"
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
     restart: unless-stopped
 
 volumes:

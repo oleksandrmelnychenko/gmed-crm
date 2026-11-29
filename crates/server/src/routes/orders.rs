@@ -742,7 +742,8 @@ async fn list_orders(
                        o.order_number,
                        -- The needs text and the service lines are not part of
                        -- the order-part readers' projection, so not searchable.
-                       CASE WHEN $10::boolean THEN NULL ELSE o.needs_description END,
+                       -- Readers without PatientsMedicalView also do not search clinical notes.
+                       CASE WHEN $9::boolean OR $10::boolean THEN NULL ELSE o.needs_description END,
                        p.first_name, p.last_name, p.patient_id,
                        p.email, p.phone_primary, p.phone_secondary,
                        l.first_name, l.last_name, l.email, l.phone
@@ -759,7 +760,8 @@ async fn list_orders(
                                 -- not searchable for readers who may not see them.
                                 CASE WHEN $9::boolean AND ol.source_interpreter_report_id IS NOT NULL
                                      THEN NULL ELSE ol.notes END,
-                                pr.name, d.name
+                                pr.name,
+                                CASE WHEN $9::boolean THEN NULL ELSE d.name END
                               )) LIKE de_normalize($1)
                   ))
            )
@@ -986,6 +988,7 @@ async fn list_debt_management_queue(
     match sqlx::query(
         r#"SELECT o.id AS order_id,
                   o.order_number,
+                  UPPER(o.currency) AS order_currency,
                   o.phase,
                   o.status AS order_status,
                   p.id AS patient_id,
@@ -1010,11 +1013,12 @@ async fn list_debt_management_queue(
                                             + COALESCE(i.prepayment_applied_amount, 0)
                   ), 0) AS overdue_invoice_count,
                   COALESCE((
-                    SELECT SUM(balance.remaining_receivable_gross)
+                    SELECT SUM(balance.released_remaining_receivable_gross)
                     FROM external_invoices external
                     JOIN external_invoice_receivable_balances balance
                       ON balance.external_invoice_id = external.id
                     WHERE external.order_id = o.id
+                      AND UPPER(external.currency) = UPPER(o.currency)
                   ), 0) AS external_receivable
            FROM orders o
            JOIN patients p ON p.id = o.patient_id
@@ -1107,16 +1111,24 @@ async fn list_debt_management_queue(
             let mut items = Vec::with_capacity(rows.len());
             for row in rows {
                 let order_id = row.try_get::<Uuid, _>("order_id").unwrap_or_default();
+                let order_currency = row
+                    .try_get::<String, _>("order_currency")
+                    .unwrap_or_else(|_| "EUR".to_string());
                 let order_invoices = || {
                     net_invoices
                         .iter()
                         .filter(|invoice| invoice.order_id == Some(order_id))
                 };
                 let (overdue_invoice_count, open_invoices) =
-                    crate::routes::debt_management::net_debt_figures(order_invoices());
-                let (_, overdue_balance) = crate::routes::debt_management::net_debt_figures(
-                    order_invoices().filter(|invoice| invoice.overdue),
-                );
+                    crate::routes::debt_management::net_debt_figures_for_currency(
+                        order_invoices(),
+                        &order_currency,
+                    );
+                let (_, overdue_balance) =
+                    crate::routes::debt_management::net_debt_figures_for_currency(
+                        order_invoices().filter(|invoice| invoice.overdue),
+                        &order_currency,
+                    );
                 let outstanding_balance = open_invoices
                     + row
                         .try_get::<rust_decimal::Decimal, _>("external_receivable")
@@ -1143,6 +1155,7 @@ async fn list_debt_management_queue(
                 items.push(serde_json::json!({
                     "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),
                     "order_number": row.try_get::<String, _>("order_number").unwrap_or_default(),
+                    "currency": order_currency,
                     "phase": row.try_get::<String, _>("phase").unwrap_or_default(),
                     "order_status": row.try_get::<String, _>("order_status").unwrap_or_default(),
                     "patient_id": row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
@@ -1293,7 +1306,7 @@ const ORDER_STEPS_LOCKED_CODE: &str = "order_steps_locked";
 /// The planning, preparation, execution and follow-up steps record how an
 /// order went; once it is completed or cancelled they are locked (owner
 /// decision 2026-09-28).
-async fn ensure_order_steps_open(
+pub(crate) async fn ensure_order_steps_open(
     state: &AppState,
     order_id: Uuid,
 ) -> Result<(), axum::response::Response> {
@@ -1841,12 +1854,26 @@ async fn load_order_transition_gate(
             }
         }
         Some("closure") => {
+            if process_gates
+                .blocking_reasons
+                .iter()
+                .any(|reason| reason == SIGNATURE_RESET_REASON)
+            {
+                reasons.push(SIGNATURE_RESET_REASON.to_string());
+            }
             let execution = load_order_execution_readiness(state, order_id).await?;
             if !execution.closure_ready {
                 reasons.extend(execution.blocking_reasons);
             }
         }
         Some("followup") => {
+            if process_gates
+                .blocking_reasons
+                .iter()
+                .any(|reason| reason == SIGNATURE_RESET_REASON)
+            {
+                reasons.push(SIGNATURE_RESET_REASON.to_string());
+            }
             let followup = load_order_followup_readiness(state, order_id).await?;
             if !followup.followup_ready {
                 reasons.extend(followup.blocking_reasons);
@@ -2009,7 +2036,7 @@ async fn load_estimate_outdated(
            ), order_lines AS (
                SELECT ROUND(s.quantity::numeric, 4) AS quantity,
                       ROUND(s.unit_price_snapshot::numeric, 2) AS unit_price,
-                      ROUND(s.vat_rate_snapshot::numeric, 2) AS vat_rate,
+                      ROUND(CASE WHEN s.is_cost_passthrough THEN 0 ELSE s.vat_rate_snapshot END::numeric, 2) AS vat_rate,
                       ROUND(s.discount_percent::numeric, 2) AS discount
                FROM order_leistungen s
                WHERE s.order_id = $1
@@ -2126,6 +2153,7 @@ async fn load_order_process_readiness(
                   package_coverage_decided_at,
                   signed_patient,
                   signed_agency,
+                  UPPER(currency) AS currency,
                   (client_signed_terms IS NOT NULL AND NOT signed_patient) AS signature_reset
            FROM orders
            WHERE id = $1"#,
@@ -2144,6 +2172,9 @@ async fn load_order_process_readiness(
     let Some(gate_row) = gate_row else {
         return Err(err(StatusCode::NOT_FOUND, "Order not found"));
     };
+    let order_currency = gate_row
+        .try_get::<String, _>("currency")
+        .unwrap_or_else(|_| "EUR".to_string());
 
     let finance_row = sqlx::query(
         r#"SELECT COUNT(*) FILTER (
@@ -2155,6 +2186,7 @@ async fn load_order_process_readiness(
                     SUM(
                         CASE
                             WHEN status NOT IN ('draft', 'paid', 'cancelled')
+                             AND UPPER(currency) = $3
                             THEN GREATEST(
                                 total_gross
                                 - COALESCE(credited_amount, 0)
@@ -2167,34 +2199,40 @@ async fn load_order_process_readiness(
                     ),
                     0
                 ) + COALESCE((
-                    SELECT SUM(balance.remaining_receivable_gross)
+                    SELECT SUM(balance.released_remaining_receivable_gross)
                     FROM external_invoices external
                     JOIN external_invoice_receivable_balances balance
                       ON balance.external_invoice_id = external.id
                     WHERE external.patient_id = $1
+                      AND UPPER(external.currency) = $3
                 ), 0) AS outstanding_balance,
                   COALESCE((
-                    SELECT SUM(balance.remaining_receivable_gross)
+                    SELECT SUM(balance.released_remaining_receivable_gross)
                     FROM external_invoices external
                     JOIN external_invoice_receivable_balances balance
                       ON balance.external_invoice_id = external.id
                     WHERE external.patient_id = $1
+                      AND UPPER(external.currency) = $3
                 ), 0) AS external_receivable,
                   COUNT(*) FILTER (
                     WHERE order_id = $2
                       AND invoice_type = 'advance'
                       AND status NOT IN ('draft', 'cancelled')
+                      AND (total_gross <= 0 OR COALESCE(credited_amount, 0) < total_gross)
                 ) AS advance_invoice_count,
                   COUNT(*) FILTER (
                     WHERE order_id = $2
                       AND invoice_type = 'advance'
                       AND status = 'paid'
+                      AND COALESCE(paid_amount, 0) > 0
+                      AND (total_gross <= 0 OR COALESCE(credited_amount, 0) < total_gross)
                 ) AS paid_advance_invoice_count
            FROM invoices
            WHERE patient_id = $1"#,
     )
     .bind(patient_id)
     .bind(order_id)
+    .bind(&order_currency)
     .fetch_one(&state.db)
     .await
     .map_err(|e| {
@@ -2251,8 +2289,10 @@ async fn load_order_process_readiness(
                             "Failed to load order process gates",
                         )
                     })?;
-            let (overdue, open) =
-                crate::routes::debt_management::net_debt_figures(net_invoices.iter());
+            let (overdue, open) = crate::routes::debt_management::net_debt_figures_for_currency(
+                net_invoices.iter(),
+                &order_currency,
+            );
             (overdue, open + external_receivable)
         }
         None => (overdue_invoice_count, outstanding_balance),
@@ -2423,6 +2463,7 @@ async fn load_order_planning_readiness(
         r#"SELECT
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'medical'
+                      AND status <> 'cancelled'
                 ) AS medical_total,
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'medical'
@@ -2430,6 +2471,7 @@ async fn load_order_planning_readiness(
                 ) AS medical_confirmed,
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'non_medical'
+                      AND status <> 'cancelled'
                 ) AS non_medical_total,
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'non_medical'
@@ -2437,6 +2479,7 @@ async fn load_order_planning_readiness(
                 ) AS non_medical_confirmed,
                 COUNT(*) FILTER (
                     WHERE interpreter_id IS NOT NULL
+                      AND interpreter_response IS DISTINCT FROM 'declined'
                       AND status <> 'cancelled'
                 ) AS interpreter_assigned,
                 COUNT(*) FILTER (
@@ -2444,28 +2487,36 @@ async fn load_order_planning_readiness(
                       AND interpreter_response = 'accepted'
                       AND status <> 'cancelled'
                 ) AS interpreter_confirmed,
-                -- Every open medical visit needs its own interpreter; a
-                -- declined booking counts as missing (planning stage 5).
+                -- Every open medical visit where interpreter_needed is not
+                -- explicitly disabled needs its own interpreter; a declined
+                -- booking counts as missing (planning stage 5).
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'medical'
                       AND status NOT IN ('cancelled', 'completed')
+                      AND COALESCE(interpreter_needed, true)
                 ) AS interpreter_needed,
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'medical'
                       AND status NOT IN ('cancelled', 'completed')
+                      AND COALESCE(interpreter_needed, true)
                       AND (interpreter_id IS NULL OR interpreter_response = 'declined')
                 ) AS interpreter_missing,
                 COUNT(*) FILTER (
                     WHERE appointment_type = 'medical'
                       AND status NOT IN ('cancelled', 'completed')
+                      AND COALESCE(interpreter_needed, true)
                       AND interpreter_id IS NOT NULL
                       AND interpreter_response IS DISTINCT FROM 'accepted'
                       AND interpreter_response IS DISTINCT FROM 'declined'
                 ) AS interpreter_unconfirmed,
-                -- The newest visit of the plan: «План для пациента» warns when
-                -- it was added after the PDF or the agreement status.
-                MAX(created_at) FILTER (
-                    WHERE status <> 'cancelled'
+                -- Track the latest create, edit or cancellation of any visit
+                -- or linked concierge service so «План для пациента» detects
+                -- reschedules, edits, cancellations and concierge additions.
+                GREATEST(
+                    MAX(GREATEST(created_at, updated_at)),
+                    (SELECT MAX(GREATEST(created_at, updated_at))
+                     FROM concierge_services
+                     WHERE order_id = $1)
                 ) AS appointments_last_added_at
            FROM appointments
            WHERE order_id = $1"#,
@@ -2599,13 +2650,23 @@ async fn load_order_planning_readiness(
         .unwrap_or_default();
 
     // One booked interpreter no longer settles a plan of many visits: every
-    // open medical appointment needs one, and every such booking is accepted.
-    // Non-medical bookings (transfer, hotel) may run without an interpreter;
-    // an order without medical visits still needs at least one booking.
-    let interpreter_assignment_ready =
-        !interpreter_required || (interpreter_assigned > 0 && interpreter_missing == 0);
+    // open medical appointment that needs an interpreter gets one and every
+    // such booking is accepted. When all medical visits explicitly set
+    // interpreter_needed = false (e.g. Russian-speaking doctor), the gate does
+    // not deadlock; an order with no medical visits still needs at least one
+    // interpreter booking when interpreter_required is enabled.
+    let interpreter_assignment_ready = !interpreter_required
+        || if interpreter_needed > 0 {
+            interpreter_missing == 0
+        } else {
+            medical_total > 0 || interpreter_assigned > 0
+        };
     let interpreter_confirmation_ready = !interpreter_required
-        || (interpreter_confirmed > 0 && interpreter_missing == 0 && interpreter_unconfirmed == 0);
+        || if interpreter_needed > 0 {
+            interpreter_missing == 0 && interpreter_unconfirmed == 0
+        } else {
+            medical_total > 0 || interpreter_confirmed > 0
+        };
     let interpreter_briefing_ready =
         !interpreter_required || interpreter_briefing_status == "completed";
     let preparation_documents_ready = preparation_documents_status != "pending";
@@ -3114,7 +3175,11 @@ async fn load_order_followup_readiness_scoped(
                        OR r.title ILIKE 'Контроль%6 месяцев%'
                        OR r.title ILIKE 'Nachsorge nach 6 Monaten%'
                 ) AS followup_6m_reminders,
-                COUNT(*) FILTER (WHERE r.title ILIKE 'Package-end:%') AS package_end_reminders
+                COUNT(*) FILTER (
+                    WHERE r.title ILIKE 'Package-end:%'
+                       OR r.title ILIKE 'Завершение пакета:%'
+                       OR r.title ILIKE 'Paketende:%'
+                ) AS package_end_reminders
            FROM reminders r
            JOIN appointments a ON a.id = r.appointment_id
            WHERE a.order_id = $1
@@ -3141,7 +3206,11 @@ async fn load_order_followup_readiness_scoped(
                       AND status <> 'cancelled'
                 ) AS doctor_followup_tasks,
                 COUNT(*) FILTER (
-                    WHERE title ILIKE 'Package-end:%'
+                    WHERE (
+                        title ILIKE 'Package-end:%'
+                        OR title ILIKE 'Завершение пакета:%'
+                        OR title ILIKE 'Paketende:%'
+                    )
                       AND status <> 'cancelled'
                 ) AS package_end_tasks
            FROM tasks
@@ -3305,12 +3374,13 @@ async fn load_order_followup_readiness_scoped(
     let effective_package_end_date = package_end_date.or(suggested_package_end_date);
     let package_end_required =
         effective_package_end_date.is_some() && package_end_status != "not_required";
+    let package_end_planned = package_end_status == "scheduled" && package_end_date.is_some();
     let package_end_ready = if !package_end_required {
         true
     } else {
         match package_end_status.as_str() {
             "completed" => true,
-            "scheduled" => package_end_tasks + package_end_reminders > 0,
+            "scheduled" => package_end_tasks + package_end_reminders > 0 || package_end_planned,
             _ => false,
         }
     };
@@ -3327,7 +3397,8 @@ async fn load_order_followup_readiness_scoped(
         || package_end_reminders > 0
         || followup_1w_planned
         || followup_1m_planned
-        || followup_6m_planned;
+        || followup_6m_planned
+        || package_end_planned;
     let followup_activity_required = doctor_followup_status != "not_required"
         || followup_1w_status != "not_required"
         || followup_1m_status != "not_required"
@@ -4515,15 +4586,17 @@ async fn get_order(
                          AND jsonb_typeof(credit.line_items) = 'array'
                          AND jsonb_typeof(invoice.line_items) = 'array'
                          AND (
-                             NULLIF(
-                                 invoice.line_items
-                                     -> ((credited.value ->> 'invoice_line_index')::INTEGER)
-                                     ->> 'quote_line_index',
-                                 ''
-                             )::INTEGER = allocation.quote_line_index
-                             -- A line outside the estimate: by its own index.
-                             OR (credited.value ->> 'invoice_line_index')::INTEGER
-                                = allocation.invoice_line_index
+                             CASE
+                                 WHEN allocation.invoice_line_index IS NOT NULL
+                                     THEN (credited.value ->> 'invoice_line_index')::INTEGER
+                                          = allocation.invoice_line_index
+                                 ELSE NULLIF(
+                                     invoice.line_items
+                                         -> ((credited.value ->> 'invoice_line_index')::INTEGER)
+                                         ->> 'quote_line_index',
+                                     ''
+                                 )::INTEGER = allocation.quote_line_index
+                             END
                          )
                    ) line_credit ON true
                    -- Credit notes without lines are spread over the invoice.
@@ -4567,6 +4640,8 @@ async fn get_order(
         }
     };
 
+    let can_view_medical = auth.can(Capability::PatientsMedicalView);
+    let visible_needs_description = can_view_medical.then_some(needs_description).flatten();
     let can_view_line_billing = matches!(
         auth.role,
         Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
@@ -4632,16 +4707,21 @@ async fn get_order(
             "provider_taxonomy_node_code": l.try_get::<Option<String>, _>("provider_taxonomy_node_code").unwrap_or_default(),
             "provider_taxonomy_node_name_de": l.try_get::<Option<String>, _>("provider_taxonomy_node_name_de").unwrap_or_default(),
             "provider_taxonomy_node_name_ru": l.try_get::<Option<String>, _>("provider_taxonomy_node_name_ru").unwrap_or_default(),
-            "doctor_id": l.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default(),
-            "doctor_name": l.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+            "doctor_id": can_view_medical
+                .then(|| l.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default())
+                .flatten(),
+            "doctor_name": can_view_medical
+                .then(|| l.try_get::<Option<String>, _>("doctor_name").unwrap_or_default())
+                .flatten(),
             "source_interpreter_report_id": l.try_get::<Option<Uuid>, _>("source_interpreter_report_id").unwrap_or_default(),
-            "source_medical_appointment_id": l.try_get::<Option<Uuid>, _>("source_medical_appointment_id").unwrap_or_default(),
+            "source_medical_appointment_id": can_view_medical
+                .then(|| l.try_get::<Option<Uuid>, _>("source_medical_appointment_id").unwrap_or_default())
+                .flatten(),
             "source_order_amendment_id": l.try_get::<Option<Uuid>, _>("source_order_amendment_id").unwrap_or_default(),
             // Readable charge source (QA C3-11): the visit's date always, its
             // title only for readers of medical data (it can name the
             // treatment), the reported hours of an interpreter report.
-            "source_appointment_title": auth
-                .can(Capability::PatientsMedicalView)
+            "source_appointment_title": can_view_medical
                 .then(|| l.try_get::<Option<String>, _>("source_appointment_title").unwrap_or_default())
                 .flatten(),
             "source_appointment_date": l.try_get::<Option<chrono::NaiveDate>, _>("source_appointment_date").unwrap_or_default().map(|value| value.to_string()),
@@ -4693,7 +4773,7 @@ async fn get_order(
             "id":order_db_id,"order_number":order_number,"patient_id":patient_id,
             "lead_id":source_lead_id,"source_lead_id":source_lead_id,"contract_id":contract_id,
             "case_id":case_id,"case_code":case_code,"patient_name":patient_name,"patient_pid":patient_pid,
-            "phase":phase,"status":status,"intake_state":"draft","needs_description":needs_description,
+            "phase":phase,"status":status,"intake_state":"draft","needs_description":visible_needs_description,
             "date_from":order_date_from,"date_to":order_date_to,"signed_patient":signed_patient,"signed_agency":signed_agency,
             "client_signature":client_signature,
             "total_estimated":total_estimated,"total_actual":total_actual,"currency":order_currency,
@@ -4792,18 +4872,65 @@ async fn get_order(
             Err(resp) => return resp,
         };
     let process_gates = process_gate_readiness.payload.clone();
-    let planning_preparation = match load_order_planning_readiness(&state, order_id).await {
+    let mut planning_preparation = match load_order_planning_readiness(&state, order_id).await {
         Ok(value) => value.payload,
         Err(resp) => return resp,
     };
-    let execution_flow = match load_order_execution_readiness(&state, order_id).await {
+    let mut execution_flow = match load_order_execution_readiness(&state, order_id).await {
         Ok(value) => value.payload,
         Err(resp) => return resp,
     };
-    let followup_flow = match load_order_followup_readiness(&state, order_id).await {
+    let mut followup_flow = match load_order_followup_readiness(&state, order_id).await {
         Ok(value) => value.payload,
         Err(resp) => return resp,
     };
+    if !can_view_medical {
+        let redact = |value: &mut serde_json::Value, keys: &[&str]| {
+            if let Some(map) = value.as_object_mut() {
+                for key in keys {
+                    if map.contains_key(*key) {
+                        map.insert((*key).to_string(), serde_json::Value::Null);
+                    }
+                }
+            }
+        };
+        redact(
+            &mut planning_preparation,
+            &[
+                "treatment_plan_note",
+                "medical_total",
+                "medical_confirmed",
+                "appointments_last_added_at",
+            ],
+        );
+        redact(
+            &mut execution_flow,
+            &[
+                "deviation_note",
+                "execution_summary",
+                "medical_completed",
+                "medical_completed_at",
+                "execution_documents",
+            ],
+        );
+        redact(
+            &mut followup_flow,
+            &[
+                "followup_summary",
+                "doctor_followup_visits",
+                "doctor_followup_open_visits",
+                "doctor_followup_open_visit_date",
+                "followup_1w_open_visit_date",
+                "followup_1m_open_visit_date",
+                "followup_6m_open_visit_date",
+                "followup_1w_date",
+                "followup_1m_date",
+                "followup_6m_date",
+                "reminder_anchor_appointment_id",
+                "results_portal_shares",
+            ],
+        );
+    }
     let lifecycle = match load_order_lifecycle(
         &state,
         order_id,
@@ -4878,7 +5005,7 @@ async fn get_order(
             "id": id,
             "status": order.try_get::<Option<String>, _>("termination_settlement_status").unwrap_or_default(),
         })),
-        "needs_description": needs_description,
+        "needs_description": visible_needs_description,
         "date_from": order_date_from.map(|value| value.to_string()),
         "date_to": order_date_to.map(|value| value.to_string()),
         "signed_patient": signed_patient, "signed_agency": signed_agency,
@@ -5100,6 +5227,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            ), payments AS (
                SELECT transaction.invoice_id,
@@ -5108,6 +5236,7 @@ async fn get_order_economics(
                FROM invoice_payment_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            ), refunds AS (
                SELECT transaction.invoice_id,
@@ -5116,6 +5245,7 @@ async fn get_order_economics(
                FROM invoice_refund_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            ), eligible AS (
                SELECT invoice.*,
@@ -5129,6 +5259,7 @@ async fn get_order_economics(
                LEFT JOIN payments ON payments.invoice_id = invoice.id
                LEFT JOIN refunds ON refunds.invoice_id = invoice.id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
            )
@@ -5147,10 +5278,16 @@ async fn get_order_economics(
                       total_gross - credited_gross - payment_gross + refund_gross
                           - COALESCE(prepayment_applied_amount, 0),
                       0
-                  )), 0) AS invoice_outstanding_gross
+                  )), 0) AS invoice_outstanding_gross,
+                  (SELECT COUNT(*)
+                   FROM invoices mismatched
+                   WHERE mismatched.order_id = $1
+                     AND mismatched.status IN ('sent', 'partially_paid', 'paid', 'overdue')
+                     AND UPPER(mismatched.currency) <> $2) AS currency_mismatch_count
            FROM eligible"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5171,6 +5308,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            ), payments AS (
                SELECT transaction.invoice_id,
@@ -5179,6 +5317,7 @@ async fn get_order_economics(
                FROM invoice_payment_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            ), refunds AS (
                SELECT transaction.invoice_id,
@@ -5187,6 +5326,7 @@ async fn get_order_economics(
                FROM invoice_refund_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                GROUP BY transaction.invoice_id
            )
            SELECT
@@ -5204,9 +5344,11 @@ async fn get_order_economics(
            LEFT JOIN payments ON payments.invoice_id = invoice.id
            LEFT JOIN refunds ON refunds.invoice_id = invoice.id
            WHERE invoice.order_id = $1
+             AND UPPER(invoice.currency) = $2
              AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5224,14 +5366,18 @@ async fn get_order_economics(
                FROM invoice_payment_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND invoice.status <> 'cancelled'
+                 AND COALESCE(transaction.payment_method, '') <> 'credit_transfer'
            ), refunds AS (
                SELECT COALESCE(SUM(CASE WHEN transaction.transaction_type = 'refund'
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount
                FROM invoice_refund_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND invoice.status <> 'cancelled'
+                 AND COALESCE(transaction.payment_method, '') <> 'credit_transfer'
            )
            SELECT payments.amount AS received_gross,
                   refunds.amount AS refunded_gross,
@@ -5239,6 +5385,7 @@ async fn get_order_economics(
            FROM payments CROSS JOIN refunds"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5273,9 +5420,11 @@ async fn get_order_economics(
                )), 0) AS patient_credit_gross
            FROM invoices invoice
            WHERE invoice.order_id = $1
+             AND UPPER(invoice.currency) = $2
              AND invoice.status NOT IN ('draft', 'cancelled')"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5312,7 +5461,7 @@ async fn get_order_economics(
                COALESCE(SUM(amount_net) FILTER (
                    WHERE status <> 'cancelled'
                      AND paid_by <> 'patient'
-                     AND (service_delivered OR status IN ('approved', 'paid'))
+                     AND (service_delivered OR status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(currency) = $2
                      AND amount_net >= 0 AND amount_vat >= 0 AND amount_gross >= 0
                      AND amount_net + amount_vat = amount_gross
@@ -5320,7 +5469,7 @@ async fn get_order_economics(
                COALESCE(SUM(amount_vat) FILTER (
                    WHERE status <> 'cancelled'
                      AND paid_by <> 'patient'
-                     AND (service_delivered OR status IN ('approved', 'paid'))
+                     AND (service_delivered OR status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(currency) = $2
                      AND amount_net >= 0 AND amount_vat >= 0 AND amount_gross >= 0
                      AND amount_net + amount_vat = amount_gross
@@ -5328,7 +5477,7 @@ async fn get_order_economics(
                COALESCE(SUM(amount_gross) FILTER (
                    WHERE status <> 'cancelled'
                      AND paid_by <> 'patient'
-                     AND (service_delivered OR status IN ('approved', 'paid'))
+                     AND (service_delivered OR status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(currency) = $2
                      AND amount_net >= 0 AND amount_vat >= 0 AND amount_gross >= 0
                      AND amount_net + amount_vat = amount_gross
@@ -5342,7 +5491,7 @@ async fn get_order_economics(
                COALESCE(SUM(settlement.company_paid_gross) FILTER (
                    WHERE external.status <> 'cancelled'
                      AND external.paid_by <> 'patient'
-                     AND (external.service_delivered OR external.status IN ('approved', 'paid'))
+                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(external.currency) = $2
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
@@ -5350,7 +5499,7 @@ async fn get_order_economics(
                COALESCE(SUM(settlement.remaining_provider_liability_gross) FILTER (
                    WHERE external.status <> 'cancelled'
                      AND external.paid_by <> 'patient'
-                     AND (external.service_delivered OR external.status IN ('approved', 'paid'))
+                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(external.currency) = $2
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
@@ -5374,7 +5523,7 @@ async fn get_order_economics(
                COUNT(*) FILTER (
                    WHERE external.status <> 'cancelled'
                      AND external.paid_by <> 'patient'
-                     AND (external.service_delivered OR external.status IN ('approved', 'paid'))
+                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(external.currency) = $2
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
@@ -5386,13 +5535,28 @@ async fn get_order_economics(
                COALESCE(SUM(external.amount_gross) FILTER (
                    WHERE external.status <> 'cancelled'
                      AND external.paid_by <> 'patient'
-                     AND (external.service_delivered OR external.status IN ('approved', 'paid'))
+                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                      AND external.order_leistung_id IS NULL
                      AND external.source_concierge_expense_id IS NULL
                      AND UPPER(external.currency) = $2
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
-               ), 0) AS unassigned_cost_gross
+               ), 0) AS unassigned_cost_gross,
+               COALESCE(SUM(external.amount_net) FILTER (
+                   WHERE external.status <> 'cancelled'
+                     AND external.paid_by <> 'patient'
+                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
+                     AND UPPER(external.currency) = $2
+                     AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
+                     AND external.amount_net + external.amount_vat = external.amount_gross
+                     AND external.order_leistung_id IS NULL
+                     AND NOT receivable.concierge_sale_billed
+                     AND (
+                         receivable.released_allocated_receivable_gross > 0
+                         OR (external.source_concierge_expense_id IS NOT NULL
+                             AND receivable.patient_receivable_gross > 0)
+                     )
+               ), 0) AS unlinked_passthrough_cost_net
            FROM external_invoices external
            JOIN external_invoice_provider_settlement_balances settlement
              ON settlement.external_invoice_id = external.id
@@ -5431,6 +5595,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
            ), line_credits AS (
@@ -5452,6 +5617,7 @@ async fn get_order_economics(
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(invoice.line_items) = 'array'
                GROUP BY 1, 2, 3
@@ -5489,9 +5655,15 @@ async fn get_order_economics(
                LEFT JOIN legacy_credits legacy ON legacy.invoice_id = invoice.id
                LEFT JOIN line_credits line_credit
                       ON line_credit.invoice_id = invoice.id
-                     AND (line_credit.quote_line_index = allocation.quote_line_index
-                          OR line_credit.invoice_line_index = allocation.invoice_line_index)
+                     AND (
+                         CASE
+                             WHEN allocation.invoice_line_index IS NOT NULL
+                                 THEN line_credit.invoice_line_index = allocation.invoice_line_index
+                             ELSE line_credit.quote_line_index = allocation.quote_line_index
+                         END
+                     )
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND allocation.order_id = $1
                  AND invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
@@ -5511,7 +5683,7 @@ async fn get_order_economics(
                  AND external.order_leistung_id IS NOT NULL
                  AND external.status <> 'cancelled'
                  AND external.paid_by <> 'patient'
-                 AND (external.service_delivered OR external.status IN ('approved', 'paid'))
+                 AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                  AND UPPER(external.currency) = $2
                  AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                  AND external.amount_net + external.amount_vat = external.amount_gross
@@ -5641,6 +5813,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
            ), line_credits AS (
@@ -5656,6 +5829,7 @@ async fn get_order_economics(
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(transaction.line_items) = 'array'
                GROUP BY 1, 2
@@ -5689,11 +5863,13 @@ async fn get_order_economics(
                   ON line_credit.invoice_id = invoice.id
                  AND line_credit.invoice_line_index = link.invoice_line_index
            WHERE invoice.order_id = $1
+             AND UPPER(invoice.currency) = $2
              AND invoice.invoice_type <> 'advance'
              AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
            GROUP BY link.concierge_service_id"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_all(&mut *economics_transaction)
     .await
     {
@@ -5720,6 +5896,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
            ), line_credits AS (
@@ -5731,6 +5908,7 @@ async fn get_order_economics(
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(transaction.line_items) = 'array'
                GROUP BY 1, 2
@@ -5754,12 +5932,14 @@ async fn get_order_economics(
                   ON line_credit.invoice_id = invoice.id
                  AND line_credit.invoice_line_index = line.position - 1
            WHERE invoice.order_id = $1
+             AND UPPER(invoice.currency) = $2
              AND invoice.invoice_type <> 'advance'
              AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
              AND line.value ->> 'source' = 'external_invoice'
              AND COALESCE(line.value ->> 'source_order_leistung_id', '') = ''"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5784,6 +5964,9 @@ async fn get_order_economics(
     let currency_mismatch_count = external
         .try_get::<i64, _>("currency_mismatch_count")
         .unwrap_or_default();
+    let invoice_currency_mismatch_count = invoice
+        .try_get::<i64, _>("currency_mismatch_count")
+        .unwrap_or_default();
     let amount_mismatch_count = external
         .try_get::<i64, _>("amount_mismatch_count")
         .unwrap_or_default();
@@ -5799,6 +5982,7 @@ async fn get_order_economics(
         .filter(|row| !row.try_get::<bool, _>("calculation_valid").unwrap_or(false))
         .count();
     let economics_valid = currency_mismatch_count == 0
+        && invoice_currency_mismatch_count == 0
         && amount_mismatch_count == 0
         && service_currency_mismatch_count == 0
         && service_amount_mismatch_count == 0;
@@ -5936,6 +6120,10 @@ async fn get_order_economics(
         .map(|amounts| amounts.net)
         .sum::<rust_decimal::Decimal>();
     assigned_revenue_net += rebilled_receipts_net;
+    actual_passthrough.revenue_net += rebilled_receipts_net;
+    actual_passthrough.cost_net += external
+        .try_get::<rust_decimal::Decimal, _>("unlinked_passthrough_cost_net")
+        .unwrap_or(rust_decimal::Decimal::ZERO);
 
     let planned_revenue_gross = planned_revenue_net + planned_revenue_vat;
     let planned_margin_net = planned_passthrough.margin_of(planned_revenue_net, planned_cost_net);
@@ -5986,6 +6174,9 @@ async fn get_order_economics(
     let mut warnings = Vec::new();
     if currency_mismatch_count > 0 {
         warnings.push("external_invoice_currency_mismatch");
+    }
+    if invoice_currency_mismatch_count > 0 {
+        warnings.push("invoice_currency_mismatch");
     }
     if amount_mismatch_count > 0 {
         warnings.push("external_invoice_amount_mismatch");
@@ -6283,6 +6474,9 @@ async fn update_order_commercial_basis(
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(resp) => return resp,
     }
+    if let Err(resp) = ensure_order_steps_open(&state, order_id).await {
+        return resp;
+    }
 
     // Owner decision 2026-10-12 (QA C2-14): the client's signature of the
     // single order (Einzelauftrag) counts only with proof, like the framework
@@ -6561,9 +6755,10 @@ async fn update_order_commercial_basis(
         }
     };
 
+    let persisted_total_estimated = service_total.or(total_estimated);
     let updated = sqlx::query(
         r#"UPDATE orders
-         SET total_estimated = COALESCE($2, total_estimated),
+         SET total_estimated = COALESCE(order_service_total_gross(id), $2, total_estimated),
              contract_id = COALESCE($3, contract_id),
              signed_patient = COALESCE($4, signed_patient),
              signed_agency = COALESCE($5, signed_agency),
@@ -6611,7 +6806,7 @@ async fn update_order_commercial_basis(
                    date_from, date_to"#,
     )
     .bind(order_id)
-    .bind(total_estimated)
+    .bind(persisted_total_estimated)
     .bind(body.contract_id)
     .bind(body.signed_patient)
     .bind(body.signed_agency)
@@ -6711,6 +6906,17 @@ async fn update_order_commercial_basis(
             {
                 tracing::error!(%error, %order_id, "notify commercial payment deadline change");
             }
+            crate::realtime::publish_order_event(
+                &state,
+                Some(auth.user_id),
+                "order.updated",
+                order_id,
+                serde_json::json!({
+                    "action": "update_order_commercial_basis",
+                    "signature_reset": signature_reset,
+                }),
+            )
+            .await;
             Json(serde_json::json!({
                 "ok": true,
                 "order_id": order_id,
@@ -6867,16 +7073,69 @@ async fn update_status(
         Ok(tx) => tx,
         Err(error) => return failed(error, "begin"),
     };
+    // Lock the order row before re-verifying gates so concurrent mutations
+    // cannot slip between the gate check and the status update. FOR NO KEY
+    // UPDATE serializes against order updates/FOR UPDATE without conflicting
+    // with FOR KEY SHARE FK checks from child-table ensure queries.
+    let locked = match sqlx::query(
+        r#"SELECT o.phase, o.status,
+                  COALESCE(o.patient_id, l.converted_patient_id) AS patient_id
+           FROM orders o
+           LEFT JOIN leads l ON l.id = o.source_lead_id
+           WHERE o.id = $1
+           FOR NO KEY UPDATE OF o"#,
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "lock"),
+    };
+    let locked_status: String = locked.try_get("status").unwrap_or_default();
+    let locked_phase: String = locked.try_get("phase").unwrap_or_default();
+    if locked_status != current_status || locked_phase != current_phase {
+        return err(
+            StatusCode::CONFLICT,
+            "The order status changed meanwhile; reload the order and try again",
+        );
+    }
+    if requested_status == "completed" {
+        let Some(locked_patient_id) = locked
+            .try_get::<Option<Uuid>, _>("patient_id")
+            .unwrap_or_default()
+        else {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Order must be linked to a patient before completion",
+            );
+        };
+        let process_gates =
+            match load_order_process_readiness(&state, order_id, Some(locked_patient_id)).await {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
+        let blockers = match load_order_completion_blockers(&state, order_id, &process_gates).await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+        if !blockers.is_empty() {
+            return lifecycle_gate_err("completed", &blockers);
+        }
+    }
     // The status only changes from the state the checks above saw, and the
     // audit row commits with it.
     let updated = match sqlx::query(
         r#"UPDATE orders
            SET status = $2
-           WHERE id = $1 AND status = $3"#,
+           WHERE id = $1 AND status = $3 AND phase = $4"#,
     )
     .bind(order_id)
     .bind(&requested_status)
     .bind(&current_status)
+    .bind(&current_phase)
     .execute(&mut *tx)
     .await
     {
@@ -7041,23 +7300,28 @@ async fn draft_invoices_of_planned_services(
         r#"SELECT invoice.id, invoice.total_gross, UPPER(invoice.currency) AS currency
            FROM invoices invoice
            WHERE invoice.status = 'draft'
-             AND invoice.invoice_type <> 'advance'
-             AND EXISTS (
-                 SELECT 1
-                 FROM order_leistungen service
-                 WHERE service.order_id = $1
-                   AND service.status = 'planned'
-                   AND (
-                       EXISTS (
-                           SELECT 1
-                           FROM invoice_order_line_allocations allocation
-                           WHERE allocation.invoice_id = invoice.id
-                             AND allocation.order_leistung_id = service.id
-                       )
-                       OR invoice.line_items @> jsonb_build_array(
-                           jsonb_build_object('source_order_leistung_id', service.id::text)
-                       )
-                   )
+             AND (
+                 (invoice.invoice_type = 'advance' AND invoice.order_id = $1)
+                 OR (
+                     invoice.invoice_type <> 'advance'
+                     AND EXISTS (
+                         SELECT 1
+                         FROM order_leistungen service
+                         WHERE service.order_id = $1
+                           AND service.status = 'planned'
+                           AND (
+                               EXISTS (
+                                   SELECT 1
+                                   FROM invoice_order_line_allocations allocation
+                                   WHERE allocation.invoice_id = invoice.id
+                                     AND allocation.order_leistung_id = service.id
+                               )
+                               OR invoice.line_items @> jsonb_build_array(
+                                   jsonb_build_object('source_order_leistung_id', service.id::text)
+                               )
+                           )
+                     )
+                 )
              )
            ORDER BY invoice.created_at, invoice.id"#,
     )
@@ -7855,8 +8119,9 @@ async fn update_phase(
         return lifecycle_gate_err(&body.phase, &lifecycle_gate.reasons);
     }
 
-    // The phase, its history entry and audit row commit together; the phase
-    // only moves on from the one the gate above checked.
+    // The phase, its history entry and audit row commit together; lock the
+    // order row and re-verify gates inside the transaction so concurrent
+    // changes cannot slip through.
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(e) => {
@@ -7864,6 +8129,55 @@ async fn update_phase(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    let locked = match sqlx::query(
+        r#"SELECT COALESCE(o.patient_id, l.converted_patient_id) AS patient_id,
+                  o.phase, o.status
+           FROM orders o
+           LEFT JOIN leads l ON l.id = o.source_lead_id
+           WHERE o.id = $1
+           FOR NO KEY UPDATE OF o"#,
+    )
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(e) => {
+            tracing::error!(error = %e, order_id = %order_id, "lock order for phase change");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    let locked_phase: String = locked.try_get("phase").unwrap_or_default();
+    let locked_status: String = locked.try_get("status").unwrap_or_default();
+    if locked_phase != current_phase || locked_status != "active" {
+        return err(
+            StatusCode::CONFLICT,
+            "The order changed meanwhile; reload the order and try again",
+        );
+    }
+    let Some(locked_patient_id) = locked
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+    else {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Order must be linked to a patient before changing its lifecycle phase",
+        );
+    };
+    let readiness =
+        match load_order_process_readiness(&state, order_id, Some(locked_patient_id)).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+    let lifecycle_gate =
+        match load_order_transition_gate(&state, order_id, &locked_phase, &readiness).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+    if lifecycle_gate.blocked {
+        return lifecycle_gate_err(&body.phase, &lifecycle_gate.reasons);
+    }
     let phase_update = sqlx::query(
         "UPDATE orders SET phase = $2 WHERE id = $1 AND phase = $3 AND status = 'active'",
     )
@@ -8013,6 +8327,9 @@ async fn update_process_gates(
         Ok(None) => return err(StatusCode::UNPROCESSABLE_ENTITY, "patient_required"),
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_order_steps_open(&state, order_id).await {
+        return resp;
+    }
 
     match sqlx::query(
         r#"UPDATE orders
@@ -8159,7 +8476,6 @@ async fn update_debt_management(
         Ok(None) => return err(StatusCode::UNPROCESSABLE_ENTITY, "patient_required"),
         Err(resp) => return resp,
     };
-
     if let Err(resp) =
         crate::routes::debt_management::ensure_order_debt_management_state(&state, order_id).await
     {
@@ -9810,11 +10126,12 @@ async fn create_unassigned_external_invoice(
     } else {
         "company"
     };
-    let status = if patient_id.is_some() {
-        "received"
-    } else {
-        "approved"
-    };
+    let status =
+        if patient_id.is_some() || !can_decide_external_invoice_payment(auth.role, "approved") {
+            "received"
+        } else {
+            "approved"
+        };
 
     let Some(source_document_id) = body.source_document_id else {
         return err(
@@ -10247,6 +10564,16 @@ async fn create_external_invoice(
             }
         }
     }
+    let mut transaction = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, order_id = %order_id, "begin create external invoice transaction");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create external invoice",
+            );
+        }
+    };
     match sqlx::query(
         r#"INSERT INTO external_invoices (
                 order_id, patient_id, provider_id, order_leistung_id,
@@ -10281,41 +10608,64 @@ async fn create_external_invoice(
     .bind(auth.user_id)
     .bind(body.source_document_id)
     .bind(supplier_name)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *transaction)
     .await
     {
         Ok(row) => {
             let id: Uuid = row.try_get("id").unwrap_or_default();
-            if let Err(error) =
-                crate::routes::invoices::sync_external_invoice_accounting_entries_from_current_state(
-                    &state,
-                    id,
-                    Some(auth.user_id),
-                )
-                .await
+            match crate::routes::invoices::sync_external_invoice_accounting_entries_tx(
+                &mut transaction,
+                id,
+                Some(auth.user_id),
+            )
+            .await
             {
-                tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %id, "sync external invoice accounting entries on create");
+                Ok(None) => {}
+                Ok(Some(available)) => {
+                    return crate::routes::company_financial_accounts::cash_account_insufficient_balance(available);
+                }
+                Err(error) => {
+                    tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %id, "sync external invoice accounting entries on create");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to create external invoice accounting ledger",
+                    );
+                }
+            }
+            if let Err(error) = audit::write_in_transaction(
+                &mut transaction,
+                &audit::domain_event(
+                    "create_external_invoice".to_string(),
+                    Some(auth.user_id),
+                    "order",
+                    Some(order_id),
+                    serde_json::json!({
+                        "external_invoice_id": id,
+                        "external_invoice_number": external_invoice_number,
+                        "order_leistung_id": body.order_leistung_id,
+                        "source_document_id": body.source_document_id,
+                        "status": status,
+                        "paid_by": paid_by,
+                        "service_delivered": service_delivered,
+                        "amount_gross": amount_gross.to_string(),
+                    }),
+                ),
+            )
+            .await
+            {
+                tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %id, "audit external invoice create");
                 return err(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to create external invoice accounting ledger",
+                    "Failed to create external invoice",
                 );
             }
-            state.audit_sender.try_send(audit::domain_event(
-                "create_external_invoice".to_string(),
-                Some(auth.user_id),
-                "order",
-                Some(order_id),
-                serde_json::json!({
-                    "external_invoice_id": id,
-                    "external_invoice_number": external_invoice_number,
-                    "order_leistung_id": body.order_leistung_id,
-                    "source_document_id": body.source_document_id,
-                    "status": status,
-                    "paid_by": paid_by,
-                    "service_delivered": service_delivered,
-                    "amount_gross": amount_gross.to_string(),
-                }),
-            ));
+            if let Err(error) = transaction.commit().await {
+                tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %id, "commit external invoice create");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create external invoice",
+                );
+            }
             crate::realtime::publish_order_event(
                 &state,
                 Some(auth.user_id),
@@ -10711,6 +11061,27 @@ async fn update_external_invoice(
     // The change and its audit row commit together.
     if let Ok(Some(row)) = &update_result {
         let new_status = row.try_get::<String, _>("status").unwrap_or_default();
+        match crate::routes::invoices::sync_external_invoice_accounting_entries_tx(
+            &mut transaction,
+            external_invoice_id,
+            Some(auth.user_id),
+        )
+        .await
+        {
+            Ok(None) => {}
+            Ok(Some(available)) => {
+                return crate::routes::company_financial_accounts::cash_account_insufficient_balance(
+                    available,
+                );
+            }
+            Err(error) => {
+                tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %external_invoice_id, "sync external invoice accounting entries on update");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update external invoice accounting ledger",
+                );
+            }
+        }
         if let Err(error) = audit::write_in_transaction(
             &mut transaction,
             &audit::domain_event(
@@ -10744,20 +11115,6 @@ async fn update_external_invoice(
     }
     match update_result {
         Ok(Some(_)) => {
-            if let Err(error) =
-                crate::routes::invoices::sync_external_invoice_accounting_entries_from_current_state(
-                    &state,
-                    external_invoice_id,
-                    Some(auth.user_id),
-                )
-                .await
-            {
-                tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %external_invoice_id, "sync external invoice accounting entries on update");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to update external invoice accounting ledger",
-                );
-            }
             crate::realtime::publish_order_event(
                 &state,
                 Some(auth.user_id),
@@ -10809,6 +11166,7 @@ pub(crate) fn external_invoice_guard_response(
     // Company payments and posted concierge receipts lock the invoice: the
     // user reverses them first instead of seeing a server error.
     if database_message.contains("locked by provider payments")
+        || database_message.contains("locked once paid or settled")
         || database_message.contains("reverse provider payments before")
         || database_message.contains("record the full provider payment")
     {
@@ -11530,6 +11888,34 @@ async fn add_leistung(
                     return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
                 }
             };
+            if let Err(error) = audit::write_in_transaction(
+                &mut transaction,
+                &audit::domain_event(
+                    if inserted {
+                        "add_order_leistung"
+                    } else {
+                        "update_order_leistung"
+                    },
+                    Some(auth.user_id),
+                    "order_leistung",
+                    Some(id),
+                    serde_json::json!({
+                        "order_id": order_id,
+                        "description": &description,
+                        "quantity": qty,
+                        "unit_price": price,
+                        "currency": &order_currency,
+                        "vat_rate": vat,
+                        "is_cost_passthrough": passthrough,
+                        "inserted": inserted,
+                    }),
+                ),
+            )
+            .await
+            {
+                tracing::error!(%error, %order_id, leistung_id = %id, "audit add leistung");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
             if let Err(error) = transaction.commit().await {
                 tracing::error!(%error, %order_id, "commit add leistung");
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -12428,12 +12814,14 @@ async fn cancel_leistung(
             );
         }
     };
-    match sqlx::query_scalar::<_, Uuid>("SELECT order_id FROM order_leistungen WHERE id = $1")
-        .bind(leistung_id)
-        .fetch_optional(&mut *transaction)
-        .await
+    let leistung_row = match sqlx::query(
+        "SELECT order_id, status FROM order_leistungen WHERE id = $1",
+    )
+    .bind(leistung_id)
+    .fetch_optional(&mut *transaction)
+    .await
     {
-        Ok(Some(owner)) if owner == order_id => {}
+        Ok(Some(row)) if row.try_get::<Uuid, _>("order_id").ok() == Some(order_id) => row,
         Ok(_) => return err(StatusCode::NOT_FOUND, "Order service not found"),
         Err(error) => {
             tracing::error!(error = %error, %order_id, %leistung_id, "load order service to cancel");
@@ -12442,6 +12830,16 @@ async fn cancel_leistung(
                 "Failed to cancel order service",
             );
         }
+    };
+    let leistung_status = leistung_row
+        .try_get::<String, _>("status")
+        .unwrap_or_default();
+    let allows_closed_order_credit_reversal =
+        leistung_status == "invoiced" && body.issue_credit_note.unwrap_or(false);
+    if !allows_closed_order_credit_reversal
+        && let Err(resp) = ensure_order_steps_open(&state, order_id).await
+    {
+        return resp;
     }
     let mut reversal = match service_reversal::reverse_order_service_in_tx(
         &mut transaction,

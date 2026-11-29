@@ -40,9 +40,13 @@ export function OrderSubscriptionCard({
 
   useEffect(() => {
     let cancelled = false;
+    setUnavailable(false);
+    setError("");
+    setNotice("");
     fetchOrderSubscription(orderId)
       .then((value) => {
         if (cancelled) return;
+        setUnavailable(false);
         setData(value);
         setChoice(value.current?.package_id ?? "");
       })

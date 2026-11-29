@@ -7,6 +7,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
+  Banner,
   Field as FormField,
   inputClass,
   selectClass,
@@ -61,12 +62,14 @@ type PatientFinancialDialogsProps = {
   canManageInvoices: boolean;
   cancelLabel: string;
   contractBusy: boolean;
+  contractError?: string;
   contractCreateForm: ContractFormState & { validFrom: string };
   contractCreateOpen: boolean;
   contractStatusForm: ContractFormState;
   contractStatusId: string;
   contractStatusOptions: readonly string[];
   dunningBusy: boolean;
+  dunningError?: string;
   dunningEvents: DunningEvent[];
   dunningNote: string;
   formatDateTime: DateTimeFormatter;
@@ -77,8 +80,10 @@ type PatientFinancialDialogsProps = {
   invoiceNotesAreReason: boolean;
   /** The printed remark is fixed with the release, like the positions. */
   invoiceNotesLocked: boolean;
+  invoiceStatusError?: string;
   invoiceStatusForm: InvoiceStatusFormState;
   invoiceStatusOptions: readonly string[];
+  managedInvoiceCurrency?: string | null;
   l: LocalizeFn;
   nextDunningLevel: (events: DunningEvent[]) => string | null;
   onCloseContractStatus: () => void;
@@ -139,6 +144,7 @@ function ContractCreateFooter({
 }
 
 type DunningEventsListProps = {
+  currency?: string | null;
   dunningEvents: DunningEvent[];
   formatDateTime: DateTimeFormatter;
   formatMoney: MoneyFormatter;
@@ -146,6 +152,7 @@ type DunningEventsListProps = {
 };
 
 function DunningEventsList({
+  currency,
   dunningEvents,
   formatDateTime,
   formatMoney,
@@ -166,7 +173,7 @@ function DunningEventsList({
               <span className="text-xs text-muted-foreground">{formatDateTime(event.sent_at)}</span>
             </div>
             <div className="mt-2 space-y-1 text-sm text-muted-foreground">
-              <p>{l("patients_balance_due")}: {formatMoney(event.balance_due)}</p>
+              <p>{l("patients_balance_due")}: {formatMoney(event.balance_due, currency ?? undefined)}</p>
               {/* The automatic run is the system, not a person (QA D2-12). */}
               <p>
                 {l("patients_created_by")}:{" "}
@@ -189,6 +196,7 @@ type ContractCreateDialogProps = Pick<
   PatientFinancialDialogsProps,
   | "cancelLabel"
   | "contractBusy"
+  | "contractError"
   | "contractCreateForm"
   | "contractCreateOpen"
   | "contractStatusOptions"
@@ -204,6 +212,7 @@ type ContractCreateDialogProps = Pick<
 function ContractCreateDialog({
   cancelLabel,
   contractBusy,
+  contractError,
   contractCreateForm,
   contractCreateOpen,
   contractStatusOptions,
@@ -229,6 +238,7 @@ function ContractCreateDialog({
         />
       }
     >
+      {contractError ? <Banner tone="error">{contractError}</Banner> : null}
       <PatientFormSection icon={FileSignature} title={l("patients_contract")}>
         <div className="grid gap-3 md:grid-cols-2">
           <FormField label={t.contracts_valid_from} htmlFor="contract-valid-from" className="md:col-span-2">
@@ -277,6 +287,7 @@ function ContractCreateDialog({
 type ContractStatusDialogProps = Pick<
   PatientFinancialDialogsProps,
   | "contractBusy"
+  | "contractError"
   | "contractStatusForm"
   | "contractStatusId"
   | "contractStatusOptions"
@@ -290,6 +301,7 @@ type ContractStatusDialogProps = Pick<
 
 function ContractStatusDialog({
   contractBusy,
+  contractError,
   contractStatusForm,
   contractStatusId,
   contractStatusOptions,
@@ -331,6 +343,7 @@ function ContractStatusDialog({
         </>
       }
     >
+      {contractError ? <Banner tone="error">{contractError}</Banner> : null}
       <FormSection icon={FileSignature} title={l("patients_contract")}>
         <div className="grid gap-3 md:grid-cols-2">
           <FormField label={l("patients_status")} htmlFor="contract-status-edit">
@@ -369,6 +382,7 @@ type InvoiceManagerDialogProps = Pick<
   PatientFinancialDialogsProps,
   | "canManageInvoices"
   | "dunningBusy"
+  | "dunningError"
   | "dunningEvents"
   | "dunningNote"
   | "formatDateTime"
@@ -377,8 +391,10 @@ type InvoiceManagerDialogProps = Pick<
   | "invoiceManageId"
   | "invoiceNotesAreReason"
   | "invoiceNotesLocked"
+  | "invoiceStatusError"
   | "invoiceStatusForm"
   | "invoiceStatusOptions"
+  | "managedInvoiceCurrency"
   | "l"
   | "nextDunningLevel"
   | "onCloseInvoiceManager"
@@ -399,6 +415,7 @@ type InvoiceManagerDialogProps = Pick<
 function InvoiceManagerDialog({
   canManageInvoices,
   dunningBusy,
+  dunningError,
   dunningEvents,
   dunningNote,
   formatDateTime,
@@ -407,8 +424,10 @@ function InvoiceManagerDialog({
   invoiceManageId,
   invoiceNotesAreReason,
   invoiceNotesLocked,
+  invoiceStatusError,
   invoiceStatusForm,
   invoiceStatusOptions,
+  managedInvoiceCurrency,
   l,
   nextDunningLevel,
   onCloseInvoiceManager,
@@ -456,6 +475,7 @@ function InvoiceManagerDialog({
         </>
       }
     >
+      {invoiceStatusError ? <Banner tone="error">{invoiceStatusError}</Banner> : null}
       <FormSection icon={ReceiptText} title={l("patients_invoice")}>
         <div className="grid gap-3 md:grid-cols-2">
           <FormField label={l("patients_status")} htmlFor="invoice-status-edit">
@@ -540,6 +560,7 @@ function InvoiceManagerDialog({
           ) : null
         }
       >
+        {dunningError ? <Banner tone="error">{dunningError}</Banner> : null}
         {canManageInvoices && dunningDeadline ? (
           // The next level waits for the previous letter's deadline (QA D2-06);
           // the CEO sends it earlier from the invoice card, with a reason.
@@ -559,6 +580,7 @@ function InvoiceManagerDialog({
           </FormField>
         </div>
         <DunningEventsList
+          currency={managedInvoiceCurrency}
           dunningEvents={dunningEvents}
           formatDateTime={formatDateTime}
           formatMoney={formatMoney}

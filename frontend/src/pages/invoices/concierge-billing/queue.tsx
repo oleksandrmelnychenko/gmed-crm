@@ -20,9 +20,11 @@ import {
   conciergeQueueAction,
   conciergeQueuePatients,
   filterConciergeQueue,
+  mergeConciergeQueuePatients,
   patientBillingHref,
   patientLabel,
   type ConciergeBillingQueueItem,
+  type ConciergeQueuePatientOption,
 } from "./model";
 
 /**
@@ -63,6 +65,7 @@ export function ConciergeBillingQueue({
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const allowed = canReadConciergeBillingQueue(user?.role);
   const [rows, setRows] = useState<ConciergeBillingQueueItem[]>([]);
+  const [unfilteredPatients, setUnfilteredPatients] = useState<ConciergeQueuePatientOption[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [patientId, setPatientId] = useState(initialPatientId);
   const [busy, setBusy] = useState(false);
@@ -78,13 +81,16 @@ export function ConciergeBillingQueue({
     if (!allowed) return;
     let active = true;
     setBusy(true);
-    fetchConciergeBillingQueue()
+    fetchConciergeBillingQueue(patientId || undefined)
       .then((data) => {
         if (!active) return;
         setRows(data.items);
         setTruncated(data.truncated);
         setError(null);
-        onCount?.(data.items.length);
+        if (!patientId) {
+          setUnfilteredPatients(conciergeQueuePatients(data.items));
+          onCount?.(data.items.length);
+        }
       })
       .catch(() => {
         if (active) setError(loadFailed);
@@ -95,9 +101,12 @@ export function ConciergeBillingQueue({
     return () => {
       active = false;
     };
-  }, [allowed, revision, loadFailed, onCount]);
+  }, [allowed, patientId, revision, loadFailed, onCount]);
 
-  const patients = useMemo(() => conciergeQueuePatients(rows), [rows]);
+  const patients = useMemo(
+    () => mergeConciergeQueuePatients(unfilteredPatients, conciergeQueuePatients(rows)),
+    [unfilteredPatients, rows],
+  );
   const visibleRows = useMemo(() => filterConciergeQueue(rows, patientId), [rows, patientId]);
 
   if (!allowed) return null;
@@ -191,10 +200,15 @@ export function ConciergeBillingQueue({
       {error ? <Banner tone="error">{error}</Banner> : null}
       {truncated ? (
         <Banner tone="warning">
-          {tx(
-            "Показаны первые 500 услуг. Выберите пациента, чтобы увидеть остальные.",
-            "Die ersten 500 Leistungen werden angezeigt. Wählen Sie einen Patienten für die übrigen.",
-          )}
+          {patientId
+            ? tx(
+                "Показаны первые 500 услуг выбранного пациента.",
+                "Die ersten 500 Leistungen des gewählten Patienten werden angezeigt.",
+              )
+            : tx(
+                "Показаны первые 500 услуг. Выберите пациента, чтобы увидеть остальные.",
+                "Die ersten 500 Leistungen werden angezeigt. Wählen Sie einen Patienten für die übrigen.",
+              )}
         </Banner>
       ) : null}
       <DataTableSurface

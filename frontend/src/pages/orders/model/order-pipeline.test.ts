@@ -36,7 +36,11 @@ describe("order pipeline", () => {
     for (const key of ["medical", "care_team", "appointments", "execution", "closure"] as const) {
       expect(sections.has(pipelineStageSection(key))).toBe(true);
     }
-    expect(normalizeOrderSectionKey("pipeline")).toBe("pipeline");
+    expect(normalizeOrderSectionKey("pipeline")).toBe("overview");
+    expect(normalizeOrderSectionKey("gates")).toBe("overview");
+    expect(normalizeOrderSectionKey("services")).toBe("commercial");
+    expect(normalizeOrderSectionKey("invoices")).toBe("commercial");
+    expect(normalizeOrderSectionKey("workflow")).toBe("followup");
   });
 
   it("localises known reasons and passes unknown ones through", () => {

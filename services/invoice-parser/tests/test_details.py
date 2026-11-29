@@ -230,3 +230,13 @@ Datum Ziffer Anzahl Einfach Faktor Betrag | Leistungstext und Begründung
         "name": "große Bioimpedanzanalyse", "position": "651A",
         "price_subtotal": "51.61", "page": 1, "service_date": "2030-03-10",
     }]
+
+
+def test_mixed_medical_invoice_with_ust_abbreviation_is_not_zeroed_to_zero_vat():
+    result = parse(BASE + """
+Ärztliche Leistungen sind gemäß § 4 Nr. 14 UStG von der Umsatzsteuer befreit.
+Sachkosten zzgl. 19% USt.
+""")
+    assert result["fields"]["amount_vat"] is None
+    assert result["fields"]["amount_net"] is None
+    assert "invoice_vat_explicitly_not_charged" not in result["warnings"]

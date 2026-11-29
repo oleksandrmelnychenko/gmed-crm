@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     audit,
     auth::middleware::AuthUser,
+    crypto::{Domain, KeyRegistry},
     file_scan::{FileScanOutcome, scan_upload_bytes},
     file_sniff::validate_upload_magic_bytes,
     routes::documents::{read_document_storage_bytes, remove_document_blob, store_document_blob},
@@ -21,6 +22,65 @@ use crate::{
 use gmed_domain::role::Role;
 
 const MAX_NOTE_FILE_SIZE: usize = 20 * 1024 * 1024;
+const MAX_ATTACHMENTS_PER_NOTE: i64 = 20;
+
+pub(crate) fn note_title_aad(note_id: Uuid) -> String {
+    format!("internal_notes:{note_id}:title")
+}
+
+pub(crate) fn note_body_aad(note_id: Uuid) -> String {
+    format!("internal_notes:{note_id}:body")
+}
+
+fn decrypt_note_fields(
+    keys: &KeyRegistry,
+    row: &sqlx::postgres::PgRow,
+    note_id: Uuid,
+) -> (String, Option<String>) {
+    let key_id: Option<String> = row.try_get("encryption_key_id").ok().flatten();
+    let title_ct: Option<Vec<u8>> = row.try_get("title_ciphertext").ok().flatten();
+    let title_nonce: Option<Vec<u8>> = row.try_get("title_nonce").ok().flatten();
+    let body_ct: Option<Vec<u8>> = row.try_get("body_ciphertext").ok().flatten();
+    let body_nonce: Option<Vec<u8>> = row.try_get("body_nonce").ok().flatten();
+
+    let title = match (&key_id, title_ct.as_deref(), title_nonce.as_deref()) {
+        (Some(kid), Some(ct), Some(nonce)) => keys
+            .decrypt_to_string_aad(
+                kid,
+                Domain::InternalNotes,
+                note_title_aad(note_id).as_bytes(),
+                ct,
+                nonce,
+            )
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %e, note_id = %note_id, "decrypt internal note title");
+                row.try_get::<String, _>("title").unwrap_or_default()
+            }),
+        _ => row.try_get::<String, _>("title").unwrap_or_default(),
+    };
+
+    let body = match (&key_id, body_ct.as_deref(), body_nonce.as_deref()) {
+        (Some(kid), Some(ct), Some(nonce)) => Some(
+            keys.decrypt_to_string_aad(
+                kid,
+                Domain::InternalNotes,
+                note_body_aad(note_id).as_bytes(),
+                ct,
+                nonce,
+            )
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %e, note_id = %note_id, "decrypt internal note body");
+                row.try_get::<Option<String>, _>("body")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            }),
+        ),
+        _ => row.try_get::<Option<String>, _>("body").unwrap_or_default(),
+    };
+
+    (title, body)
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -223,13 +283,13 @@ async fn list_notes(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| format!("%{value}%"));
+        .map(str::to_lowercase);
     // Hidden notes are filtered in SQL, so the search never finds them. The
     // archive lists what the reader may restore: own notes, the CEO all.
     let archived = query.archived.unwrap_or(false);
     let (state_filter, order) = if archived {
         (
-            "note.archived_at IS NOT NULL AND ($4::bool OR note.created_by = $2) AND $3::text IS NOT NULL"
+            "note.archived_at IS NOT NULL AND ($3::bool OR note.created_by = $1) AND $2::text IS NOT NULL"
                 .to_string(),
             "note.archived_at DESC",
         )
@@ -237,13 +297,17 @@ async fn list_notes(
         (
             format!(
                 "note.archived_at IS NULL AND {}",
-                visible_note_condition(2, 3, 4)
+                visible_note_condition(1, 2, 3)
             ),
             "note.updated_at DESC",
         )
     };
     let sql = format!(
-        r#"SELECT note.id, note.title, note.body, note.created_by, note.updated_by,
+        r#"SELECT note.id, note.title, note.body,
+                  note.title_ciphertext, note.title_nonce,
+                  note.body_ciphertext, note.body_nonce,
+                  note.encryption_key_id,
+                  note.created_by, note.updated_by,
                   note.created_at, note.updated_at, note.archived_at,
                   note.visibility, note.visible_role,
                   creator.name AS created_by_name, creator.role::text AS created_by_role,
@@ -254,13 +318,11 @@ async fn list_notes(
            JOIN users editor ON editor.id = note.updated_by
            LEFT JOIN internal_note_attachments attachment ON attachment.note_id = note.id
            WHERE {state_filter}
-             AND ($1::text IS NULL OR note.title ILIKE $1 OR COALESCE(note.body, '') ILIKE $1)
            GROUP BY note.id, creator.name, creator.role, editor.name
            ORDER BY {order}
            LIMIT 500"#,
     );
     let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
-        .bind(search)
         .bind(auth.user_id)
         .bind(role_code(auth.role))
         .bind(auth.role.has_full_access())
@@ -275,7 +337,17 @@ async fn list_notes(
     };
     Json(
         rows.iter()
-            .filter_map(note_summary_json)
+            .filter_map(|row| {
+                let summary = note_summary_json(&state.message_keys, row)?;
+                if let Some(ref needle) = search {
+                    let title_lc = summary["title"].as_str().unwrap_or_default().to_lowercase();
+                    let body_lc = summary["body"].as_str().unwrap_or_default().to_lowercase();
+                    if !title_lc.contains(needle) && !body_lc.contains(needle) {
+                        return None;
+                    }
+                }
+                Some(summary)
+            })
             .collect::<Vec<_>>(),
     )
     .into_response()
@@ -297,32 +369,81 @@ async fn create_note(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let note_id = match sqlx::query_scalar::<_, Uuid>(
-        r#"INSERT INTO internal_notes (title, body, created_by, updated_by, visibility, visible_role)
-           VALUES ($1, $2, $3, $3, $4, CASE WHEN $4 = 'role' THEN $5 END)
-           RETURNING id"#,
-    )
-    .bind(title)
-    .bind(body)
-    .bind(auth.user_id)
-    .bind(visibility.as_str())
-    .bind(role_code(auth.role))
-    .fetch_one(&state.db)
-    .await
-    {
-        Ok(value) => value,
+    let note_id = Uuid::new_v4();
+    let (title_ct, title_nonce, key_id) = match state.message_keys.encrypt_str_aad(
+        Domain::InternalNotes,
+        note_title_aad(note_id).as_bytes(),
+        &title,
+    ) {
+        Ok(v) => v,
         Err(error) => {
-            tracing::error!(error = %error, "create internal note");
+            tracing::error!(error = %error, "encrypt internal note title");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
         }
     };
-    state.audit_sender.try_send(audit::domain_event(
-        "create_internal_note",
-        Some(auth.user_id),
-        "internal_note",
-        Some(note_id),
-        serde_json::json!({ "visibility": visibility.as_str() }),
-    ));
+    let (body_ct, body_nonce) = match body.as_deref() {
+        Some(text) => match state.message_keys.encrypt_str_aad(
+            Domain::InternalNotes,
+            note_body_aad(note_id).as_bytes(),
+            text,
+        ) {
+            Ok((ct, nonce, _)) => (Some(ct), Some(nonce)),
+            Err(error) => {
+                tracing::error!(error = %error, "encrypt internal note body");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
+            }
+        },
+        None => (None, None),
+    };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, "begin create internal note");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
+        }
+    };
+    if let Err(error) = sqlx::query(
+        r#"INSERT INTO internal_notes (
+               id, title, body, title_ciphertext, title_nonce, body_ciphertext, body_nonce,
+               encryption_key_id, created_by, updated_by, visibility, visible_role
+           )
+           VALUES ($1, '', NULL, $2, $3, $4, $5, $6, $7, $7, $8, CASE WHEN $8 = 'role' THEN $9 END)"#,
+    )
+    .bind(note_id)
+    .bind(&title_ct)
+    .bind(&title_nonce)
+    .bind(body_ct.as_deref())
+    .bind(body_nonce.as_deref())
+    .bind(&key_id)
+    .bind(auth.user_id)
+    .bind(visibility.as_str())
+    .bind(role_code(auth.role))
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %error, "create internal note");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "create_internal_note",
+            Some(auth.user_id),
+            "internal_note",
+            Some(note_id),
+            serde_json::json!({ "visibility": visibility.as_str() }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, note_id = %note_id, "audit create internal note");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, note_id = %note_id, "commit create internal note");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create note");
+    }
     match load_note(&state, note_id).await {
         Ok(Some(value)) => (StatusCode::CREATED, Json(value)).into_response(),
         Ok(None) => err(StatusCode::NOT_FOUND, "Note not found"),
@@ -392,26 +513,66 @@ async fn update_note(
                 );
             }
         };
+    let (title_ct, title_nonce, key_id) = match state.message_keys.encrypt_str_aad(
+        Domain::InternalNotes,
+        note_title_aad(note_id).as_bytes(),
+        &title,
+    ) {
+        Ok(v) => v,
+        Err(error) => {
+            tracing::error!(error = %error, note_id = %note_id, "encrypt updated internal note title");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
+        }
+    };
+    let (body_ct, body_nonce) = match body_text.as_deref() {
+        Some(text) => match state.message_keys.encrypt_str_aad(
+            Domain::InternalNotes,
+            note_body_aad(note_id).as_bytes(),
+            text,
+        ) {
+            Ok((ct, nonce, _)) => (Some(ct), Some(nonce)),
+            Err(error) => {
+                tracing::error!(error = %error, note_id = %note_id, "encrypt updated internal note body");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
+            }
+        },
+        None => (None, None),
+    };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, note_id = %note_id, "begin update internal note");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
+        }
+    };
     // "My role" is the author's role; it stays as shared until the
     // visibility changes again.
     let result = match sqlx::query(
         r#"UPDATE internal_notes
-           SET title = $2, body = $3, updated_by = $4, updated_at = now(),
-               visibility = $6,
+           SET title = '', body = NULL,
+               title_ciphertext = $2, title_nonce = $3,
+               body_ciphertext = $4, body_nonce = $5,
+               encryption_key_id = $6,
+               updated_by = $7, updated_at = now(),
+               visibility = $9,
                visible_role = CASE
-                   WHEN $6 <> 'role' THEN NULL
+                   WHEN $9 <> 'role' THEN NULL
                    WHEN visibility = 'role' THEN visible_role
                    ELSE (SELECT author.role FROM users author WHERE author.id = internal_notes.created_by)
                END
-           WHERE id = $1 AND archived_at IS NULL AND updated_at = $5"#,
+           WHERE id = $1 AND archived_at IS NULL AND updated_at = $8"#,
     )
     .bind(note_id)
-    .bind(title)
-    .bind(body_text)
+    .bind(&title_ct)
+    .bind(&title_nonce)
+    .bind(body_ct.as_deref())
+    .bind(body_nonce.as_deref())
+    .bind(&key_id)
     .bind(auth.user_id)
     .bind(expected_updated_at)
     .bind(visibility.as_str())
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     {
         Ok(value) => value,
@@ -420,19 +581,8 @@ async fn update_note(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
         }
     };
-    if result.rows_affected() > 0 && visibility != current.visibility {
-        state.audit_sender.try_send(audit::domain_event(
-            "update_internal_note_visibility",
-            Some(auth.user_id),
-            "internal_note",
-            Some(note_id),
-            serde_json::json!({
-                "from": current.visibility.as_str(),
-                "to": visibility.as_str(),
-            }),
-        ));
-    }
     if result.rows_affected() == 0 {
+        drop(tx);
         let exists = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM internal_notes WHERE id = $1 AND archived_at IS NULL)",
         )
@@ -445,6 +595,29 @@ async fn update_note(
         } else {
             err(StatusCode::NOT_FOUND, "Note not found")
         };
+    }
+    if visibility != current.visibility
+        && let Err(error) = audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "update_internal_note_visibility",
+                Some(auth.user_id),
+                "internal_note",
+                Some(note_id),
+                serde_json::json!({
+                    "from": current.visibility.as_str(),
+                    "to": visibility.as_str(),
+                }),
+            ),
+        )
+        .await
+    {
+        tracing::error!(error = %error, note_id = %note_id, "audit internal note visibility update");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, note_id = %note_id, "commit update internal note");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update note");
     }
     match load_note(&state, note_id).await {
         Ok(Some(value)) => Json(value).into_response(),
@@ -644,11 +817,45 @@ async fn upload_attachment(
     match scan_upload_bytes(Some(file_name.as_str()), &data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(file_name = %file_name, "virus scanner unavailable; note attachment scan skipped");
+            tracing::warn!(note_id = %note_id, "virus scanner unavailable; note attachment scan skipped");
         }
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }
-    let (encrypted, nonce, key_id) = match state.message_keys.encrypt(&data) {
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, note_id = %note_id, "begin note attachment upload");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
+        }
+    };
+    let existing_count: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*) FROM internal_note_attachments WHERE note_id = $1",
+    )
+    .bind(note_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::error!(error = %error, note_id = %note_id, "count note attachments");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
+        }
+    };
+    if existing_count >= MAX_ATTACHMENTS_PER_NOTE {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Maximum number of attachments per note reached",
+        );
+    }
+
+    let attachment_id = Uuid::new_v4();
+    let aad = format!("internal_note_attachments:{note_id}:{attachment_id}");
+    let (encrypted, nonce, key_id) = match state.message_keys.encrypt_aad(
+        crate::crypto::Domain::InternalNoteAttachments,
+        aad.as_bytes(),
+        &data,
+    ) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, "encrypt internal note attachment");
@@ -660,7 +867,6 @@ async fn upload_attachment(
             Ok(value) => value,
             Err(response) => return response,
         };
-    let attachment_id = Uuid::new_v4();
     if let Err(error) = sqlx::query(
         r#"INSERT INTO internal_note_attachments (
                id, note_id, file_name, mime_type, file_size, storage_key,
@@ -670,13 +876,13 @@ async fn upload_attachment(
     .bind(attachment_id)
     .bind(note_id)
     .bind(stored_name)
-    .bind(mime_type)
+    .bind(&mime_type)
     .bind(data.len() as i64)
     .bind(&storage_key)
     .bind(nonce)
     .bind(key_id)
     .bind(auth.user_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await
     {
         tracing::error!(error = %error, note_id = %note_id, "store internal note attachment metadata");
@@ -684,12 +890,42 @@ async fn upload_attachment(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
     }
     let _ = file_size;
-    let _ =
+    if let Err(error) =
         sqlx::query("UPDATE internal_notes SET updated_at = now(), updated_by = $2 WHERE id = $1")
             .bind(note_id)
             .bind(auth.user_id)
-            .execute(&state.db)
-            .await;
+            .execute(&mut *tx)
+            .await
+    {
+        tracing::error!(error = %error, note_id = %note_id, "touch note updated_at after attachment");
+        remove_document_blob(&storage_key).await;
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "upload_internal_note_attachment",
+            Some(auth.user_id),
+            "internal_note",
+            Some(note_id),
+            serde_json::json!({
+                "attachment_id": attachment_id,
+                "mime_type": mime_type,
+                "file_size": data.len(),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, note_id = %note_id, "audit internal note attachment upload");
+        remove_document_blob(&storage_key).await;
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, note_id = %note_id, "commit note attachment upload");
+        remove_document_blob(&storage_key).await;
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to attach file");
+    }
     match load_note(&state, note_id).await {
         Ok(Some(value)) => (StatusCode::CREATED, Json(value)).into_response(),
         Ok(None) => err(StatusCode::NOT_FOUND, "Note not found"),
@@ -752,7 +988,14 @@ async fn download_attachment(
         Ok(value) => value,
         Err(_) => return err(StatusCode::NOT_FOUND, "File not found"),
     };
-    let decrypted = match state.message_keys.decrypt(&key_id, &encrypted, &nonce) {
+    let aad = format!("internal_note_attachments:{note_id}:{attachment_id}");
+    let decrypted = match state.message_keys.decrypt_aad(
+        &key_id,
+        crate::crypto::Domain::InternalNoteAttachments,
+        aad.as_bytes(),
+        &encrypted,
+        &nonce,
+    ) {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, attachment_id = %attachment_id, "decrypt internal note attachment");
@@ -763,6 +1006,8 @@ async fn download_attachment(
     axum::response::Response::builder()
         .header("content-type", mime_type)
         .header("content-disposition", disposition)
+        .header("cache-control", "private, no-store")
+        .header("x-content-type-options", "nosniff")
         .body(Body::from(decrypted))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -775,35 +1020,80 @@ async fn delete_attachment(
     if let Err(response) = require_note_writer(&auth) {
         return response;
     }
-    match readable_note(&state, &auth, note_id).await {
-        Ok(Some(_)) => {}
+    let note = match readable_note(&state, &auth, note_id).await {
+        Ok(Some(note)) => note,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Attachment not found"),
         Err(response) => return response,
-    }
-    let storage_key = match sqlx::query_scalar::<_, String>(
-        r#"DELETE FROM internal_note_attachments
-           WHERE id = $1 AND note_id = $2
-           RETURNING storage_key"#,
-    )
-    .bind(attachment_id)
-    .bind(note_id)
-    .fetch_optional(&state.db)
-    .await
-    {
-        Ok(Some(value)) => value,
-        Ok(None) => return err(StatusCode::NOT_FOUND, "Attachment not found"),
+    };
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
         Err(error) => {
-            tracing::error!(error = %error, attachment_id = %attachment_id, "delete internal note attachment");
+            tracing::error!(error = %error, attachment_id = %attachment_id, "begin delete internal note attachment");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete file");
         }
     };
-    remove_document_blob(&storage_key).await;
+    let att_row = match sqlx::query(
+        r#"SELECT storage_key, uploaded_by
+           FROM internal_note_attachments
+           WHERE id = $1 AND note_id = $2
+           FOR UPDATE"#,
+    )
+    .bind(attachment_id)
+    .bind(note_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Attachment not found"),
+        Err(error) => {
+            tracing::error!(error = %error, attachment_id = %attachment_id, "load internal note attachment for delete");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete file");
+        }
+    };
+    let uploaded_by: Uuid = att_row
+        .try_get("uploaded_by")
+        .unwrap_or_else(|_| Uuid::nil());
+    if !can_manage_note(&auth, note.created_by) && uploaded_by != auth.user_id {
+        return err(StatusCode::FORBIDDEN, "note_attachment_delete_forbidden");
+    }
+    let storage_key: String = att_row.try_get("storage_key").unwrap_or_default();
+
+    if let Err(error) =
+        sqlx::query("DELETE FROM internal_note_attachments WHERE id = $1 AND note_id = $2")
+            .bind(attachment_id)
+            .bind(note_id)
+            .execute(&mut *tx)
+            .await
+    {
+        tracing::error!(error = %error, attachment_id = %attachment_id, "delete internal note attachment");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete file");
+    }
     let _ =
         sqlx::query("UPDATE internal_notes SET updated_at = now(), updated_by = $2 WHERE id = $1")
             .bind(note_id)
             .bind(auth.user_id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await;
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "delete_internal_note_attachment",
+            Some(auth.user_id),
+            "internal_note",
+            Some(note_id),
+            serde_json::json!({ "attachment_id": attachment_id }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, attachment_id = %attachment_id, "audit delete internal note attachment");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete file");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, attachment_id = %attachment_id, "commit delete internal note attachment");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete file");
+    }
+    remove_document_blob(&storage_key).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -841,16 +1131,16 @@ fn is_allowed_note_mime(mime: &str) -> bool {
             | "image/webp"
             | "application/msword"
             | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            | "application/zip"
-            | "application/octet-stream"
     )
 }
 
-fn note_summary_json(row: &sqlx::postgres::PgRow) -> Option<serde_json::Value> {
+fn note_summary_json(keys: &KeyRegistry, row: &sqlx::postgres::PgRow) -> Option<serde_json::Value> {
+    let id = row.try_get::<Uuid, _>("id").ok()?;
+    let (title, body) = decrypt_note_fields(keys, row, id);
     Some(serde_json::json!({
-        "id": row.try_get::<Uuid, _>("id").ok()?,
-        "title": row.try_get::<String, _>("title").ok()?,
-        "body": row.try_get::<Option<String>, _>("body").unwrap_or_default(),
+        "id": id,
+        "title": title,
+        "body": body,
         "created_by": row.try_get::<Uuid, _>("created_by").ok()?,
         "created_by_name": row.try_get::<String, _>("created_by_name").unwrap_or_default(),
         "created_by_role": row.try_get::<Option<String>, _>("created_by_role").unwrap_or_default(),
@@ -874,7 +1164,11 @@ async fn load_note(
     note_id: Uuid,
 ) -> Result<Option<serde_json::Value>, axum::response::Response> {
     let row = sqlx::query(
-        r#"SELECT note.id, note.title, note.body, note.created_by, note.updated_by,
+        r#"SELECT note.id, note.title, note.body,
+                  note.title_ciphertext, note.title_nonce,
+                  note.body_ciphertext, note.body_nonce,
+                  note.encryption_key_id,
+                  note.created_by, note.updated_by,
                   note.created_at, note.updated_at, note.visibility, note.visible_role,
                   creator.name AS created_by_name, creator.role::text AS created_by_role,
                   editor.name AS updated_by_name
@@ -893,6 +1187,7 @@ async fn load_note(
     let Some(row) = row else {
         return Ok(None);
     };
+    let (title, body) = decrypt_note_fields(&state.message_keys, &row, note_id);
     let attachments = sqlx::query(
         r#"SELECT attachment.id, attachment.file_name, attachment.mime_type,
                   attachment.file_size, attachment.uploaded_by, uploader.name AS uploaded_by_name,
@@ -911,8 +1206,8 @@ async fn load_note(
     })?;
     Ok(Some(serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").ok(),
-        "title": row.try_get::<String, _>("title").unwrap_or_default(),
-        "body": row.try_get::<Option<String>, _>("body").unwrap_or_default(),
+        "title": title,
+        "body": body,
         "created_by": row.try_get::<Uuid, _>("created_by").ok(),
         "created_by_name": row.try_get::<String, _>("created_by_name").unwrap_or_default(),
         "created_by_role": row.try_get::<Option<String>, _>("created_by_role").unwrap_or_default(),

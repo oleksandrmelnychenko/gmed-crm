@@ -228,9 +228,12 @@ pub(crate) fn seal_document_bytes(data: &[u8]) -> Result<std::borrow::Cow<'_, [u
         .map_err(|error| format!("seal document blob: {error}"))
 }
 
-/// Opens a blob read from disk; legacy plaintext files pass through.
+/// Opens a blob read from disk; legacy plaintext files pass through unless
+/// `REQUIRE_ENCRYPTED_BLOBS` is set. Any payload beginning with a sealed blob
+/// magic (`GMEDENC1` / `GMEDENC2`) ALWAYS goes through `open_blob` so corrupt
+/// or truncated headers fail closed rather than leaking as plaintext.
 pub(crate) fn open_document_bytes(bytes: Vec<u8>) -> Result<Vec<u8>, std::io::Error> {
-    if crate::crypto::blob_key_id(&bytes).is_none() {
+    if !crate::crypto::is_sealed_blob_prefix(&bytes) && !crate::crypto::require_encrypted_blobs() {
         return Ok(bytes);
     }
     let registry = crate::crypto::shared_registry()
@@ -240,6 +243,44 @@ pub(crate) fn open_document_bytes(bytes: Vec<u8>) -> Result<Vec<u8>, std::io::Er
         .map_err(|error| std::io::Error::other(format!("open document blob: {error}")))
 }
 
+fn resolve_safe_upload_path(storage_key: &str) -> Result<std::path::PathBuf, std::io::Error> {
+    let trimmed = storage_key.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('\0')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe document storage key",
+        ));
+    }
+    let mut components = FsPath::new(trimmed).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(FsPath::new(UPLOAD_DIR).join(trimmed)),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe document storage key",
+        )),
+    }
+}
+
+fn write_sealed_document_private(path: &FsPath, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
 pub(crate) async fn read_document_storage_bytes(
     document_id: Uuid,
     storage_key: &str,
@@ -247,7 +288,7 @@ pub(crate) async fn read_document_storage_bytes(
     original_filename: Option<&str>,
     auto_name: Option<&str>,
 ) -> Result<Vec<u8>, std::io::Error> {
-    let path = FsPath::new(UPLOAD_DIR).join(storage_key);
+    let path = resolve_safe_upload_path(storage_key)?;
     match tokio::fs::read(&path).await {
         Ok(data) => open_document_bytes(data),
         Err(error) => {
@@ -6574,6 +6615,22 @@ pub(crate) fn create_private_ocr_temp_file(path: &FsPath) -> std::io::Result<()>
     options.open(path).map(drop)
 }
 
+struct TempFileGuard(std::path::PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 async fn extract_text_from_image_bytes_tesseract(
     bytes: &[u8],
     original_filename: Option<&str>,
@@ -6597,76 +6654,71 @@ async fn extract_text_from_image_bytes_tesseract(
     let mut temp_path = std::env::temp_dir();
     temp_path.push(format!("gmed-doc-ocr-{}.{}", Uuid::new_v4(), extension));
     let languages = document_ocr_languages();
+    let _temp_guard = TempFileGuard(temp_path.clone());
     create_private_ocr_temp_file(&temp_path).map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
 
-    let result = async {
-        tokio::fs::write(&temp_path, bytes)
-            .await
-            .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
+    tokio::fs::write(&temp_path, bytes)
+        .await
+        .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
 
-        let executables: &[&str] = if cfg!(windows) {
-            &["tesseract.exe", "tesseract"]
-        } else {
-            &["tesseract"]
-        };
+    let executables: &[&str] = if cfg!(windows) {
+        &["tesseract.exe", "tesseract"]
+    } else {
+        &["tesseract"]
+    };
 
-        for executable in executables {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
+    for executable in executables {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            tracing::warn!(
+                timeout_secs = timeout.as_secs(),
+                queue_wait_ms,
+                "tesseract OCR deadline exhausted before process start"
+            );
+            return Err(IMAGE_OCR_FAILED_MESSAGE);
+        }
+        let mut command = tokio::process::Command::new(executable);
+        command
+            .env("OMP_THREAD_LIMIT", "1")
+            .arg(&temp_path)
+            .arg("stdout")
+            .arg("--oem")
+            .arg("1")
+            .arg("--psm")
+            .arg("3")
+            .arg("-l")
+            .arg(&languages)
+            .arg("-c")
+            .arg("preserve_interword_spaces=1")
+            .kill_on_drop(true);
+
+        match tokio::time::timeout(remaining, command.output()).await {
+            Ok(Ok(output)) => {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    return Ok(normalize_extracted_text(&text));
+                }
+
+                return Err(IMAGE_OCR_FAILED_MESSAGE);
+            }
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, executable, "tesseract OCR process failed");
+                return Err(IMAGE_OCR_FAILED_MESSAGE);
+            }
+            Err(_) => {
                 tracing::warn!(
                     timeout_secs = timeout.as_secs(),
                     queue_wait_ms,
-                    "tesseract OCR deadline exhausted before process start"
+                    executable,
+                    "tesseract OCR timed out"
                 );
                 return Err(IMAGE_OCR_FAILED_MESSAGE);
             }
-            let mut command = tokio::process::Command::new(executable);
-            command
-                .env("OMP_THREAD_LIMIT", "1")
-                .arg(&temp_path)
-                .arg("stdout")
-                .arg("--oem")
-                .arg("1")
-                .arg("--psm")
-                .arg("3")
-                .arg("-l")
-                .arg(&languages)
-                .arg("-c")
-                .arg("preserve_interword_spaces=1")
-                .kill_on_drop(true);
-
-            match tokio::time::timeout(remaining, command.output()).await {
-                Ok(Ok(output)) => {
-                    if output.status.success() {
-                        let text = String::from_utf8_lossy(&output.stdout);
-                        return Ok(normalize_extracted_text(&text));
-                    }
-
-                    return Err(IMAGE_OCR_FAILED_MESSAGE);
-                }
-                Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Ok(Err(error)) => {
-                    tracing::warn!(error = %error, executable, "tesseract OCR process failed");
-                    return Err(IMAGE_OCR_FAILED_MESSAGE);
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        timeout_secs = timeout.as_secs(),
-                        queue_wait_ms,
-                        executable,
-                        "tesseract OCR timed out"
-                    );
-                    return Err(IMAGE_OCR_FAILED_MESSAGE);
-                }
-            }
         }
-
-        Err(IMAGE_OCR_UNAVAILABLE_MESSAGE)
     }
-    .await;
 
-    let _ = tokio::fs::remove_file(&temp_path).await;
-    result
+    Err(IMAGE_OCR_UNAVAILABLE_MESSAGE)
 }
 
 /// Scanned PDFs carry no text layer; OCR is bounded to the first pages so a
@@ -6691,19 +6743,36 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
             .create(&work_dir)
             .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
     }
+    let _work_dir_guard = TempDirGuard(work_dir.clone());
 
-    let result = async {
-        let pdf_path = work_dir.join("source.pdf");
-        create_private_ocr_temp_file(&pdf_path).map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
-        tokio::fs::write(&pdf_path, bytes)
-            .await
-            .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
+    let pdf_path = work_dir.join("source.pdf");
+    create_private_ocr_temp_file(&pdf_path).map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
+    tokio::fs::write(&pdf_path, bytes)
+        .await
+        .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
 
-        let timeout = document_ocr_timeout();
+    let timeout = document_ocr_timeout();
+    // Gate pdftoppm behind the OCR concurrency semaphore, then release the permit
+    // before per-page tesseract calls (which re-acquire it) to avoid self-deadlock.
+    {
+        let _permit = match tokio::time::timeout(timeout, document_ocr_semaphore().acquire()).await
+        {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) => return Err(IMAGE_OCR_UNAVAILABLE_MESSAGE),
+            Err(_) => {
+                tracing::warn!(
+                    timeout_secs = timeout.as_secs(),
+                    "pdftoppm OCR concurrency queue timed out"
+                );
+                return Err(IMAGE_OCR_FAILED_MESSAGE);
+            }
+        };
         let mut command = tokio::process::Command::new("pdftoppm");
         command
             .arg("-r")
             .arg("300")
+            .arg("-scale-to")
+            .arg("3508")
             .arg("-gray")
             .arg("-png")
             .arg("-f")
@@ -6728,41 +6797,37 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
                 return Err(IMAGE_OCR_FAILED_MESSAGE);
             }
         }
+    }
 
-        // pdftoppm zero-pads page numbers, so the name order is the page order.
-        let mut pages = Vec::new();
-        let mut entries = tokio::fs::read_dir(&work_dir)
+    // pdftoppm zero-pads page numbers, so the name order is the page order.
+    let mut pages = Vec::new();
+    let mut entries = tokio::fs::read_dir(&work_dir)
+        .await
+        .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("page") && name.ends_with(".png") {
+            pages.push(entry.path());
+        }
+    }
+    pages.sort();
+
+    let mut page_texts = Vec::new();
+    for page in pages {
+        let image = tokio::fs::read(&page)
             .await
             .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?
+        if let Some(text) =
+            extract_text_from_image_bytes_tesseract(&image, Some("page.png")).await?
         {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("page") && name.ends_with(".png") {
-                pages.push(entry.path());
-            }
+            page_texts.push(text);
         }
-        pages.sort();
-
-        let mut page_texts = Vec::new();
-        for page in pages {
-            let image = tokio::fs::read(&page)
-                .await
-                .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
-            if let Some(text) =
-                extract_text_from_image_bytes_tesseract(&image, Some("page.png")).await?
-            {
-                page_texts.push(text);
-            }
-        }
-        Ok(normalize_extracted_text(&page_texts.join("\n\n")))
     }
-    .await;
-
-    let _ = tokio::fs::remove_dir_all(&work_dir).await;
-    result
+    Ok(normalize_extracted_text(&page_texts.join("\n\n")))
 }
 
 async fn extract_text_from_image_bytes(
@@ -6859,9 +6924,33 @@ async fn extract_document_text_from_bytes(
     }
 
     if is_pdf {
-        let extraction = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            pdf_extract::extract_text_from_mem(bytes)
-        }));
+        let pdf_bytes = bytes.to_vec();
+        let extraction = match tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::task::spawn_blocking(move || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    pdf_extract::extract_text_from_mem(&pdf_bytes)
+                }))
+            }),
+        )
+        .await
+        {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => {
+                tracing::warn!("pdf text extraction worker task failed");
+                return DocumentTextExtractionResult::Failed {
+                    method: "pdf_text",
+                    message: PDF_TEXT_FAILED_MESSAGE,
+                };
+            }
+            Err(_) => {
+                tracing::warn!("pdf text extraction timed out");
+                return DocumentTextExtractionResult::Failed {
+                    method: "pdf_text",
+                    message: PDF_TEXT_FAILED_MESSAGE,
+                };
+            }
+        };
         return match extraction {
             Ok(Ok(text)) => match normalize_extracted_text(&text) {
                 Some(extracted_text) => DocumentTextExtractionResult::Completed {
@@ -16074,17 +16163,19 @@ pub(crate) fn can_view_document_row(
     let patient_id: Option<Uuid> = row.try_get("patient_id").unwrap_or_default();
     let lead_id: Option<Uuid> = row.try_get("lead_id").unwrap_or_default();
     // A manual intake upload (the scan station, drag-and-drop "for review")
-    // belongs to no patient until it is reviewed, so "own patients" would hide
-    // it from the patient manager who uploaded it. That manager keeps it until
-    // it is linked; afterwards the usual patient assignment applies.
+    // or an unlinked invoice import upload belongs to no patient until it is
+    // reviewed, so "own patients" would hide it from the patient manager who
+    // uploaded it. That manager keeps it until it is linked; afterwards the
+    // usual patient assignment applies.
     let own_unlinked_intake = auth.role == Role::PatientManager
         && patient_id.is_none()
         && lead_id.is_none()
-        && row
-            .try_get::<Option<String>, _>("ursprung")
-            .unwrap_or_default()
-            .as_deref()
-            == Some("manual_intake")
+        && matches!(
+            row.try_get::<Option<String>, _>("ursprung")
+                .unwrap_or_default()
+                .as_deref(),
+            Some("manual_intake" | "invoice_import")
+        )
         && row
             .try_get::<Option<Uuid>, _>("uploaded_by")
             .unwrap_or_default()
@@ -16987,29 +17078,29 @@ pub(crate) async fn persist_document_file(
         tracing::error!(error = %e, "create document upload directory");
         return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
     }
-    let path = FsPath::new(UPLOAD_DIR).join(&storage_key);
+    let path = match resolve_safe_upload_path(&storage_key) {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::error!(error = %e, "invalid generated document storage key");
+            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
+        }
+    };
     let sealed = match seal_document_bytes(data) {
-        Ok(sealed) => sealed,
+        Ok(sealed) => sealed.into_owned(),
         Err(error) => {
             tracing::error!(error = %error, "seal document file");
             return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
         }
     };
-    if let Err(e) = tokio::fs::write(&path, sealed.as_ref()).await {
+    let write_path = path.clone();
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || write_sealed_document_private(&write_path, &sealed))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|res| res)
+    {
         tracing::error!(error = %e, "write document file");
         return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        if let Err(e) =
-            tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            tracing::error!(error = %e, path = %path.display(), "restrict document file permissions");
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
-        }
     }
 
     let insert = sqlx::query(
@@ -17356,29 +17447,29 @@ pub(crate) async fn store_document_blob(
         tracing::error!(error = %error, "create document upload directory");
         return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
     }
-    let path = FsPath::new(UPLOAD_DIR).join(&storage_key);
+    let path = match resolve_safe_upload_path(&storage_key) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::error!(error = %error, "invalid generated document storage key");
+            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
+        }
+    };
     let sealed = match seal_document_bytes(data) {
-        Ok(sealed) => sealed,
+        Ok(sealed) => sealed.into_owned(),
         Err(error) => {
             tracing::error!(error = %error, "seal document file");
             return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
         }
     };
-    if let Err(error) = tokio::fs::write(&path, sealed.as_ref()).await {
+    let write_path = path.clone();
+    if let Err(error) =
+        tokio::task::spawn_blocking(move || write_sealed_document_private(&write_path, &sealed))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|res| res)
+    {
         tracing::error!(error = %error, "write document file");
         return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        if let Err(error) =
-            tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            tracing::error!(error = %error, path = %path.display(), "restrict document file permissions");
-            let _ = tokio::fs::remove_file(&path).await;
-            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Storage error"));
-        }
     }
 
     Ok((file_size, storage_key, original_filename))
@@ -17388,37 +17479,18 @@ pub(crate) async fn store_document_blob(
 /// deletion that did not happen. A blob that is already gone counts as
 /// removed.
 pub(crate) async fn remove_document_blob_checked(storage_key: &str) -> std::io::Result<()> {
-    let storage_key = storage_key.trim();
-    if storage_key.is_empty()
-        || storage_key.contains('/')
-        || storage_key.contains('\\')
-        || storage_key.contains("..")
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "unsafe document storage key",
-        ));
-    }
-    match tokio::fs::remove_file(FsPath::new(UPLOAD_DIR).join(storage_key)).await {
+    let path = resolve_safe_upload_path(storage_key)?;
+    match tokio::fs::remove_file(path).await {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
 
 pub(crate) async fn remove_document_blob(storage_key: &str) {
-    let storage_key = storage_key.trim();
-    if storage_key.is_empty()
-        || storage_key.contains('/')
-        || storage_key.contains('\\')
-        || storage_key.contains("..")
-    {
-        tracing::warn!(
-            storage_key,
-            "refusing to remove unsafe document storage key"
-        );
+    let Ok(path) = resolve_safe_upload_path(storage_key) else {
+        tracing::warn!("refusing to remove unsafe document storage key");
         return;
-    }
-    let path = FsPath::new(UPLOAD_DIR).join(storage_key);
+    };
     if let Err(error) = tokio::fs::remove_file(&path).await
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -17433,7 +17505,16 @@ pub(crate) async fn stage_document_file_delete(
         return Ok(None);
     };
 
-    let original_path = FsPath::new(UPLOAD_DIR).join(storage_key);
+    let original_path = match resolve_safe_upload_path(storage_key) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::error!(error = %error, "unsafe document storage key on staged delete");
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to prepare document file deletion",
+            ));
+        }
+    };
     let staged_path = FsPath::new(UPLOAD_DIR).join(format!(
         ".pending-delete-{}-{storage_key}",
         Uuid::new_v4().simple()
@@ -37895,6 +37976,24 @@ fn portal_upload_refusal(
     (status, Json(json!({ "error": code, "message": message }))).into_response()
 }
 
+async fn parse_portal_optional_uuid_field(
+    field: axum::extract::multipart::Field<'_>,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    match field.text().await {
+        Ok(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+                Ok(None)
+            } else {
+                Uuid::parse_str(trimmed)
+                    .map(Some)
+                    .map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid UUID field"))
+            }
+        }
+        Err(_) => Err(err(StatusCode::BAD_REQUEST, "Invalid multipart field")),
+    }
+}
+
 async fn upload_my_document(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -37913,6 +38012,7 @@ async fn upload_my_document(
     let mut file_name: Option<String> = None;
     let mut mime_type = String::from("application/octet-stream");
     let mut order_id: Option<Uuid> = None;
+    let mut invoice_id: Option<Uuid> = None;
     let mut appointment_id: Option<Uuid> = None;
     let mut auto_name = String::new();
     let mut upload_kind = String::from("general");
@@ -37940,13 +38040,19 @@ async fn upload_my_document(
                 }
             }
             "order_id" => {
-                order_id = match parse_uuid_field(field).await {
+                order_id = match parse_portal_optional_uuid_field(field).await {
+                    Ok(value) => value,
+                    Err(resp) => return resp,
+                }
+            }
+            "invoice_id" => {
+                invoice_id = match parse_portal_optional_uuid_field(field).await {
                     Ok(value) => value,
                     Err(resp) => return resp,
                 }
             }
             "appointment_id" => {
-                appointment_id = match parse_uuid_field(field).await {
+                appointment_id = match parse_portal_optional_uuid_field(field).await {
                     Ok(value) => value,
                     Err(resp) => return resp,
                 }
@@ -38004,6 +38110,51 @@ async fn upload_my_document(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    let validated_invoice = if let Some(inv_id) = invoice_id {
+        let row = match sqlx::query(
+            r#"SELECT id, order_id, invoice_number
+               FROM invoices
+               WHERE id = $1
+                 AND patient_id = $2
+                 AND released_at IS NOT NULL
+                 AND portal_visible = true"#,
+        )
+        .bind(inv_id)
+        .bind(patient_id)
+        .fetch_optional(&state.db)
+        .await
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+            Err(e) => {
+                tracing::error!(error = %e, invoice_id = %inv_id, patient_id = %patient_id, "validate invoice for portal document upload");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to validate invoice",
+                );
+            }
+        };
+        let invoice_order_id = row
+            .try_get::<Option<Uuid>, _>("order_id")
+            .unwrap_or_default();
+        if order_id.is_some() && order_id != invoice_order_id {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invoice does not belong to the specified order",
+            );
+        }
+        if order_id.is_none() {
+            order_id = invoice_order_id;
+        }
+        let invoice_number = row
+            .try_get::<Option<String>, _>("invoice_number")
+            .unwrap_or_default()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        Some((inv_id, invoice_number))
+    } else {
+        None
+    };
     let (patient_id, _lead_id, order_id, appointment_id) =
         match validate_document_context(&state, Some(patient_id), None, order_id, appointment_id)
             .await
@@ -38012,10 +38163,10 @@ async fn upload_my_document(
             Err(resp) => return resp,
         };
 
-    if preset.kind == "payment_proof" && order_id.is_none() {
+    if preset.kind == "payment_proof" && order_id.is_none() && validated_invoice.is_none() {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Payment proof must be linked to an order",
+            "Payment proof must be linked to an order or invoice",
         );
     }
 
@@ -38024,6 +38175,30 @@ async fn upload_my_document(
         auto_name = file_name
             .clone()
             .unwrap_or_else(|| preset.default_title.to_string());
+    }
+    if preset.kind == "payment_proof"
+        && let Some((inv_id, invoice_number)) = validated_invoice.as_ref()
+    {
+        let inv_id_text = inv_id.to_string();
+        let inv_num_lower = invoice_number.as_deref().map(str::to_ascii_lowercase);
+        let matches_invoice = |text: &str| {
+            let lower = text.to_ascii_lowercase();
+            lower.contains(&inv_id_text)
+                || inv_num_lower
+                    .as_deref()
+                    .is_some_and(|num| lower.contains(num))
+        };
+        let auto_name_mentions = auto_name_was_supplied && matches_invoice(&auto_name);
+        let notes_mentions = notes.as_deref().is_some_and(matches_invoice);
+        if !auto_name_mentions && !notes_mentions {
+            let reference = invoice_number.as_deref().unwrap_or(&inv_id_text);
+            notes = Some(match notes.take() {
+                Some(existing) if !existing.trim().is_empty() => {
+                    format!("{} · Invoice {reference}", existing.trim())
+                }
+                _ => format!("Invoice {reference}"),
+            });
+        }
     }
 
     let original_filename = file_name.unwrap_or_else(|| "document".to_string());
@@ -38129,6 +38304,7 @@ async fn upload_my_document(
         json!({
             "patient_id": patient_id,
             "order_id": order_id,
+            "invoice_id": validated_invoice.as_ref().map(|(id, _)| *id),
             "appointment_id": appointment_id,
             "upload_kind": preset.kind,
             "art": preset.art,
@@ -38593,11 +38769,14 @@ async fn upload_document_with_mode(
         }
         manual_intake = false;
     }
+    let normalized_mime = mime_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     let invoice_xml = invoice_import
-        && matches!(
-            mime_type.split(';').next().unwrap_or_default().trim(),
-            "application/xml" | "text/xml"
-        )
+        && matches!(normalized_mime.as_str(), "application/xml" | "text/xml")
         && file_name
             .as_deref()
             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".xml"));
@@ -40172,6 +40351,12 @@ async fn delete_document_file(
         return resp;
     }
 
+    // Preserve upload_lead_id from the joined row before re-selecting the locked
+    // documents row inside the transaction.
+    let upload_lead_id = current
+        .try_get::<Option<Uuid>, _>("upload_lead_id")
+        .unwrap_or_default();
+
     // Signing creation and archival lock this same row. Lock before checking
     // references and before moving bytes, so a concurrent signing request
     // cannot start while its source file is being deleted.
@@ -40384,9 +40569,6 @@ async fn delete_document_file(
     // A file the lead uploaded in the cabinet is withdrawn with its deletion
     // (same transaction): the cabinet stops listing it, and a later
     // withdrawal of the lead's own finds nothing to withdraw.
-    let upload_lead_id = current
-        .try_get::<Option<Uuid>, _>("upload_lead_id")
-        .unwrap_or_default();
     if upload_lead_id.is_some() {
         let withdrawn = match super::lead_portal_intake::portal_update_time(&mut tx).await {
             Ok(withdrawn_at) => sqlx::query(

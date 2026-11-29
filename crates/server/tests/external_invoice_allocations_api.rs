@@ -221,7 +221,7 @@ async fn external_receivable_allocations_are_explicit_reversible_and_balance_saf
             .any(|candidate| candidate["id"] == interpreter_only.to_string()),
         "{refreshed}"
     );
-    sqlx::query("DELETE FROM invoices WHERE id = $1")
+    sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id = $1")
         .bind(interpreter_only)
         .execute(&ctx.pool)
         .await

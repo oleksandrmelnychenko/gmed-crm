@@ -1,4 +1,5 @@
 import { memo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   CalendarX2,
   ChevronDown,
@@ -96,6 +97,13 @@ function AppointmentOverviewSection({
   const canSeeOrder = hasCapability(user, "orders.view");
   const canSeePatients = hasCapability(user, "patients.view");
   const tr = t as unknown as Record<string, string>;
+  const [searchParams] = useSearchParams();
+  const returnToParam = searchParams.get("return_to") ?? "";
+  const orderHref = detail.order_id
+    ? returnToParam.startsWith(`/orders/${detail.order_id}`)
+      ? returnToParam
+      : `/orders/${detail.order_id}`
+    : null;
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
@@ -232,9 +240,9 @@ function AppointmentOverviewSection({
                 <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
                   <ClipboardList aria-hidden="true" className="size-3.5 shrink-0" />
                   {appointmentText("appointments_order")}
-                  {detail.order_id ? (
+                  {orderHref ? (
                     <StaffLink
-                      to={`/orders/${detail.order_id}`}
+                      to={orderHref}
                       className="font-medium text-foreground underline-offset-2 hover:underline"
                     >
                       {detail.order_number}

@@ -76,9 +76,23 @@ const DOC_KINDS = [
   ["cost_estimate", "Предварительный расчёт медицинских расходов", "Vorläufige medizinische Kostenkalkulation"],
   ["privacy_consents", "Согласие на обработку данных", "Datenschutz-Einwilligung"],
   ["confidentiality_release", "Освобождение от врачебной тайны", "Schweigepflichtentbindung"],
+  ["consent_data_release_child", "Согласие · ребёнок (оба родителя)", "Einverständniserklärung · Kind (zwei Sorgeberechtigte)"],
+  ["consent_data_release_single", "Согласие · ребёнок (единоличная опека)", "Einverständniserklärung · Alleiniges Sorgerecht"],
   ["privacy_information", "Информация о защите данных", "Datenschutzinformation"],
   ["enhanced_due_diligence", "Проверка PEP", "PEP-Prüfung"],
 ] as const;
+
+function isMinorPatient(birthDate: string | null | undefined): boolean {
+  if (!birthDate) return false;
+  const parts = birthDate.slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return false;
+  const [year, month, day] = parts;
+  const now = new Date();
+  let age = now.getFullYear() - year;
+  const monthDiff = now.getMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < day)) age -= 1;
+  return age < 18;
+}
 type CaseOption = { id: string; case_id: string; hauptanfragegrund?: string | null };
 
 export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, clinicalContent }: {
@@ -198,8 +212,11 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     const prepared = await prepare(data);
     const previous = documents.find(doc => doc.order_id === prepared.order_id && doc.generated_template_id === kind && doc.is_latest_version && doc.status !== "archived");
     const f = data.facts;
+    // Only `cost_estimate` supports Russian/English/Spanish; all German legal
+    // templates accept `de` only (the server refuses `ru` with 422).
+    const templateLanguage = kind === "cost_estimate" ? lang : "de";
     await generateDocument({ template_id: kind, patient_id: patient.id, order_id: prepared.order_id,
-      language: lang, replace_document_id: previous?.id,
+      language: templateLanguage, replace_document_id: previous?.id,
       bindings: { period_from: data.date_from, period_to: data.date_to, examination_purpose: data.needs_description,
         aml_enhanced_due_diligence: kind === "enhanced_due_diligence" ? {
           ...data.aml_review, internal_risk_analysis: false, individual_review: true,
@@ -232,7 +249,14 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
   const amountLabel = formatMoneyAmount(amount);
   const periodLabel = data?.date_from || data?.date_to ? `${formatIntakeDate(data.date_from)} – ${formatIntakeDate(data.date_to)}` : tx("Период не указан", "Zeitraum nicht angegeben");
   const pep = data?.facts.pep_contract_partner === true || data?.facts.pep_beneficial_owner === true;
-  const selectedDocumentKind = documentKind === "enhanced_due_diligence" && !pep ? "single_order" : documentKind;
+  const minor = isMinorPatient(patient.birth_date);
+  const availableDocKinds = DOC_KINDS.filter(([kind]) => {
+    if (kind === "enhanced_due_diligence" && !pep) return false;
+    if (minor && (kind === "privacy_consents" || kind === "confidentiality_release")) return false;
+    if (!minor && (kind === "consent_data_release_child" || kind === "consent_data_release_single")) return false;
+    return true;
+  });
+  const selectedDocumentKind = availableDocKinds.some(([kind]) => kind === documentKind) ? documentKind : "single_order";
   // The VKS cannot be created without medical work types; agency services never replace them.
   const documentBlockedHint = selectedDocumentKind === "cost_estimate" ? costEstimateHint : null;
   const selectedContract = contracts.find(contract => contract.id === data?.contract_id);
@@ -249,7 +273,13 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
     if (data && workspaceRef.current) {
       const fresh = await fetchOrderIntake(workspaceRef.current.order_id);
       const docs = await fetchDocuments(`/documents?order_id=${fresh.order_id}`);
-      const kinds: Record<string, DocumentComplianceKind> = { privacy_consents: "dsgvo", confidentiality_release: "confidentiality_release", enhanced_due_diligence: "enhanced_due_diligence" };
+      const kinds: Record<string, DocumentComplianceKind> = {
+        privacy_consents: "dsgvo",
+        consent_data_release_child: "dsgvo",
+        consent_data_release_single: "dsgvo",
+        confidentiality_release: "confidentiality_release",
+        enhanced_due_diligence: "enhanced_due_diligence",
+      };
       for (const doc of docs) {
         const kind = kinds[doc.generated_template_id ?? ""];
         if (kind && doc.signed_at && doc.is_latest_version && fresh.current_document_ids.includes(doc.id) && doc.compliance_kind !== kind) {
@@ -360,7 +390,7 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
             const draft = await persist(data);
             const contract = await createContract({ patient_id: patient.id, status: "draft", client_reference: `order-intake:${draft.order_id}:framework` });
             setContracts(await fetchContracts(`/framework-contracts?patient_id=${patient.id}`));
-            await persist({ ...data, contract_id: contract.id });
+            await persist({ ...draft.data, contract_id: contract.id });
           })}><Plus className="size-4" />{tx("Создать договор", "Vertrag erstellen")}</Button></details>
         </OrderWizardSection> : null}
 
@@ -374,7 +404,7 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
           <OrderWizardSection flush icon={Files} title={tx("Документы этого заказа", "Dokumente dieses Auftrags")}>
             <div className="flex flex-wrap items-center gap-2 border-b border-border/60 p-2.5">
               <div className="w-full min-w-0 sm:w-80"><NativeComboboxSelect aria-label={tx("Документ для подготовки", "Dokument zur Erstellung")} disabled={busy} className="h-9 w-full text-xs" value={selectedDocumentKind} onChange={event => setDocumentKind(event.target.value)}>
-                {DOC_KINDS.filter(([kind]) => kind !== "enhanced_due_diligence" || pep).map(([kind, ru, de]) => <option key={kind} value={kind}>{tx(ru, de)}</option>)}
+                {availableDocKinds.map(([kind, ru, de]) => <option key={kind} value={kind}>{tx(ru, de)}</option>)}
               </NativeComboboxSelect></div>
               <Button type="button" variant="outline" size="sm" disabled={Boolean(documentBlockedHint)} aria-describedby={documentBlockedHint ? "order-wizard-document-hint" : undefined} onClick={() => void run(async () => generate(selectedDocumentKind))}><Plus className="size-3.5" />{tx("Создать документ", "Dokument erstellen")}</Button>
               <Button type="button" variant="outline" size="sm" className="sm:ml-auto" onClick={reviewEvidence}><RefreshCw className="size-3.5" />{tx("Обновить проверки", "Prüfungen aktualisieren")}</Button>

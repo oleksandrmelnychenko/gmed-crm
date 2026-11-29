@@ -39,10 +39,10 @@ use super::{
     CreateInvoiceLineSelection, InvoiceCreationSnapshot, MoneyInput, QuoteInvoiceContext,
     build_selected_invoice_snapshot, closed_quote_invoice_message, coded_err, decimal_to_string,
     document_terms, ensure_interim_leaves_open_advance, ensure_patient_access,
-    ensure_quote_line_parts_within_totals, err, invoice_json_decimal,
-    invoice_snapshot_has_package_overage, line_comments, link_package_consumptions_tx,
-    load_allocated_quote_quantities, load_billed_quote_lines, load_invoice_detail,
-    load_prepayment_advance_groups, load_quote_invoice_context, lock_invoiceable_quote_tx,
+    ensure_quote_line_parts_within_totals, err, invoice_json_decimal, line_comments,
+    link_package_consumptions_tx, load_allocated_quote_quantities, load_billed_quote_lines,
+    load_invoice_detail, load_prepayment_advance_groups, load_prepayment_advance_groups_on,
+    load_quote_invoice_context, load_quote_invoice_context_on, lock_invoiceable_quote_tx,
     normalize_optional, parse_optional_date, prepayment_advance_snapshot, quote_line_amounts,
     write_invoice_audit_tx,
 };
@@ -148,6 +148,9 @@ pub(super) fn manual_split(
     let mut shares = vec![Decimal::ZERO; groups.len()];
     let mut named = vec![false; groups.len()];
     for (is_cost_passthrough, vat_rate, gross) in requested {
+        if *gross != gross.round_cents() {
+            return Err("A share of the advance must have at most two decimal places");
+        }
         let vat_rate = if *is_cost_passthrough {
             Decimal::ZERO
         } else {
@@ -191,6 +194,24 @@ pub(super) fn manual_split(
 pub(super) async fn without_own_allocations(
     state: &AppState,
     ctx: &QuoteInvoiceContext,
+    allocated: BTreeMap<usize, Decimal>,
+) -> Result<BTreeMap<usize, Decimal>, axum::response::Response> {
+    if ctx.editing_invoice_id.is_none() {
+        return Ok(allocated);
+    }
+    let mut conn = state.db.acquire().await.map_err(|error| {
+        tracing::error!(%error, quote_id = %ctx.quote_id, "acquire connection for draft allocations");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load remaining invoice quantities",
+        )
+    })?;
+    without_own_allocations_on(&mut conn, ctx, allocated).await
+}
+
+pub(super) async fn without_own_allocations_on(
+    conn: &mut sqlx::PgConnection,
+    ctx: &QuoteInvoiceContext,
     mut allocated: BTreeMap<usize, Decimal>,
 ) -> Result<BTreeMap<usize, Decimal>, axum::response::Response> {
     let Some(invoice_id) = ctx.editing_invoice_id else {
@@ -204,7 +225,7 @@ pub(super) async fn without_own_allocations(
     )
     .bind(invoice_id)
     .bind(ctx.quote_id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|error| {
         tracing::error!(%error, %invoice_id, "load the quantities of the draft being edited");
@@ -420,6 +441,18 @@ async fn editing_context(
     quote_id: Uuid,
 ) -> Result<QuoteInvoiceContext, axum::response::Response> {
     let Some(mut ctx) = load_quote_invoice_context(state, quote_id).await? else {
+        return Err(err(StatusCode::NOT_FOUND, "Quote not found"));
+    };
+    ctx.editing_invoice_id = Some(invoice_id);
+    Ok(ctx)
+}
+
+async fn editing_context_on(
+    conn: &mut sqlx::PgConnection,
+    invoice_id: Uuid,
+    quote_id: Uuid,
+) -> Result<QuoteInvoiceContext, axum::response::Response> {
+    let Some(mut ctx) = load_quote_invoice_context_on(conn, quote_id).await? else {
         return Err(err(StatusCode::NOT_FOUND, "Quote not found"));
     };
     ctx.editing_invoice_id = Some(invoice_id);
@@ -864,6 +897,12 @@ pub(super) async fn update_invoice_draft(
                 "Select at least one invoice item",
             );
         }
+        if snapshot.total_gross < Decimal::ZERO {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A final invoice cannot have a negative total; issue a credit note against the interim invoice instead",
+            );
+        }
         rebuilt = Some((snapshot, "quote_positions"));
         rebuilt_quote_lines = ctx.line_items.clone();
     } else if let Some(split) = body.advance_split.as_deref() {
@@ -1039,11 +1078,11 @@ pub(super) async fn update_invoice_draft(
                 tracing::error!(%error, %invoice_id, "lock the quote of the advance draft");
                 return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
             }
-            let ctx = match editing_context(&state, invoice_id, quote_id).await {
+            let ctx = match editing_context_on(&mut transaction, invoice_id, quote_id).await {
                 Ok(value) => value,
                 Err(response) => return response,
             };
-            let groups = match load_prepayment_advance_groups(&state, &ctx).await {
+            let groups = match load_prepayment_advance_groups_on(&mut transaction, &ctx).await {
                 Ok((groups, _)) => groups,
                 Err(response) => return response,
             };
@@ -1098,31 +1137,15 @@ pub(super) async fn update_invoice_draft(
         }
     }
     // Package overages the rebuilt draft bills are linked to it again.
-    let relink_overages = rebuilt.as_ref().is_some_and(|(snapshot, kind)| {
-        *kind == "quote_positions" && invoice_snapshot_has_package_overage(snapshot)
-    });
-    if relink_overages {
-        let order_id = match sqlx::query_scalar::<_, Option<Uuid>>(
-            "SELECT order_id FROM invoices WHERE id = $1",
-        )
-        .bind(invoice_id)
-        .fetch_one(&mut *transaction)
-        .await
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED),
-            Err(error) => {
-                tracing::error!(%error, %invoice_id, "load the draft order");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-            }
-        };
-        if let Err(error) =
-            link_package_consumptions_tx(&mut transaction, invoice_id, locked.patient_id, order_id)
+    if let Some((snapshot, kind)) = &rebuilt
+        && *kind == "quote_positions"
+        && !snapshot.consumption_ids.is_empty()
+        && let Err(error) =
+            link_package_consumptions_tx(&mut transaction, invoice_id, &snapshot.consumption_ids)
                 .await
-        {
-            tracing::error!(%error, %invoice_id, "link package consumption to the rebuilt draft");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-        }
+    {
+        tracing::error!(%error, %invoice_id, "link package consumption to the rebuilt draft");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
 
     if let Err(error) = sqlx::query(

@@ -44,13 +44,18 @@ FROM nginx:1.30-alpine AS runtime
 ARG ALPINE_SECURITY_REFRESH=local
 
 RUN echo "security-refresh=${ALPINE_SECURITY_REFRESH}" >/dev/null \
-  && apk upgrade --no-cache
+  && apk upgrade --no-cache \
+  && sed -i '/^\s*user\s\+/d' /etc/nginx/nginx.conf \
+  && sed -i 's|/run/nginx.pid|/tmp/nginx.pid|g' /etc/nginx/nginx.conf \
+  && chown -R nginx:nginx /var/cache/nginx /var/log/nginx /etc/nginx/conf.d /usr/share/nginx/html \
+  && chmod -R g+rwX /var/cache/nginx /var/log/nginx /etc/nginx/conf.d
 
 ENV GMED_BACKEND_UPSTREAM=http://backend:3000
 
-COPY nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --chown=nginx:nginx nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --chown=nginx:nginx --from=builder /app/dist /usr/share/nginx/html
 
+USER nginx
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

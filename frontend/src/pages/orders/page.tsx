@@ -26,8 +26,6 @@ import {
 } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
-  Activity,
-  AlertTriangle,
   ArrowUpRight,
   Ban,
   BriefcaseMedical,
@@ -39,15 +37,12 @@ import {
   ChevronRight,
   CirclePlus,
   CircleSlash,
-  ClipboardCheck,
   ClipboardList,
   ClipboardPlus,
   Coins,
-  Files,
   FileText,
   FolderOpen,
   HandCoins,
-  Handshake,
   HeartPulse,
   History,
   Inbox,
@@ -60,10 +55,7 @@ import {
   Milestone,
   NotebookPen,
   NotebookText,
-  PackageCheck,
   Paperclip,
-  Pause,
-  Play,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -80,7 +72,6 @@ import {
   UsersRound,
   Wallet,
   WalletCards,
-  Waypoints,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -94,8 +85,7 @@ import {
 } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToolbarField } from "@/components/data-table/toolbar-field";
 import {
@@ -118,7 +108,6 @@ import { apiFetch, clearApiCache, type ApiRequestError } from "@/lib/api";
 import { localizeTaskTitle } from "@/lib/task-labels";
 import { appDateKey, berlinLocalInputToIso } from "@/lib/app-time-zone";
 import { hasFormChanges } from "@/lib/form-changes";
-import { paymentStatusLabel } from "@/lib/payment-status";
 import {
   agencyCatalogItemDescription,
   agencyCatalogItemName,
@@ -133,7 +122,6 @@ import { hasCapability } from "@/lib/permissions";
 import { OrderTerminationBanner } from "@/pages/invoices/termination-settlement/ui";
 import { transitLineRebilledWarning } from "@/pages/patients/ui/sections/patient-billing-double-billing";
 import { useOrderRebilledReceipts } from "@/pages/patients/ui/sections/use-order-rebilled-receipts";
-import { StatusChip } from "@/components/ui/status-chip";
 import { ReadOnlyScope } from "@/components/read-only-scope";
 import {
   formatEnumLabel,
@@ -169,34 +157,37 @@ import {
 } from "./appearance/status-appearance";
 import {
   DEFAULT_ORDER_SECTION,
+  type OrderPlanningStep,
   type OrderSectionKey,
   normalizeOrderSectionKey,
+  resolveOrderCommercialSubTab,
+  resolveOrderFollowupSubTab,
+  resolveOrderPlanningStep,
 } from "./sections";
 import {
   isOrderReadinessGateApplicable,
   isOverageDeclineBlockingReason,
-  isPatientInvoiceBlockingReason,
-  prepaymentGateAmount,
-  joinBlockingReasons,
+  isPendingOverageBlockingReason,
   orderBlockingReasonAnchor,
+  orderBlockingReasonPlanningStep,
   orderBlockingReasonSection,
+  orderBlockingReasonSubTab,
   withStandingBlockingReasons,
+  READINESS_GATES_ANCHOR_ID,
   SIGNATURE_RESET_REASON,
-  PLANNING_ANCHOR_IDS,
   resolveOrderBlockingReason,
 } from "./model/blocking-reasons";
+import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 import {
   isCreateOrderPatientChange,
   resolveCreateOrderSubmitBlock,
 } from "./model/create-order-gate";
 import { mergeOrderDraft } from "./model/order-draft";
-import { estimateOutdatedMessage } from "./model/estimate-outdated";
 import {
   orderPrepaymentError,
   orderPrepaymentErrorMessage,
   orderPrepaymentPayload,
 } from "./model/order-prepayment";
-import { OrderConciergeServicesList } from "./ui/order-concierge-services";
 import { OrderPeriodCard, orderPeriodError } from "./ui/order-period-card";
 import { OrderPrepaymentCard } from "./ui/order-prepayment-card";
 import { OrderPrepaymentFields } from "./ui/order-prepayment-fields";
@@ -217,8 +208,8 @@ import {
   withSignedTermsConfirmation,
 } from "./model/client-signature";
 import { OrderResignAction } from "./ui/order-resign-action";
-import { OrderOutdatedDocuments } from "./ui/order-outdated-documents";
-import { OrderExpiringDocuments } from "./ui/order-expiring-documents";
+import { OrderCommandHeader } from "./ui/order-command-header";
+import { OrderReadinessGatesCard } from "./ui/order-readiness-gates-card";
 import { skipPassiveOrderRefresh } from "./model/order-realtime";
 import { billingSourceLabel } from "./model/billing-source";
 import {
@@ -343,20 +334,22 @@ import type {
   WorkflowChecklistResponse,
 } from "./model/types";
 import { OrderAmendmentsPanel } from "./ui/order-amendments-panel";
-import { OrderEconomicsTable } from "./ui/order-economics-table";
 import { OrderConciergeSales } from "./ui/order-concierge-sales";
+import {
+  OrderCommercialSubNav,
+  OrderPatientInvoicesPanel,
+  OrderQuotesEmbeddedPanel,
+} from "./ui/order-commercial-panels";
+import { OrderFullEconomicsCard } from "./ui/order-full-economics-card";
+import { OrderFollowupSubNav } from "./ui/order-followup-subnav";
 import { OrderExistingPatientDocuments } from "./ui/order-existing-patient-documents";
 import { OrderGroupPanel } from "./ui/order-group-panel";
 import { OrderLineTermsEditor } from "./ui/order-line-terms-editor";
 import { usePositionTaxProfiles } from "./data/use-position-tax-profiles";
-import { OrderPipelinePanel } from "./ui/order-pipeline-panel";
 import { OrderSubscriptionCard } from "./ui/order-subscription-card";
 import { ScopedOrderDetail } from "./ui/scoped-order-detail";
-import { OrderInterpreterCallout } from "./ui/order-interpreter-callout";
-import { OrderInterpretersByDay } from "./ui/order-interpreters-by-day";
-import { OrderPlannedAppointments } from "./ui/order-planned-appointments";
-import { OrderAfterVisits } from "./ui/order-after-visits";
-import { OrderPlanAgreement } from "./ui/order-plan-agreement";
+import { OrderPlanningWorkspace } from "./ui/order-planning-workspace";
+import { OrderExecutionWorkspace } from "./ui/order-execution-workspace";
 import { ExternalInvoiceAllocationSheet } from "./ui/external-invoice-allocation-sheet";
 import {
   CancelLeistungDialog,
@@ -368,7 +361,6 @@ import {
 } from "./ui/order-cancellation";
 import { normalizeOrderCancellationSettlement } from "./model/order-cancellation";
 import { debtRecheckCopy } from "./model/debt-recheck";
-import { interpreterPlanningLine } from "./model/interpreter-assignment";
 import { OrderFollowupMilestones } from "./ui/order-followup-milestones";
 import { readableServiceLineNotes } from "./model/service-line-notes";
 import {
@@ -380,6 +372,7 @@ const ORDER_REALTIME_EVENTS = [
   "realtime.connected",
   "realtime.resync_required",
   "order.created",
+  "order.updated",
   "order.phase_changed",
   "order.status_changed",
   "order.process_gates_updated",
@@ -394,9 +387,26 @@ const ORDER_REALTIME_EVENTS = [
   "order.external_invoice_allocation_created",
   "order.external_invoice_allocation_reversed",
   "order.leistung_added",
+  "order.leistung_delivered",
   "order.leistung_planned_cost_updated",
   "order.leistung_approved",
   "order.leistung_cancelled",
+  "appointment.created",
+  "appointment.updated",
+  "appointment.status_changed",
+  "appointment.deleted",
+  "appointment.portal_released",
+  "document.created",
+  "document.updated",
+  "document.signed",
+  "quote.created",
+  "quote.updated",
+  "quote.status_changed",
+  "concierge_service.created",
+  "concierge_service.updated",
+  "service_package.updated",
+  "reminder.created",
+  "reminder.completed",
   "invoice.created",
   "invoice.status_changed",
   "invoice.prepayment_applied",
@@ -509,15 +519,6 @@ function OrderSummaryLine({
   );
 }
 
-function PlanningMetric({ label, value, className }: { label: string; value: ReactNode; className?: string }) {
-  return (
-    <div className={cn("min-w-0 border-b border-border/70 px-1 py-1.5", className)}>
-      <div className="mb-0.5 text-xs font-medium text-muted-foreground">{label}</div>
-      <div className="text-[13px] font-semibold leading-5 text-foreground">{value}</div>
-    </div>
-  );
-}
-
 function MiniMetric({
   label,
   value,
@@ -573,14 +574,6 @@ function OrderFinancialMetric({
       </dd>
     </div>
   );
-}
-
-function orderAccentClass(phase: string, status: string) {
-  if (status === "completed") return "bg-emerald-500";
-  if (status === "cancelled") return "bg-rose-500";
-  if (status === "paused") return "bg-amber-500";
-  if (phase === "execution" || phase === "closure") return "bg-sky-500";
-  return "bg-primary";
 }
 
 function leistungBillingStatusClass(status: LeistungBillingStatus) {
@@ -744,7 +737,17 @@ function useOrdersPageContent() {
   const routeOrderId = routeOrderIdParam ?? "";
   const isOrderRouteDetail = routeOrderId !== "";
   const patientContextId = searchParams.get("patient") ?? "";
-  const activeOrderSection = normalizeOrderSectionKey(searchParams.get("section"));
+  const rawOrderSection = searchParams.get("section");
+  const activeOrderSection = normalizeOrderSectionKey(rawOrderSection);
+  const activePlanningStep = resolveOrderPlanningStep(searchParams.get("step"));
+  const activeCommercialSubTab = resolveOrderCommercialSubTab(
+    rawOrderSection,
+    searchParams.get("sub"),
+  );
+  const activeFollowupSubTab = resolveOrderFollowupSubTab(
+    rawOrderSection,
+    searchParams.get("sub"),
+  );
   const permissions = orderPermissions(user);
   // Grouping, the group payer and amount amendments are open to the order
   // owner and finance (the server allows PM, billing and CEO); read-only roles
@@ -1224,8 +1227,10 @@ function useOrdersPageContent() {
     [processGateForm.packageCoverageStatus, processGateForm.packageCoverageNote],
     [initialProcessGateForm.packageCoverageStatus, initialProcessGateForm.packageCoverageNote],
   );
+  const initialPlanningForm = orderPlanningToForm(orderDetail?.planning_preparation);
   const planningDirty = Boolean(orderDetail) && hasFormChanges(
-    planningForm, orderPlanningToForm(orderDetail?.planning_preparation),
+    [planningForm.preparationDocumentsStatus, planningForm.interpreterBriefingStatus],
+    [initialPlanningForm.preparationDocumentsStatus, initialPlanningForm.interpreterBriefingStatus],
   );
   const executionDirty = Boolean(orderDetail) && hasFormChanges(
     executionForm, orderExecutionToForm(orderDetail?.execution_flow),
@@ -1234,6 +1239,9 @@ function useOrdersPageContent() {
     followupForm, orderFollowupToForm(orderDetail?.followup_flow),
   );
   const phaseAdvancePending = useRef(false);
+  const plannedCostSaveInFlightRef = useRef(false);
+  const createExternalInvoiceInFlightRef = useRef(false);
+  const externalInvoiceStatusInFlightRef = useRef(false);
   // When the workspace last loaded (mount, a reload): a passive realtime
   // frame shortly after it does not load everything again (QA C-33).
   const workspaceLoadedAtRef = useRef(Date.now());
@@ -1746,9 +1754,6 @@ function useOrdersPageContent() {
   const orderNextStepBlocked =
     (orderNextStep?.kind === "phase" || orderNextStep?.kind === "completion") &&
     (orderNextStep.blocked || signatureResetPending);
-  const currentLifecyclePhaseIndex = orderDetail
-    ? ORDER_PHASES.indexOf(orderDetail.phase as (typeof ORDER_PHASES)[number])
-    : -1;
   // The workspace rail renders in the app shell and learns the phase and the
   // read scope from here instead of fetching the order a second time; it
   // asks again after a remount.
@@ -1956,6 +1961,7 @@ function useOrdersPageContent() {
     section: OrderSectionKey = DEFAULT_ORDER_SECTION,
     patientIdOverride = "",
     agencyServiceId = "",
+    options?: { sub?: string | null; step?: OrderPlanningStep | null },
   ) {
     const params = new URLSearchParams();
     const patientId = patientIdOverride || filters.patientId || patientContextId;
@@ -1970,6 +1976,10 @@ function useOrdersPageContent() {
     if (doctorId) params.set("doctor", doctorId);
     if (agencyServiceId) params.set("add_service", agencyServiceId);
     if (section !== DEFAULT_ORDER_SECTION) params.set("section", section);
+    if (options?.sub) params.set("sub", options.sub);
+    if (section === "planning" && options?.step && options.step !== "appointments") {
+      params.set("step", options.step);
+    }
 
     const query = params.toString();
     return query ? `/orders/${orderId}?${query}` : `/orders/${orderId}`;
@@ -1996,26 +2006,30 @@ function useOrdersPageContent() {
     if (selectedOrderId && skipPassiveOrderRefresh(events, workspaceLoadedAtRef.current)) return;
     clearApiCache("/orders");
     clearApiCache("/orders/debt-management");
+    clearApiCache("/concierge-services");
+
+    const clearOrderCaches = (id: string) => {
+      clearApiCache(`/orders/${id}`);
+      clearApiCache(`/orders/${id}/workflow-checklist`);
+      clearApiCache(`/orders/${id}/pipeline`);
+      clearApiCache(`/orders/${id}/visit-invoices`);
+      clearApiCache(`/orders/${id}/appointments/busy`);
+      clearApiCache(`/documents?order_id=${id}`);
+    };
 
     for (const event of events) {
       const eventOrderId =
         typeof event.payload?.order_id === "string" ? event.payload.order_id : null;
       if (event.entity_type === "order" && event.entity_id) {
-        clearApiCache(`/orders/${event.entity_id}`);
-        clearApiCache(`/orders/${event.entity_id}/workflow-checklist`);
-        clearApiCache(`/documents?order_id=${event.entity_id}`);
+        clearOrderCaches(event.entity_id);
       }
       if (eventOrderId) {
-        clearApiCache(`/orders/${eventOrderId}`);
-        clearApiCache(`/orders/${eventOrderId}/workflow-checklist`);
-        clearApiCache(`/documents?order_id=${eventOrderId}`);
+        clearOrderCaches(eventOrderId);
       }
     }
 
     if (selectedOrderId) {
-      clearApiCache(`/orders/${selectedOrderId}`);
-      clearApiCache(`/orders/${selectedOrderId}/workflow-checklist`);
-      clearApiCache(`/documents?order_id=${selectedOrderId}`);
+      clearOrderCaches(selectedOrderId);
     }
     triggerReload();
   }, 250);
@@ -2156,6 +2170,7 @@ function useOrdersPageContent() {
           currency: orderDetail?.currency || current.currency,
           vatRate: tariff.vatRate,
           discountPercent: tariff.discountPercent,
+          taxProfileId: tariff.taxProfileId,
         }));
         return;
       }
@@ -2180,6 +2195,8 @@ function useOrdersPageContent() {
         vatRate: selectedPrice
           ? String(selectedPrice.vat_rate ?? "0")
           : current.vatRate,
+        discountPercent: extra.discountPercent ?? "",
+        taxProfileId: extra.taxProfileId ?? "",
       }));
   }
 
@@ -2218,13 +2235,16 @@ function useOrdersPageContent() {
       providerParam: string,
       doctorParam: string,
       taxonomyParam: string,
+      statusParam: string | null,
     ) => {
       setFilters((current) => {
+        const nextStatus = statusParam !== null ? statusParam : current.status;
         if (
           current.patientId === patientParam &&
           current.providerId === providerParam &&
           current.doctorId === doctorParam &&
-          current.providerTaxonomyNodeId === taxonomyParam
+          current.providerTaxonomyNodeId === taxonomyParam &&
+          current.status === nextStatus
         ) {
           return current;
         }
@@ -2234,6 +2254,7 @@ function useOrdersPageContent() {
           providerId: providerParam,
           providerTaxonomyNodeId: taxonomyParam,
           doctorId: doctorParam,
+          status: nextStatus,
         };
       });
     },
@@ -2243,6 +2264,21 @@ function useOrdersPageContent() {
   const openRouteOrderWorkspace = useCallback((orderId: string) => {
     setSelectedOrderId(orderId);
     setDetailLoading(true);
+    setDetailError(null);
+    setPhaseError(null);
+    setProcessGateError(null);
+    setPlanningError(null);
+    setExecutionError(null);
+    setFollowupError(null);
+    setLeistungError(null);
+    setLeistungOpen(false);
+    setExternalInvoiceError(null);
+    setExternalInvoiceOpen(false);
+    setWorkflowCreateOpen(false);
+    setOrderServiceGroups([]);
+    setServiceGroupPreviews({});
+    setServiceGroupsError(null);
+    setServiceGroupWizardOpen(false);
   }, []);
 
   const openCreateDialogFromRoute = useCallback(
@@ -2450,6 +2486,11 @@ function useOrdersPageContent() {
     const providerParam = searchParams.get("provider") ?? "";
     const doctorParam = searchParams.get("doctor") ?? "";
     const taxonomyParam = searchParams.get("taxonomy") ?? "";
+    const statusQuery = searchParams.get("status");
+    const statusParam =
+      statusQuery === null
+        ? null
+        : ORDER_STATUSES.find((status) => status === statusQuery) ?? "";
     const legacyOrderParam = searchParams.get("order") ?? "";
     const createParam = searchParams.get("create") ?? "";
 
@@ -2457,13 +2498,19 @@ function useOrdersPageContent() {
       const params = new URLSearchParams(searchParams);
       params.delete("order");
       const suffix = params.toString();
-      staffGo(`/orders/${legacyOrderParam}${suffix ? `?${suffix}` : ""}`);
+      staffGo(`/orders/${legacyOrderParam}${suffix ? `?${suffix}` : ""}`, { replace: true });
       return;
     }
 
     const orderParam = routeOrderId;
 
-    hydrateFiltersFromRoute(patientParam, providerParam, doctorParam, taxonomyParam);
+    hydrateFiltersFromRoute(
+      patientParam,
+      providerParam,
+      doctorParam,
+      taxonomyParam,
+      statusParam,
+    );
 
     if (orderParam && orderParam !== selectedOrderId) {
       openRouteOrderWorkspace(orderParam);
@@ -3137,14 +3184,12 @@ function useOrdersPageContent() {
     setPlanningBusy(true);
     setPlanningError(null);
     try {
+      const interpreterRequired = Boolean(
+        orderDetail?.planning_preparation?.interpreter_required,
+      );
       await updateOrderPlanningPreparation(selectedOrderId, {
-        treatment_plan_status: planningForm.treatmentPlanStatus,
-        treatment_plan_note: optString(planningForm.treatmentPlanNote),
-        medical_required: planningForm.medicalRequired,
-        non_medical_required: planningForm.nonMedicalRequired,
-        interpreter_required: planningForm.interpreterRequired,
         preparation_documents_status: planningForm.preparationDocumentsStatus,
-        interpreter_briefing_status: planningForm.interpreterRequired
+        interpreter_briefing_status: interpreterRequired
           ? planningForm.interpreterBriefingStatus
           : "not_needed",
       });
@@ -3334,6 +3379,7 @@ function useOrdersPageContent() {
 
   async function handlePlannedCostSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (plannedCostSaveInFlightRef.current || plannedCostSaving) return;
     if (!selectedOrderId || !plannedCostEditor) return;
     const amounts = partnerCostAmountsForSubmit(plannedCostEditor.amounts);
     if (!amounts) {
@@ -3348,6 +3394,7 @@ function useOrdersPageContent() {
       );
       return;
     }
+    plannedCostSaveInFlightRef.current = true;
     setPlannedCostSaving(true);
     setPlannedCostError(null);
     try {
@@ -3367,6 +3414,7 @@ function useOrdersPageContent() {
     } catch (error) {
       setPlannedCostError(error instanceof Error ? error.message : String(error));
     } finally {
+      plannedCostSaveInFlightRef.current = false;
       setPlannedCostSaving(false);
     }
   }
@@ -3451,6 +3499,7 @@ function useOrdersPageContent() {
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
+    if (createExternalInvoiceInFlightRef.current || externalInvoiceSaving) return;
     if (!selectedOrderId) {
       setExternalInvoiceError(l("orders_error_select_order_first"));
       return;
@@ -3493,6 +3542,7 @@ function useOrdersPageContent() {
       return;
     }
 
+    createExternalInvoiceInFlightRef.current = true;
     setExternalInvoiceSaving(true);
     setExternalInvoiceError(null);
     try {
@@ -3521,6 +3571,7 @@ function useOrdersPageContent() {
           : l("orders_error_create_external_invoice"),
       );
     } finally {
+      createExternalInvoiceInFlightRef.current = false;
       setExternalInvoiceSaving(false);
     }
   }
@@ -3530,8 +3581,13 @@ function useOrdersPageContent() {
     status: ExternalInvoiceStatus,
     paidBy?: ExternalInvoicePaidBy,
   ) {
-    if (!selectedOrderId) return;
+    if (
+      !selectedOrderId
+      || externalInvoiceStatusInFlightRef.current
+      || externalInvoiceUpdatingId !== null
+    ) return;
 
+    externalInvoiceStatusInFlightRef.current = true;
     setExternalInvoiceUpdatingId(externalInvoiceId);
     setDetailError(null);
     try {
@@ -3553,6 +3609,7 @@ function useOrdersPageContent() {
           : message || l("orders_error_update_external_invoice"),
       );
     } finally {
+      externalInvoiceStatusInFlightRef.current = false;
       setExternalInvoiceUpdatingId(null);
     }
   }
@@ -3764,9 +3821,6 @@ function useOrdersPageContent() {
   const detailInvoicesHref = orderDetail
     ? `/invoices?${detailOrderHref}${detailPatientQuery}`
     : "";
-  const detailProvidersHref = detailPatientId
-    ? `/providers?patient=${encodeURIComponent(detailPatientId)}`
-    : "/providers";
   const detailRequiresPatient = Boolean(
     orderDetail && !detailPatientId && detailLeadId,
   );
@@ -4294,326 +4348,85 @@ function useOrdersPageContent() {
                     </Banner>
                   </div>
                 ) : null}
-                <section className="relative rounded-xl border border-border/70 bg-card">
-                  <div className="relative px-3 py-2.5">
-                    <span
-                      className={cn(
-                        "absolute bottom-3 left-0 top-3 w-1 rounded-r-full",
-                        orderAccentClass(orderDetail.phase, orderDetail.status),
-                      )}
-                    />
-                    <div className="min-w-0 pl-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                        <span className="text-[11px] font-semibold text-muted-foreground">
-                          {lang === "de" ? "Auftrag" : "Заказ"}
-                        </span>
-                        <span className="font-mono text-xs font-medium text-foreground">
-                          {orderDetail.order_number}
-                        </span>
-                        <StatusBadge tone={orderStatusTone(orderDetail.status)}>
-                          {orderStatusLabel(orderDetail.status)}
-                        </StatusBadge>
-                        <StatusBadge tone={orderPhaseTone(orderDetail.phase)}>
-                          {phaseLabel(orderDetail.phase)}
-                        </StatusBadge>
-                        <dl className="ml-auto flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                          <div className="flex items-baseline gap-1.5">
-                            <dt>{lang === "de" ? "Auftragssumme" : "Сумма заказа"}</dt>
-                            <dd className="font-mono font-semibold tabular-nums text-foreground">
-                              {formatMoney(orderDetail.total_estimated)}
-                            </dd>
-                          </div>
-                          <div className="flex items-baseline gap-1.5">
-                            <dt>{lang === "de" ? "Leistungen" : "Услуги"}</dt>
-                            <dd className="font-semibold text-foreground">{leistungMetrics.total}</dd>
-                          </div>
-                          <div className="flex items-baseline gap-1.5">
-                            <dt>{lang === "de" ? "Aktualisiert" : "Обновлено"}</dt>
-                            <dd className="font-medium text-foreground">
-                              {formatDateTimeLabel(orderDetail.updated_at)}
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-
-                      <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                        <div className="min-w-0 flex-1 basis-64">
-                          <h1 className="min-w-0 max-w-full break-words text-lg font-semibold leading-tight tracking-tight text-foreground">
-                            {detailSubjectName}
-                          </h1>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {detailSubjectLabel}
-                            {detailSubjectReference && detailSubjectReference !== detailSubjectLabel ? (
-                              <span className="ml-1.5 font-mono text-foreground">
-                                {detailSubjectReference}
-                              </span>
-                            ) : null}
-                          </p>
-                          {permissions.readsOnlyOrderPart ? null : (
-                            <OrderBudgetIndicator
-                              orderId={orderDetail.id}
-                              lang={lang}
-                              refreshKey={`${reloadNonce}:${orderDetail.updated_at}`}
-                              className="mt-0.5"
-                            />
-                          )}
-                        </div>
-
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          {detailSubjectHref ? (
-                            <StaffLink
-                              to={detailSubjectHref}
-                              data-slot="button" data-size="sm" data-variant="default"
-                              className={buttonVariants({ variant: "default", size: "sm" })}
-                            >
-                              <UserRound className="size-3.5" />
-                              {detailSubjectLabel}
-                            </StaffLink>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="default"
-                              size="sm"
-                              className="h-8 rounded-md"
-                              disabled
-                            >
-                              <UserRound className="size-3.5" />
-                              {detailSubjectLabel}
-                            </Button>
-                          )}
-                          <StaffLink
-                            to={detailDocumentsHref}
-                            data-slot="button" data-size="sm" data-variant="default"
-                            className={buttonVariants({ variant: "default", size: "sm" })}
-                          >
-                            <FileText className="size-3.5" />
-                            {l("orders_dokumente")}
-                          </StaffLink>
-                        {permissions.canManagePhase &&
-                        (orderDetail.lifecycle?.allowed_status_transitions?.length ?? 0) > 0 ? (
-                          <OverflowMenu
-                            label={lang === "de" ? "Auftrag verwalten" : "Управление заказом"}
-                            triggerClassName="h-8 rounded-md border-primary bg-primary px-3 text-xs text-primary-foreground hover:bg-primary/90 data-popup-open:bg-primary/90"
-                            triggerContent={
-                              <>
-                                {lang === "de" ? "Auftrag verwalten" : "Управление заказом"}
-                                <ChevronDown aria-hidden className="size-3.5" />
-                              </>
-                            }
-                            items={(orderDetail.lifecycle?.allowed_status_transitions ?? []).map(
-                              (transition) => {
-                                const label =
-                                  transition.status === "active"
-                                    ? lang === "de"
-                                      ? "Fortsetzen"
-                                      : "Продолжить"
-                                    : transition.status === "paused"
-                                      ? lang === "de"
-                                        ? "Pausieren"
-                                        : "Приостановить"
-                                      : transition.status === "completed"
-                                        ? lang === "de"
-                                          ? "Abschließen"
-                                          : "Завершить"
-                                        : lang === "de"
-                                          ? "Stornieren"
-                                          : "Отменить";
-                                const icon =
-                                  statusSaving === transition.status ? (
-                                    <LoaderCircle className="animate-spin" />
-                                  ) : transition.status === "active" ? (
-                                    <Play />
-                                  ) : transition.status === "paused" ? (
-                                    <Pause />
-                                  ) : transition.status === "completed" ? (
-                                    <CheckCircle2 />
-                                  ) : (
-                                    <X />
-                                  );
-                                return {
-                                  key: transition.status,
-                                  label,
-                                  icon,
-                                  disabled:
-                                    statusSaving != null ||
-                                    phaseSaving ||
-                                    transition.blocked,
-                                  detail: transition.blocked
-                                    ? lang === "de"
-                                      ? "blockiert"
-                                      : "заблокировано"
-                                    : undefined,
-                                  title:
-                                    transition.reasons
-                                      .map(localizedBlockingReason)
-                                      .join("\n") || undefined,
-                                  // «blocked» alone says nothing (QA 2026-11-01, R3 BUG-3).
-                                  note: transition.blocked
-                                    ? joinBlockingReasons(
-                                        transition.reasons.map(localizedBlockingReason),
-                                      ) || undefined
-                                    : undefined,
-                                  className:
-                                    transition.status === "cancelled"
-                                      ? "text-destructive data-highlighted:text-destructive [&_svg]:text-destructive"
-                                      : undefined,
-                                  onSelect: () =>
-                                    void handleOrderStatusChange(transition.status),
-                                };
-                              },
-                            )}
-                          />
-                        ) : null}
-                        </div>
-                      </div>
-                    </div>
-
-                    {statusError ? (
-                      <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                        {statusError}
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="rounded-b-xl border-t border-border/70 px-3 py-2">
-                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-                        {/* A finished or cancelled order: the status badge above already says it. */}
-                        {orderNextStep?.kind === "terminal" ? null : (
-                        <StatusChip tone={orderNextStepBlocked ? "warning" : "success"}>
-                          {orderNextStepBlocked ? (
-                            <AlertTriangle className="size-4" />
-                          ) : (
-                            <CheckCircle2 className="size-4" />
-                          )}
-                          <span>
-                            {orderNextStep?.kind === "completion"
-                                ? orderNextStep.blocked
-                                  ? lang === "de"
-                                    ? orderNextStep.reasons.length + " Aufgaben bis zum Abschluss"
-                                    : "До завершения заказа осталось: " + orderNextStep.reasons.length
-                                  : lang === "de"
-                                    ? "Auftrag kann abgeschlossen werden"
-                                    : "Заказ можно завершить"
-                                : orderNextStepBlocked
-                                  ? lang === "de"
-                                    ? orderNextStepReasons.length + " Aufgaben vor dem nächsten Schritt"
-                                    : "До следующего этапа осталось: " + orderNextStepReasons.length
-                                  : lang === "de"
-                                    ? "Bereit für den nächsten Schritt"
-                                    : "Можно переходить к следующему этапу"}
-                          </span>
-                        </StatusChip>
-                        )}
-                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground">
-                            {currentLifecyclePhaseIndex >= 0 ? (
-                              <span>
-                                {lang === "de" ? "Phase" : "Этап"}{" "}
-                                {currentLifecyclePhaseIndex + 1} / {ORDER_PHASES.length}
-                              </span>
-                            ) : null}
-                            {orderNextStep?.kind === "phase" ? (
-                              <span>
-                                {lang === "de" ? "Als Nächstes: " : "Следующий этап: "}
-                                {phaseLabel(orderNextStep.nextPhase)}
-                              </span>
-                            ) : orderNextStep?.kind === "completion" ? (
-                              <span>
-                                {lang === "de"
-                                  ? "Letzte Phase. Abschließen unter „Auftrag verwalten“."
-                                  : "Последний этап. Завершить заказ можно в «Управление заказом»."}
-                              </span>
-                            ) : null}
-                            {orderNextStepBlocked && activeOrderSection !== "gates" ? (
-                              <StaffLink
-                                replace
-                                to={buildOrderWorkspaceHref(orderDetail.id, "gates", patientContextId)}
-                                className="inline-flex items-center gap-0.5 font-medium text-amber-800 hover:underline"
-                              >
-                                {lang === "de" ? "Was noch zu tun ist" : "Что нужно сделать"}
-                                <ChevronRight className="size-3.5" />
-                              </StaffLink>
-                            ) : null}
-                          </p>
-                      </div>
-
-                      {permissions.canManagePhase &&
-                      !detailRequiresPatient &&
-                      orderNextStep?.kind === "phase" &&
-                      orderDetail.lifecycle?.next_stage ? (
-                        <Button
-                          type="button"
-                          variant={orderNextStepBlocked ? "outline" : "default"}
-                          className="h-9 max-w-full rounded-lg whitespace-normal"
-                          onClick={() => void handleAdvancePhase()}
-                          disabled={
-                            phaseSaving ||
-                            statusSaving != null ||
-                            orderDetail.status !== "active" ||
-                            Boolean(nextLifecycleTransition?.blocked)
-                          }
-                        >
-                          {phaseSaving ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                          {lang === "de" ? "Weiter zu" : "Перейти в"}{" "}
-                          {phaseLabel(orderDetail.lifecycle.next_stage)}
-                          <ChevronRight className="size-4" />
-                        </Button>
-                      ) : null}
-                    </div>
-
-                    {phaseError ? (
-                      <div
-                        role="alert"
-                        className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700"
-                      >
-                        {phaseError}
-                      </div>
-                    ) : null}
-                    {orderDetail.status === "active" && orderDetail.process_gates?.estimate_outdated ? (
-                      // The stale-estimate rule (QA 2026-11-11, F3): the signed
-                      // estimate states another sum or other terms than the order.
-                      <div className="mt-3">
-                        <Banner tone="warning" withIcon>
-                          <span data-testid="order-estimate-outdated">
-                            {estimateOutdatedMessage(
-                              orderDetail.process_gates.estimate_outdated,
-                              lang === "de" ? "de" : "ru",
-                              formatMoney,
-                            )}{" "}
-                            {detailContractsHref ? (
-                              <StaffLink to={detailContractsHref} className="font-medium underline">
-                                {lang === "de" ? "Zu den Angeboten" : "К предложениям"}
-                              </StaffLink>
-                            ) : null}
-                          </span>
-                        </Banner>
-                      </div>
-                    ) : null}
-                    {orderDetail.status !== "cancelled" ? (
-                      <div className="mt-3 empty:hidden">
-                        <OrderOutdatedDocuments
-                          orderId={orderDetail.id}
-                          documents={orderDocuments}
-                          lang={lang}
-                          onChanged={() => {
-                            clearApiCache(`/documents?order_id=${orderDetail.id}`);
-                            triggerReload();
-                          }}
-                        />
-                        <OrderExpiringDocuments
-                          orderId={orderDetail.id}
-                          patientId={orderDetail.patient_id}
-                          documents={orderDocuments}
-                          lang={lang}
-                          onChanged={() => {
-                            clearApiCache(`/documents?order_id=${orderDetail.id}`);
-                            triggerReload();
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                </section>
+                <OrderCommandHeader
+                  orderDetail={orderDetail}
+                  orderDocuments={orderDocuments}
+                  lang={lang}
+                  reloadNonce={reloadNonce}
+                  readsOnlyOrderPart={permissions.readsOnlyOrderPart}
+                  canManagePhase={permissions.canManagePhase}
+                  detailRequiresPatient={detailRequiresPatient}
+                  detailSubjectName={detailSubjectName}
+                  detailSubjectLabel={detailSubjectLabel}
+                  detailSubjectReference={detailSubjectReference}
+                  detailSubjectHref={detailSubjectHref}
+                  detailDocumentsHref={detailDocumentsHref}
+                  detailContractsHref={detailContractsHref}
+                  documentsLabel={l("orders_dokumente")}
+                  totalServicesCount={leistungMetrics.total}
+                  orderNextStep={orderNextStep}
+                  orderNextStepReasons={orderNextStepReasons}
+                  orderNextStepBlocked={orderNextStepBlocked}
+                  nextLifecycleTransitionBlocked={Boolean(nextLifecycleTransition?.blocked)}
+                  phaseSaving={phaseSaving}
+                  statusSaving={statusSaving}
+                  phaseError={phaseError}
+                  statusError={statusError}
+                  orderStatusLabel={orderStatusLabel}
+                  phaseLabel={phaseLabel}
+                  localizedBlockingReason={localizedBlockingReason}
+                  formatMoney={formatMoney}
+                  formatDateTimeLabel={formatDateTimeLabel}
+                  onAdvancePhase={() => void handleAdvancePhase()}
+                  onOrderStatusChange={(nextStatus) =>
+                    void handleOrderStatusChange(nextStatus)
+                  }
+                  onOpenSection={(section, sub) =>
+                    staffGo(
+                      buildOrderWorkspaceHref(
+                        orderDetail.id,
+                        section,
+                        patientContextId,
+                        "",
+                        { sub },
+                      ),
+                    )
+                  }
+                  onOpenBlocker={(reason) => {
+                    if (
+                      (isOverageDeclineBlockingReason(reason) ||
+                        isPendingOverageBlockingReason(reason)) &&
+                      detailPatientId
+                    ) {
+                      staffGo(`/patients/${detailPatientId}?tab=invoices`);
+                      return;
+                    }
+                    const targetSection = orderBlockingReasonSection(reason);
+                    const targetSub = orderBlockingReasonSubTab(reason);
+                    const targetStep = orderBlockingReasonPlanningStep(reason);
+                    const targetAnchor =
+                      orderBlockingReasonAnchor(reason) ??
+                      (targetSection === "overview" && reason !== SIGNATURE_RESET_REASON
+                        ? READINESS_GATES_ANCHOR_ID
+                        : null);
+                    if (targetAnchor) {
+                      scrollToOrderAnchor(targetAnchor);
+                    }
+                    staffGo(
+                      buildOrderWorkspaceHref(
+                        orderDetail.id,
+                        targetSection,
+                        patientContextId,
+                        "",
+                        { sub: targetSub, step: targetStep },
+                      ),
+                    );
+                  }}
+                  onDocumentsChanged={() => {
+                    clearApiCache(`/documents?order_id=${orderDetail.id}`);
+                    triggerReload();
+                  }}
+                />
                 <div ref={orderSectionAnchorRef} className="absolute h-0 scroll-mt-2" />
                 {shouldRenderOrderSection("overview") ? (
                   <>
@@ -4739,15 +4552,14 @@ function useOrdersPageContent() {
                             orderDetail.total_estimated,
                             orderDetail.currency,
                           );
-                          // A patient's order whose Einzelauftrag exists: the
-                          // «Устарел» banner above offers its new version, or the
-                          // new version already waits for the signature — a
-                          // second «create a new version» card is noise (QA S3-4).
+                          // While an outdated Einzelauftrag is shown in the
+                          // «Устарел» banner above, suppress the duplicate card;
+                          // once v2 is regenerated (current, unsigned), keep the
+                          // signing reminder visible so v2 is not forgotten.
                           const singleOrderCovered = Boolean(orderDetail.patient_id) && orderDocuments.some(
                             (document) => document.order_id === orderDetail.id
                               && document.generated_template_id === "single_order"
-                              && document.is_latest_version !== false
-                              && document.status !== "archived",
+                              && isOutdatedCurrentVersion(document),
                           );
                           if (note?.tone === "warning" && singleOrderCovered) return null;
                           return note ? (
@@ -4803,23 +4615,76 @@ function useOrdersPageContent() {
                       </div>
                     </SectionCard>
 
-                    {orderDetail.patient_id ? (
-                      <OrderSubscriptionCard orderId={orderDetail.id} orderStatus={orderDetail.status} lang={lang} />
+                    {orderDetail.process_gates ? (
+                      <OrderReadinessGatesCard
+                        orderDetail={orderDetail}
+                        lang={lang}
+                        processGateReadinessApplicable={processGateReadinessApplicable}
+                        signatureResetPending={signatureResetPending}
+                        detailRequiresPatient={detailRequiresPatient}
+                        detailDocumentsHref={detailDocumentsHref}
+                        canManageDebt={canManageDebt}
+                        canManagePhase={permissions.canManagePhase}
+                        processGateForm={processGateForm}
+                        processGateBusy={processGateBusy}
+                        packageCoverageDirty={packageCoverageDirty}
+                        processGateError={processGateError}
+                        selectClassName={selectClassName}
+                        textareaClassName={textareaClassName}
+                        l={l}
+                        debtStatusLabel={debtStatusLabel}
+                        packageCoverageLabel={packageCoverageLabel}
+                        localizedBlockingReason={localizedBlockingReason}
+                        formatMoney={formatMoney}
+                        formatDateLabel={formatDateLabel}
+                        formatDateTimeLabel={formatDateTimeLabel}
+                        onOpenDebtManagement={openDebtManagementSheet}
+                        onOpenCommercialInvoices={() =>
+                          staffGo(
+                            buildOrderWorkspaceHref(
+                              orderDetail.id,
+                              "commercial",
+                              patientContextId,
+                              "",
+                              { sub: "invoices" },
+                            ),
+                          )
+                        }
+                        onProcessGateFormChange={setProcessGateForm}
+                        onSavePackageCoverage={() => void handleSavePackageCoverage()}
+                      />
                     ) : null}
 
-                    <OrderPeriodCard
-                      order={orderDetail}
-                      canEdit={permissions.canManagePhase && !orderStepsLocked}
-                      lang={lang}
-                      onSaved={triggerReload}
-                    />
+                    {orderDetail.patient_id ? (
+                      <OrderSubscriptionCard key={orderDetail.id} orderId={orderDetail.id} orderStatus={orderDetail.status} lang={lang} />
+                    ) : null}
 
-                    <OrderPrepaymentCard
-                      order={orderDetail}
-                      canEdit={permissions.canManagePhase && !orderStepsLocked}
-                      lang={lang}
-                      onSaved={triggerReload}
-                    />
+                    <div className="grid gap-2 @min-[48rem]:grid-cols-2">
+                      <OrderPeriodCard
+                        order={orderDetail}
+                        canEdit={permissions.canManagePhase && !orderStepsLocked}
+                        lang={lang}
+                        onSaved={triggerReload}
+                      />
+
+                      <OrderPrepaymentCard
+                        order={orderDetail}
+                        canEdit={permissions.canManagePhase && !orderStepsLocked}
+                        lang={lang}
+                        onSaved={triggerReload}
+                        advanceInvoiceHref={
+                          detailPatientId
+                            ? buildOrderWorkspaceHref(
+                                orderDetail.id,
+                                "commercial",
+                                patientContextId,
+                                "",
+                                { sub: "invoices" },
+                              )
+                            : null
+                        }
+                      />
+                    </div>
 
                     <SectionCard
                       icon={Wallet}
@@ -4836,14 +4701,16 @@ function useOrdersPageContent() {
                                 staffGo(
                                   buildOrderWorkspaceHref(
                                     orderDetail.id,
-                                    "services",
+                                    "commercial",
                                     patientContextId,
+                                    "",
+                                    { sub: "services" },
                                   ),
                                 )
                               }
                             >
                               <WalletCards className="size-3.5" />
-                              {lang === "de" ? "Leistungen" : "Услуги и стоимость"}
+                              {lang === "de" ? "Leistungen & KV" : "Услуги и сметы"}
                             </Button>
                             <Button
                               type="button"
@@ -4854,14 +4721,16 @@ function useOrdersPageContent() {
                                 staffGo(
                                   buildOrderWorkspaceHref(
                                     orderDetail.id,
-                                    "invoices",
+                                    "commercial",
                                     patientContextId,
+                                    "",
+                                    { sub: "invoices" },
                                   ),
                                 )
                               }
                             >
                               <ReceiptText className="size-3.5" />
-                              {lang === "de" ? "Eingangsrechnungen" : "Входящие счета"}
+                              {lang === "de" ? "Rechnungen" : "Счета по заказу"}
                             </Button>
                           </>
                         ) : undefined
@@ -4935,1578 +4804,163 @@ function useOrdersPageContent() {
                             </Banner>
                           ) : null}
 
-                          <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
-                            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 bg-muted/15 px-4 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                              <span>
-                                {lang === "de"
-                                  ? "Vollständige Finanzübersicht"
-                                  : "Показать полный финансовый расчёт"}
-                              </span>
-                              <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-                            </summary>
-
-                            <div className="space-y-5 border-t border-border/60 p-4">
-                              {orderEconomics.warnings.length > 0 ? (
-                                <Banner tone="warning" withIcon>
-                                  <div className="space-y-1">
-                                    {orderEconomics.warnings.map((warning) => (
-                                      <div key={warning}>
-                                        {warning === "external_invoice_currency_mismatch"
-                                          ? lang === "de"
-                                            ? "Mindestens eine Partnerrechnung hat eine andere Währung. Die Marge wird deshalb nicht berechnet."
-                                            : "Хотя бы один счёт партнёра имеет другую валюту. Поэтому маржа не рассчитывается."
-                                          : warning === "order_service_currency_mismatch"
-                                            ? lang === "de"
-                                              ? "Mindestens eine Leistung hat eine andere Währung als der Auftrag. Planwerte und Marge werden nicht berechnet."
-                                              : "Хотя бы одна услуга имеет другую валюту, чем заказ. Плановые суммы и маржа не рассчитываются."
-                                            : warning === "order_service_amount_mismatch"
-                                              ? lang === "de"
-                                                ? "Mindestens eine Leistung enthält einen nicht unterstützten Betrag. Planwerte und Marge werden nicht berechnet."
-                                                : "Хотя бы одна услуга содержит неподдерживаемую сумму. Плановые значения и маржа не рассчитываются."
-                                              : warning === "external_invoice_amount_mismatch"
-                                                ? lang === "de"
-                                                  ? "Bei mindestens einer Partnerrechnung stimmen Nettobetrag, Mehrwertsteuer und Bruttobetrag nicht überein."
-                                                  : "Хотя бы в одном счёте партнёра сумма без налога, налог и сумма с налогом не совпадают."
-                                                : warning === "unassigned_external_costs"
-                                                  ? lang === "de"
-                                                    ? "Partnerkosten ohne Leistungszuordnung: " +
-                                                      formatOptionalMoney(
-                                                        orderEconomics.unassigned_external_cost_gross,
-                                                        orderEconomics.currency,
-                                                      ) +
-                                                      ". Ordnen Sie die Partnerrechnung unter «Eingangsrechnungen» einer Auftragsleistung zu."
-                                                    : "Затраты на партнёров без привязки к услуге: " +
-                                                      formatOptionalMoney(
-                                                        orderEconomics.unassigned_external_cost_gross,
-                                                        orderEconomics.currency,
-                                                      ) +
-                                                      ". Привяжите счёт партнёра к позиции заказа во «Входящих счетах»."
-                                                  : warning === "unbilled_patient_receivable"
-                                                    ? lang === "de"
-                                                      ? "Ein Teil der vom Patienten zu erstattenden Partnerkosten ist noch keiner Patientenrechnung zugeordnet."
-                                                      : "Часть затрат, подлежащих возмещению пациентом, ещё не связана со счётом пациента."
-                                                    : lang === "de"
-                                                      ? "Ein Teil des abgerechneten Erlöses gehört weder zu einer Auftragsleistung noch zu einer Concierge-Leistung oder einem weiterberechneten Beleg – meist eine freie Rechnungszeile, z. B. Mehrverbrauch aus dem Tarif. Prüfen Sie die Rechnungszeilen dieses Auftrags; gehört die Zeile zu einer Leistung, legen Sie sie im Auftrag an."
-                                                      : "Часть выставленного дохода не относится ни к услуге заказа, ни к услуге Concierge, ни к перевыставленному чеку — обычно это свободная строка счёта, например превышение по тарифу. Проверьте строки счетов этого заказа; если строка относится к услуге, добавьте её в заказ."}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </Banner>
-                              ) : null}
-
-                              <div className="grid min-w-0 gap-5 @min-[64rem]:grid-cols-2">
-                                <div className="min-w-0">
-                                  <h3 className="text-sm font-semibold text-foreground">
-                                    <SectionHeading icon={ClipboardList}>{lang === "de" ? "Plan" : "План"}</SectionHeading>
-                                  </h3>
-                                  <dl className="mt-2 grid gap-2 @min-[30rem]:grid-cols-2">
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Erlös ohne MwSt." : "Доход без налога"}
-                                      value={formatMoney(
-                                        orderEconomics.planned.revenue_net,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Erlös mit MwSt." : "Доход с налогом"}
-                                      value={formatMoney(
-                                        orderEconomics.planned.revenue_gross,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    {orderEconomics.margin_visible ? (
-                                      <>
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "Partnerkosten ohne MwSt." : "Затраты на партнёров"}
-                                          value={formatOptionalMoney(
-                                            orderEconomics.planned.partner_cost_net,
-                                            orderEconomics.currency,
-                                          )}
-                                        />
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "Marge ohne MwSt." : "Плановая маржа"}
-                                          value={formatOptionalMoney(
-                                            orderEconomics.planned.margin_net,
-                                            orderEconomics.currency,
-                                          )}
-                                        />
-                                      </>
-                                    ) : null}
-                                    {Number(orderEconomics.planned.passthrough_revenue_net ?? 0) > 0 ? (
-                                      <OrderFinancialMetric
-                                        label={
-                                          lang === "de"
-                                            ? "Davon Durchlaufposten (ohne Marge)"
-                                            : "В т. ч. транзитные позиции (вне маржи)"
-                                        }
-                                        value={formatMoney(
-                                          orderEconomics.planned.passthrough_revenue_net,
-                                          orderEconomics.currency,
-                                        )}
-                                      />
-                                    ) : null}
-                                  </dl>
-                                </div>
-
-                                <div className="min-w-0">
-                                  <h3 className="text-sm font-semibold text-foreground">
-                                    <SectionHeading icon={Activity}>{lang === "de" ? "Aktueller Stand" : "Фактическое состояние"}</SectionHeading>
-                                  </h3>
-                                  <dl className="mt-2 grid gap-2 @min-[30rem]:grid-cols-2">
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Berechneter Erlös ohne MwSt." : "Выставленный доход"}
-                                      value={formatMoney(
-                                        orderEconomics.actual.recognized_revenue_net,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    {Number(orderEconomics.actual.passthrough_revenue_net ?? 0) > 0 ? (
-                                      <OrderFinancialMetric
-                                        label={
-                                          lang === "de"
-                                            ? "Davon Durchlaufposten (ohne Marge)"
-                                            : "В т. ч. транзитные позиции (вне маржи)"
-                                        }
-                                        value={formatMoney(
-                                          orderEconomics.actual.passthrough_revenue_net,
-                                          orderEconomics.currency,
-                                        )}
-                                      />
-                                    ) : null}
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Vom Patienten erhalten" : "Получено от пациента"}
-                                      value={formatMoney(
-                                        orderEconomics.actual.patient_cash_collected_gross,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Offen beim Patienten" : "Осталось получить"}
-                                      value={formatMoney(
-                                        orderEconomics.actual.patient_open_gross ??
-                                          orderEconomics.actual.invoice_outstanding_gross,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={t.finance_order_open_invoices}
-                                      value={formatMoney(
-                                        orderEconomics.actual.invoice_outstanding_gross,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={t.finance_order_advance_available}
-                                      value={formatMoney(
-                                        orderEconomics.actual.advance_available_gross ?? 0,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={t.finance_order_patient_credit}
-                                      value={formatMoney(
-                                        orderEconomics.actual.patient_credit_gross ?? 0,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    <OrderFinancialMetric
-                                      label={lang === "de" ? "Direkt an Partner bezahlt" : "Пациент оплатил партнёру"}
-                                      value={formatMoney(
-                                        orderEconomics.actual.paid_directly_by_patient_gross,
-                                        orderEconomics.currency,
-                                      )}
-                                    />
-                                    {orderEconomics.margin_visible ? (
-                                      <>
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "Tatsächliche Partnerkosten" : "Фактические затраты"}
-                                          value={formatOptionalMoney(
-                                            orderEconomics.actual.partner_cost_net,
-                                            orderEconomics.currency,
-                                          )}
-                                        />
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "An Partner bezahlt" : "Оплачено партнёрам"}
-                                          value={formatOptionalMoney(
-                                            orderEconomics.actual.paid_to_partner_gross,
-                                            orderEconomics.currency,
-                                          )}
-                                        />
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "Noch an Partner zu zahlen" : "Осталось выплатить партнёрам"}
-                                          value={formatOptionalMoney(
-                                            orderEconomics.actual.unpaid_to_partner_gross,
-                                            orderEconomics.currency,
-                                          )}
-                                        />
-                                        <OrderFinancialMetric
-                                          label={lang === "de" ? "Tatsächliche Marge" : "Фактическая маржа"}
-                                          value={
-                                            // Without any recorded cost a «100 %» margin says
-                                            // nothing (QA 2026-11-16, verify-B fix-70 item).
-                                            !Number(orderEconomics.actual.partner_cost_net ?? 0)
-                                              && !Number(orderEconomics.actual.paid_to_partner_gross ?? 0)
-                                              ? "—"
-                                              : orderEconomics.economics_valid
-                                              ? formatMoney(
-                                                  orderEconomics.actual.margin_net,
-                                                  orderEconomics.currency,
-                                                ) +
-                                                " (" +
-                                                formatNumber(
-                                                  orderEconomics.actual.margin_percent,
-                                                  locale,
-                                                ) +
-                                                "%)"
-                                              : lang === "de"
-                                                ? "Nicht berechenbar"
-                                                : "Нельзя рассчитать"
-                                          }
-                                        />
-                                      </>
-                                    ) : null}
-                                  </dl>
-                                </div>
-                              </div>
-
-                              <OrderEconomicsTable
-                                economics={orderEconomics}
-                                lang={lang}
-                                formatMoney={formatOptionalMoney}
-                              />
-                            </div>
-                          </details>
+                          <div className="flex justify-end">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 rounded-md text-xs"
+                              onClick={() =>
+                                staffGo(
+                                  buildOrderWorkspaceHref(
+                                    orderDetail.id,
+                                    "commercial",
+                                    patientContextId,
+                                    "",
+                                    { sub: "invoices" },
+                                  ),
+                                )
+                              }
+                            >
+                              {lang === "de"
+                                ? "Vollständige Wirtschaftlichkeit & Rechnungen öffnen"
+                                : "Открыть полную экономику и счета"}
+                              <ChevronRight className="size-3.5" />
+                            </Button>
+                          </div>
                         </div>
                       ) : null}
                     </SectionCard>
                   </>
                 ) : null}
-                {shouldRenderOrderSection("pipeline") ? (
-                    <OrderPipelinePanel
-                      orderId={orderDetail.id}
-                      lang={lang}
-                      reloadNonce={reloadNonce}
-                      appointmentsHref={detailAppointmentsHref}
-                      newAppointmentHref={detailNewAppointmentHref}
-                      providersHref={detailProvidersHref}
-                      invoicesHref={detailInvoicesHref}
-                      onOpenSection={(section) =>
-                        staffGo(buildOrderWorkspaceHref(orderDetail.id, section, patientContextId))
-                      }
-                    />
-                ) : null}
-
-                {shouldRenderOrderSection("gates") ? (
-                  <SectionCard
-                    icon={Waypoints}
-                    title={lang === "de" ? "Phasen des Auftrags" : "Этапы заказа"}
-                  >
-                    <div className="grid gap-2 @min-[28rem]:grid-cols-3 @min-[38rem]:grid-cols-5">
-                      {ORDER_PHASES.map((phase, index) => {
-                        const isCurrent = phase === orderDetail.phase;
-                        const isCompleted =
-                          currentLifecyclePhaseIndex >= 0 &&
-                          index < currentLifecyclePhaseIndex;
-                        return (
-                          <div
-                            key={phase}
-                            aria-current={isCurrent ? "step" : undefined}
-                            className={cn(
-                              "flex min-w-0 items-center gap-2 rounded-lg px-3 py-2",
-                              isCurrent
-                                ? "bg-muted text-foreground"
-                                : isCompleted
-                                  ? "text-emerald-700"
-                                  : "text-muted-foreground",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "flex size-4 shrink-0 items-center justify-center text-xs font-medium",
-                                isCompleted
-                                  ? "text-emerald-700"
-                                  : isCurrent
-                                    ? "text-foreground"
-                                    : "text-muted-foreground",
-                              )}
-                            >
-                              {isCompleted ? (
-                                <CheckCircle2 className="size-3.5" />
-                              ) : (
-                                index + 1
-                              )}
-                            </span>
-                            <span className="min-w-0 break-words text-xs font-medium leading-4">
-                              {phaseLabel(phase)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {orderNextStepBlocked ? (
-                      <div className="mt-2 overflow-hidden rounded-xl border border-amber-200 bg-card">
-                        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-amber-200 bg-amber-50/70 px-3 py-2">
-                          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                            <SectionHeading icon={ListTodo}>{lang === "de" ? "Was noch zu erledigen ist" : "Что ещё нужно сделать"}</SectionHeading>
-                          </h3>
-                          <Badge
-                            variant="outline"
-                            className="rounded-full border-amber-300 bg-white text-amber-900"
-                          >
-                            {orderNextStepReasons.length}
-                          </Badge>
-                        </div>
-                        <ol className="divide-y divide-border/60">
-                          {orderNextStepReasons.map((reason, index) => {
-                            const targetSection = orderBlockingReasonSection(reason);
-                            const targetAnchor = orderBlockingReasonAnchor(reason);
-                            return (
-                              <li key={reason}>
-                                <button
-                                  type="button"
-                                  className="group flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-amber-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500"
-                                  onClick={() => {
-                                    // Patient billing is settled on the invoices
-                                    // page; the order itself only lists supplier
-                                    // invoices.
-                                    if (isPatientInvoiceBlockingReason(reason)) {
-                                      staffGo(detailInvoicesHref);
-                                      return;
-                                    }
-                                    // An overage without a price is declined on
-                                    // the patient's invoices tab.
-                                    if (isOverageDeclineBlockingReason(reason) && detailPatientId) {
-                                      staffGo(`/patients/${detailPatientId}?tab=invoices`);
-                                      return;
-                                    }
-                                    // A blocker with its own control (the
-                                    // follow-up milestone planner) scrolls to that
-                                    // control once the section has rendered it;
-                                    // otherwise the section opens from its top.
-                                    if (targetAnchor) {
-                                      scrollToOrderAnchor(targetAnchor);
-                                    }
-                                    staffGo(
-                                      buildOrderWorkspaceHref(
-                                        orderDetail.id,
-                                        targetSection,
-                                        patientContextId,
-                                      ),
-                                    );
-                                  }}
-                                >
-                                  <span className="flex size-4 shrink-0 items-center justify-center text-xs font-semibold text-amber-900">
-                                    {index + 1}
-                                  </span>
-                                  <span className="min-w-0 flex-1 text-sm font-medium leading-5 text-foreground">
-                                    {localizedBlockingReason(reason)}
-                                  </span>
-                                  <span className="hidden shrink-0 items-center gap-1 text-xs font-semibold text-amber-800 sm:flex">
-                                    {lang === "de" ? "Öffnen" : "Открыть"}
-                                    <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-                                  </span>
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ol>
-                      </div>
-                    ) : orderNextStep?.kind === "phase" || orderNextStep?.kind === "completion" ? (
-                      <div className="mt-2 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900">
-                        <CheckCircle2 className="size-4 shrink-0" />
-                        {orderNextStep.kind === "completion"
-                          ? lang === "de"
-                            ? "Alle erforderlichen Aufgaben für den Abschluss sind erledigt."
-                            : "Все обязательные пункты для завершения заказа выполнены."
-                          : lang === "de"
-                            ? "Alle erforderlichen Aufgaben für den nächsten Schritt sind erledigt."
-                            : "Все обязательные пункты для перехода выполнены."}
-                      </div>
-                    ) : null}
-                  </SectionCard>
-                ) : null}
-
-                {shouldRenderOrderSection("gates") && orderDetail.process_gates ? (
-                  <section className="rounded-lg border border-border/70 bg-card p-3">
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
-                        <h2 className={tokens.text.sectionTitle}>
-                          <SectionHeading icon={ListChecks}>{l("orders_prozess_gates")}</SectionHeading>
-                        </h2>
-                      </div>
-                    </div>
-                    <div className="mt-3 space-y-3">
-                      <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
-                        {/* This gate is only the signatures and the debt hold;
-                            the move to execution also needs the planning, so
-                            its label names what it checks (QA 2026-11-10). */}
-                        <OrderSummaryLine
-                          label={l("orders_durchfuhrungsfreigabe")}
-                          value={
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "rounded-full",
-                                !processGateReadinessApplicable && !signatureResetPending
-                                  ? "border-border bg-muted/50 text-muted-foreground"
-                                  : orderDetail.process_gates.execution_ready
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-rose-200 bg-rose-50 text-rose-700",
-                              )}
-                            >
-                              {signatureResetPending
-                                ? l("orders_blockiert")
-                                : !processGateReadinessApplicable
-                                ? l("orders_nicht_verfugbar")
-                                : orderDetail.process_gates.execution_ready
-                                  ? l("orders_bereit")
-                                  : l("orders_blockiert")}
-                            </Badge>
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_debt_workflow")}
-                          value={
-                            debtStatusLabel(
-                              orderDetail.process_gates.debt_management
-                                ?.effective_status ?? "not_required",
-                            )
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_paketdeckung")}
-                          value={packageCoverageLabel(
-                            orderDetail.process_gates.package_coverage_status,
-                          )}
-                        />
-                        {orderDetail.process_gates.payment_tracking ? (
-                          <OrderSummaryLine
-                            label={lang === "de" ? "Vorauszahlung" : "Предоплата"}
-                            className="md:col-span-2"
-                            value={`${paymentStatusLabel(orderDetail.process_gates.payment_tracking.status, lang)} · ${formatMoney(prepaymentGateAmount(orderDetail.process_gates.payment_tracking), orderDetail.process_gates.payment_tracking.currency)}${orderDetail.process_gates.payment_tracking.due_at ? ` · ${lang === "de" ? "zahlbar bis" : "срок оплаты"} ${formatDateLabel(orderDetail.process_gates.payment_tracking.due_at)}` : ""}`}
-                          />
-                        ) : null}
-                        <OrderSummaryLine
-                          label={lang === "de" ? "Zahlungsnachverfolgung" : "Контроль оплат"}
-                          className="md:col-span-2"
-                          value={
-                              orderDetail.process_gates.debt_management
-                                ?.attention_reason
-                              ? localizedBlockingReason(
-                                    orderDetail.process_gates.debt_management
-                                      .attention_reason,
-                                )
-                              : orderDetail.process_gates.overdue_invoice_count > 0
-                                ? `${l("orders_uberfallige_rechnung_en")}: ${orderDetail.process_gates.overdue_invoice_count}`
-                                : l("orders_keine_uberfalligen_forderungen")
-                          }
-                        />
-                      </div>
-
-                      {(processGateReadinessApplicable || signatureResetPending) &&
-                      orderDetail.process_gates.blocking_reasons.length > 0 ? (
-                        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                          <div className="font-medium">
-                            {l("orders_blockierende_grunde")}
-                          </div>
-                          <ul className="mt-2 space-y-1">
-                            {orderDetail.process_gates.blocking_reasons
-                              .filter((reason) => processGateReadinessApplicable || reason === SIGNATURE_RESET_REASON)
-                              .map((reason) => (
-                                <li key={reason}>
-                                  {reason === SIGNATURE_RESET_REASON ? (
-                                    <StaffLink
-                                      to={buildOrderWorkspaceHref(orderDetail.id, "overview", patientContextId)}
-                                      className="underline-offset-2 hover:underline"
-                                    >
-                                      • {localizedBlockingReason(reason)}
-                                    </StaffLink>
-                                  ) : (
-                                    <>• {localizedBlockingReason(reason)}</>
-                                  )}
-                                </li>
-                              ))}
-                          </ul>
-                        </div>
-                      ) : null}
-
-                      {processGateError ? (
-                        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                          {processGateError}
-                        </div>
-                      ) : null}
-
-                      {detailRequiresPatient ? (
-                        <EmptyState
-                          title={
-                            lang === "de"
-                              ? "Patient wurde noch nicht angelegt"
-                              : "Пациент ещё не создан"
-                          }
-                          description={
-                            lang === "de"
-                              ? "Patientenbezogene Prozessfreigaben werden nach der Konvertierung des Leads verfügbar."
-                              : "Процессные статусы пациента станут доступны после конвертации лида."
-                          }
-                        />
-                      ) : (
-                        <div className="grid gap-4">
-                        <div className="overflow-hidden rounded-2xl border border-border bg-card">
-                          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold text-foreground">
-                                <SectionHeading icon={Wallet}>{l("orders_debt_management")}</SectionHeading>
-                              </div>
-                            </div>
-                            {canManageDebt ? (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-8 rounded-lg"
-                                onClick={openDebtManagementSheet}
-                              >
-                                <ArrowUpRight className="size-3.5" />
-                                {lang === "de" ? "Bearbeiten" : "Редактировать"}
-                              </Button>
-                            ) : null}
-                          </div>
-
-                          <dl className="grid gap-x-6 gap-y-3 px-4 py-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_debt_status")}</dt>
-                              <dd className="mt-1">
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    "whitespace-nowrap rounded-full",
-                                    statusClassName(
-                                      orderDetail.process_gates.debt_management
-                                        ?.effective_status ?? "not_required",
-                                    ),
-                                  )}
-                                >
-                                  {debtStatusLabel(
-                                    orderDetail.process_gates.debt_management
-                                      ?.effective_status ?? "not_required",
-                                  )}
-                                </Badge>
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_owner")}</dt>
-                              <dd className="mt-1 break-words font-medium text-foreground">
-                                {orderDetail.process_gates.debt_management
-                                  ?.owner_name ?? l("orders_nicht_zugewiesen")}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_uberfallig_2")}</dt>
-                              <dd className="mt-1 font-mono font-semibold tabular-nums text-foreground">
-                                {orderDetail.process_gates.overdue_invoice_count}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_open_balance")}</dt>
-                              <dd className="mt-1 font-mono font-semibold tabular-nums text-foreground">
-                                {formatMoney(
-                                  orderDetail.process_gates.debt_management
-                                    ?.outstanding_balance ??
-                                    orderDetail.process_gates.outstanding_balance ??
-                                    0,
-                                )}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_letzter_kontakt")}</dt>
-                              <dd className="mt-1 text-foreground">
-                                {formatDateTimeLabel(orderDetail.process_gates.debt_management?.last_contact_at)}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_nachstes_review")}</dt>
-                              <dd className="mt-1 text-foreground">
-                                {formatDateTimeLabel(orderDetail.process_gates.debt_management?.next_review_at)}
-                              </dd>
-                            </div>
-                            <div className="min-w-0">
-                              <dt className="font-medium text-muted-foreground">{l("orders_erledigt")}</dt>
-                              <dd className="mt-1 text-foreground">
-                                {formatDateTimeLabel(orderDetail.process_gates.debt_management?.resolved_at)}
-                              </dd>
-                            </div>
-                          </dl>
-
-                          {orderDetail.process_gates.debt_management?.note ? (
-                            <div className="border-t border-border px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-                              <span className="font-medium text-foreground">{l("orders_debt_notiz")}:</span>{" "}
-                              {orderDetail.process_gates.debt_management.note}
-                            </div>
-                          ) : null}
-                        </div>
-
-                        {permissions.canManagePhase ? (
-                          <div className="rounded-2xl border border-border p-4">
-                            <div className="text-sm font-semibold text-foreground">
-                              <SectionHeading icon={PackageCheck}>{l("orders_paketdeckung")}</SectionHeading>
-                            </div>
-                            <div className="mt-4 space-y-3">
-                              <NativeComboboxSelect
-                                value={processGateForm.packageCoverageStatus}
-                                onChange={(event) =>
-                                  setProcessGateForm((current) => ({
-                                    ...current,
-                                    packageCoverageStatus: event.target.value as OrderProcessGateFormState["packageCoverageStatus"],
-                                  }))
-                                }
-                                className={selectClassName}
-                              >
-                                <option value="unknown">{packageCoverageLabel("unknown")}</option>
-                                <option value="covered">{packageCoverageLabel("covered")}</option>
-                                <option value="not_covered">{packageCoverageLabel("not_covered")}</option>
-                              </NativeComboboxSelect>
-                              <textarea
-                                value={processGateForm.packageCoverageNote}
-                                onChange={(event) =>
-                                  setProcessGateForm((current) => ({
-                                    ...current,
-                                    packageCoverageNote: event.target.value,
-                                  }))
-                                }
-                                className={textareaClassName}
-                                placeholder={l("orders_notiz_zur_paketdeckung")}
-                              />
-                              <div className="flex justify-end">
-                                <Button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleSavePackageCoverage()
-                                  }
-                                  disabled={processGateBusy || !packageCoverageDirty}
-                                >
-                                  {processGateBusy ? (
-                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                  ) : null}
-                                  {l("orders_paket_gate_speichern")}
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-                        ) : null}
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                ) : null}
 
                 {shouldRenderOrderSection("planning") && orderDetail.planning_preparation ? (
-                  <section className="@container rounded-lg border border-border/70 bg-card p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2 className={tokens.text.sectionTitle}>
-                          <SectionHeading icon={CalendarRange}>{l("orders_planung_und_vorbereitung")}</SectionHeading>
-                        </h2>
-                      </div>
-                      {detailNewAppointmentHref ? (
-                        <StaffLink
-                          to={detailNewAppointmentHref}
-                          data-slot="button" data-variant="default" data-size="sm" className={buttonVariants({ size: "sm" })}
-                        >
-                          <Plus className="size-4" />{t.appointments_new}
-                        </StaffLink>
-                      ) : null}
-                    </div>
-                    <div className="mt-3 space-y-2">
-                      <div className="grid items-start gap-x-4 gap-y-2 @min-[28rem]:grid-cols-2 @min-[42rem]:grid-cols-3">
-                        <PlanningMetric
-                          className="flex flex-wrap items-center gap-2 @min-[28rem]:col-span-2 @min-[42rem]:col-span-3"
-                          label={l("orders_planungsfreigabe")}
-                          value={
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "rounded-full",
-                                !planningReadinessApplicable
-                                  ? "border-border bg-muted/50 text-muted-foreground"
-                                  : orderDetail.planning_preparation.planning_ready
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-amber-200 bg-amber-50 text-amber-700",
-                              )}
-                            >
-                              {!planningReadinessApplicable
-                                ? l("orders_nicht_verfugbar")
-                                : orderDetail.planning_preparation.planning_ready
-                                  ? l("orders_bereit")
-                                  : l("orders_blockiert")}
-                            </Badge>
+                  <OrderPlanningWorkspace
+                    orderDetail={orderDetail}
+                    lang={lang}
+                    reloadNonce={reloadNonce}
+                    activeStep={activePlanningStep}
+                    planningReadinessApplicable={planningReadinessApplicable}
+                    canManagePhase={permissions.canManagePhase}
+                    canReleaseOrderPlan={canReleaseOrderPlan}
+                    canDraftOrderPlan={canDraftOrderPlan}
+                    canEditPlanAgreement={
+                      permissions.canManagePhase &&
+                      !orderStepsLocked &&
+                      (user?.role === "ceo" || user?.role === "patient_manager")
+                    }
+                    orderStepsLocked={orderStepsLocked}
+                    interpretersByDayShown={interpretersByDayShown}
+                    interpreterDaysEmpty={interpreterDaysEmpty}
+                    detailPatientId={detailPatientId}
+                    detailLeadId={detailLeadId}
+                    detailAppointmentsHref={detailAppointmentsHref}
+                    detailNewAppointmentHref={detailNewAppointmentHref}
+                    detailDocumentsHref={detailDocumentsHref}
+                    newAppointmentLabel={t.appointments_new}
+                    planningForm={planningForm}
+                    planningBusy={planningBusy}
+                    planningError={planningError}
+                    selectClassName={selectClassName}
+                    checkboxClass={checkboxClass}
+                    l={l}
+                    treatmentPlanStatusLabel={treatmentPlanStatusLabel}
+                    preparationDocumentStatusLabel={preparationDocumentStatusLabel}
+                    interpreterBriefingStatusLabel={interpreterBriefingStatusLabel}
+                    localizedBlockingReason={localizedBlockingReason}
+                    onStepChange={(step) =>
+                      syncQuery({
+                        section: "planning",
+                        step: step === "appointments" ? null : step,
+                      })
+                    }
+                    onScrollToAnchor={scrollToOrderAnchor}
+                    onNavigate={staffGo}
+                    onReload={triggerReload}
+                    onInterpreterDaysEmptyChange={setInterpreterDaysEmpty}
+                    onAddToEstimate={
+                      permissions.canAddLeistung && !orderStepsLocked
+                        ? (appointment) => {
+                            setLeistungError(null);
+                            const base = {
+                              ...blankLeistungForm(),
+                              quantity: "1",
+                              providerId: appointment.provider_id ?? "",
+                              doctorId: appointment.doctor_id ?? "",
+                              currency: orderDetail.currency || "EUR",
+                            };
+                            setLeistungForm(base);
+                            setLeistungAppointmentId(appointment.id);
+                            const organisation = agencyServices.find(
+                              (item) =>
+                                item.service_key === "treatment_organization" &&
+                                item.is_active !== false,
+                            );
+                            if (organisation) {
+                              applyCatalogServiceToLeistungForm(organisation.id, base);
+                            } else {
+                              setLeistungForm({
+                                ...base,
+                                description: appointment.title?.trim() ?? "",
+                              });
+                            }
+                            setLeistungOpen(true);
                           }
-                        />
-                        {/* Before the planning phase the gate is not checked yet;
-                            what it will still need is listed right here (the
-                            block below lists it once the gate applies). */}
-                        {!planningReadinessApplicable &&
-                        orderDetail.phase === "discovery" &&
-                        orderDetail.planning_preparation.blocking_reasons.length > 0 ? (
-                          <div
-                            data-testid="order-planning-readiness-reasons"
-                            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-900 @min-[28rem]:col-span-2 @min-[42rem]:col-span-3"
-                          >
-                            <div className="font-medium text-foreground">
-                              {lang === "de"
-                                ? "Für die Planungsfreigabe fehlt noch:"
-                                : "Для готовности планирования ещё нужно:"}
-                            </div>
-                            <ul className="mt-0.5 space-y-0.5">
-                              {orderDetail.planning_preparation.blocking_reasons.map((reason) => (
-                                <li key={reason}>• {localizedBlockingReason(reason)}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
-                        <PlanningMetric
-                          label={l("orders_behandlungsplan")}
-                          value={
-                            treatmentPlanStatusLabel(
-                              orderDetail.planning_preparation
-                                .treatment_plan_status,
-                            )
-                          }
-                        />
-                        <PlanningMetric
-                          label={l("orders_medizinische_termine")}
-                          value={
-                            orderDetail.planning_preparation.medical_required ?? true
-                              ? l("orders_planning_medical_confirmed_summary", {
-                                  confirmed:
-                                    orderDetail.planning_preparation.medical_confirmed,
-                                  total: orderDetail.planning_preparation.medical_total,
-                                })
-                              : l("orders_nicht_erforderlich")
-                          }
-                        />
-                        <PlanningMetric
-                          label={l("orders_vorbereitungsunterlagen")}
-                          value={
-                            preparationDocumentStatusLabel(
-                              orderDetail.planning_preparation
-                                .preparation_documents_status,
-                            )
-                          }
-                        />
-                        <PlanningMetric
-                          label={l("orders_nicht_medizinischer_ablauf")}
-                          value={
-                            orderDetail.planning_preparation
-                              .non_medical_required
-                              ? l("orders_planning_non_medical_confirmed_summary", {
-                                  confirmed:
-                                    orderDetail.planning_preparation
-                                      .non_medical_confirmed,
-                                  total:
-                                    orderDetail.planning_preparation
-                                      .non_medical_total,
-                                })
-                              : orderDetail.planning_preparation.non_medical_total > 0
-                                ? // The flag is the staff's planning setting
-                                  // (not derived from the appointments): say
-                                  // that the plan holds such visits anyway.
-                                  <span data-testid="order-planning-non-medical-hint">
-                                    {l("orders_nicht_erforderlich")}
-                                    <span className="mt-2 block rounded-lg bg-amber-50 px-2.5 py-2 text-xs font-normal leading-5 text-amber-900">
-                                      {lang === "de"
-                                        ? `Im Plan: ${orderDetail.planning_preparation.non_medical_total} nicht-medizinische(r) Termin(e). Sollen sie vor der Durchführung bestätigt sein, „${l("orders_nicht_medizinische_leistungen_sind_erforderlich")}“ einschalten.`
-                                        : `В плане немедицинских приёмов: ${orderDetail.planning_preparation.non_medical_total}. Если их нужно подтвердить до исполнения, включите «${l("orders_nicht_medizinische_leistungen_sind_erforderlich")}».`}
-                                    </span>
-                                  </span>
-                                : l("orders_nicht_erforderlich")
-                          }
-                        />
-                        <PlanningMetric
-                          label={l("orders_dolmetscher")}
-                          value={interpreterPlanningLine(
-                            orderDetail.planning_preparation,
-                            l,
-                          )}
-                        />
-                        <PlanningMetric
-                          label={l("orders_dolmetscher_briefing")}
-                          value={
-                            interpreterBriefingStatusLabel(
-                              orderDetail.planning_preparation
-                                .interpreter_briefing_status,
-                            )
-                          }
-                        />
-                        <PlanningMetric
-                          label={l("orders_letzter_meilenstein")}
-                          value={
-                            orderDetail.planning_preparation.plan_finalized_at
-                              ? <span className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700"><CalendarClock className="size-3.5" />{l("orders_plan")} {formatDateTimeLabel(orderDetail.planning_preparation.plan_finalized_at)}</span>
-                              : l("orders_noch_kein_planungsmeilenstein")
-                          }
-                        />
-                      </div>
-
-                      {/* The blocks below carry the ids an open point of
-                          «Что ещё нужно сделать» scrolls to (blocking-reasons.ts). */}
-                      <div id={PLANNING_ANCHOR_IDS.appointments} className="scroll-mt-4 empty:hidden">
-                      <OrderPlannedAppointments
-                        orderId={orderDetail.id}
-                        lang={lang}
-                        reloadNonce={reloadNonce}
-                        appointmentsHref={detailAppointmentsHref}
-                        canReleasePlan={canReleaseOrderPlan}
-                        canPlan={Boolean(detailNewAppointmentHref)}
-                        canDraft={canDraftOrderPlan}
-                        onAddToEstimate={
-                          permissions.canAddLeistung && !orderStepsLocked
-                            ? (appointment) => {
-                                // The line the completed visit would bill: the treatment
-                                // organisation on the order tariff, linked to the visit
-                                // (QA3 C S2-4); a manual line only without that catalogue item.
-                                setLeistungError(null);
-                                const base = {
-                                  ...blankLeistungForm(),
-                                  quantity: "1",
-                                  providerId: appointment.provider_id ?? "",
-                                  doctorId: appointment.doctor_id ?? "",
-                                  currency: orderDetail.currency || "EUR",
-                                };
-                                setLeistungForm(base);
-                                setLeistungAppointmentId(appointment.id);
-                                const organisation = agencyServices.find(
-                                  (item) => item.service_key === "treatment_organization" && item.is_active !== false,
-                                );
-                                if (organisation) applyCatalogServiceToLeistungForm(organisation.id, base);
-                                else setLeistungForm({ ...base, description: appointment.title?.trim() ?? "" });
-                                setLeistungOpen(true);
-                              }
-                            : undefined
-                        }
-                        leadId={detailLeadId}
-                        patientId={detailPatientId}
-                        onChanged={() => setReloadNonce((current) => current + 1)}
-                      />
-                      </div>
-
-                      <div id={PLANNING_ANCHOR_IDS.planAgreement} className="scroll-mt-4 empty:hidden">
-                      <OrderPlanAgreement
-                        orderId={orderDetail.id}
-                        patientId={detailPatientId}
-                        lang={lang}
-                        status={orderDetail.planning_preparation.treatment_plan_status}
-                        note={orderDetail.planning_preparation.treatment_plan_note}
-                        statusUpdatedAt={
-                          orderDetail.planning_preparation.treatment_plan_status_updated_at
-                        }
-                        statusUpdatedByName={
-                          orderDetail.planning_preparation.treatment_plan_status_updated_by_name
-                        }
-                        appointmentsLastAddedAt={
-                          orderDetail.planning_preparation.appointments_last_added_at
-                        }
-                        canEdit={
-                          permissions.canManagePhase &&
-                          !orderStepsLocked &&
-                          (user?.role === "ceo" || user?.role === "patient_manager")
-                        }
-                        reloadNonce={reloadNonce}
-                        onChanged={triggerReload}
-                      />
-                      </div>
-
-                      <div id={PLANNING_ANCHOR_IDS.interpreters} className="scroll-mt-4 space-y-2 empty:hidden">
-                      {/* «Переводчики по дням» replaces the older hint for
-                          whoever may assign; the hint stays for the others
-                          and while the order has no appointment yet. */}
-                      {!interpretersByDayShown || interpreterDaysEmpty ? (
-                        <OrderInterpreterCallout
-                          orderId={orderDetail.id}
-                          patientId={detailPatientId}
-                          lang={lang}
-                          reloadNonce={reloadNonce}
-                          planning={orderDetail.planning_preparation}
-                          appointmentsHref={detailAppointmentsHref}
-                          onNavigate={staffGo}
-                        />
-                      ) : null}
-
-                      <OrderInterpretersByDay
-                        orderId={orderDetail.id}
-                        patientId={detailPatientId}
-                        lang={lang}
-                        reloadNonce={reloadNonce}
-                        locked={orderStepsLocked}
-                        onChanged={() => setReloadNonce((current) => current + 1)}
-                        onEmptyChange={setInterpreterDaysEmpty}
-                      />
-                      </div>
-
-                      {/* «После приёмов» (plan stage 7): what was collected
-                          after each visit, sorted around the visit. */}
-                      {detailPatientId &&
-                      (user?.role === "ceo" ||
-                        user?.role === "patient_manager" ||
-                        user?.role === "ceo_assistant") ? (
-                        <OrderAfterVisits
-                          orderId={orderDetail.id}
-                          patientId={detailPatientId}
-                          lang={lang}
-                          reloadNonce={reloadNonce}
-                          canEdit={canReleaseOrderPlan}
-                          orderRequiresInterpreter={
-                            orderDetail.planning_preparation.interpreter_required
-                          }
-                        />
-                      ) : null}
-
-                      {planningReadinessApplicable ? (
-                        orderDetail.planning_preparation.blocking_reasons
-                          .length > 0 ? (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-                          <div className="font-medium">
-                            {l("orders_blocker_aus_der_planung")}
-                          </div>
-                          <ul className="mt-2 space-y-1">
-                            {orderDetail.planning_preparation.blocking_reasons.map(
-                              (reason) => {
-                                // Each blocker leads to the block that resolves it
-                                // (owner 2026-11-28: «важко зрозуміти, що робити»).
-                                const anchor = orderBlockingReasonAnchor(reason);
-                                return (
-                                  <li key={reason}>
-                                    {anchor ? (
-                                      <button
-                                        type="button"
-                                        data-testid="order-planning-blocker"
-                                        className="inline-flex items-start gap-1.5 rounded text-left underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
-                                        onClick={() => scrollToOrderAnchor(anchor)}
-                                      >
-                                        <span aria-hidden="true">•</span>
-                                        <span>{localizedBlockingReason(reason)}</span>
-                                        <span aria-hidden="true" className="font-semibold">↓</span>
-                                      </button>
-                                    ) : (
-                                      <>• {localizedBlockingReason(reason)}</>
-                                    )}
-                                  </li>
-                                );
-                              },
-                            )}
-                          </ul>
-                        </div>
-                      ) : (
-                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-800">
-                          {l("orders_planung_und_vorbereitung_sind_fur_die_durchfuhrung_volls")}
-                        </div>
-                        )
-                      ) : null}
-
-                      {planningError ? (
-                        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-700">
-                          {planningError}
-                        </div>
-                      ) : null}
-
-                      {permissions.canManagePhase ? (
-                        <div className="grid gap-2">
-                          <div id={PLANNING_ANCHOR_IDS.control} className="scroll-mt-4 rounded-lg border border-border p-3">
-                            <div className="text-[13px] font-semibold text-foreground">
-                              <SectionHeading icon={SlidersHorizontal}>{l("orders_planungssteuerung")}</SectionHeading>
-                            </div>
-                            <div className="mt-3 grid gap-2 @min-[32rem]:grid-cols-2">
-                              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                                <span>{l("orders_behandlungsplan")}</span>
-                                <NativeComboboxSelect
-                                aria-label={l("orders_behandlungsplan")}
-                                value={planningForm.treatmentPlanStatus}
-                                onChange={(event) =>
-                                  setPlanningForm((current) => ({
-                                    ...current,
-                                    treatmentPlanStatus: event.target.value as OrderPlanningFormState["treatmentPlanStatus"],
-                                  }))
-                                }
-                                className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
-                              >
-                                <option value="draft">{treatmentPlanStatusLabel("draft")}</option>
-                                <option value="sent">{treatmentPlanStatusLabel("sent")}</option>
-                                <option value="agreed">{treatmentPlanStatusLabel("agreed")}</option>
-                                <option value="correction_requested">
-                                  {treatmentPlanStatusLabel("correction_requested")}
-                                </option>
-                                <option value="finalized">{treatmentPlanStatusLabel("finalized")}</option>
-                              </NativeComboboxSelect>
-                              </label>
-                              <textarea
-                                value={planningForm.treatmentPlanNote}
-                                onChange={(event) =>
-                                  setPlanningForm((current) => ({
-                                    ...current,
-                                    treatmentPlanNote: event.target.value,
-                                  }))
-                                }
-                                className={cn(textareaClassName, "min-h-16 text-[13px]")}
-                                placeholder={l("orders_notiz_zum_behandlungsplan")}
-                              />
-                              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 @min-[32rem]:col-span-2">
-                              <label className="flex items-center gap-2 text-[13px] text-foreground">
-                                <input
-                                  type="checkbox"
-                                  className={checkboxClass}
-                                  checked={planningForm.medicalRequired}
-                                  onChange={(event) =>
-                                    setPlanningForm((current) => ({
-                                      ...current,
-                                      medicalRequired: event.target.checked,
-                                    }))
-                                  }
-                                />
-                                {lang === "de"
-                                  ? "Medizinische Termine sind erforderlich"
-                                  : "Медицинские приёмы требуются"}
-                              </label>
-                              <label className="flex items-center gap-2 text-[13px] text-foreground">
-                                <input
-                                  type="checkbox"
-                                  className={checkboxClass}
-                                  checked={planningForm.nonMedicalRequired}
-                                  onChange={(event) =>
-                                    setPlanningForm((current) => ({
-                                      ...current,
-                                      nonMedicalRequired: event.target.checked,
-                                    }))
-                                  }
-                                />
-                                {l("orders_nicht_medizinische_leistungen_sind_erforderlich")}
-                              </label>
-                              <label className="flex items-center gap-2 text-[13px] text-foreground">
-                                <input
-                                  type="checkbox"
-                                  className={checkboxClass}
-                                  checked={planningForm.interpreterRequired}
-                                  onChange={(event) =>
-                                    setPlanningForm((current) => ({
-                                      ...current,
-                                      interpreterRequired: event.target.checked,
-                                      interpreterBriefingStatus: event.target
-                                        .checked
-                                        ? current.interpreterBriefingStatus ===
-                                          "not_needed"
-                                          ? "pending"
-                                          : current.interpreterBriefingStatus
-                                        : "not_needed",
-                                    }))
-                                  }
-                                />
-                                {l("orders_dolmetscher_ist_erforderlich")}
-                              </label>
-                              </div>
-                              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                                <span>{l("orders_vorbereitungsunterlagen")}</span>
-                                <NativeComboboxSelect
-                                aria-label={l("orders_vorbereitungsunterlagen")}
-                                value={planningForm.preparationDocumentsStatus}
-                                onChange={(event) =>
-                                  setPlanningForm((current) => ({
-                                    ...current,
-                                    preparationDocumentsStatus:
-                                      event.target.value as OrderPlanningFormState["preparationDocumentsStatus"],
-                                  }))
-                                }
-                                className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
-                              >
-                                <option value="pending">
-                                  {preparationDocumentStatusLabel("pending")}
-                                </option>
-                                <option value="sent">
-                                  {preparationDocumentStatusLabel("sent")}
-                                </option>
-                                <option value="not_required">
-                                  {preparationDocumentStatusLabel("not_required")}
-                                </option>
-                              </NativeComboboxSelect>
-                              </label>
-                              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                                <span>{l("orders_dolmetscher_briefing")}</span>
-                                <NativeComboboxSelect
-                                aria-label={l("orders_dolmetscher_briefing")}
-                                value={planningForm.interpreterBriefingStatus}
-                                onChange={(event) =>
-                                  setPlanningForm((current) => ({
-                                    ...current,
-                                    interpreterBriefingStatus:
-                                      event.target.value as OrderPlanningFormState["interpreterBriefingStatus"],
-                                  }))
-                                }
-                                className={cn(selectClassName, "min-h-8 py-1 text-[13px]")}
-                                disabled={!planningForm.interpreterRequired}
-                              >
-                                <option value="not_needed">
-                                  {interpreterBriefingStatusLabel("not_needed")}
-                                </option>
-                                <option value="pending">
-                                  {interpreterBriefingStatusLabel("pending")}
-                                </option>
-                                <option value="completed">
-                                  {interpreterBriefingStatusLabel("completed")}
-                                </option>
-                              </NativeComboboxSelect>
-                              </label>
-                              <div className="flex justify-end @min-[32rem]:col-span-2">
-                                <Button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleSavePlanningPreparation()
-                                  }
-                                  disabled={planningBusy || !planningDirty || orderStepsLocked}
-                                >
-                                  {planningBusy ? (
-                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                  ) : null}
-                                  {l("orders_planungsstand_speichern")}
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="rounded-lg border border-border p-3">
-                            <div className="text-[13px] font-semibold text-foreground">
-                              <SectionHeading icon={Handshake}>{l("orders_operative_ubergabe")}</SectionHeading>
-                            </div>
-                            <div className="mt-2 grid gap-2 @min-[32rem]:grid-cols-2 @min-[56rem]:grid-cols-3">
-                              {[
-                                {
-                                  label: l("orders_medizinische_und_nicht_medizinische_termine"),
-                                  description: l("orders_slots_und_nicht_medizinische_leistungen_bestatigen"),
-                                  href: detailAppointmentsHref,
-                                },
-                                {
-                                  label: l("orders_vorbereitungsunterlagen"),
-                                  description: l("orders_unterlagen_vor_der_durchfuhrung_prufen"),
-                                  href: detailDocumentsHref,
-                                },
-                                {
-                                  label: l("orders_dolmetscher_zuweisung_und_briefing"),
-                                  description: l("orders_zuweisung_und_briefingstatus_prufen"),
-                                  href: detailAppointmentsHref,
-                                },
-                              ].map((link) => (
-                                <StaffLink
-                                  key={link.label}
-                                  to={link.href}
-                                  className="group flex min-w-0 items-center gap-2 rounded-lg border border-primary bg-primary px-3 py-2 text-left text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <span className="flex size-4 shrink-0 items-center justify-center text-primary-foreground">
-                                    <ArrowUpRight aria-hidden className="size-4" />
-                                  </span>
-                                  <span className="min-w-0">
-                                    <span className="block text-[13px] font-medium text-primary-foreground">
-                                      {link.label}
-                                    </span>
-                                    <span className="mt-0.5 block text-xs leading-snug text-primary-foreground/80">
-                                      {link.description}
-                                    </span>
-                                  </span>
-                                </StaffLink>
-                              ))}
-                              {orderDetail.planning_preparation
-                                .treatment_plan_note ? (
-                                <div className="rounded-xl border border-border px-3 py-2 text-[13px] text-muted-foreground">
-                                  {
-                                    orderDetail.planning_preparation
-                                      .treatment_plan_note
-                                  }
-                                </div>
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  </section>
+                        : undefined
+                    }
+                    onPlanningFormChange={setPlanningForm}
+                    onSavePrepAndBriefing={() => void handleSavePlanningPreparation()}
+                  />
                 ) : null}
 
                 {shouldRenderOrderSection("execution") && orderDetail.execution_flow ? (
-                  <section className="rounded-lg border border-border/70 bg-card p-6">
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
-                        <h2 className={tokens.text.sectionTitle}>
-                          <SectionHeading icon={Play}>{l("orders_durchfuhrung_2")}</SectionHeading>
-                        </h2>
-                      </div>
-                    </div>
-                    <div className="mt-5 space-y-4">
-                      <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
-                        <OrderSummaryLine
-                          label={l("orders_abschlussreife")}
-                          value={
-                            <Badge
-                              variant="outline"
-                              className={cn(
-                                "rounded-full",
-                                !executionReadinessApplicable
-                                  ? "border-border bg-muted/50 text-muted-foreground"
-                                  : orderDetail.execution_flow.closure_ready
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : "border-amber-200 bg-amber-50 text-amber-700",
-                              )}
-                            >
-                              {!executionReadinessApplicable
-                                ? l("orders_nicht_verfugbar")
-                                : orderDetail.execution_flow.closure_ready
-                                  ? l("orders_bereit")
-                                  : l("orders_blockiert")}
-                            </Badge>
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_ankunft")}
-                          value={arrivalStatusLabel(
-                            orderDetail.execution_flow.arrival_status,
-                          )}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_medizinische_durchfuhrung")}
-                          className="md:col-span-2"
-                          value={l("orders_execution_medical_summary", {
-                            status: executionStatusLabel(
-                              orderDetail.execution_flow
-                                .medical_execution_status,
-                            ),
-                            appointments:
-                              orderDetail.execution_flow.medical_completed,
-                            positions:
-                              orderDetail.execution_flow.delivered_leistungen,
-                          })}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_offene_durchfuhrungspunkte")}
-                          value={String(
-                            orderDetail.execution_flow
-                              .open_execution_checklist_count,
-                          )}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_nicht_medizinische_durchfuhrung")}
-                          value={
-                            orderDetail.execution_flow.non_medical_required
-                              ? l("orders_execution_non_medical_summary", {
-                                  status: executionStatusLabel(
-                                    orderDetail.execution_flow
-                                      .non_medical_execution_status,
-                                  ),
-                                  appointments:
-                                    orderDetail.execution_flow
-                                      .non_medical_completed,
-                                  services:
-                                    orderDetail.execution_flow
-                                      .concierge_completed,
-                                })
-                              : l("orders_nicht_erforderlich")
-                          }
-                        />
-                        <OrderConciergeServicesList
-                          orderId={orderDetail.id}
-                          patientId={orderDetail.patient_id}
-                          lang={lang}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_dolmetscher_support")}
-                          value={
-                            orderDetail.execution_flow.interpreter_required
-                              ? l("orders_execution_interpreter_summary", {
-                                  status: executionStatusLabel(
-                                    orderDetail.execution_flow
-                                      .interpreter_service_status,
-                                  ),
-                                  reports:
-                                    orderDetail.execution_flow
-                                      .approved_interpreter_reports,
-                                })
-                              : l("orders_nicht_erforderlich")
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_abweichungen")}
-                          value={issueStatusLabel(orderDetail.execution_flow.issue_status)}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_durchfuhrungsdokumente")}
-                          value={String(
-                            orderDetail.execution_flow.execution_documents,
-                          )}
-                        />
-                      </div>
-
-                      {executionReadinessApplicable ? (
-                        orderDetail.execution_flow.blocking_reasons.length >
-                        0 ? (
-                        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                          <div className="font-medium">
-                            {l("orders_blocker_aus_der_durchfuhrung")}
-                          </div>
-                          <ul className="mt-2 space-y-1">
-                            {orderDetail.execution_flow.blocking_reasons.map(
-                              (reason) => (
-                                <li key={reason}>• {localizedBlockingReason(reason)}</li>
-                              ),
-                            )}
-                          </ul>
-                        </div>
-                      ) : (
-                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                          {l("orders_durchfuhrungsnachweise_und_operative_ubergabe_sind_fur_d")}
-                        </div>
-                        )
-                      ) : null}
-
-                      {executionError ? (
-                        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                          {executionError}
-                        </div>
-                      ) : null}
-
-                      <div className="grid gap-4">
-                        <div className="rounded-2xl border border-border p-4">
-                          <div className="text-sm font-semibold text-foreground">
-                            <SectionHeading icon={ClipboardCheck}>{l("orders_steuerung_der_durchfuhrung")}</SectionHeading>
-                          </div>
-                          <fieldset
-                            disabled={!permissions.canManagePhase}
-                            className="mt-4 space-y-3"
-                          >
-                            <Field label={l("orders_ankunft")}>
-                            <NativeComboboxSelect
-                              aria-label={l("orders_ankunft")}
-                              value={executionForm.arrivalStatus}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  arrivalStatus: event.target.value as OrderExecutionFormState["arrivalStatus"],
-                                }))
-                              }
-                              className={selectClassName}
-                            >
-                              <option value="pending">{arrivalStatusLabel("pending")}</option>
-                              <option value="arrived">{arrivalStatusLabel("arrived")}</option>
-                              <option value="not_required">{arrivalStatusLabel("not_required")}</option>
-                            </NativeComboboxSelect>
-                            </Field>
-                            <Field label={l("orders_medizinische_durchfuhrung")}>
-                            <NativeComboboxSelect
-                              aria-label={l("orders_medizinische_durchfuhrung")}
-                              value={executionForm.medicalExecutionStatus}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  medicalExecutionStatus: event.target.value as OrderExecutionFormState["medicalExecutionStatus"],
-                                }))
-                              }
-                              className={selectClassName}
-                            >
-                              <option value="pending">{executionStatusLabel("pending")}</option>
-                              <option value="in_progress">
-                                {executionStatusLabel("in_progress")}
-                              </option>
-                              <option value="completed">
-                                {executionStatusLabel("completed")}
-                              </option>
-                              <option value="not_required">
-                                {executionStatusLabel("not_required")}
-                              </option>
-                            </NativeComboboxSelect>
-                            </Field>
-                            <Field label={l("orders_nicht_medizinische_durchfuhrung")}>
-                            <NativeComboboxSelect
-                              aria-label={l("orders_nicht_medizinische_durchfuhrung")}
-                              value={executionForm.nonMedicalExecutionStatus}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  nonMedicalExecutionStatus: event.target.value as OrderExecutionFormState["nonMedicalExecutionStatus"],
-                                }))
-                              }
-                              className={selectClassName}
-                              disabled={
-                                !orderDetail.execution_flow.non_medical_required
-                              }
-                            >
-                              <option value="not_required">
-                                {executionStatusLabel("not_required")}
-                              </option>
-                              <option value="pending">
-                                {executionStatusLabel("pending")}
-                              </option>
-                              <option value="in_progress">
-                                {executionStatusLabel("in_progress")}
-                              </option>
-                              <option value="completed">
-                                {executionStatusLabel("completed")}
-                              </option>
-                            </NativeComboboxSelect>
-                            </Field>
-                            <Field label={l("orders_dolmetscher_support")}>
-                            <NativeComboboxSelect
-                              aria-label={l("orders_dolmetscher_support")}
-                              value={executionForm.interpreterServiceStatus}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  interpreterServiceStatus: event.target.value as OrderExecutionFormState["interpreterServiceStatus"],
-                                }))
-                              }
-                              className={selectClassName}
-                              disabled={
-                                !orderDetail.execution_flow.interpreter_required
-                              }
-                            >
-                              <option value="not_required">
-                                {executionStatusLabel("not_required")}
-                              </option>
-                              <option value="pending">
-                                {executionStatusLabel("pending")}
-                              </option>
-                              <option value="in_progress">
-                                {executionStatusLabel("in_progress")}
-                              </option>
-                              <option value="completed">
-                                {executionStatusLabel("completed")}
-                              </option>
-                            </NativeComboboxSelect>
-                            </Field>
-                            <Field label={l("orders_abweichungen")}>
-                            <NativeComboboxSelect
-                              aria-label={l("orders_abweichungen")}
-                              value={executionForm.issueStatus}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  issueStatus: event.target.value as OrderExecutionFormState["issueStatus"],
-                                }))
-                              }
-                              className={selectClassName}
-                            >
-                              <option value="pending">{issueStatusLabel("pending")}</option>
-                              <option value="monitoring">
-                                {issueStatusLabel("monitoring")}
-                              </option>
-                              <option value="resolved">{issueStatusLabel("resolved")}</option>
-                              <option value="not_required">{issueStatusLabel("not_required")}</option>
-                            </NativeComboboxSelect>
-                            </Field>
-                            <textarea
-                              value={executionForm.deviationNote}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  deviationNote: event.target.value,
-                                }))
-                              }
-                              className={textareaClassName}
-                              placeholder={l("orders_notiz_zu_abweichung_oder_offenem_operativen_detail")}
-                            />
-                            <textarea
-                              value={executionForm.executionSummary}
-                              onChange={(event) =>
-                                setExecutionForm((current) => ({
-                                  ...current,
-                                  executionSummary: event.target.value,
-                                }))
-                              }
-                              className={textareaClassName}
-                              placeholder={l("orders_ankunft_leistungsumfang_kliniknotizen_ergebnis")}
-                            />
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                onClick={() => void handleSaveExecutionFlow()}
-                                disabled={executionBusy || !executionDirty || orderStepsLocked}
-                              >
-                                  {executionBusy ? (
-                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                  ) : null}
-                                {l("orders_durchfuhrungsstand_speichern")}
-                              </Button>
-                            </div>
-                          </fieldset>
-                        </div>
-
-                        <div className="rounded-2xl border border-border p-4">
-                          <div className="text-sm font-semibold text-foreground">
-                            <SectionHeading icon={Files}>{l("orders_nachweise_der_durchfuhrung")}</SectionHeading>
-                          </div>
-                          <div className="mt-4 grid gap-3">
-                            <OrderSummaryLine
-                              label={l("orders_ankunft_erfasst")}
-                              value={formatDateTimeLabel(
-                                orderDetail.execution_flow.arrival_recorded_at,
-                              )}
-                            />
-                            <OrderSummaryLine
-                              label={l("orders_medizinisch_abgeschlossen")}
-                              value={formatDateTimeLabel(
-                                orderDetail.execution_flow.medical_completed_at,
-                              )}
-                            />
-                            <OrderSummaryLine
-                              label={l("orders_nicht_medizinisch_abgeschlossen")}
-                              value={formatDateTimeLabel(
-                                orderDetail.execution_flow
-                                .non_medical_completed_at,
-                              )}
-                            />
-                            <OrderSummaryLine
-                              label={l("orders_abweichungen_geklart")}
-                              value={formatDateTimeLabel(
-                                orderDetail.execution_flow.issues_resolved_at,
-                              )}
-                            />
-                            <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2 pt-2">
-                              {[
-                                {
-                                  label: l("orders_termine"),
-                                  description: l("orders_durchfuhrungstermine_und_status_prufen"),
-                                  href: detailAppointmentsHref,
-                                },
-                                {
-                                  label: l("orders_dokumente"),
-                                  description: l("orders_ausfuhrungsdokumente_und_nachweise_offnen"),
-                                  href: detailDocumentsHref,
-                                },
-                                {
-                                  label: l("orders_provider"),
-                                  description: l("orders_provider_kontext_dieses_patienten_prufen"),
-                                  href: detailProvidersHref,
-                                },
-                              ].map((link) => (
-                                <StaffLink
-                                  key={link.label}
-                                  to={link.href}
-                                  className="group flex min-w-0 items-center gap-3 rounded-lg border border-border/70 bg-card px-3 py-2.5 text-left transition-colors hover:border-orange-300 hover:bg-orange-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <span className="flex size-8 shrink-0 items-center justify-center text-foreground">
-                                    <ArrowUpRight aria-hidden className="size-4" />
-                                  </span>
-                                  <span className="min-w-0">
-                                    <span className="block text-xs font-semibold text-foreground">
-                                      {link.label}
-                                    </span>
-                                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-                                      {link.description}
-                                    </span>
-                                  </span>
-                                </StaffLink>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
+                  <OrderExecutionWorkspace
+                    orderDetail={orderDetail}
+                    lang={lang}
+                    reloadNonce={reloadNonce}
+                    executionReadinessApplicable={executionReadinessApplicable}
+                    canManagePhase={permissions.canManagePhase}
+                    canEditAfterVisits={canReleaseOrderPlan}
+                    canCompleteVisits={hasCapability(user, "appointments.edit")}
+                    orderStepsLocked={orderStepsLocked}
+                    detailPatientId={detailPatientId}
+                    detailAppointmentsHref={detailAppointmentsHref}
+                    detailDocumentsHref={detailDocumentsHref}
+                    executionForm={executionForm}
+                    executionBusy={executionBusy}
+                    executionDirty={executionDirty}
+                    executionError={executionError}
+                    selectClassName={selectClassName}
+                    textareaClassName={textareaClassName}
+                    l={l}
+                    arrivalStatusLabel={arrivalStatusLabel}
+                    executionStatusLabel={executionStatusLabel}
+                    issueStatusLabel={issueStatusLabel}
+                    localizedBlockingReason={localizedBlockingReason}
+                    formatDateTimeLabel={formatDateTimeLabel}
+                    onExecutionFormChange={setExecutionForm}
+                    onSaveExecutionFlow={() => void handleSaveExecutionFlow()}
+                    onReload={triggerReload}
+                  />
                 ) : null}
 
-                {shouldRenderOrderSection("followup") && orderDetail.followup_flow ? (
+                {shouldRenderOrderSection("followup") ? (
+                  <OrderFollowupSubNav
+                    activeSubTab={activeFollowupSubTab}
+                    openTasksCount={workflowChecklist?.open_count ?? 0}
+                    lang={lang}
+                    onSelect={(sub) =>
+                      syncQuery({
+                        section: "followup",
+                        sub: sub === "milestones" ? null : sub,
+                      })
+                    }
+                  />
+                ) : null}
+
+                {shouldRenderOrderSection("followup") &&
+                activeFollowupSubTab === "milestones" &&
+                orderDetail.followup_flow ? (
                   <section className="rounded-lg border border-border/70 bg-card p-6">
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div>
@@ -6846,119 +5300,7 @@ function useOrdersPageContent() {
                   </section>
                 ) : null}
 
-                {shouldRenderOrderSection("phase") ? (
-                  <section className="rounded-lg border border-border/70 bg-card p-3">
-                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
-                        <h2 className={tokens.text.sectionTitle}>
-                          <SectionHeading icon={Waypoints}>{tx.orders_phase}</SectionHeading>
-                        </h2>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 space-y-3">
-                      {detailRequiresPatient ? (
-                        <EmptyState
-                          title={
-                            lang === "de"
-                              ? "Patient wurde noch nicht angelegt"
-                              : "Пациент ещё не создан"
-                          }
-                          description={
-                            lang === "de"
-                              ? "Schließen Sie zuerst die Konvertierung des ursprünglichen Leads ab. Danach kann die Auftragsphase geändert werden."
-                              : "Сначала завершите конвертацию исходного лида. После этого фазу заказа можно будет изменять."
-                          }
-                        />
-                      ) : null}
-                      <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
-                        <OrderSummaryLine
-                          label={l("orders_aktuelle_phase")}
-                          value={phaseLabel(orderDetail.phase)}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_nachste_phase")}
-                          value={
-                            orderDetail.lifecycle?.next_stage
-                              ? phaseLabel(orderDetail.lifecycle.next_stage)
-                              : tx.common_not_set
-                          }
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_seit")}
-                          value={formatDateTimeLabel(
-                            orderDetail.lifecycle?.stage_entered_at,
-                          )}
-                        />
-                        <OrderSummaryLine
-                          label={l("orders_ubergabe")}
-                          value={
-                            detailRequiresPatient ||
-                            nextLifecycleTransition?.blocked
-                              ? l("orders_blockiert_2")
-                              : orderDetail.lifecycle?.next_stage
-                                ? l("orders_bereit_2")
-                                : l("orders_nicht_verfugbar")
-                          }
-                        />
-                      </div>
-
-                      {orderDetail.lifecycle?.history?.length ? (
-                        <div className="space-y-3">
-                          <h3 className={tokens.text.sectionTitle}>
-                            <SectionHeading icon={History}>{l("orders_historie")}</SectionHeading>
-                          </h3>
-                          <div className="space-y-3 pl-6">
-                            {orderDetail.lifecycle.history.map((event, index) => (
-                              <div
-                                key={[
-                                  event.created_at,
-                                  event.from_stage ?? "",
-                                  event.to_stage,
-                                  event.transition_kind,
-                                  event.note ?? "",
-                                ].join("|")}
-                                className={cn(
-                                  "relative",
-                                  index < (orderDetail.lifecycle?.history?.length ?? 0) - 1 &&
-                                    "before:absolute before:-bottom-5 before:-left-4 before:top-3 before:w-px before:bg-border",
-                                )}
-                              >
-                                <span className="absolute -left-[1.125rem] top-1.5 z-10 size-2 rounded-full bg-muted-foreground ring-4 ring-background" />
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <div className={tokens.text.sectionTitle}>
-                                    {event.from_stage
-                                      ? `${phaseLabel(event.from_stage)} -> ${phaseLabel(event.to_stage)}`
-                                      : phaseLabel(event.to_stage)}
-                                  </div>
-                                  <span className="text-xs text-muted-foreground">
-                                    {formatDateTimeLabel(event.created_at)}
-                                  </span>
-                                </div>
-                                <div className="mt-2 rounded-xl border border-border/70 bg-muted/60 px-4 py-3">
-                                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                    <span>{l("orders_ubergang")}</span>
-                                    <span className="h-px min-w-6 flex-1 bg-border/70" />
-                                    <span className="font-medium text-foreground">
-                                      {transitionKindLabel(event.transition_kind)}
-                                    </span>
-                                  </div>
-                                  {event.note ? (
-                                    <p className="mt-2 text-xs leading-snug text-muted-foreground">
-                                      {event.note}
-                                    </p>
-                                  ) : null}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  </section>
-                ) : null}
-
-                {shouldRenderOrderSection("workflow") ? (
+                {shouldRenderOrderSection("followup") && activeFollowupSubTab === "tasks" ? (
                   <section className="rounded-lg border border-border/70 bg-card p-6">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <h2 className={tokens.text.sectionTitle}>
@@ -7330,8 +5672,88 @@ function useOrdersPageContent() {
                   </section>
                 ) : null}
 
-                {shouldRenderOrderSection("services") ? (
+                {shouldRenderOrderSection("followup") &&
+                activeFollowupSubTab === "tasks" &&
+                (orderDetail.lifecycle?.history?.length ?? 0) > 0 ? (
+                  <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                      <SectionHeading icon={History}>
+                        {l("orders_historie")} ({orderDetail.lifecycle?.history?.length ?? 0})
+                      </SectionHeading>
+                      <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="space-y-3 border-t border-border/60 p-4 pl-8">
+                      {(orderDetail.lifecycle?.history ?? []).map((event, index) => (
+                        <div
+                          key={[
+                            event.created_at,
+                            event.from_stage ?? "",
+                            event.to_stage,
+                            event.transition_kind,
+                            event.note ?? "",
+                          ].join("|")}
+                          className={cn(
+                            "relative",
+                            index < (orderDetail.lifecycle?.history?.length ?? 0) - 1 &&
+                              "before:absolute before:-bottom-5 before:-left-4 before:top-3 before:w-px before:bg-border",
+                          )}
+                        >
+                          <span className="absolute -left-[1.125rem] top-1.5 z-10 size-2 rounded-full bg-muted-foreground ring-4 ring-background" />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className={tokens.text.sectionTitle}>
+                              {event.from_stage
+                                ? `${phaseLabel(event.from_stage)} → ${phaseLabel(event.to_stage)}`
+                                : phaseLabel(event.to_stage)}
+                            </div>
+                            <span className="text-xs text-muted-foreground">
+                              {formatDateTimeLabel(event.created_at)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              {transitionKindLabel(event.transition_kind)}
+                            </span>
+                            {event.note ? (
+                              <p className="mt-1 leading-snug">{event.note}</p>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+
+                {shouldRenderOrderSection("commercial") ? (
+                  <OrderCommercialSubNav
+                    activeSubTab={activeCommercialSubTab}
+                    servicesCount={leistungMetrics.total}
+                    externalInvoicesCount={externalInvoiceMetrics.total}
+                    lang={lang}
+                    onSelect={(sub) =>
+                      syncQuery({
+                        section: "commercial",
+                        sub: sub === "services" ? null : sub,
+                      })
+                    }
+                  />
+                ) : null}
+
+                {shouldRenderOrderSection("commercial") && activeCommercialSubTab === "services" ? (
                   <>
+                    <OrderQuotesEmbeddedPanel
+                      orderId={orderDetail.id}
+                      patientId={detailPatientId}
+                      currency={orderDetail.currency || "EUR"}
+                      lang={lang}
+                      reloadNonce={reloadNonce}
+                      contractsHref={detailContractsHref}
+                      canCreateQuote={
+                        !orderStepsLocked &&
+                        (permissions.canManagePhase ||
+                          hasCapability(user, "invoices.finance"))
+                      }
+                    />
+
                     <SectionCard
                       icon={ChartNoAxesCombined}
                       title={l("orders_leistungsubersicht")}
@@ -7859,24 +6281,43 @@ function useOrdersPageContent() {
                       </div>
                     </SectionCard>
 
-                    <SectionCard
-                      icon={Coins}
-                      title={
-                        lang === "de" ? "Betragsänderungen" : "Изменения суммы"
-                      }
-                    >
-                      <OrderAmendmentsPanel
-                        key={orderDetail.id}
-                        orderId={orderDetail.id}
-                        refreshKey={reloadNonce}
-                        onChanged={triggerReload}
-                        currentUserId={user?.id ?? null}
-                        canManage={canManageOrderGroupAndAmendments}
-                      />
-                    </SectionCard>
+                    <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                        <SectionHeading icon={Coins}>
+                          {lang === "de" ? "Betragsänderungen" : "Изменения суммы"}
+                        </SectionHeading>
+                        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="border-t border-border/60 p-4">
+                        <OrderAmendmentsPanel
+                          key={orderDetail.id}
+                          orderId={orderDetail.id}
+                          refreshKey={reloadNonce}
+                          onChanged={triggerReload}
+                          currentUserId={user?.id ?? null}
+                          canManage={
+                            canManageOrderGroupAndAmendments &&
+                            !orderStepsLocked &&
+                            Boolean(orderDetail.patient_id)
+                          }
+                        />
+                      </div>
+                    </details>
 
-                    <SectionCard icon={Split} title={t.orders_service_group_split_title}>
-                      <div className="space-y-3">
+                    <details
+                      open={orderServiceGroups.length > 0}
+                      className="group overflow-hidden rounded-xl border border-border/70 bg-card"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                        <SectionHeading icon={Split}>
+                          {t.orders_service_group_split_title}
+                          {orderServiceGroups.length > 0
+                            ? ` (${orderServiceGroups.length})`
+                            : ""}
+                        </SectionHeading>
+                        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-3 border-t border-border/60 p-4">
                         {serviceGroupsError ? (
                           <Banner tone="error" withIcon>
                             {serviceGroupsError}
@@ -7916,23 +6357,60 @@ function useOrdersPageContent() {
                           />
                         ) : null}
                       </div>
-                    </SectionCard>
+                    </details>
 
-                    <SectionCard
-                      icon={UsersRound}
-                      title={lang === "de" ? "Auftragsgruppe" : "Групповой заказ"}
-                    >
-                      <OrderGroupPanel
-                        orderId={orderDetail.id}
-                        refreshKey={`${String(orderDetail.total_estimated ?? "")}|${orderDetail.leistungen?.length ?? 0}`}
-                        canManage={canManageOrderGroupAndAmendments}
-                        onPayerSaved={() => setReloadNonce((current) => current + 1)}
-                      />
-                    </SectionCard>
+                    <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                        <SectionHeading icon={UsersRound}>
+                          {lang === "de" ? "Auftragsgruppe" : "Групповой заказ"}
+                        </SectionHeading>
+                        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="border-t border-border/60 p-4">
+                        <OrderGroupPanel
+                          key={orderDetail.id}
+                          orderId={orderDetail.id}
+                          refreshKey={`${String(orderDetail.total_estimated ?? "")}|${orderDetail.leistungen?.length ?? 0}`}
+                          canManage={canManageOrderGroupAndAmendments}
+                          onPayerSaved={() => setReloadNonce((current) => current + 1)}
+                        />
+                      </div>
+                    </details>
                   </>
                 ) : null}
 
-                {shouldRenderOrderSection("invoices") ? (
+                {shouldRenderOrderSection("commercial") && activeCommercialSubTab === "invoices" ? (
+                  <>
+                    <OrderPatientInvoicesPanel
+                      orderId={orderDetail.id}
+                      patientId={detailPatientId}
+                      currency={orderDetail.currency || "EUR"}
+                      lang={lang}
+                      reloadNonce={reloadNonce}
+                      invoicesHref={detailInvoicesHref}
+                      canCreateInvoice={hasCapability(user, "invoices.finance")}
+                      orderStepsLocked={orderStepsLocked}
+                    />
+
+                    <OrderFullEconomicsCard
+                      orderDetail={orderDetail}
+                      orderEconomics={orderEconomics}
+                      orderEconomicsLoading={orderEconomicsLoading}
+                      orderEconomicsError={orderEconomicsError}
+                      lang={lang}
+                      locale={locale}
+                      loadingLabel={t.common_loading}
+                      openInvoicesLabel={t.finance_order_open_invoices}
+                      advanceAvailableLabel={t.finance_order_advance_available}
+                      patientCreditLabel={t.finance_order_patient_credit}
+                      formatMoney={formatMoney}
+                      formatOptionalMoney={formatOptionalMoney}
+                      formatNumber={formatNumber}
+                    />
+                  </>
+                ) : null}
+
+                {shouldRenderOrderSection("commercial") && activeCommercialSubTab === "supplier-invoices" ? (
                   <>
                     <SectionCard
                       icon={ReceiptText}
@@ -7966,19 +6444,19 @@ function useOrdersPageContent() {
                         />
                         <MiniMetric
                           label={t.orders_external_invoices_gross_label}
-                          value={formatMoney(externalInvoiceMetrics.gross)}
+                          value={formatMoney(externalInvoiceMetrics.gross, orderDetail.currency)}
                         />
                         <MiniMetric
                           label={lang === "de" ? "Noch nicht zugeordnet" : "Ещё не распределено"}
-                          value={formatMoney(externalInvoiceMetrics.receivable)}
+                          value={formatMoney(externalInvoiceMetrics.receivable, orderDetail.currency)}
                         />
                         <MiniMetric
                           label={lang === "de" ? "Patientenrechnungen zugeordnet" : "Распределено по счетам пациента"}
-                          value={formatMoney(externalInvoiceMetrics.allocated)}
+                          value={formatMoney(externalInvoiceMetrics.allocated, orderDetail.currency)}
                         />
                         <MiniMetric
                           label={lang === "de" ? "Noch an Partner oder Leistungserbringer zu zahlen" : "Осталось выплатить партнёру или исполнителю"}
-                          value={formatMoney(externalInvoiceMetrics.liability)}
+                          value={formatMoney(externalInvoiceMetrics.liability, orderDetail.currency)}
                         />
                       </div>
                     </SectionCard>

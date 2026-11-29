@@ -190,7 +190,7 @@ export function CancelLeistungDialog({
                 <LoaderCircle className="size-4 animate-spin" />
                 {tx("Проверяем счета…", "Rechnungen werden geprüft …")}
               </p>
-            ) : preview && preview.status !== "planned" ? (
+            ) : preview && (preview.status !== "planned" || Boolean(billingReversalBlockedMessage(preview, tx))) ? (
               <BillingReversalNotice
                 preview={preview}
                 canIssueCreditNote={canIssueCreditNote}

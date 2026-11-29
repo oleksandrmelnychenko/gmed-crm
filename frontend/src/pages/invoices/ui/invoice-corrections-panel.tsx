@@ -69,7 +69,7 @@ export function StornoDocumentCard({ invoice }: { invoice: InvoiceItem }) {
             className="h-8 gap-1.5 rounded-lg"
             onClick={() =>
               void downloadStornoPdf(invoice.id, fileName).catch((cause) =>
-                setError(localizeInvoiceError(cause, lang, t.common_error)),
+                setError(localizeInvoiceError(cause, lang, t.common_error, invoice.currency)),
               )
             }
           >
@@ -136,7 +136,7 @@ export function DunningBlockPanel({ invoice, canManage, onChanged }: DunningBloc
       setReason("");
       onChanged();
     } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error));
+      setError(localizeInvoiceError(cause, lang, t.common_error, invoice.currency));
     } finally {
       setBusy(false);
     }

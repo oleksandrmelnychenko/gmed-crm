@@ -271,16 +271,31 @@ pub(super) async fn assign_order_interpreter(
             ));
             continue;
         }
-        match can_change_appointment(
-            &state,
-            &auth,
-            appointment.id,
-            Some(appointment.patient_id),
-            appointment.interpreter_id,
-            appointment.owner_user_id,
-        )
-        .await
-        {
+        // Match single-appointment assignment (`assign_interpreter`): the
+        // interpreter team lead assigns interpreters across every appointment
+        // in its access scope without holding general edit permissions.
+        let in_scope = if auth.role == Role::TeamleadInterpreter {
+            super::can_access_appointment(
+                &state,
+                &auth,
+                appointment.id,
+                Some(appointment.patient_id),
+                appointment.interpreter_id,
+                appointment.owner_user_id,
+            )
+            .await
+        } else {
+            can_change_appointment(
+                &state,
+                &auth,
+                appointment.id,
+                Some(appointment.patient_id),
+                appointment.interpreter_id,
+                appointment.owner_user_id,
+            )
+            .await
+        };
+        match in_scope {
             Ok(true) => {}
             Ok(false) => {
                 forbidden.push(failure(
@@ -327,6 +342,33 @@ pub(super) async fn assign_order_interpreter(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     publish_appointment_notifications(&state, &notifications).await;
+    if !changed.is_empty() {
+        for appointment_id in &changed {
+            crate::realtime::publish_appointment_event(
+                &state,
+                Some(auth.user_id),
+                "appointment.updated",
+                *appointment_id,
+                serde_json::json!({
+                    "order_id": order_id,
+                    "interpreter_id": body.interpreter_id,
+                }),
+            )
+            .await;
+        }
+        crate::realtime::publish_order_event(
+            &state,
+            Some(auth.user_id),
+            "order.updated",
+            order_id,
+            serde_json::json!({
+                "action": "assign_order_interpreters",
+                "interpreter_id": body.interpreter_id,
+                "changed_count": changed.len(),
+            }),
+        )
+        .await;
+    }
 
     Json(serde_json::json!({
         "ok": true,
@@ -352,6 +394,50 @@ async fn book_interpreter_in_tx(
     interpreter_id: Uuid,
     appointments: &[BatchAppointment],
 ) -> Result<BatchOutcome, axum::response::Response> {
+    // Never silently replace an interpreter who already has an approved report
+    // on one of the targeted visits (same rule as unbooking).
+    let reassigned_ids: Vec<Uuid> = appointments
+        .iter()
+        .filter(|a| a.interpreter_id.is_some_and(|prev| prev != interpreter_id))
+        .map(|a| a.id)
+        .collect();
+    if !reassigned_ids.is_empty() {
+        let approved_reported: HashSet<Uuid> = match sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT DISTINCT appointment_id
+               FROM interpreter_reports
+               WHERE appointment_id = ANY($1)
+                 AND approval_status = 'approved'"#,
+        )
+        .bind(&reassigned_ids)
+        .fetch_all(&mut **tx)
+        .await
+        {
+            Ok(rows) => rows.into_iter().collect(),
+            Err(e) => {
+                tracing::error!(error = %e, %order_id, "batch interpreter: check approved reports");
+                return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+            }
+        };
+        if !approved_reported.is_empty() {
+            let report_failures = appointments
+                .iter()
+                .filter(|a| approved_reported.contains(&a.id))
+                .map(|a| {
+                    failure(
+                        a.id,
+                        "interpreter_report_exists",
+                        "An approved interpreter report already exists for this appointment; reverse its billing before changing the interpreter",
+                    )
+                })
+                .collect();
+            return Err(refused(
+                StatusCode::CONFLICT,
+                "Some appointments cannot change the interpreter because an approved report exists; nothing was changed",
+                report_failures,
+            ));
+        }
+    }
+
     for appointment in appointments {
         acquire_appointment_schedule_locks(
             tx,

@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { formatPayAmount, payLangFrom, payLinkMessage, type PayLinkInfo } from "./pay-link-model";
+import {
+  PAY_TEXT,
+  PayLinkError,
+  formatPayAmount,
+  payLangFrom,
+  payLinkMessage,
+  payLinkStartErrorMessage,
+  type PayLang,
+  type PayLinkInfo,
+} from "./pay-link-model";
 
-const info = (state: PayLinkInfo["state"]): PayLinkInfo => ({
+const info = (state: PayLinkInfo["state"], booking_problem?: PayLinkInfo["booking_problem"]): PayLinkInfo => ({
   invoice_number: "RE-2026-0001",
   amount_to_pay: "119.00",
   currency: "EUR",
   state,
+  ...(booking_problem !== undefined ? { booking_problem } : {}),
 });
 
 describe("pay link page model", () => {
@@ -27,6 +37,33 @@ describe("pay link page model", () => {
   it("says the payment is processing while Mollie confirms it", () => {
     expect(payLinkMessage(info("processing"), "uk")).toContain("обробляється");
     expect(payLinkMessage(info("paid"), "uk")).toContain("оплачено");
+  });
+
+  it("explains booking problems in all 4 languages without inviting another payment", () => {
+    const langs: PayLang[] = ["de", "en", "ru", "uk"];
+    for (const lang of langs) {
+      const msg = payLinkMessage(info("booking_problem", "invoice_closed"), lang);
+      expect(msg).toBeTruthy();
+      expect(msg).toContain("Mollie");
+      expect(msg).toContain("GMED");
+      expect(msg).not.toBe(PAY_TEXT[lang].closed);
+    }
+    expect(payLinkMessage(info("booking_problem", "authorized_capture_required"), "en")).toContain("Mollie");
+  });
+
+  it("localizes 409 checkout conflicts separately from generic failures", () => {
+    const langs: PayLang[] = ["de", "en", "ru", "uk"];
+    for (const lang of langs) {
+      expect(payLinkStartErrorMessage(new PayLinkError(409, "mollie_payment_in_progress"), lang))
+        .toBe(PAY_TEXT[lang].paymentInProgress);
+      expect(payLinkStartErrorMessage(new PayLinkError(409, "mollie_nothing_due"), lang))
+        .toBe(PAY_TEXT[lang].nothingDue);
+      expect(payLinkStartErrorMessage(new PayLinkError(409, "invoice_not_payable"), lang))
+        .toBe(PAY_TEXT[lang].nothingDue);
+      expect(payLinkStartErrorMessage(new PayLinkError(500), lang))
+        .toBe(PAY_TEXT[lang].failed);
+      expect(PAY_TEXT[lang].checkStatus).toBeTruthy();
+    }
   });
 
   it("formats the amount in the page language", () => {

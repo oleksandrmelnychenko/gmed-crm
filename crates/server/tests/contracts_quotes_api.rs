@@ -3101,7 +3101,9 @@ async fn order_service_keeps_catalog_snapshot_and_used_catalog_item_is_archived(
     .await;
     assert_eq!(status, StatusCode::CREATED, "response: {line}");
 
-    let (status, updated) = json_request(
+    // GoBD: mutating price/VAT on an already-used valid_from version is refused;
+    // a new price requires a new valid_from version.
+    let (status, locked) = json_request(
         &app,
         "POST",
         &format!("/api/v1/agency-services/{service_id}/update"),
@@ -3116,6 +3118,27 @@ async fn order_service_keeps_catalog_snapshot_and_used_catalog_item_is_archived(
             "vat_rate": 7.0,
             "is_active": true,
             "valid_from": "2026-08-01"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "response: {locked}");
+    assert_eq!(locked["error"], "price_version_used_locked");
+
+    let (status, updated) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/agency-services/{service_id}/update"),
+        &billing_bearer,
+        Some(json!({
+            "service_key": format!("concierge_transfer_{tag}"),
+            "service_name": format!("Changed transfer {tag}"),
+            "description": "Changed catalog wording",
+            "unit_label": "ride",
+            "unit_price": 120.0,
+            "currency": "EUR",
+            "vat_rate": 7.0,
+            "is_active": true,
+            "valid_from": "2026-09-01"
         })),
     )
     .await;

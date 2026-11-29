@@ -45,6 +45,7 @@ function latestPlanDocument(documents: DocumentItem[], orderId: string) {
     documents.find(
       (doc) =>
         doc.order_id === orderId &&
+        !doc.appointment_id &&
         doc.generated_template_id === "treatment_plan" &&
         doc.is_latest_version &&
         doc.status !== "archived",
@@ -117,11 +118,16 @@ export function OrderPlanAgreement({
   const [error, setError] = useState<string | null>(null);
   const noteId = useId();
 
-  useEffect(() => setNoteDraft(note ?? ""), [note]);
+  useEffect(() => setNoteDraft(note ?? ""), [note, orderId]);
 
   useEffect(() => {
-    if (!patientId) return;
+    setError(null);
+    if (!patientId) {
+      setPlanDocument(null);
+      return;
+    }
     let cancelled = false;
+    setPlanDocument(null);
     fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`)
       .then((documents) => {
         if (!cancelled) setPlanDocument(latestPlanDocument(documents, orderId));
@@ -157,15 +163,22 @@ export function OrderPlanAgreement({
         language: "de",
         replace_document_id: planDocument?.id,
       });
-      setPlanDocument({
-        ...(planDocument ?? {}),
-        id: created.id,
-        order_id: orderId,
-        generated_template_id: "treatment_plan",
-        is_latest_version: true,
-        status: "draft",
-        created_at: new Date().toISOString(),
-      } as DocumentItem);
+      const refreshed = await fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`)
+        .then((documents) => latestPlanDocument(documents, orderId))
+        .catch(() => null);
+      setPlanDocument(
+        refreshed ?? ({
+          ...(planDocument ?? {}),
+          id: created.id,
+          order_id: orderId,
+          appointment_id: null,
+          generated_template_id: "treatment_plan",
+          is_latest_version: true,
+          status: "draft",
+          created_at: new Date().toISOString(),
+        } as DocumentItem),
+      );
+      onChanged();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       // The plan is built from the order's visits: say so instead of the server's English.

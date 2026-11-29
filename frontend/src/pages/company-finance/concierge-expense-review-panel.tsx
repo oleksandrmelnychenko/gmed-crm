@@ -39,17 +39,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useReadOnly } from "@/components/read-only-scope";
 import { StaffLink } from "@/components/staff-link";
 import { Banner as ShellBanner, selectClass as shellSelectClassName } from "@/components/ui-shell";
 import { appDateKey, formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 import { localizeCompanyFinanceError } from "./errors";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
 import { pdfPreviewBlob } from "@/pages/documents/data/document-api";
 
 import {
   buildExpensePostPayload,
+  defaultExpenseAccount,
   eligibleExpenseOrderServices,
   eligibleExpenseOrders,
   externalInvoiceCodeLabel,
@@ -380,6 +383,7 @@ export function ConciergeExpenseReviewPanel({
 }: Props) {
   const { lang } = useLang();
   const text = textByLanguage[lang];
+  const readOnly = useReadOnly();
   const [queue, setQueue] = useState<Awaited<ReturnType<typeof fetchCompanyConciergeExpenseQueue>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -390,9 +394,11 @@ export function ConciergeExpenseReviewPanel({
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
   const [form, setForm] = useState<ExpensePostForm>(emptyForm);
+  const [paidOnRefused, setPaidOnRefused] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [reverseReason, setReverseReason] = useState("");
   const [reversedOn, setReversedOn] = useState(() => appDateKey());
+  const [reversedOnRefused, setReversedOnRefused] = useState(false);
   const [mutationBusy, setMutationBusy] = useState<"post" | "reject" | "reverse" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -581,13 +587,13 @@ export function ConciergeExpenseReviewPanel({
     setContextLoading(true);
     setMutationError(null);
     setSuccessMessage(null);
+    setPaidOnRefused(false);
     setRejectReason("");
     setReverseReason("");
     setReversedOn(appDateKey());
+    setReversedOnRefused(false);
     setReceiptError(null);
-    const defaultAccount = accounts.find((account) => (
-      account.is_active && account.currency.toLocaleUpperCase() === row.currency.toLocaleUpperCase()
-    ));
+    const defaultAccount = defaultExpenseAccount(accounts, row.currency);
     setForm({
       ...emptyForm,
       orderId: row.order_id ?? "",
@@ -610,12 +616,12 @@ export function ConciergeExpenseReviewPanel({
       }
     } catch (error) {
       if (contextRequestRef.current === request) {
-        setContextError(error instanceof Error ? error.message : text.contextFailed);
+        setContextError(localizeCompanyFinanceError(error, lang, text.contextFailed, row.currency));
       }
     } finally {
       if (contextRequestRef.current === request) setContextLoading(false);
     }
-  }, [accounts, revokePreview, text.contextFailed]);
+  }, [accounts, lang, revokePreview, text.contextFailed]);
 
   useEffect(() => {
     if (!requestedExpenseId || !queue || openedRequestedExpenseRef.current) return;
@@ -641,6 +647,8 @@ export function ConciergeExpenseReviewPanel({
     setContextError(null);
     setMutationError(null);
     setSuccessMessage(null);
+    setPaidOnRefused(false);
+    setReversedOnRefused(false);
     setReceiptError(null);
     setPreviewBusy(false);
   }
@@ -672,7 +680,7 @@ export function ConciergeExpenseReviewPanel({
       });
     } catch (error) {
       if (previewRequestRef.current === request) {
-        setReceiptError(error instanceof Error ? error.message : text.previewFailed);
+        setReceiptError(localizeCompanyFinanceError(error, lang, text.previewFailed, selected.currency));
       }
     } finally {
       if (previewRequestRef.current === request) setPreviewBusy(false);
@@ -690,7 +698,7 @@ export function ConciergeExpenseReviewPanel({
         receipt.original_filename || "receipt",
       );
     } catch (error) {
-      setReceiptError(error instanceof Error ? error.message : text.downloadFailed);
+      setReceiptError(localizeCompanyFinanceError(error, lang, text.downloadFailed, selected.currency));
     }
   }
 
@@ -703,7 +711,16 @@ export function ConciergeExpenseReviewPanel({
   }
 
   async function postExpense() {
-    if (!selected || !context || !queue?.complete || loading || loadError || selected.status !== "pending_review") return;
+    if (
+      readOnly
+      || !selected
+      || !context
+      || !queue?.complete
+      || loading
+      || loadError
+      || selected.status !== "pending_review"
+      || (selected.paid_by === "agency" && paidOnRefused)
+    ) return;
     const validation = validateExpensePostForm(
       selected,
       context,
@@ -744,7 +761,7 @@ export function ConciergeExpenseReviewPanel({
   }
 
   async function rejectExpense() {
-    if (!selected || !context || !queue?.complete || loading || loadError || selected.status !== "pending_review") return;
+    if (readOnly || !selected || !context || !queue?.complete || loading || loadError || selected.status !== "pending_review") return;
     const reason = rejectReason.trim();
     if (!validateExpenseRejection(reason)) {
       setMutationError(text.rejectReasonRequired);
@@ -771,14 +788,14 @@ export function ConciergeExpenseReviewPanel({
       setSuccessMessage(text.rejectedSuccess);
       onChanged();
     } catch (error) {
-      setMutationError(localizeCompanyFinanceError(error, lang, text.rejectFailed));
+      setMutationError(localizeCompanyFinanceError(error, lang, text.rejectFailed, selected.currency));
     } finally {
       setMutationBusy(null);
     }
   }
 
   async function reverseExpense() {
-    if (!selected || !queue?.complete || loading || loadError || selected.status !== "posted") return;
+    if (readOnly || !selected || !queue?.complete || loading || loadError || selected.status !== "posted" || reversedOnRefused) return;
     const reason = reverseReason.trim();
     if (!validateExpenseRejection(reason)) {
       setMutationError(text.reverseReasonRequired);
@@ -810,7 +827,7 @@ export function ConciergeExpenseReviewPanel({
       setSuccessMessage(text.reversedSuccess);
       onChanged();
     } catch (error) {
-      setMutationError(localizeCompanyFinanceError(error, lang, text.reverseFailed));
+      setMutationError(localizeCompanyFinanceError(error, lang, text.reverseFailed, selected.currency));
     } finally {
       setMutationBusy(null);
     }
@@ -845,11 +862,13 @@ export function ConciergeExpenseReviewPanel({
     && !contextError,
   );
   const reverseReady = Boolean(
-    selected
+    !readOnly
+    && selected
     && selected.status === "posted"
     && queue?.complete
     && !loading
     && !loadError
+    && !reversedOnRefused
     && validateExpenseRejection(reverseReason)
     && reversedOn >= selected.expense_date
     && reversedOn <= today,
@@ -1117,7 +1136,15 @@ export function ConciergeExpenseReviewPanel({
                             <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
                               <label className="block text-xs font-medium">
                                 {text.paidOn} <span className="text-destructive">*</span>
-                                <Input type="date" className="mt-1 h-9 bg-field text-xs" min={selected.expense_date} max={appDateKey()} value={form.paidOn} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paidOn: event.target.value }))} />
+                                <GuardedDateInput
+                                  className="mt-1 h-9 bg-field text-xs"
+                                  min={selected.expense_date}
+                                  max={today}
+                                  value={form.paidOn}
+                                  disabled={readOnly || mutationBusy !== null}
+                                  onRefusedChange={setPaidOnRefused}
+                                  onChange={(event) => setForm((current) => ({ ...current, paidOn: event.target.value }))}
+                                />
                               </label>
                               <label className="block text-xs font-medium">
                                 {text.financialAccount} <span className="text-destructive">*</span>
@@ -1150,7 +1177,7 @@ export function ConciergeExpenseReviewPanel({
                         {successMessage ? <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-300">{successMessage}</div> : null}
 
                         <div className="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-card p-3">
-                          <Button type="button" className="w-full" data-action="write" disabled={!decisionReady || postValidation.length > 0 || mutationBusy !== null} onClick={() => void postExpense()}>
+                          <Button type="button" className="w-full" data-action="write" disabled={readOnly || !decisionReady || postValidation.length > 0 || (selected.paid_by === "agency" && paidOnRefused) || mutationBusy !== null} onClick={() => void postExpense()}>
                             {mutationBusy === "post" ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
                             {text.approve}
                           </Button>
@@ -1162,11 +1189,11 @@ export function ConciergeExpenseReviewPanel({
                                 maxLength={2000}
                                 placeholder={text.rejectPlaceholder}
                                 value={rejectReason}
-                                disabled={mutationBusy !== null}
+                                disabled={readOnly || mutationBusy !== null}
                                 onChange={(event) => setRejectReason(event.target.value)}
                               />
                             </label>
-                            <Button type="button" variant="destructive" className="mt-2 w-full" data-action="write" disabled={!decisionReady || !validateExpenseRejection(rejectReason) || mutationBusy !== null} onClick={() => void rejectExpense()}>
+                            <Button type="button" variant="destructive" className="mt-2 w-full" data-action="write" disabled={readOnly || !decisionReady || !validateExpenseRejection(rejectReason) || mutationBusy !== null} onClick={() => void rejectExpense()}>
                               {mutationBusy === "reject" ? <Loader2 className="size-4 animate-spin" /> : <XCircle className="size-4" />}
                               {text.reject}
                             </Button>
@@ -1198,13 +1225,13 @@ export function ConciergeExpenseReviewPanel({
                         <div className="mt-3 grid gap-3">
                           <label className="block text-xs font-medium">
                             {text.reverseDate} <span className="text-destructive">*</span>
-                            <Input
-                              type="date"
+                            <GuardedDateInput
                               className="mt-1 h-9 bg-field text-xs"
                               min={selected.expense_date}
                               max={today}
                               value={reversedOn}
-                              disabled={mutationBusy !== null}
+                              disabled={readOnly || mutationBusy !== null}
+                              onRefusedChange={setReversedOnRefused}
                               onChange={(event) => setReversedOn(event.target.value)}
                             />
                           </label>
@@ -1215,7 +1242,7 @@ export function ConciergeExpenseReviewPanel({
                               maxLength={2000}
                               placeholder={text.reversePlaceholder}
                               value={reverseReason}
-                              disabled={mutationBusy !== null}
+                              disabled={readOnly || mutationBusy !== null}
                               onChange={(event) => setReverseReason(event.target.value)}
                             />
                           </label>
@@ -1227,7 +1254,7 @@ export function ConciergeExpenseReviewPanel({
                             variant="destructive"
                             className="w-full"
                             data-action="write"
-                            disabled={!reverseReady || mutationBusy !== null}
+                            disabled={readOnly || !reverseReady || mutationBusy !== null}
                             onClick={() => void reverseExpense()}
                           >
                             {mutationBusy === "reverse" ? <Loader2 className="size-4 animate-spin" /> : <Undo2 className="size-4" />}

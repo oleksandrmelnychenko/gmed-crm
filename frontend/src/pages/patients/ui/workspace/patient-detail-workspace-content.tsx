@@ -17,12 +17,19 @@ import { Tabs } from "@/components/ui/tabs";
 import type { Translations } from "@/lib/i18n";
 import { ApiRequestError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useFinanceAutoRefresh } from "@/pages/company-finance/use-finance-auto-refresh";
 
 import { resolvePatientBalancePresentation, staffBalanceWithoutUnappliedAdvance, staffCreditSideLabel } from "../../model/account-balance";
 import { StaffLink } from "@/components/staff-link";
-import type { PatientNavigationItem } from "../../model/patient-navigation";
+import {
+  patientNavItemMatchesTab,
+  type PatientNavigationItem,
+} from "../../model/patient-navigation";
+import { PatientHubSubNav } from "./patient-hub-subnav";
+import { PatientPortalHeaderActions } from "./patient-portal-header-actions";
+import { PatientOperationalSpotlight } from "../sections/patient-operational-spotlight";
 import {
   canCompletePatientChecklistItem,
   PATIENT_LABEL_FORMAT_OPTIONS,
@@ -266,11 +273,15 @@ type PatientDetailWorkspaceContentProps = {
   canOpenDocumentsWorkspace: boolean;
   canPrintPatientLabel: boolean;
   canUseMedicationAi: boolean;
+  canViewAppointments?: boolean;
+  canViewAssignments?: boolean;
+  canViewCareHistory?: boolean;
   canViewClinical: boolean;
   canViewContracts: boolean;
   canViewDocuments: boolean;
   canViewInvoices: boolean;
   canViewFinance: boolean;
+  canViewOperationalSurface?: boolean;
   complianceExportBusy: boolean;
   contractPendingCount: number;
   contractSignedCount: number;
@@ -440,11 +451,15 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     canOpenDocumentsWorkspace,
     canPrintPatientLabel,
     canUseMedicationAi,
+    canViewAppointments = false,
+    canViewAssignments = false,
+    canViewCareHistory = false,
     canViewClinical,
     canViewContracts,
     canViewDocuments,
     canViewInvoices,
     canViewFinance,
+    canViewOperationalSurface = false,
     complianceExportBusy,
     contractPendingCount,
     contractSignedCount,
@@ -645,7 +660,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     balance?.side === "debit"
       ? lang === "de" ? "Offener Betrag" : "Долг"
       : balance?.side === "credit"
-        ? staffCreditSideLabel(accountStatement?.summary, lang)
+        ? staffCreditSideLabel(accountStatement?.summary, lang, balance)
         : "";
   const balanceValue = balance?.needsReconciliation
     ? [
@@ -786,28 +801,45 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             </span>
             <span className="flex items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
               {formatMoney(String(availablePrepayment), accountStatement?.currency)}
-              <StaffLink
-                to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=final`}
-                className="rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
-                title={
-                  lang === "de"
-                    ? "Schlussrechnung erstellen: die Vorauszahlung wird bei der Ausgabe verrechnet"
-                    : "Создать итоговый счёт: предоплата зачтётся при выпуске"
-                }
-              >
-                {lang === "de" ? "Rechnung erstellen" : "Создать счёт"}
-              </StaffLink>
-              <StaffLink
-                to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=interim`}
-                data-testid="patient-header-interim-invoice"
-                className="rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
-              >
-                {lang === "de" ? "Zwischenrechnung" : "Промежуточный"}
-              </StaffLink>
+              {hasCapability(currentUser, "invoices.create") ? (
+                <>
+                  <StaffLink
+                    to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=final`}
+                    className="rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                    title={
+                      lang === "de"
+                        ? "Schlussrechnung erstellen: die Vorauszahlung wird bei der Ausgabe verrechnet"
+                        : "Создать итоговый счёт: предоплата зачтётся при выпуске"
+                    }
+                  >
+                    {lang === "de" ? "Rechnung erstellen" : "Создать счёт"}
+                  </StaffLink>
+                  <StaffLink
+                    to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=interim`}
+                    data-testid="patient-header-interim-invoice"
+                    className="rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                  >
+                    {lang === "de" ? "Zwischenrechnung" : "Промежуточный"}
+                  </StaffLink>
+                </>
+              ) : null}
             </span>
           </div>
         ) : null}
-        <div className="flex basis-full flex-wrap items-center justify-end gap-2 border-t border-border pt-2">
+        <div className="flex basis-full flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {id ? (
+            <PatientPortalHeaderActions
+              patientId={id}
+              patientEmail={detail.email}
+              assignments={assignments}
+              servicePackages={servicePackages}
+              lang={lang}
+              onActivated={reload}
+            />
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
         {canPrintPatientLabel ? (
           <NativeComboboxSelect
             value=""
@@ -853,6 +885,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           </Button>
         ) : null}
         </div>
+        </div>
       </div>
 
       {id ? <PatientClinicalDocumentActions
@@ -867,7 +900,15 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
       <Tabs value={activeTab} onValueChange={handleWorkspaceTabChange}>
         <div className="rounded-xl border border-border/70 bg-card p-3 shadow-sm lg:hidden">
           <label htmlFor="patient-workspace-section" className="mb-2 block text-xs font-medium text-muted-foreground">{lang === "de" ? "Patientenbereich" : "Раздел пациента"}</label>
-          <NativeComboboxSelect id="patient-workspace-section" data-readonly="exempt" value={activeTab} onChange={event => handleWorkspaceTabChange(event.target.value)}>
+          <NativeComboboxSelect
+            id="patient-workspace-section"
+            data-readonly="exempt"
+            value={
+              workspaceTabs.find((tab) => patientNavItemMatchesTab(tab, activeTab))?.key ??
+              activeTab
+            }
+            onChange={(event) => handleWorkspaceTabChange(event.target.value)}
+          >
             {[...new Map(workspaceTabs.map(tab => [tab.group, tab.groupLabel])).entries()].map(([group, label]) => (
               <optgroup key={group} label={label}>
                 {workspaceTabs.filter(tab => tab.group === group).map(tab => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
@@ -875,6 +916,19 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             ))}
           </NativeComboboxSelect>
         </div>
+
+        <PatientHubSubNav
+          activeTab={activeTab}
+          lang={lang}
+          t={t}
+          canViewInvoices={canViewInvoices}
+          canViewFinance={canViewFinance}
+          canViewContracts={canViewContracts}
+          canViewOperationalSurface={canViewOperationalSurface}
+          canViewAssignments={canViewAssignments}
+          canViewCareHistory={canViewCareHistory}
+          onSelectTab={handleWorkspaceTabChange}
+        />
 
         {tabActionError || tabError ? (
           <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -885,6 +939,34 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         <Suspense fallback={<TabLoader />}>
           {activeTab === "profile" ? (
             <div className="space-y-4">
+              {id ? (
+                <PatientOperationalSpotlight
+                  patientId={id}
+                  lang={lang}
+                  canViewOrders={canViewCareHistory}
+                  canViewAppointments={canViewAppointments}
+                  canCreateOrders={canCreateOrders}
+                  orderPhaseLabel={orderPhaseLabel}
+                  statusLabel={patientDetailStatusLabel}
+                  onOpenOrder={(selected) => {
+                    if (selected.status === "cancelled" && selected.repeat_lead_id && canViewLeads) {
+                      staffGo(`/leads?lead=${encodeURIComponent(selected.repeat_lead_id)}`);
+                    } else if (selected.intake_state === "draft" && selected.status !== "cancelled" && canCreateOrders && selected.repeat_lead_id) {
+                      openRepeatIntake(selected.repeat_lead_id);
+                    } else if (selected.intake_state === "draft" && selected.status !== "cancelled" && canCreateOrders) {
+                      setIntakeOrderId(selected.id); setCreateOrderOpen(true);
+                    } else {
+                      onOpenOrder(selected.id);
+                    }
+                  }}
+                  onOpenAppointment={onOpenAppointment}
+                  onOpenOrdersTab={() => handleWorkspaceTabChange("orders")}
+                  onOpenAppointmentsTab={() => handleWorkspaceTabChange("appointments")}
+                  onStartNewOrder={
+                    canCreateOrders ? () => setRepeatPickerOpen(true) : undefined
+                  }
+                />
+              ) : null}
               <PatientOverviewCard
                 patientId={id ?? ""}
                 allergies={detail.clinical_warnings ?? null}
@@ -984,6 +1066,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
 
           {activeTab === "orders" ? (
             <LazyPatientOrdersTab
+              canCreateOrders={canCreateOrders}
               emptyLabel={emptyOrdersLabel}
               formatDate={formatDate}
               onDraftDeleted={reload}
@@ -999,6 +1082,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               }}
               orderPhaseLabel={orderPhaseLabel}
               orders={orders}
+              patientId={id}
               statusColors={statusColors}
               statusLabel={patientDetailStatusLabel}
               t={t}
@@ -1123,6 +1207,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               patientEmail={detail.email}
               assignments={assignments}
               canManageInvoices={canManageInvoices}
+              onBalanceChanged={refreshAccount}
               onOpenInvoice={onOpenInvoice}
               onManageInvoice={onManageInvoice}
               statusColors={statusColors}

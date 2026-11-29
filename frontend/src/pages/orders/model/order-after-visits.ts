@@ -67,8 +67,12 @@ export function interpreterState(
   if (appointment.report_status && appointment.report_hours != null) {
     return { kind: appointment.report_status, hours: appointment.report_hours };
   }
-  if (appointment.interpreter_id) return { kind: "waiting" };
-  const needed = appointment.interpreter_needed ?? orderRequiresInterpreter;
+  if (appointment.interpreter_id && appointment.interpreter_response !== "declined") {
+    return { kind: "waiting" };
+  }
+  const needed =
+    appointment.interpreter_needed ??
+    (appointment.appointment_type === "medical" && orderRequiresInterpreter);
   return needed ? { kind: "unassigned" } : { kind: "not_needed" };
 }
 
@@ -103,9 +107,10 @@ export function nextVisitAfter(
 export function missingAfterVisit(
   documents: readonly AfterVisitDocument[],
   interpreter: InterpreterState,
+  appointmentType: string = "medical",
 ): Array<"documents" | "report"> {
   const missing: Array<"documents" | "report"> = [];
-  if (documents.length === 0) missing.push("documents");
+  if (appointmentType === "medical" && documents.length === 0) missing.push("documents");
   if (interpreter.kind !== "approved" && interpreter.kind !== "not_needed") missing.push("report");
   return missing;
 }
@@ -125,11 +130,19 @@ export function unsortedDocuments(documents: readonly AfterVisitDocument[]) {
 }
 
 export function documentsOf(documents: readonly AfterVisitDocument[], appointmentId: string) {
-  return documents.filter((document) => document.appointment_id === appointmentId);
+  return documents.filter(
+    (document) =>
+      document.appointment_id === appointmentId &&
+      document.is_medical &&
+      document.status !== "archived" &&
+      !isGmedOwnPaper(document),
+  );
 }
 
 export function invoicesOf(invoices: readonly VisitInvoice[], appointmentId: string) {
-  return invoices.filter((invoice) => invoice.appointment_ids.includes(appointmentId));
+  return invoices.filter(
+    (invoice) => invoice.status !== "cancelled" && invoice.appointment_ids.includes(appointmentId),
+  );
 }
 
 /** Clinic invoices left with the order alone; a cancelled one needs no sorting. */

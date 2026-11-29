@@ -57,6 +57,7 @@ pub(crate) struct ReverseCreditTransferRequest {
 /// Payment context and balances of an invoice locked by the caller.
 pub(crate) struct LockedInvoice {
     pub context: InvoicePaymentContext,
+    pub invoice_type: String,
     pub status: String,
     pub paid_amount: Decimal,
 }
@@ -91,7 +92,7 @@ pub(crate) async fn load_locked_invoice(
 ) -> Result<Option<LockedInvoice>, sqlx::Error> {
     let Some(row) = sqlx::query(
         r#"SELECT invoice.order_id, invoice.patient_id, invoice.invoice_number,
-                  invoice.status, invoice.total_vat, invoice.total_gross,
+                  invoice.invoice_type, invoice.status, invoice.total_vat, invoice.total_gross,
                   invoice.credited_amount, invoice.prepayment_applied_amount,
                   invoice.paid_amount, invoice.line_items, invoice.currency
            FROM invoices invoice
@@ -105,12 +106,15 @@ pub(crate) async fn load_locked_invoice(
         return Ok(None);
     };
     let status = row.try_get::<String, _>("status")?;
+    let invoice_type = row.try_get::<String, _>("invoice_type")?;
     Ok(Some(LockedInvoice {
         context: InvoicePaymentContext {
             invoice_id,
             order_id: row.try_get("order_id")?,
             patient_id: row.try_get("patient_id")?,
-            invoice_number: row.try_get("invoice_number")?,
+            invoice_number: row
+                .try_get::<Option<String>, _>("invoice_number")?
+                .unwrap_or_default(),
             invoice_status: status.clone(),
             total_vat: row.try_get("total_vat")?,
             total_gross: row.try_get("total_gross")?,
@@ -121,6 +125,7 @@ pub(crate) async fn load_locked_invoice(
                 .try_get::<Value, _>("line_items")
                 .unwrap_or_else(|_| json!([])),
         },
+        invoice_type,
         status,
         paid_amount: row.try_get("paid_amount")?,
     }))
@@ -290,12 +295,27 @@ fn transfer_date(value: Option<&str>) -> Result<NaiveDate, &'static str> {
     }
 }
 
-/// Locks both invoices in id order so concurrent transfers cannot deadlock.
+/// Locks both invoices' order advances (in deterministic order) and then both
+/// invoices in id order so concurrent transfers and advance applications cannot
+/// deadlock.
 async fn lock_pair(
     transaction: &mut Transaction<'_, Postgres>,
     first: Uuid,
     second: Uuid,
 ) -> Result<(), sqlx::Error> {
+    let order_ids = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT DISTINCT order_id
+           FROM invoices
+           WHERE (id = $1 OR id = $2) AND order_id IS NOT NULL
+           ORDER BY order_id"#,
+    )
+    .bind(first)
+    .bind(second)
+    .fetch_all(&mut **transaction)
+    .await?;
+    for order_id in order_ids {
+        super::advance_rows::lock_order_advances(transaction, order_id).await?;
+    }
     sqlx::query("SELECT id FROM invoices WHERE id = $1 OR id = $2 ORDER BY id FOR UPDATE")
         .bind(first)
         .bind(second)
@@ -318,10 +338,16 @@ pub(crate) async fn create_credit_transfer(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let Some(amount_gross) = body.amount_gross.parse_decimal() else {
+    let Some(raw_amount_gross) = body.amount_gross.parse_decimal() else {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid transfer amount");
     };
-    let amount_gross = amount_gross.round_cents();
+    if raw_amount_gross != raw_amount_gross.round_cents() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Transfer amount must have at most two decimal places",
+        );
+    }
+    let amount_gross = raw_amount_gross.round_cents();
     if amount_gross <= Decimal::ZERO {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -546,13 +572,25 @@ pub(crate) async fn create_credit_transfer(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let (transfer_id, payment_id, payload) = (legs.transfer_id, legs.payment_id, legs.payload);
+    let (transfer_id, payment_id, payload, applied_advances) = (
+        legs.transfer_id,
+        legs.payment_id,
+        legs.payload,
+        legs.applied_advances,
+    );
     if let Err(error) = transaction.commit().await {
         tracing::error!(%error, %invoice_id, "commit credit transfer");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
 
     run_paid_invoice_follow_up(&state, &auth, body.target_invoice_id, payment_id).await;
+    super::advance_application::follow_up_applied_advances(
+        &state,
+        &auth,
+        "credit_transferred_in",
+        &applied_advances,
+    )
+    .await;
     for (id, event) in [
         (invoice_id, "invoice.credit_transferred_out"),
         (body.target_invoice_id, "invoice.credit_transferred_in"),
@@ -695,6 +733,7 @@ pub(crate) struct TransferLegs {
     pub transfer_id: Uuid,
     pub payment_id: Uuid,
     pub payload: Value,
+    pub applied_advances: Vec<super::advance_application::AppliedAdvance>,
 }
 
 /// Writes both legs of a credit transfer from `source` to `target` (locked
@@ -851,6 +890,23 @@ pub(crate) async fn transfer_credit_tx(
             return Err(err(StatusCode::INTERNAL_SERVER_ERROR, FAILED));
         }
     }
+    let applied_advances = if target.invoice_type == "advance" {
+        match super::apply_advances_to_open_final_invoices(
+            transaction,
+            target.context.invoice_id,
+            request.actor_id,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(%error, invoice_id = %target.context.invoice_id, "apply advance after credit transfer");
+                return Err(err(StatusCode::INTERNAL_SERVER_ERROR, FAILED));
+            }
+        }
+    } else {
+        Vec::new()
+    };
     let payload = json!({
         "credit_transfer_id": transfer_id,
         "request_id": request.request_id,
@@ -877,10 +933,22 @@ pub(crate) async fn transfer_credit_tx(
             return Err(err(StatusCode::INTERNAL_SERVER_ERROR, FAILED));
         }
     }
+    if let Err(error) = super::advance_application::audit_applied_advances_tx(
+        transaction,
+        request.actor_id,
+        "credit_transferred_in",
+        &applied_advances,
+    )
+    .await
+    {
+        tracing::error!(%error, invoice_id = %target.context.invoice_id, "audit applied advances after credit transfer");
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, FAILED));
+    }
     Ok(TransferLegs {
         transfer_id,
         payment_id,
         payload,
+        applied_advances,
     })
 }
 
@@ -975,6 +1043,15 @@ pub(crate) async fn reverse_credit_transfer_tx(
             return Err(err(StatusCode::INTERNAL_SERVER_ERROR, FAILED));
         }
     };
+    if [&source.status, &target.status]
+        .iter()
+        .any(|status| matches!(status.as_str(), "draft" | "cancelled"))
+    {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Credit transfer reversals require active released invoices",
+        ));
+    }
     // The moved credit must still be on the target: refunds or advances drawn
     // from it have to be reversed first.
     let target_capacity = match sqlx::query(
@@ -1169,6 +1246,7 @@ mod tests {
                 currency: "EUR".to_string(),
                 line_items: json!([]),
             },
+            invoice_type: "final".to_string(),
             status: status.to_string(),
             paid_amount: Decimal::from(paid),
         }

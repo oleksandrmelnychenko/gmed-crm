@@ -106,13 +106,13 @@ fn user_response_from_row(r: &sqlx::postgres::PgRow) -> UserResponse {
 /// while `users.locked_until` stays empty, so the administration showed a
 /// person who cannot sign in as simply "active" and offered no unlock
 /// (QA 2026-11-10, E F-4). A failed lookup leaves the field empty.
-async fn fill_login_pauses(db: &sqlx::PgPool, users: &mut [UserResponse]) {
+async fn fill_login_pauses(state: &AppState, users: &mut [UserResponse]) {
     if users.is_empty() {
         return;
     }
     let subjects: Vec<String> = users
         .iter()
-        .map(|user| crate::auth::login_throttle::subject_hash(&user.email))
+        .map(|user| state.audit_sender.hash_login_subject(&user.email))
         .collect();
     let rows = match sqlx::query(
         "SELECT subject_hash, max(locked_until) AS paused_until
@@ -121,7 +121,7 @@ async fn fill_login_pauses(db: &sqlx::PgPool, users: &mut [UserResponse]) {
          GROUP BY subject_hash",
     )
     .bind(&subjects)
-    .fetch_all(db)
+    .fetch_all(&state.db)
     .await
     {
         Ok(rows) => rows,
@@ -348,14 +348,15 @@ fn email_already_exists() -> axum::response::Response {
     )
 }
 
-/// Assigning the `ceo` role is reserved to the CEO (`users.manage_ceo`); a
-/// technical admin manages every other role.
+/// Assigning or managing executive roles (`ceo`, `ceo_assistant`) is reserved
+/// to the CEO (`users.manage_ceo`); a technical admin manages every other role
+/// (RBAC-02: prevents IT Admin from escalating into `ceo_assistant` full read).
 #[allow(clippy::result_large_err)]
 pub(crate) fn ensure_can_assign_role(
     auth: &AuthUser,
     role: &str,
 ) -> Result<(), axum::response::Response> {
-    if role == "ceo" {
+    if matches!(role, "ceo" | "ceo_assistant") {
         auth.require_capability(Capability::UsersManageCeo)
     } else {
         Ok(())
@@ -635,7 +636,7 @@ async fn list_users(
     {
         Ok(rows) => {
             let mut users: Vec<UserResponse> = rows.iter().map(user_response_from_row).collect();
-            fill_login_pauses(&state.db, &mut users).await;
+            fill_login_pauses(&state, &mut users).await;
             Ok(Json(users))
         }
         Err(e) => {
@@ -726,7 +727,7 @@ async fn get_user(
     {
         Ok(Some(r)) => {
             let mut user = user_response_from_row(&r);
-            fill_login_pauses(&state.db, std::slice::from_mut(&mut user)).await;
+            fill_login_pauses(&state, std::slice::from_mut(&mut user)).await;
             Ok(Json(user))
         }
         Ok(None) => Err(err(StatusCode::NOT_FOUND, "User not found")),
@@ -785,7 +786,7 @@ async fn create_user(
         Some(password) => (password, false),
         None => (password_policy::generate_one_time_password(), true),
     };
-    let hash = match password::hash_password(&password) {
+    let hash = match password::hash_password_async(password.clone()).await {
         Ok(h) => h,
         Err(e) => {
             tracing::error!(error = %e, "Failed to hash password");
@@ -853,7 +854,12 @@ async fn create_user(
             if one_time {
                 created.one_time_password = Some(password);
             }
-            Ok((StatusCode::CREATED, Json(created)))
+            let mut resp = (StatusCode::CREATED, Json(created)).into_response();
+            resp.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+            );
+            Ok(resp)
         }
         Err(e) if e.to_string().contains("unique") => Err(email_already_exists()),
         Err(e) => {
@@ -946,6 +952,15 @@ async fn update_user(
     }
 
     if role_changed && current_role == "ceo" {
+        // Serialize concurrent CEO demotions/deactivations so two active CEOs
+        // cannot both be removed in parallel.
+        sqlx::query("SELECT pg_advisory_xact_lock(7421001)")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, user_id = %user_id, "Failed to lock CEO guard");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
+            })?;
         let current_is_active: bool = current.try_get("is_active").unwrap_or(false);
         let other_active_ceos = count_other_active_ceos(&mut *tx, user_id)
             .await
@@ -994,8 +1009,10 @@ async fn update_user(
         }
     })?;
 
+    let email_changed = new_email != current_email.as_str();
     let mut revoked_profile_assignments = 0_u64;
     let mut revoked_direct_rules = 0_u64;
+    let mut revoked_patient_assignments = 0_u64;
     if role_changed {
         sqlx::query(
             "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
@@ -1038,6 +1055,34 @@ async fn update_user(
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
         })?
         .rows_affected();
+
+        // If the new role does not hold PatientsView (e.g. moved to sales/it_admin),
+        // revoke active patient assignments atomically so no stale patient links survive.
+        let new_role_can_view_patients =
+            Role::parse(new_role).is_some_and(|r| r.can(Capability::PatientsView));
+        if !new_role_can_view_patients {
+            revoked_patient_assignments = sqlx::query(
+                r#"UPDATE patient_assignments
+                   SET revoked_at = now(), revoked_by = $2
+                   WHERE user_id = $1 AND revoked_at IS NULL"#,
+            )
+            .bind(user_id)
+            .bind(auth.user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, user_id = %user_id, "Failed to revoke patient assignments after role change");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
+            })?
+            .rows_affected();
+        }
+
+        crate::auth::tokens::revoke_all_families_in_tx(&mut tx, user_id, "user_role_changed")
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, user_id = %user_id, "Failed to revoke sessions after role change");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
+            })?;
     }
 
     // The session and second-factor summary is not part of the RETURNING row;
@@ -1049,14 +1094,13 @@ async fn update_user(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
     })?;
 
-    if role_changed {
-        crate::auth::tokens::revoke_all_families(&state.db, user_id, "user_role_changed").await;
-    }
     let audit_action = if role_changed {
         "revoke_user_resource_access_on_role_change"
     } else {
         "update_user"
     };
+    let should_notify_ceo =
+        (role_changed || email_changed) && account_change_needs_ceo_notice(&auth, &response.role);
     state.audit_sender.try_send(audit::domain_diff_event(
         audit_action,
         Some(auth.user_id),
@@ -1073,8 +1117,8 @@ async fn update_user(
             "email": response.email,
             "revoked_profile_assignments": revoked_profile_assignments,
             "revoked_direct_rules": revoked_direct_rules,
-            "ceo_notified": role_changed
-                && account_change_needs_ceo_notice(&auth, &response.role),
+            "revoked_patient_assignments": revoked_patient_assignments,
+            "ceo_notified": should_notify_ceo,
         }),
     ));
     crate::realtime::publish_admin_event(
@@ -1092,6 +1136,9 @@ async fn update_user(
 
     if role_changed {
         notify_ceos_of_account_change(&state, &auth, user_id, &response.role, "role_changed").await;
+    } else if email_changed {
+        notify_ceos_of_account_change(&state, &auth, user_id, &response.role, "email_changed")
+            .await;
     }
 
     Ok(Json(response))
@@ -1111,34 +1158,6 @@ async fn deactivate_user(
         ));
     }
 
-    let target = sqlx::query("SELECT role, is_active FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "Failed to load user before deactivation");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to deactivate user",
-            )
-        })?;
-    if let Some(target) = target {
-        let target_role: String = target.try_get("role").unwrap_or_default();
-        let target_is_active: bool = target.try_get("is_active").unwrap_or(false);
-        let other_active_ceos = count_other_active_ceos(&state.db, user_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "Failed to count active CEO accounts");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to deactivate user",
-                )
-            })?;
-        if would_remove_last_ceo(&target_role, target_is_active, other_active_ceos) {
-            return Err(last_ceo_protected());
-        }
-    }
-
     let failed = |e: sqlx::Error| {
         tracing::error!(error = %e, target = %user_id, "Failed to deactivate user");
         err(
@@ -1147,6 +1166,29 @@ async fn deactivate_user(
         )
     };
     let mut tx = state.db.begin().await.map_err(failed)?;
+
+    // Serialize last-CEO protection inside the deactivation transaction.
+    sqlx::query("SELECT pg_advisory_xact_lock(7421001)")
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+
+    let target = sqlx::query("SELECT role, is_active FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+    if let Some(target) = target {
+        let target_role: String = target.try_get("role").unwrap_or_default();
+        let target_is_active: bool = target.try_get("is_active").unwrap_or(false);
+        let other_active_ceos = count_other_active_ceos(&mut *tx, user_id)
+            .await
+            .map_err(failed)?;
+        if would_remove_last_ceo(&target_role, target_is_active, other_active_ceos) {
+            return Err(last_ceo_protected());
+        }
+    }
+
     let deactivated_role = sqlx::query_scalar::<_, String>(
         "UPDATE users SET is_active = false WHERE id = $1 AND is_active = true RETURNING role",
     )
@@ -1160,6 +1202,43 @@ async fn deactivate_user(
             "User not found or already deactivated",
         ));
     };
+
+    // Revoke any pending approvals, staff access profiles, direct resource rules,
+    // and active sessions atomically inside the same transaction.
+    sqlx::query(
+        "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
+         WHERE user_id = $1 AND status IN ('pending', 'approved')",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(failed)?;
+
+    sqlx::query(
+        "UPDATE staff_access_profile_assignments
+         SET revoked_at = now(), revoked_by = $2
+         WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(failed)?;
+
+    sqlx::query(
+        "UPDATE staff_user_access_rules
+         SET revoked_at = now(), revoked_by = $2
+         WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(failed)?;
+
+    crate::auth::tokens::revoke_all_families_in_tx(&mut tx, user_id, "user_deactivated")
+        .await
+        .map_err(failed)?;
 
     // A deactivated staff member keeps no patient access (owner decision
     // 2026-09-28). Every revoked link is audited with the change; a patient's
@@ -1258,7 +1337,6 @@ async fn deactivate_user(
     .collect::<Vec<_>>();
     tx.commit().await.map_err(failed)?;
 
-    crate::auth::tokens::revoke_all_families(&state.db, user_id, "user_deactivated").await;
     tracing::info!(by = %auth.user_id, target = %user_id, "User deactivated");
     state.audit_sender.try_send(audit::domain_event(
         "deactivate_user",
@@ -1316,14 +1394,18 @@ async fn activate_user(
 
     match result {
         Ok(r) if r.rows_affected() > 0 => {
+            let target_role = account_role(&state, user_id).await;
             tracing::info!(by = %auth.user_id, target = %user_id, "User activated");
             state.audit_sender.try_send(audit::domain_event(
                 "activate_user",
                 Some(auth.user_id),
                 "user",
                 Some(user_id),
-                serde_json::json!({}),
+                serde_json::json!({
+                    "ceo_notified": account_change_needs_ceo_notice(&auth, &target_role),
+                }),
             ));
+            notify_ceos_of_account_change(&state, &auth, user_id, &target_role, "activated").await;
             crate::realtime::publish_admin_event(
                 &state,
                 Some(auth.user_id),
@@ -1359,10 +1441,13 @@ pub(crate) async fn clear_login_holds(state: &AppState, user_id: Uuid) {
         .await
         .ok()
         .flatten();
-    if let Some(email) = email
-        && let Err(error) = crate::auth::login_throttle::clear_account(&state.db, &email).await
-    {
-        tracing::warn!(%error, target = %user_id, "Failed to clear sign-in holds");
+    if let Some(email) = email {
+        let subject = state.audit_sender.hash_login_subject(&email);
+        if let Err(error) =
+            crate::auth::login_throttle::clear_account_subject(&state.db, &subject).await
+        {
+            tracing::warn!(%error, target = %user_id, "Failed to clear sign-in holds");
+        }
     }
 }
 
@@ -1371,6 +1456,12 @@ async fn unlock_user(
     Extension(auth): Extension<AuthUser>,
     Path(user_id): Path<Uuid>,
 ) -> impl IntoResponse {
+    if user_id == auth.user_id {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "You cannot unlock your own account",
+        ));
+    }
     ensure_can_manage_target(&state, &auth, user_id).await?;
     clear_login_holds(&state, user_id).await;
 
@@ -1445,7 +1536,14 @@ async fn reset_password(
     // person must replace it at the next login (Stage 1's forced change).
     let target_role = account_role(&state, user_id).await;
     let (new_password, generated) = resolve_reset_password(body);
-    match password_policy::replace_password(&state.db, user_id, &new_password, true).await {
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(error = %e, target = %user_id, "begin reset_password tx");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reset password",
+        )
+    })?;
+    match password_policy::replace_password_in_tx(&mut tx, user_id, &new_password, true).await {
         Ok(()) => {}
         Err(password_policy::PasswordChangeError::Rejected(message)) => {
             return Err(err(StatusCode::UNPROCESSABLE_ENTITY, message));
@@ -1461,28 +1559,61 @@ async fn reset_password(
         }
     }
 
-    let _ = sqlx::query(
+    sqlx::query(
         "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
          WHERE user_id = $1 AND status IN ('pending', 'approved')",
     )
     .bind(user_id)
-    .execute(&state.db)
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, target = %user_id, "reject pending logins on password reset");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reset password",
+        )
+    })?;
+    crate::auth::tokens::revoke_all_families_in_tx(&mut tx, user_id, "password_reset")
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, target = %user_id, "revoke sessions on password reset");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to reset password",
+            )
+        })?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "reset_password",
+            Some(auth.user_id),
+            "user",
+            Some(user_id),
+            serde_json::json!({
+                "sessions_revoked": true,
+                "account_unlocked": true,
+                "one_time_password": generated,
+                "password_reset_required": true,
+                "ceo_notified": account_change_needs_ceo_notice(&auth, &target_role),
+            }),
+        ),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, target = %user_id, "audit reset_password");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reset password",
+        )
+    })?;
+    tx.commit().await.map_err(|e| {
+        tracing::error!(error = %e, target = %user_id, "commit reset_password");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reset password",
+        )
+    })?;
     clear_login_holds(&state, user_id).await;
-    crate::auth::tokens::revoke_all_families(&state.db, user_id, "password_reset").await;
-    state.audit_sender.try_send(audit::domain_event(
-        "reset_password",
-        Some(auth.user_id),
-        "user",
-        Some(user_id),
-        serde_json::json!({
-            "sessions_revoked": true,
-            "account_unlocked": true,
-            "one_time_password": generated,
-            "password_reset_required": true,
-            "ceo_notified": account_change_needs_ceo_notice(&auth, &target_role),
-        }),
-    ));
     tracing::info!(by = %auth.user_id, target = %user_id, one_time_password = generated, "Password reset");
     notify_ceos_of_account_change(&state, &auth, user_id, &target_role, "password_reset").await;
     crate::realtime::publish_admin_event(
@@ -1494,11 +1625,17 @@ async fn reset_password(
         serde_json::json!({ "user_id": user_id }),
     )
     .await;
-    Ok(Json(ResetPasswordResponse {
+    let mut resp = Json(ResetPasswordResponse {
         password_reset_required: true,
         sessions_revoked: true,
         one_time_password: generated.then_some(new_password),
-    }))
+    })
+    .into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    Ok(resp)
 }
 
 /// Returns true when `email` belongs to a provider-directory staff person whose
@@ -1514,7 +1651,10 @@ async fn reset_password(
 ///
 /// Fails open (returns `false`) on a DB error so a transient failure cannot lock
 /// out every account; the broader query failure is logged.
-pub(crate) async fn email_is_blocked_external_staff(db: &sqlx::PgPool, email: &str) -> bool {
+pub(crate) async fn email_is_blocked_external_staff<'e, E>(executor: E, email: &str) -> bool
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     match sqlx::query_scalar::<_, bool>(
         r#"
         SELECT (
@@ -1563,7 +1703,7 @@ pub(crate) async fn email_is_blocked_external_staff(db: &sqlx::PgPool, email: &s
         "#,
     )
     .bind(email)
-    .fetch_one(db)
+    .fetch_one(executor)
     .await
     {
         Ok(blocked) => blocked,

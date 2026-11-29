@@ -1,10 +1,10 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{
-        Query, State, WebSocketUpgrade,
+        ConnectInfo, Query, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::get,
 };
@@ -20,7 +20,11 @@ use crate::auth::middleware::{
 };
 use crate::realtime::RealtimeEvent;
 use crate::state::AppState;
-use crate::websocket::{PONG_TIMEOUT, send_before_expiry};
+use crate::websocket::{
+    MAX_WS_FRAME_BYTES, MAX_WS_MESSAGE_BYTES, PONG_TIMEOUT, is_allowed_ws_origin,
+    send_before_expiry,
+};
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 const REPLAY_BATCH_LIMIT: i64 = 250;
@@ -39,17 +43,34 @@ struct EventsSocketQuery {
 async fn events_ws(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Query(query): Query<EventsSocketQuery>,
 ) -> axum::response::Response {
+    if !is_allowed_ws_origin(&headers, &state.cors_origin) {
+        return err(StatusCode::FORBIDDEN, "WebSocket origin not allowed");
+    }
+    let client_ip =
+        crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()));
     let last_seq = query.last_seq.unwrap_or_default().max(0);
 
-    ws.on_upgrade(move |socket| handle_events_ws(socket, state, last_seq))
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_events_ws(socket, state, last_seq, client_ip))
         .into_response()
 }
 
-async fn handle_events_ws(mut socket: WebSocket, state: AppState, last_seq: i64) {
-    let Some(mut connection_permit) = state.websocket_connections.try_acquire_handshake() else {
-        tracing::warn!("realtime websocket global handshake quota exceeded");
+async fn handle_events_ws(
+    mut socket: WebSocket,
+    state: AppState,
+    last_seq: i64,
+    client_ip: Option<std::net::IpAddr>,
+) {
+    let Some(mut connection_permit) = state
+        .websocket_connections
+        .try_acquire_handshake_for_ip(client_ip)
+    else {
+        tracing::warn!("realtime websocket handshake quota exceeded");
         return;
     };
     let mut auth = match authenticate_websocket(&mut socket, &state).await {
@@ -147,17 +168,35 @@ async fn handle_events_ws(mut socket: WebSocket, state: AppState, last_seq: i64)
             Err(broadcast::error::RecvError::Closed) => break,
         };
 
-        auth = match revalidate_auth_user(&state, &auth).await {
-            Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => current,
-            _ => break,
-        };
-
         if let Some(seq) = event.seq {
             if seq <= cursor_seq {
                 continue;
             }
             cursor_seq = seq;
         }
+
+        // Fast in-memory pre-filter BEFORE hitting PostgreSQL to revalidate
+        // the user's session: avoids O(active_ws * events_per_sec) DB storms
+        // on unrelated traffic while still revalidating right before any
+        // event is authorized or sent (and every 15s on idle sockets).
+        if !release_workspace_allows_realtime_event(auth.role, &event.event_type) {
+            continue;
+        }
+        if matches!(event.entity_type.as_str(), "notification" | "message_peer")
+            && !event.target_user_ids.contains(&auth.user_id)
+        {
+            continue;
+        }
+        if event.event_type == crate::realtime::LEAD_PORTAL_ACCESS_ENDED
+            && (auth.role != Role::Patient || !event.target_user_ids.contains(&auth.user_id))
+        {
+            continue;
+        }
+
+        auth = match revalidate_auth_user(&state, &auth).await {
+            Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => current,
+            _ => break,
+        };
 
         match can_receive_event(&state, &auth, &event).await {
             Ok(true) => {
@@ -457,10 +496,7 @@ async fn can_receive_event(
             auth.role,
             Role::Ceo | Role::PatientManager | Role::Concierge | Role::Billing | Role::Sales
         )),
-        "lead" => Ok(matches!(
-            auth.role,
-            Role::Ceo | Role::PatientManager | Role::Sales
-        )),
+        "lead" => Ok(auth.role.can(Capability::LeadsView)),
         "user"
         | "system_setting"
         | "security"
@@ -500,6 +536,7 @@ fn requires_current_entity_authorization(event: &RealtimeEvent) -> bool {
     matches!(
         event.entity_type.as_str(),
         "patient"
+            | "lead"
             | "appointment"
             | "appointment_request"
             | "concierge_service"
@@ -722,12 +759,20 @@ async fn can_receive_task_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
-    // As in the task lists: the CEO and the CEO assistant see every task; only
-    // the patient manager and the interpreter team lead see the tasks of their
-    // patients. Executors (concierge, interpreter), billing and sales hear only
-    // about their own tasks (owner decision 2026-09-28).
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant) {
+    // As in the task lists: the CEO sees every task; the CEO assistant sees
+    // every task unless explicitly denied on the patient; only the patient
+    // manager and the interpreter team lead see the tasks of their patients.
+    // Executors (concierge, interpreter), billing and sales hear only about
+    // their own tasks (owner decision 2026-09-28), still honoring explicit
+    // patient DENY rules.
+    if auth.role == Role::Ceo {
         return Ok(true);
+    }
+    if auth.role == Role::CeoAssistant {
+        return match event.patient_id {
+            Some(patient_id) => can_receive_patient_event(state, auth, patient_id).await,
+            None => Ok(true),
+        };
     }
     if let Some(patient_id) = event.patient_id
         && matches!(auth.role, Role::PatientManager | Role::TeamleadInterpreter)
@@ -735,7 +780,7 @@ async fn can_receive_task_event(
         return can_receive_patient_event(state, auth, patient_id).await;
     }
 
-    sqlx::query_scalar::<_, bool>(
+    let is_assigned = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(
                SELECT 1
                FROM tasks
@@ -753,7 +798,16 @@ async fn can_receive_task_event(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to validate event access",
         )
-    })
+    })?;
+    if !is_assigned {
+        return Ok(false);
+    }
+    if let Some(patient_id) = event.patient_id
+        && auth.role.can(Capability::PatientsView)
+    {
+        return can_receive_patient_event(state, auth, patient_id).await;
+    }
+    Ok(true)
 }
 
 /// The part of the appointment-event decision that depends on the role alone:
@@ -841,7 +895,7 @@ async fn can_receive_concierge_service_event(
     auth: &AuthUser,
     service_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::Billing) {
+    if auth.role == Role::Ceo {
         return Ok(true);
     }
 
@@ -860,12 +914,6 @@ async fn can_receive_concierge_service_event(
         return Ok(false);
     };
 
-    let assigned_concierge_id: Option<Uuid> =
-        row.try_get("assigned_concierge_id").unwrap_or_default();
-    if auth.role == Role::Concierge && assigned_concierge_id == Some(auth.user_id) {
-        return Ok(true);
-    }
-
     let patient_id: Uuid = row.try_get("patient_id").map_err(|_| {
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -873,6 +921,8 @@ async fn can_receive_concierge_service_event(
         )
     })?;
 
+    // Always evaluate patient access (including explicit DENY rules), even for
+    // Billing or an assigned concierge.
     can_receive_patient_event(state, auth, patient_id).await
 }
 
@@ -881,7 +931,7 @@ async fn can_receive_order_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::Billing) {
+    if auth.role == Role::Ceo {
         return Ok(true);
     }
     // The concierge and the interpreter team lead read only a projection of
@@ -889,6 +939,12 @@ async fn can_receive_order_event(
     // and are not delivered to them.
     if matches!(auth.role, Role::Concierge | Role::TeamleadInterpreter) {
         return Ok(false);
+    }
+    if auth.role == Role::Billing {
+        return match event.patient_id {
+            Some(patient_id) => can_receive_patient_event(state, auth, patient_id).await,
+            None => Ok(true),
+        };
     }
     // A portal login gets its own copy (`can_receive_portal_event`).
     if !access::requires_patient_assignment(auth.role) {
@@ -907,8 +963,14 @@ async fn can_receive_contract_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
+    if auth.role == Role::Ceo {
         return Ok(true);
+    }
+    if matches!(auth.role, Role::CeoAssistant | Role::Billing) {
+        return match event.patient_id {
+            Some(patient_id) => can_receive_patient_event(state, auth, patient_id).await,
+            None => Ok(true),
+        };
     }
     // The portal has no contract or quote view: nothing for a portal login.
     if auth.role != Role::PatientManager {
@@ -935,7 +997,7 @@ async fn can_receive_case_event(
         return Ok(false);
     }
 
-    let row = sqlx::query("SELECT patient_id, manager_id FROM cases WHERE id = $1")
+    let row = sqlx::query("SELECT patient_id FROM cases WHERE id = $1")
         .bind(event.entity_id)
         .fetch_optional(&state.db)
         .await
@@ -951,11 +1013,6 @@ async fn can_receive_case_event(
         return Ok(false);
     };
 
-    let manager_id: Option<Uuid> = row.try_get("manager_id").unwrap_or_default();
-    if auth.role == Role::PatientManager && manager_id == Some(auth.user_id) {
-        return Ok(true);
-    }
-
     let patient_id: Uuid = row.try_get("patient_id").map_err(|_| {
         err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -963,6 +1020,8 @@ async fn can_receive_case_event(
         )
     })?;
 
+    // Always route through patient access so explicit DENY rules cannot be
+    // bypassed by a stale `cases.manager_id`.
     can_receive_patient_event(state, auth, patient_id).await
 }
 
@@ -1160,6 +1219,12 @@ mod tests {
         let event =
             RealtimeEvent::new("concierge_operational_item.updated", "task", Uuid::new_v4());
 
+        assert!(requires_current_entity_authorization(&event));
+    }
+
+    #[test]
+    fn lead_events_require_current_entity_authorization() {
+        let event = RealtimeEvent::new("lead.updated", "lead", Uuid::new_v4());
         assert!(requires_current_entity_authorization(&event));
     }
 }

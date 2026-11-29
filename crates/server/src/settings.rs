@@ -19,6 +19,9 @@ pub struct TokenSettings {
     /// The browser signs out after this many minutes without input (0 = off).
     /// Sent to every signed-in client in `GET /me`.
     pub idle_logout_minutes: i64,
+    pub maintenance_mode: bool,
+    pub maintenance_message: String,
+    pub ip_whitelist_enabled: bool,
 }
 
 impl Default for TokenSettings {
@@ -30,6 +33,9 @@ impl Default for TokenSettings {
             session_idle_days: 7,
             password_expire_days: 90,
             idle_logout_minutes: DEFAULT_IDLE_LOGOUT_MINUTES,
+            maintenance_mode: false,
+            maintenance_message: String::new(),
+            ip_whitelist_enabled: false,
         }
     }
 }
@@ -77,6 +83,34 @@ async fn get_i64(pool: &PgPool, key: &str, default: i64) -> i64 {
     }
 }
 
+async fn get_bool(pool: &PgPool, key: &str, default: bool) -> bool {
+    match sqlx::query(r#"SELECT value::TEXT AS value_text FROM system_settings WHERE key = $1"#)
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => row
+            .try_get::<String, _>("value_text")
+            .ok()
+            .and_then(|value| value.trim().trim_matches('"').parse::<bool>().ok())
+            .unwrap_or(default),
+        _ => default,
+    }
+}
+
+async fn get_string(pool: &PgPool, key: &str, default: &str) -> String {
+    match sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT value #>> '{}' FROM system_settings WHERE key = $1"#,
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(Some(value))) => value,
+        _ => default.to_string(),
+    }
+}
+
 pub async fn load_from_db(pool: &PgPool) -> Result<TokenSettings, sqlx::Error> {
     Ok(TokenSettings {
         access_token_minutes: get_i64(pool, "access_token_minutes", 60).await,
@@ -92,6 +126,9 @@ pub async fn load_from_db(pool: &PgPool) -> Result<TokenSettings, sqlx::Error> {
             )
             .await,
         ),
+        maintenance_mode: get_bool(pool, "maintenance_mode", false).await,
+        maintenance_message: get_string(pool, "maintenance_message", "").await,
+        ip_whitelist_enabled: get_bool(pool, "ip_whitelist_enabled", false).await,
     })
 }
 
@@ -243,15 +280,26 @@ pub async fn update_setting(
         PATIENT_PORTAL_DEFAULT_THEME | LEAD_PORTAL_DEFAULT_THEME => {
             portal_theme_snapshot(pool, user_id, value).await?
         }
-        crate::document_signatures::retention::DELETION_ENABLED_SETTING => match value.trim() {
+        "ip_whitelist_enabled"
+        | "password_require_uppercase"
+        | "password_require_number"
+        | "maintenance_mode"
+        | crate::document_signatures::retention::DELETION_ENABLED_SETTING => match value.trim() {
             "true" => Value::Bool(true),
             "false" => Value::Bool(false),
             _ => {
                 return Err(UpdateError::InvalidValue("Must be true or false".into()));
             }
         },
+        "maintenance_message" => validate_string_setting(value, 500, true, "Maintenance message")?,
+        "mfa_totp_required_roles" => validate_mfa_totp_required_roles_setting(value)?,
         _ => validate_positive_integer_setting(key, value)?,
     };
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| UpdateError::Db(e.to_string()))?;
 
     let result = sqlx::query(
         "UPDATE system_settings SET value = $2, updated_by = $3, updated_at = now() WHERE key = $1",
@@ -259,7 +307,7 @@ pub async fn update_setting(
     .bind(key)
     .bind(json_value.clone())
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| UpdateError::Db(e.to_string()))?;
 
@@ -267,15 +315,58 @@ pub async fn update_setting(
         return Err(UpdateError::NotFound);
     }
 
-    // Audit
-    let _ = sqlx::query!(
+    // When additional roles are made mandatory for TOTP, immediately revoke
+    // active sessions of unenrolled users in those roles so the next sign-in
+    // enters the enrolment-only flow (AUTH-02).
+    if key == "mfa_totp_required_roles"
+        && let Some(roles) = json_value.as_array()
+    {
+        let role_list: Vec<String> = roles
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !role_list.is_empty() {
+            let unenrolled_users: Vec<uuid::Uuid> = sqlx::query_scalar(
+                r#"SELECT u.id
+                   FROM users u
+                   WHERE u.role = ANY($1::text[])
+                     AND u.is_active
+                     AND NOT EXISTS (
+                         SELECT 1 FROM user_totp t
+                         WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL
+                     )"#,
+            )
+            .bind(&role_list)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| UpdateError::Db(e.to_string()))?;
+
+            for target_user_id in unenrolled_users {
+                crate::auth::tokens::revoke_all_families_in_tx(
+                    &mut tx,
+                    target_user_id,
+                    "mfa_policy_required",
+                )
+                .await
+                .map_err(|e| UpdateError::Db(e.to_string()))?;
+            }
+        }
+    }
+
+    // Audit in the same transaction.
+    sqlx::query!(
         "INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
          VALUES ($1, 'update_setting', 'system_settings', NULL, $2)",
         user_id,
         serde_json::json!({ "key": key, "value": json_value })
     )
-    .execute(pool)
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| UpdateError::Db(e.to_string()))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| UpdateError::Db(e.to_string()))?;
 
     Ok(())
 }
@@ -641,6 +732,11 @@ fn validate_positive_integer_setting(key: &str, value: &str) -> Result<Value, Up
                 "Password expiration cannot exceed 3650 days".into(),
             ));
         }
+        "password_min_length" if !(8..=128).contains(&parsed) => {
+            return Err(UpdateError::InvalidValue(
+                "Password minimum length must be between 8 and 128 characters".into(),
+            ));
+        }
         "concierge_reminder_lead_hours" | "concierge_prep_lead_hours" if parsed > 336 => {
             return Err(UpdateError::InvalidValue(
                 "Concierge lead time cannot exceed 336 hours (14 days)".into(),
@@ -760,6 +856,40 @@ fn validate_optional_date_setting(value: &str) -> Result<Value, UpdateError> {
     chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
         .map_err(|_| UpdateError::InvalidValue("Date must use YYYY-MM-DD".into()))?;
     Ok(Value::String(trimmed.to_string()))
+}
+
+fn validate_mfa_totp_required_roles_setting(value: &str) -> Result<Value, UpdateError> {
+    let parsed: Value = serde_json::from_str(value.trim()).map_err(|_| {
+        UpdateError::InvalidValue(
+            "mfa_totp_required_roles must be a JSON array of role names".into(),
+        )
+    })?;
+    let items = parsed.as_array().ok_or_else(|| {
+        UpdateError::InvalidValue("mfa_totp_required_roles must be a JSON array".into())
+    })?;
+    let mut roles = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            return Err(UpdateError::InvalidValue(
+                "Each entry in mfa_totp_required_roles must be a role string".into(),
+            ));
+        };
+        let role = gmed_domain::role::Role::parse(raw).ok_or_else(|| {
+            UpdateError::InvalidValue(format!("Unknown role '{raw}' in mfa_totp_required_roles"))
+        })?;
+        let canonical = role.as_str().to_string();
+        if !roles.contains(&canonical) {
+            roles.push(canonical);
+        }
+    }
+    for mandatory in crate::auth::mfa_policy::MANDATORY_TOTP_ROLES {
+        if !roles.iter().any(|r| r == mandatory) {
+            return Err(UpdateError::InvalidValue(format!(
+                "Mandatory TOTP role '{mandatory}' cannot be removed"
+            )));
+        }
+    }
+    Ok(Value::Array(roles.into_iter().map(Value::String).collect()))
 }
 
 fn validate_required_patient_documents_setting(value: &str) -> Result<Value, UpdateError> {

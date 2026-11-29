@@ -451,6 +451,17 @@ async fn send_login_email(
     if own_login && row.try_get::<bool, _>("own_login_closed").unwrap_or(false) {
         return crate::routes::lead_portal_account::minor_own_login_closed();
     }
+    let converted_patient_id: Option<Uuid> = row.try_get("converted_patient_id").ok().flatten();
+    if let Err(response) = crate::routes::lead_portal_account::require_credential_management_scope(
+        &state,
+        &auth,
+        body.user_id,
+        converted_patient_id,
+    )
+    .await
+    {
+        return response;
+    }
     let recipient_name = if own_login {
         let lead_name = format!(
             "{} {}",
@@ -564,6 +575,16 @@ async fn send_patient_login_email(
             "A deleted patient record has no portal access",
         );
     }
+    if let Err(response) = crate::routes::lead_portal_account::require_credential_management_scope(
+        &state,
+        &auth,
+        body.user_id,
+        Some(patient_id),
+    )
+    .await
+    {
+        return response;
+    }
     let patient_name = format!(
         "{} {}",
         row.try_get::<String, _>("first_name").unwrap_or_default(),
@@ -625,15 +646,45 @@ async fn deliver(
             "The login is deactivated",
         );
     }
+    // Throttle failed password-verification probes per (actor, target_user) to
+    // prevent using `/portal-login-email` as an unthrottled password oracle (CAB-10).
+    let throttle_subject = state
+        .audit_sender
+        .hash_login_subject(&format!("portal-login-email:{}", body.user_id));
+    let actor_key = state
+        .audit_sender
+        .hash_login_subject(&format!("actor:{}", auth.user_id));
+    if crate::auth::login_throttle::is_held(&state.db, &throttle_subject, &actor_key)
+        .await
+        .unwrap_or(false)
+    {
+        return coded(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "Too many password verification attempts. Please wait and try again.",
+        );
+    }
     // Only the password the login has right now: an outdated one from an old
     // dialog would lock the patient out.
-    if !password::verify_password(&body.password, &target.password_hash).unwrap_or(false) {
+    if !password::verify_password_async(body.password.clone(), target.password_hash.clone())
+        .await
+        .unwrap_or(false)
+    {
+        let _ = crate::auth::login_throttle::record_failure(
+            &state.db,
+            &throttle_subject,
+            &actor_key,
+            5,
+            15,
+        )
+        .await;
         return coded(
             StatusCode::CONFLICT,
             "portal_password_outdated",
             "The password is no longer the login's current password",
         );
     }
+    let _ = crate::auth::login_throttle::clear_pair(&state.db, &throttle_subject, &actor_key).await;
     let Some(recipient) = normalize_portal_email(target.email.as_deref()) else {
         return coded(
             StatusCode::UNPROCESSABLE_ENTITY,

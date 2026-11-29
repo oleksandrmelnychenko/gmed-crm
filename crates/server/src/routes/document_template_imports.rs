@@ -1064,6 +1064,19 @@ async fn import_template(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
+    match scan_upload_bytes(file_name.as_deref(), &bytes).await {
+        Ok(_) => {}
+        Err(message) if message == crate::file_scan::MALWARE_FOUND => {
+            return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
+        }
+        Err(message) => {
+            tracing::error!(error = %message, "scan imported document template");
+            return err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The file could not be checked for malware",
+            );
+        }
+    }
     let body = match template_text_from_file(file_name.as_deref(), declared_mime.as_deref(), &bytes)
     {
         Ok(value) => value,
@@ -1079,19 +1092,6 @@ async fn import_template(
     } else {
         None
     };
-    match scan_upload_bytes(file_name.as_deref(), &bytes).await {
-        Ok(_) => {}
-        Err(message) if message == crate::file_scan::MALWARE_FOUND => {
-            return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
-        }
-        Err(message) => {
-            tracing::error!(error = %message, "scan imported document template");
-            return err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The file could not be checked for malware",
-            );
-        }
-    }
 
     // A file name is shown to staff only: keep its last path segment.
     let source_filename = file_name

@@ -78,10 +78,14 @@ export function useAppointmentQueryActions({
 
   const handleSearchPatientChange = useCallback(
     (patientId: string) => {
-      setFilters((current) => ({ ...current, patientId }));
       // The order context belongs to the previous patient.
       const keepOrder =
         Boolean(patientId) && searchParams.get("patient") === patientId;
+      setFilters((current) => ({
+        ...current,
+        patientId,
+        ...(keepOrder ? {} : { orderId: "" }),
+      }));
       syncQuery({
         patient: patientId || null,
         ...(keepOrder ? {} : { order: null }),
@@ -138,6 +142,7 @@ export function useAppointmentRouteHydration({
   const createHandledRef = useRef(false);
 
   const patientParam = searchParams.get("patient") ?? "";
+  const orderParam = searchParams.get("order") ?? "";
   const providerParam = searchParams.get("provider") ?? "";
   const doctorParam = providerParam ? (searchParams.get("doctor") ?? "") : "";
 
@@ -145,6 +150,7 @@ export function useAppointmentRouteHydration({
     setFilters((current) => {
       if (
         current.patientId === patientParam &&
+        (current.orderId ?? "") === orderParam &&
         current.providerId === providerParam &&
         current.doctorId === doctorParam
       ) {
@@ -153,11 +159,12 @@ export function useAppointmentRouteHydration({
       return {
         ...current,
         patientId: patientParam,
+        orderId: orderParam,
         providerId: providerParam,
         doctorId: doctorParam,
       };
     });
-  }, [doctorParam, patientParam, providerParam, setFilters]);
+  }, [doctorParam, orderParam, patientParam, providerParam, setFilters]);
 
   useEffect(() => {
     const appointmentParam = searchParams.get("appointment") ?? "";

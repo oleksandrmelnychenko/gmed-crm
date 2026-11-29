@@ -14,11 +14,14 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use hickory_resolver::TokioResolver;
 use hickory_resolver::proto::rr::RData;
+use tokio::sync::Semaphore;
+
+const MAX_CONCURRENT_DNS_LOOKUPS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DomainStatus {
@@ -52,6 +55,11 @@ const MAX_CACHED_DOMAINS: usize = 50_000;
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static RESOLVER: OnceLock<Option<TokioResolver>> = OnceLock::new();
 static CACHE: OnceLock<Mutex<HashMap<String, (DomainStatus, Instant)>>> = OnceLock::new();
+static DNS_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+fn dns_semaphore() -> &'static Arc<Semaphore> {
+    DNS_SEMAPHORE.get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_DNS_LOOKUPS)))
+}
 
 /// Turns the check on; called once at server start.
 pub fn enable() {
@@ -123,10 +131,15 @@ pub fn known_no_mail(domain: &str) -> bool {
     match cached(domain) {
         Some(status) => status == DomainStatus::NoMail,
         None => {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            // Bounded background fan-out: if all DNS lookup permits are busy,
+            // skip prefetching instead of spawning unbounded Tokio tasks.
+            if let Ok(permit) = dns_semaphore().clone().try_acquire_owned()
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
                 let domain = domain.to_string();
                 runtime.spawn(async move {
-                    check_domain(&domain).await;
+                    let _permit = permit;
+                    check_domain_uncached(&domain).await;
                 });
             }
             false
@@ -150,9 +163,22 @@ pub async fn check_domain(domain: &str) -> DomainStatus {
     if let Some(status) = cached(domain) {
         return status;
     }
+    let Ok(_permit) = tokio::time::timeout(LOOKUP_TIMEOUT, dns_semaphore().acquire()).await else {
+        return DomainStatus::Unknown;
+    };
+    let Ok(_permit) = _permit else {
+        return DomainStatus::Unknown;
+    };
+    check_domain_uncached(domain).await
+}
+
+async fn check_domain_uncached(domain: &str) -> DomainStatus {
+    if let Some(status) = cached(domain) {
+        return status;
+    }
     let status = lookup(domain).await;
     if status == DomainStatus::Unknown {
-        tracing::info!(domain, "e-mail domain check: DNS gave no answer");
+        tracing::debug!("e-mail domain check: DNS gave no answer");
     }
     remember(domain, status);
     status

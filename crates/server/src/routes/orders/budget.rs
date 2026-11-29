@@ -536,6 +536,7 @@ async fn get_order_budget(
                       JOIN invoices invoice ON invoice.id = allocation.invoice_id
                       WHERE allocation.order_leistung_id = service.id
                         AND invoice.status NOT IN ('draft', 'cancelled')
+                        AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
                   )) AS billed
            FROM order_leistungen service
            WHERE service.order_id = $1"#,
@@ -764,35 +765,78 @@ async fn get_order_budget(
     }
 
     // Own services billed by issued invoices (advances are payments on
-    // account; pass-through and re-billed lines are costs), less the credit
-    // notes pro rata.
+    // account; pass-through and re-billed lines are costs), less line-level
+    // credit notes where present and any remaining legacy credit notes pro rata.
     let settled = match sqlx::query(
-        r#"WITH own AS (
-               SELECT invoice.id, invoice.total_gross, invoice.credited_amount,
-                      COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_net', '')::NUMERIC, 0)), 0) AS net,
-                      COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_gross', '')::NUMERIC, 0)), 0) AS gross
+        r#"WITH line_credits AS (
+               SELECT transaction.invoice_id,
+                      NULLIF(credited.value ->> 'invoice_line_index', '')::INTEGER AS invoice_line_index,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                                   * COALESCE(NULLIF(credited.value ->> 'line_net', '')::NUMERIC, 0)), 0) AS amount_net,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                                   * COALESCE(NULLIF(credited.value ->> 'line_gross', '')::NUMERIC, 0)), 0) AS amount_gross
+               FROM invoice_credit_note_transactions transaction
+               JOIN invoices invoice ON invoice.id = transaction.invoice_id
+               CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
+               WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
+                 AND transaction.line_items IS NOT NULL
+                 AND jsonb_typeof(transaction.line_items) = 'array'
+               GROUP BY 1, 2
+           ), line_credit_totals AS (
+               SELECT transaction.invoice_id,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
+               FROM invoice_credit_note_transactions transaction
+               JOIN invoices invoice ON invoice.id = transaction.invoice_id
+               WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
+                 AND transaction.line_items IS NOT NULL
+               GROUP BY transaction.invoice_id
+           ), own_lines AS (
+               SELECT invoice.id,
+                      invoice.total_gross,
+                      GREATEST(invoice.credited_amount - COALESCE(lct.amount_gross, 0), 0) AS legacy_credited_gross,
+                      COALESCE(NULLIF(line.value ->> 'line_net', '')::NUMERIC, 0) AS line_net,
+                      COALESCE(NULLIF(line.value ->> 'line_gross', '')::NUMERIC, 0) AS line_gross,
+                      COALESCE(lc.amount_net, 0) AS credited_net,
+                      COALESCE(lc.amount_gross, 0) AS credited_gross
                FROM invoices invoice
                CROSS JOIN LATERAL jsonb_array_elements(
                    CASE WHEN jsonb_typeof(invoice.line_items) = 'array'
                         THEN invoice.line_items ELSE '[]'::jsonb END
-               ) AS line(value)
+               ) WITH ORDINALITY AS line(value, position)
+               LEFT JOIN line_credit_totals lct ON lct.invoice_id = invoice.id
+               LEFT JOIN line_credits lc
+                      ON lc.invoice_id = invoice.id
+                     AND lc.invoice_line_index = (line.position - 1)::INTEGER
                WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
                  AND invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
                  AND NOT COALESCE((line.value ->> 'is_cost_passthrough')::BOOLEAN, false)
                  AND COALESCE(line.value ->> 'source', '') <> 'external_invoice'
-               GROUP BY invoice.id, invoice.total_gross, invoice.credited_amount
            )
            SELECT id,
-                  CASE WHEN total_gross > 0
-                       THEN net * GREATEST(total_gross - credited_amount, 0) / total_gross
-                       ELSE net END AS net,
-                  CASE WHEN total_gross > 0
-                       THEN gross * GREATEST(total_gross - credited_amount, 0) / total_gross
-                       ELSE gross END AS gross
-           FROM own"#,
+                  COALESCE(SUM(CASE WHEN line_net < 0 THEN line_net
+                      ELSE GREATEST(
+                          CASE WHEN total_gross > 0
+                               THEN line_net * GREATEST(total_gross - legacy_credited_gross, 0) / total_gross
+                               ELSE line_net END - credited_net,
+                          0
+                      ) END), 0) AS net,
+                  COALESCE(SUM(CASE WHEN line_gross < 0 THEN line_gross
+                      ELSE GREATEST(
+                          CASE WHEN total_gross > 0
+                               THEN line_gross * GREATEST(total_gross - legacy_credited_gross, 0) / total_gross
+                               ELSE line_gross END - credited_gross,
+                          0
+                      ) END), 0) AS gross
+           FROM own_lines
+           GROUP BY id"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_all(&mut *tx)
     .await
     {
@@ -819,6 +863,7 @@ async fn get_order_budget(
                         THEN advance.line_items ELSE '[]'::jsonb END
                ) AS line(value)
                WHERE advance.order_id = $1
+                 AND UPPER(advance.currency) = $2
                  AND advance.invoice_type = 'advance'
                  AND advance.status IN ('sent', 'partially_paid', 'paid', 'overdue')
                  AND NOT COALESCE((line.value ->> 'is_cost_passthrough')::BOOLEAN, false)
@@ -834,6 +879,7 @@ async fn get_order_budget(
            FROM advance_billed"#,
     )
     .bind(order_id)
+    .bind(&currency)
     .fetch_one(&mut *tx)
     .await
     {

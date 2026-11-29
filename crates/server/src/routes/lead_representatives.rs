@@ -3262,6 +3262,24 @@ pub(crate) async fn update_my_representation(
                 json!({ "field": "custody" }),
             );
         }
+        // Prevent a co-parent (including rep1) from unilaterally stripping an
+        // active co-parent's guardian access by switching off joint custody (CAB-08).
+        if kind == AccessKind::Guardian
+            && next.custody() != before
+            && next.custody() != CUSTODY_JOINT
+            && representation.representatives.iter().any(|person| {
+                person.slot == Some(SLOT_REP2)
+                    && person.has_login()
+                    && !person.login_user_ids.contains(&auth.user_id)
+            })
+        {
+            return intake::coded(
+                StatusCode::CONFLICT,
+                "custody_other_parent_active",
+                "Another parent with active access is linked; GMED changes custody on proof",
+                json!({ "field": "custody" }),
+            );
+        }
         if next.custody() != before && next.custody() != CUSTODY_JOINT {
             removed.extend(
                 representation
@@ -3562,14 +3580,24 @@ pub(crate) async fn upsert_my_representative(
         Err(error) => return error.into_response(),
     };
     if kind == AccessKind::Guardian
-        && known.is_some_and(|person| loaded.identity_locked(person, auth.user_id))
+        && let Some(person) = known
+        && loaded.identity_locked(person, auth.user_id)
     {
+        let other_has_own_login =
+            person.has_login() && !person.login_user_ids.contains(&auth.user_id);
         let protected_field = if next.first_name != current.first_name {
             Some("first_name")
         } else if next.last_name != current.last_name {
             Some("last_name")
         } else if next.date_of_birth != current.date_of_birth {
             Some("date_of_birth")
+        } else if other_has_own_login {
+            // Another parent with their own active login owns all of their own
+            // profile and ID fields; a co-parent cannot mutate them (CAB-08).
+            changed_person_fields(&current, &next)
+                .into_iter()
+                .next()
+                .or(relation_changed.then_some("relation"))
         } else {
             None
         };
@@ -3577,7 +3605,7 @@ pub(crate) async fn upsert_my_representative(
             return intake::coded(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "representative_not_yours",
-                "Only this representative can change their name or date of birth; contact GMED for corrections",
+                "Only this representative can change their own details; contact GMED for corrections",
                 json!({ "field": field }),
             );
         }
@@ -4373,6 +4401,19 @@ pub(crate) async fn save_my_country_questions(
     else {
         return intake::err(StatusCode::NOT_FOUND, "Acting representative not found");
     };
+    // When the target representative has their own active guardian login, a
+    // co-parent must not overwrite their PEP/sanctions/country declarations (CAB-08).
+    if kind == AccessKind::Guardian
+        && person.has_login()
+        && !person.login_user_ids.contains(&auth.user_id)
+    {
+        return intake::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "representative_not_yours",
+            "Only this representative can answer their own compliance questions",
+            json!({}),
+        );
+    }
     let current = representative_question_fields(&person.extras);
     let next = match apply_country_questions(&current, &body) {
         Ok(next) => next,

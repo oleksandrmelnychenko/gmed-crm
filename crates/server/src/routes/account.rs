@@ -254,10 +254,14 @@ async fn change_own_password(
         );
     }
 
-    let row = match sqlx::query("SELECT password_hash FROM users WHERE id = $1 AND is_active")
-        .bind(auth.user_id)
-        .fetch_optional(&state.db)
-        .await
+    let (max_attempts, lockout_minutes) = super::auth::login_lockout_settings(&state).await;
+    let row = match sqlx::query(
+        "SELECT password_hash, failed_login_attempts, locked_until
+         FROM users WHERE id = $1 AND is_active",
+    )
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await
     {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -272,9 +276,20 @@ async fn change_own_password(
             return internal();
         }
     };
+    let locked_until: Option<chrono::DateTime<chrono::Utc>> =
+        row.try_get("locked_until").unwrap_or_default();
+    if locked_until.is_some_and(|until| until > chrono::Utc::now()) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "Too many failed password attempts. Try again later",
+        );
+    }
     let stored_hash: String = row.try_get("password_hash").unwrap_or_default();
     let current_valid = if stored_hash.starts_with("$argon2") {
-        password::verify_password(&body.current_password, &stored_hash).unwrap_or(false)
+        password::verify_password_async(body.current_password.clone(), stored_hash)
+            .await
+            .unwrap_or(false)
     } else {
         // Legacy pgcrypto hashes from before the Argon2 migration.
         sqlx::query_scalar::<_, bool>("SELECT ($1::text = crypt($2::text, $1::text))")
@@ -285,12 +300,37 @@ async fn change_own_password(
             .unwrap_or(false)
     };
     if !current_valid {
+        let prev_attempts: i32 = row.try_get("failed_login_attempts").unwrap_or(0);
+        let new_attempts = prev_attempts.saturating_add(1);
+        let locked_now = if new_attempts >= max_attempts.max(1) {
+            let until = chrono::Utc::now() + chrono::Duration::minutes(lockout_minutes.max(1));
+            let _ = sqlx::query(
+                "UPDATE users SET failed_login_attempts = $2, locked_until = $3 WHERE id = $1",
+            )
+            .bind(auth.user_id)
+            .bind(new_attempts)
+            .bind(until)
+            .execute(&state.db)
+            .await;
+            Some(until)
+        } else {
+            let _ = sqlx::query("UPDATE users SET failed_login_attempts = $2 WHERE id = $1")
+                .bind(auth.user_id)
+                .bind(new_attempts)
+                .execute(&state.db)
+                .await;
+            None
+        };
         state.audit_sender.try_send(audit::domain_event(
             "change_own_password_rejected",
             Some(auth.user_id),
             "user",
             Some(auth.user_id),
-            json!({ "reason": "invalid_current_password" }),
+            json!({
+                "reason": "invalid_current_password",
+                "failed_attempts": new_attempts,
+                "locked_until": locked_now,
+            }),
         ));
         return err(
             StatusCode::BAD_REQUEST,
@@ -299,7 +339,14 @@ async fn change_own_password(
         );
     }
 
-    match password_policy::replace_password(&state.db, auth.user_id, &body.new_password, false)
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(%error, user_id = %auth.user_id, "begin own password change tx");
+            return internal();
+        }
+    };
+    match password_policy::replace_password_in_tx(&mut tx, auth.user_id, &body.new_password, false)
         .await
     {
         Ok(()) => {}
@@ -316,27 +363,59 @@ async fn change_own_password(
         Err(password_policy::PasswordChangeError::Internal) => return internal(),
     }
 
-    let _ = sqlx::query(
+    if let Err(error) = sqlx::query(
         "UPDATE pending_logins SET status = 'rejected', resolved_at = now()
          WHERE user_id = $1 AND status IN ('pending', 'approved')",
     )
     .bind(auth.user_id)
-    .execute(&state.db)
-    .await;
-    let revoked =
-        tokens::revoke_other_families(&state.db, auth.user_id, auth.family_id, "password_change")
-            .await;
-
-    state.audit_sender.try_send(audit::domain_event(
-        "change_own_password",
-        Some(auth.user_id),
-        "user",
-        Some(auth.user_id),
-        json!({ "other_sessions_revoked": revoked }),
-    ));
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(%error, user_id = %auth.user_id, "reject pending logins on own password change");
+        return internal();
+    }
+    let revoked = match tokens::revoke_other_families_in_tx(
+        &mut tx,
+        auth.user_id,
+        auth.family_id,
+        "password_change",
+    )
+    .await
+    {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::error!(%error, user_id = %auth.user_id, "revoke other sessions on own password change");
+            return internal();
+        }
+    };
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "change_own_password",
+            Some(auth.user_id),
+            "user",
+            Some(auth.user_id),
+            json!({ "other_sessions_revoked": revoked }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(%error, user_id = %auth.user_id, "audit own password change");
+        return internal();
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(%error, user_id = %auth.user_id, "commit own password change");
+        return internal();
+    }
     tracing::info!(user_id = %auth.user_id, other_sessions_revoked = revoked, "Password changed by owner");
 
-    Json(json!({ "status": "ok", "other_sessions_revoked": revoked })).into_response()
+    let mut resp =
+        Json(json!({ "status": "ok", "other_sessions_revoked": revoked })).into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    resp
 }
 
 async fn get_own_profile(

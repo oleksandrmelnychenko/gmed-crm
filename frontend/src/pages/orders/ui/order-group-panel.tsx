@@ -92,6 +92,19 @@ export function localizedOrderGroupError(message: string, tx: Bilingual): string
 }
 
 /**
+ * A payer role (contracting party / cost bearer / invoice address) can only be
+ * stored when a payer entity (relative, payer patient PID or contact name) is given.
+ */
+export function orderPayerRoleWithoutEntity(
+  form: Pick<OrderPayerForm, "relationId" | "patientPid" | "name" | "role">,
+): boolean {
+  const hasPayerEntity = Boolean(
+    form.relationId || form.patientPid.trim() || form.name.trim(),
+  );
+  return Boolean(form.role) && !hasPayerEntity;
+}
+
+/**
  * Head / multi-patient order group (#1/#3/#4/#7): shows the group rollup and the
  * covered patients, lets a manager fold more orders in (attach one or merge many),
  * detach subs, and designate who pays for the whole group. Read-only roles only
@@ -156,7 +169,10 @@ export function OrderGroupPanel({
     let active = true;
     fetchOrderGroup(orderId)
       .then((value) => {
-        if (active) applyGroup(value);
+        if (active) {
+          setError("");
+          applyGroup(value);
+        }
       })
       .catch((nextError: unknown) => {
         if (active) {
@@ -228,6 +244,7 @@ export function OrderGroupPanel({
   }
 
   const viewingHead = group.head.id === orderId;
+  const payerRoleWithoutEntity = orderPayerRoleWithoutEntity(payer);
 
   return (
     <div className="min-w-0">
@@ -499,6 +516,7 @@ export function OrderGroupPanel({
               />
               <NativeComboboxSelect
                 value={payer.role}
+                aria-invalid={payerRoleWithoutEntity || undefined}
                 onChange={(event) =>
                   updatePayer({ role: event.target.value as OrderPayerForm["role"] })
                 }
@@ -523,6 +541,14 @@ export function OrderGroupPanel({
                 className="h-9 sm:col-span-2"
               />
             </div>
+            {payerRoleWithoutEntity ? (
+              <p role="alert" className="mt-1 text-xs text-rose-600">
+                {tx(
+                  "Сначала выберите родственника, пациента-плательщика или укажите имя плательщика, чтобы сохранить роль получателя счёта.",
+                  "Bitte zuerst einen Angehörigen, zahlenden Patienten oder Namen des Zahlers angeben, um die Rolle des Rechnungsempfängers zu speichern.",
+                )}
+              </p>
+            ) : null}
             {!isPlausiblePayerEmail(payer.email) ? (
               <p className="mt-1 text-xs text-rose-600">
                 {tx("Проверьте e-mail плательщика", "E-Mail-Adresse des Zahlers prüfen")}
@@ -533,8 +559,17 @@ export function OrderGroupPanel({
               type="button"
               size="sm"
               className="mt-2 rounded-lg"
-              disabled={busy || !isPlausiblePayerEmail(payer.email) || payerEmailNoMail}
-              onClick={() =>
+              disabled={busy || !isPlausiblePayerEmail(payer.email) || payerEmailNoMail || payerRoleWithoutEntity}
+              onClick={() => {
+                if (payerRoleWithoutEntity) {
+                  setError(
+                    tx(
+                      "Сначала выберите родственника, пациента-плательщика или укажите имя плательщика.",
+                      "Bitte zuerst einen Angehörigen, zahlenden Patienten oder Namen des Zahlers angeben.",
+                    ),
+                  );
+                  return;
+                }
                 void run(
                   () => setOrderPayer(group.head.id, orderPayerPayload(payer)),
                   true,
@@ -543,8 +578,8 @@ export function OrderGroupPanel({
                     toast.success(tx("Плательщик сохранён.", "Zahler gespeichert."));
                     onPayerSaved?.();
                   },
-                )
-              }
+                );
+              }}
             >
               {tx("Сохранить плательщика", "Zahler speichern")}
             </Button>

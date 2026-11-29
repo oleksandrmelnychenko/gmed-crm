@@ -56,15 +56,34 @@ pub(crate) struct CreditableLine {
     pub credited_net: Decimal,
     pub credited_vat: Decimal,
     pub credited_gross: Decimal,
+    /// Invoice-level remaining creditable gross cap (`(total_gross - credited).max(0)`),
+    /// ensuring negative lines on the invoice cannot inflate creditable totals
+    /// beyond the invoice's remaining net total.
+    pub invoice_remaining_gross: Option<Decimal>,
 }
 
 impl CreditableLine {
-    pub fn remaining_gross(&self) -> Decimal {
+    fn own_remaining_gross(&self) -> Decimal {
         (self.gross - self.credited_gross).max(Decimal::ZERO)
     }
 
+    pub fn remaining_gross(&self) -> Decimal {
+        let own = self.own_remaining_gross();
+        match self.invoice_remaining_gross {
+            Some(cap) => own.min(cap.max(Decimal::ZERO)),
+            None => own,
+        }
+    }
+
     pub fn remaining_vat(&self) -> Decimal {
-        (self.vat - self.credited_vat).max(Decimal::ZERO)
+        let own_gross = self.own_remaining_gross();
+        let own_vat = (self.vat - self.credited_vat).max(Decimal::ZERO);
+        let remaining = self.remaining_gross();
+        if remaining >= own_gross {
+            own_vat
+        } else {
+            share(remaining, own_vat, own_gross).min(remaining)
+        }
     }
 
     pub fn to_json(&self) -> Value {
@@ -251,11 +270,13 @@ pub(crate) fn creditable_lines(
                 credited_net: Decimal::ZERO,
                 credited_vat: Decimal::ZERO,
                 credited_gross: Decimal::ZERO,
+                invoice_remaining_gross: None,
             }
         })
         .collect::<Vec<_>>();
 
     let total_gross: Decimal = lines.iter().map(|line| line.gross).sum();
+    let total_credited: Decimal = credits.iter().map(|credit| credit.gross).sum();
     for credit in credits {
         match &credit.lines {
             Some(credited) => {
@@ -291,7 +312,18 @@ pub(crate) fn creditable_lines(
             }
         }
     }
+    let invoice_remaining = (total_gross - total_credited).max(Decimal::ZERO);
+    for line in &mut lines {
+        line.invoice_remaining_gross = Some(invoice_remaining);
+    }
     lines
+}
+
+fn invoice_remaining_cap(lines: &[CreditableLine]) -> Option<Decimal> {
+    lines
+        .iter()
+        .filter_map(|line| line.invoice_remaining_gross)
+        .min()
 }
 
 /// Whether an invoice's line snapshot carries the amounts its totals were
@@ -324,7 +356,13 @@ pub(crate) fn creditable_lines_for_invoice(
     total_gross: Decimal,
 ) -> Vec<CreditableLine> {
     if line_snapshot_carries_total(line_items, total_gross) {
-        creditable_lines(line_items, credits)
+        let mut lines = creditable_lines(line_items, credits);
+        let total_credited: Decimal = credits.iter().map(|credit| credit.gross).sum();
+        let invoice_cap = (total_gross - total_credited).max(Decimal::ZERO);
+        for line in &mut lines {
+            line.invoice_remaining_gross = Some(invoice_cap);
+        }
+        lines
     } else {
         Vec::new()
     }
@@ -445,11 +483,12 @@ impl CreditNotePlan {
 /// remaining VAT share, so crediting what is left of a line always credits
 /// exactly its remaining VAT.
 fn credit_line(line: &CreditableLine, amount: Decimal) -> CreditNoteLine {
-    let remaining = line.remaining_gross();
-    let vat = if amount == remaining {
-        line.remaining_vat()
+    let own_remaining = line.own_remaining_gross();
+    let own_remaining_vat = (line.vat - line.credited_vat).max(Decimal::ZERO);
+    let vat = if amount == own_remaining {
+        own_remaining_vat
     } else {
-        share(amount, line.remaining_vat(), remaining).min(amount)
+        share(amount, own_remaining_vat, own_remaining).min(amount)
     };
     let whole_line = amount == line.gross && line.credited_gross.is_zero();
     CreditNoteLine {
@@ -511,7 +550,7 @@ fn plan_vat_rate(
         return Err(CreditPlanError::NoLinesForVatRate);
     }
     let open: Decimal = candidates.iter().map(|line| line.remaining_gross()).sum();
-    if amount > open {
+    if amount > open || invoice_remaining_cap(lines).is_some_and(|cap| amount > cap) {
         return Err(CreditPlanError::VatRateExceeded);
     }
     let mut shares = candidates
@@ -563,7 +602,10 @@ pub(crate) fn proportional_selection(
     lines: &[CreditableLine],
     amount: Decimal,
 ) -> Option<CreditSelection> {
-    let amount = amount.round_cents();
+    let amount = match invoice_remaining_cap(lines) {
+        Some(cap) => amount.round_cents().min(cap.max(Decimal::ZERO)),
+        None => amount.round_cents(),
+    };
     if amount <= Decimal::ZERO {
         return None;
     }
@@ -663,7 +705,11 @@ pub(crate) fn plan_credit_note(
                 }
                 credited.push(credit_line(line, amount));
             }
-            Ok(finish(CREDIT_MODE_LINES, credited))
+            let plan = finish(CREDIT_MODE_LINES, credited);
+            if invoice_remaining_cap(lines).is_some_and(|cap| plan.gross > cap) {
+                return Err(CreditPlanError::LineExceeded);
+            }
+            Ok(plan)
         }
         CreditSelection::VatRate { rate, amount_gross } => {
             let amount = amount_gross.round_cents();

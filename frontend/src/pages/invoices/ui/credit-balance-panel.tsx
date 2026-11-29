@@ -110,7 +110,7 @@ export function CreditBalancePanel({
       setTransferredOn(appDateKey());
       onChanged();
     } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error));
+      setError(localizeInvoiceError(cause, lang, t.common_error, currency));
     } finally {
       setBusy(false);
     }
@@ -137,7 +137,7 @@ export function CreditBalancePanel({
       setReversalReason("");
       onChanged();
     } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error));
+      setError(localizeInvoiceError(cause, lang, t.common_error, currency));
     } finally {
       setBusy(false);
     }

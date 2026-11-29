@@ -109,8 +109,10 @@ async fn resolve(state: &AppState) -> Result<(Arc<Mailer>, Source), &'static str
     }
     let plaintext = state
         .message_keys
-        .decrypt_to_string(
+        .decrypt_to_string_aad(
             &row.get::<String, _>("key_id"),
+            crate::crypto::Domain::MailCredentials,
+            b"mail_provider_connection:singleton",
             &row.get::<Vec<u8>, _>("ciphertext"),
             &row.get::<Vec<u8>, _>("nonce"),
         )
@@ -278,8 +280,10 @@ async fn save(
                 })?;
             let plaintext = state
                 .message_keys
-                .decrypt_to_string(
+                .decrypt_to_string_aad(
                     &saved.get::<String, _>("key_id"),
+                    crate::crypto::Domain::MailCredentials,
+                    b"mail_provider_connection:singleton",
                     &saved.get::<Vec<u8>, _>("ciphertext"),
                     &saved.get::<Vec<u8>, _>("nonce"),
                 )
@@ -290,13 +294,20 @@ async fn save(
         }
     };
     let plaintext = json!({ "service": SERVICE, "api_key": api_key }).to_string();
-    let (ciphertext, nonce, key_id) = state.message_keys.encrypt_str(&plaintext).map_err(|_| {
-        coded(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "mail_encryption_failed",
-            "Failed",
+    let (ciphertext, nonce, key_id) = state
+        .message_keys
+        .encrypt_str_aad(
+            crate::crypto::Domain::MailCredentials,
+            b"mail_provider_connection:singleton",
+            &plaintext,
         )
-    })?;
+        .map_err(|_| {
+            coded(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "mail_encryption_failed",
+                "Failed",
+            )
+        })?;
     sqlx::query(
         r#"INSERT INTO mail_provider_connection
                (singleton, revision, enabled, sender, reply_to, ciphertext, nonce, key_id, updated_by)

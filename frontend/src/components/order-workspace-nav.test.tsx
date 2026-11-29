@@ -18,9 +18,9 @@ function render(props: Partial<Parameters<typeof OrderWorkspaceNavView>[0]> = {}
     <MemoryRouter>
       <OrderWorkspaceNavView
         orderId="order-1"
-        currentSection="gates"
+        currentSection="overview"
         context={{}}
-        orderPhase="execution"
+        orderPhase="intake"
         partialRead={false}
         {...props}
       />
@@ -33,25 +33,21 @@ const links = (html: string) =>
   [...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(match => match[1].replaceAll("&amp;", "&"));
 
 describe("OrderWorkspaceNavView", () => {
-  it("keeps every section in the rail and marks the phases not reached yet", () => {
+  it("keeps the 5 workspace sections in the rail and marks execution until reached", () => {
     const html = render();
     expect(links(html)).toEqual([
       "/orders",
       "/orders/order-1",
-      "/orders/order-1?section=pipeline",
-      "/orders/order-1?section=gates",
       "/orders/order-1?section=planning",
       "/orders/order-1?section=execution",
       "/orders/order-1?section=followup",
-      "/orders/order-1?section=workflow",
-      "/orders/order-1?section=services",
-      "/orders/order-1?section=invoices",
+      "/orders/order-1?section=commercial",
     ]);
-    // Closure is ahead of an order in execution; planning and execution are reached.
-    expect(html).toContain('title="Откроется на этапе «Закрытие»"');
-    expect(html).not.toContain("Оформление»");
-    expect(html).not.toContain("Исполнение»");
+    // In intake, execution is ahead; followup stays unlocked because it hosts tasks.
+    expect(html).toContain('title="Откроется на этапе «Исполнение»"');
+    expect(html).not.toContain("Закрытие»");
     expect(html).toContain('aria-current="page"');
+    expect(render({ orderPhase: "execution" })).not.toContain("Откроется на этапе");
   });
 
   it("locks nothing while the phase is unknown", () => {
@@ -62,7 +58,7 @@ describe("OrderWorkspaceNavView", () => {
     expect(links(render())[0]).toBe("/orders");
     const fromPatient = render({ context: { patient: "patient-7" } });
     expect(links(fromPatient)[0]).toBe("/patients/patient-7?tab=orders");
-    expect(links(fromPatient)[3]).toBe("/orders/order-1?patient=patient-7&section=gates");
+    expect(links(fromPatient)[2]).toBe("/orders/order-1?patient=patient-7&section=planning");
   });
 
   it("shows one fixed view for a partial projection", () => {
@@ -73,6 +69,6 @@ describe("OrderWorkspaceNavView", () => {
   it("renders the mobile strip with the same links", () => {
     const html = render({ mobile: true });
     expect(html).toContain('data-workspace-rail="order-mobile"');
-    expect(links(html)).toHaveLength(10);
+    expect(links(html)).toHaveLength(6);
   });
 });

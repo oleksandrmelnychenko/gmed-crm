@@ -29,6 +29,10 @@ const ERRORS: Record<string, [ru: string, de: string]> = {
     "На рабочей системе нужен боевой ключ live_.",
     "Im Produktivsystem ist nur ein live_-Schlüssel zulässig.",
   ],
+  mollie_live_key_on_non_production: [
+    "Боевой ключ live_ допускается только на рабочей системе (PROD).",
+    "Ein live_-Schlüssel ist nur im Produktivsystem (PROD) zulässig.",
+  ],
   mollie_unreachable: ["Mollie временно недоступен. Повторите попытку.", "Mollie ist vorübergehend nicht erreichbar. Bitte erneut versuchen."],
   mollie_not_connected: ["Mollie не подключён.", "Mollie ist nicht verbunden."],
 };

@@ -399,7 +399,12 @@ export function createInvoiceLineSelection(
 ) {
   if (invoiceType === "final") return createFinalInvoiceSelection(lines, extras);
   return {
-    orderServiceQuantities: {},
+    orderServiceQuantities: invoiceType === "interim"
+      ? Object.fromEntries(extras.map((extra) => [
+          extra.order_leistung_id,
+          Number(extra.quantity) > 0 ? String(Number(extra.quantity)) : "",
+        ]))
+      : {},
     selectedLineIndexes: lines.flatMap((line, index) =>
       invoiceLineQuantityAvailable(line, invoiceType) > 0 ? [index] : [],
     ),

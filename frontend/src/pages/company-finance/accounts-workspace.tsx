@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeftRight,
   CornerUpLeft,
@@ -49,7 +49,11 @@ import {
   updateCompanyFinancialAccount,
 } from "./data";
 import { amountInputText, normalizeAmountInput } from "./amount-input";
-import { companyFinanceErrorCode, localizeCompanyFinanceError } from "./errors";
+import {
+  companyFinanceErrorBalance,
+  companyFinanceErrorCode,
+  localizeCompanyFinanceError,
+} from "./errors";
 import type {
   CompanyFinancialAccount,
   CompanyFinancialAccountAdjustment,
@@ -284,6 +288,10 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
+  const [serverNegativeWarning, setServerNegativeWarning] = useState<{
+    availableBalance?: string;
+    balanceAfter?: string;
+  } | null>(null);
   const [transferForm, setTransferForm] = useState({
     requestId: crypto.randomUUID(),
     sourceAccountId: "",
@@ -317,7 +325,12 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     : null;
   const transferGoesNegative = transferBalanceAfter !== null && transferBalanceAfter < 0;
   const transferCashBlocked = transferGoesNegative && transferSource?.account_type === "cash";
-  const transferNeedsConfirmation = transferGoesNegative && !transferCashBlocked;
+  const clientNeedsConfirmation = transferGoesNegative && !transferCashBlocked;
+  const transferNeedsConfirmation =
+    !transferCashBlocked && (clientNeedsConfirmation || serverNegativeWarning !== null);
+  const transferDisplayBalanceAfter =
+    serverNegativeWarning?.balanceAfter
+    ?? (transferBalanceAfter !== null ? String(transferBalanceAfter) : null);
 
   const adjustAmount = amountValue(adjustForm.amount);
   const adjustCashBlocked = Boolean(
@@ -328,10 +341,100 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
       && Number(adjustAccount.current_balance) - adjustAmount < 0,
   );
 
+  function resetCreateForm() {
+    setCreateError(null);
+    setCreateForm({
+      name: "",
+      accountType: "bank",
+      iban: "",
+      openingBalance: "0,00",
+      openingBalanceOn: todayIso(),
+      isDefault: false,
+    });
+  }
+
+  function openCreateDialog() {
+    resetCreateForm();
+    setCreateOpen(true);
+  }
+
+  function closeCreateDialog() {
+    setCreateOpen(false);
+    resetCreateForm();
+  }
+
+  function resetAdjustForm() {
+    setAdjustError(null);
+    setAdjustForm({
+      requestId: crypto.randomUUID(),
+      direction: "inflow",
+      amount: "",
+      effectiveOn: todayIso(),
+      reason: "",
+      note: "",
+    });
+  }
+
+  function openAdjustDialog(account: CompanyFinancialAccount) {
+    resetAdjustForm();
+    setAdjustAccount(account);
+  }
+
+  function closeAdjustDialog() {
+    setAdjustAccount(null);
+    resetAdjustForm();
+  }
+
+  const resetReverseForm = useCallback(() => {
+    setReverseError(null);
+    setReverseForm({
+      requestId: crypto.randomUUID(),
+      effectiveOn: todayIso(),
+      reason: "",
+    });
+  }, []);
+
+  const openReverseAdjustmentDialog = useCallback(
+    (adjustment: CompanyFinancialAccountAdjustment) => {
+      resetReverseForm();
+      setReverseAdjustment(adjustment);
+    },
+    [resetReverseForm],
+  );
+
+  const closeReverseAdjustmentDialog = useCallback(() => {
+    setReverseAdjustment(null);
+    resetReverseForm();
+  }, [resetReverseForm]);
+
+  const resetReverseTransferForm = useCallback(() => {
+    setReverseTransferError(null);
+    setReverseTransferForm({
+      requestId: crypto.randomUUID(),
+      effectiveOn: todayIso(),
+      reference: "",
+      note: "",
+    });
+  }, []);
+
+  const openReverseTransferDialog = useCallback(
+    (transfer: CompanyFinancialAccountTransfer) => {
+      resetReverseTransferForm();
+      setReverseTransfer(transfer);
+    },
+    [resetReverseTransferForm],
+  );
+
+  const closeReverseTransferDialog = useCallback(() => {
+    setReverseTransfer(null);
+    resetReverseTransferForm();
+  }, [resetReverseTransferForm]);
+
   function openTransferDialog() {
     const source = activeAccounts.find((account) => account.is_default) ?? activeAccounts[0];
     const target = activeAccounts.find((account) => account.id !== source?.id);
     setTransferError(null);
+    setServerNegativeWarning(null);
     setTransferForm({
       requestId: crypto.randomUUID(),
       sourceAccountId: source?.id ?? "",
@@ -343,6 +446,22 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
       confirmNegative: false,
     });
     setTransferOpen(true);
+  }
+
+  function closeTransferDialog() {
+    setTransferOpen(false);
+    setTransferError(null);
+    setServerNegativeWarning(null);
+    setTransferForm({
+      requestId: crypto.randomUUID(),
+      sourceAccountId: "",
+      targetAccountId: "",
+      amount: "",
+      effectiveOn: todayIso(),
+      reference: "",
+      note: "",
+      confirmNegative: false,
+    });
   }
 
   async function handleCreate(event: FormEvent) {
@@ -359,15 +478,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         opening_balance_on: createForm.openingBalanceOn,
         is_default: createForm.isDefault,
       });
-      setCreateOpen(false);
-      setCreateForm({
-        name: "",
-        accountType: "bank",
-        iban: "",
-        openingBalance: "0,00",
-        openingBalanceOn: todayIso(),
-        isDefault: false,
-      });
+      closeCreateDialog();
       onChanged();
     } catch (error) {
       setCreateError(errorText(error));
@@ -389,6 +500,11 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     setEditAccount(account);
   }
 
+  function closeEditDialog() {
+    setEditAccount(null);
+    setEditError(null);
+  }
+
   async function handleEdit(event: FormEvent) {
     event.preventDefault();
     if (!editAccount) return;
@@ -403,7 +519,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         opening_balance_on: editForm.openingBalanceOn,
         is_active: editForm.isActive,
       });
-      setEditAccount(null);
+      closeEditDialog();
       onChanged();
     } catch (error) {
       setEditError(errorText(error));
@@ -412,13 +528,18 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     }
   }
 
+  function closeDeleteDialog() {
+    setDeleteAccount(null);
+    setDeleteError(null);
+  }
+
   async function handleDelete() {
     if (!deleteAccount) return;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
       await deleteCompanyFinancialAccount(deleteAccount.id);
-      setDeleteAccount(null);
+      closeDeleteDialog();
       onChanged();
     } catch (error) {
       setDeleteError(errorText(error));
@@ -454,15 +575,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         reason: adjustForm.reason.trim(),
         note: adjustForm.note.trim() || null,
       });
-      setAdjustAccount(null);
-      setAdjustForm({
-        requestId: crypto.randomUUID(),
-        direction: "inflow",
-        amount: "",
-        effectiveOn: todayIso(),
-        reason: "",
-        note: "",
-      });
+      closeAdjustDialog();
       onChanged();
     } catch (error) {
       setAdjustError(errorText(error));
@@ -486,8 +599,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
           reason: reverseForm.reason.trim(),
         },
       );
-      setReverseAdjustment(null);
-      setReverseForm({ requestId: crypto.randomUUID(), effectiveOn: todayIso(), reason: "" });
+      closeReverseAdjustmentDialog();
       onChanged();
     } catch (error) {
       setReverseError(errorText(error));
@@ -512,14 +624,24 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         note: transferForm.note.trim() || null,
         confirm_negative_balance: transferForm.confirmNegative,
       });
-      setTransferOpen(false);
+      closeTransferDialog();
       onChanged();
     } catch (error) {
       setTransferError(errorText(error));
-      // The server saw a lower balance than this page: ask for the
-      // confirmation again instead of failing silently.
-      if (companyFinanceErrorCode(error) === "account_negative_balance_confirmation_required") {
+      // The server saw a lower balance than this page: refresh balances and
+      // surface the confirmation warning/checkbox immediately instead of dead-ending.
+      const code = companyFinanceErrorCode(error);
+      if (code === "account_negative_balance_confirmation_required") {
+        const available = companyFinanceErrorBalance(error, "available_balance");
+        const balanceAfter = companyFinanceErrorBalance(error, "balance_after");
+        setServerNegativeWarning({
+          availableBalance: available === null ? undefined : String(available),
+          balanceAfter: balanceAfter === null ? undefined : String(balanceAfter),
+        });
         setTransferForm((current) => ({ ...current, confirmNegative: false }));
+        onChanged();
+      } else if (code === "cash_account_insufficient_balance") {
+        onChanged();
       }
     } finally {
       setTransferBusy(false);
@@ -538,13 +660,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         reference: reverseTransferForm.reference.trim(),
         note: reverseTransferForm.note.trim() || null,
       });
-      setReverseTransfer(null);
-      setReverseTransferForm({
-        requestId: crypto.randomUUID(),
-        effectiveOn: todayIso(),
-        reference: "",
-        note: "",
-      });
+      closeReverseTransferDialog();
       onChanged();
     } catch (error) {
       setReverseTransferError(errorText(error));
@@ -587,12 +703,12 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         <span className="inline-flex w-full items-center justify-end font-semibold">
           {money(row.amount)}
           {!readOnly && row.transaction_type === "transfer" && !transferRows.some((item) => item.reverses_transfer_id === row.id) ? (
-            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); setReverseTransferError(null); setReverseTransfer(row); }}><Undo2 /></Button>
+            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseTransferDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
     },
-  ], [locale, money, readOnly, text, transferRows]);
+  ], [locale, money, openReverseTransferDialog, readOnly, text, transferRows]);
 
   const adjustmentColumns = useMemo<ColumnDef<CompanyFinancialAccountAdjustment>[]>(() => [
     { id: "date", label: text.date, accessor: (row) => row.effective_on, filterType: "date", sortable: true, pinned: "left", width: 130, render: (row) => formatDate(row.effective_on) },
@@ -611,12 +727,12 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         <span className={cn("inline-flex w-full items-center justify-end font-semibold", row.direction === "inflow" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
           {row.direction === "inflow" ? "+" : "−"} {money(row.amount)}
           {!readOnly && row.transaction_type === "adjustment" && !payload.adjustments.some((item) => item.reverses_adjustment_id === row.id) ? (
-            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); setReverseError(null); setReverseAdjustment(row); }}><Undo2 /></Button>
+            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseAdjustmentDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
     },
-  ], [locale, money, payload.adjustments, readOnly, text]);
+  ], [locale, money, openReverseAdjustmentDialog, payload.adjustments, readOnly, text]);
 
   return (
     <div className="space-y-3">
@@ -643,7 +759,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               <ArrowRightLeft className="size-4" />
               {text.internalTransfer}
             </Button>
-            <Button type="button" size="sm" data-action="write" onClick={() => setCreateOpen(true)}>
+            <Button type="button" size="sm" data-action="write" onClick={openCreateDialog}>
               <Plus className="size-4" />
               {text.create}
             </Button>
@@ -688,10 +804,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               </p>
               {readOnly ? null : (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <Button type="button" size="xs" variant="outline" data-action="write" disabled={!account.is_active} onClick={() => {
-                    setAdjustError(null);
-                    setAdjustAccount(account);
-                  }}>
+                  <Button type="button" size="xs" variant="outline" data-action="write" disabled={!account.is_active} onClick={() => openAdjustDialog(account)}>
                     {text.addAdjustment}
                   </Button>
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -719,7 +832,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
 
       <DataTableSurface toolbarStart={<SectionHeading icon={History}>{text.history}</SectionHeading>} rows={payload.adjustments} columns={adjustmentColumns} rowId={(row) => row.id} storageKey="company-finance-adjustments" defaultDensity="compact" defaultSort={[{ field: "date", dir: "desc" }]} emptyState={text.noAdjustments} pagination={{ pageSize: 25 }} />
 
-      <Dialog open={transferOpen} onOpenChange={setTransferOpen}>
+      <Dialog open={transferOpen} onOpenChange={(open) => { if (!open) closeTransferDialog(); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={ArrowLeftRight}>{text.transferTitle}</SectionHeading></DialogTitle>
@@ -735,6 +848,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
                   value={transferForm.sourceAccountId}
                   onChange={(event) => {
                     const sourceAccountId = event.target.value;
+                    setServerNegativeWarning(null);
                     setTransferForm((current) => ({
                       ...current,
                       sourceAccountId,
@@ -749,25 +863,27 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
                 </NativeComboboxSelect>
                 {transferSource ? (
                   <span className="block text-xs text-muted-foreground">
-                    {text.available}: <span className="font-medium tabular-nums text-foreground">{money(transferSource.current_balance)}</span>
+                    {text.available}: <span className="font-medium tabular-nums text-foreground">{money(serverNegativeWarning?.availableBalance ?? transferSource.current_balance)}</span>
                   </span>
                 ) : null}
               </label>
               <label className="block space-y-1.5 text-sm">
                 <span>{text.targetAccount}</span>
-                <NativeComboboxSelect className={shellSelectClassName} required value={transferForm.targetAccountId} onChange={(event) => setTransferForm((current) => ({ ...current, targetAccountId: event.target.value }))}>
+                <NativeComboboxSelect className={shellSelectClassName} required value={transferForm.targetAccountId} onChange={(event) => { setServerNegativeWarning(null); setTransferForm((current) => ({ ...current, targetAccountId: event.target.value })); }}>
                   {activeAccounts.filter((account) => account.id !== transferForm.sourceAccountId).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
                 </NativeComboboxSelect>
               </label>
-              <label className="block space-y-1.5 text-sm"><span>{text.amount}</span><Input required inputMode="decimal" aria-invalid={transferCashBlocked || undefined} value={transferForm.amount} onChange={(event) => setTransferForm((current) => ({ ...current, amount: event.target.value, confirmNegative: false }))} /></label>
+              <label className="block space-y-1.5 text-sm"><span>{text.amount}</span><Input required inputMode="decimal" aria-invalid={transferCashBlocked || undefined} value={transferForm.amount} onChange={(event) => { setServerNegativeWarning(null); setTransferForm((current) => ({ ...current, amount: event.target.value, confirmNegative: false })); }} /></label>
               <label className="block space-y-1.5 text-sm"><span>{text.date}</span><Input required type="date" value={transferForm.effectiveOn} onChange={(event) => setTransferForm((current) => ({ ...current, effectiveOn: event.target.value }))} /></label>
             </div>
             {transferCashBlocked ? (
               <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">{text.cashCannotGoNegative}</p>
             ) : null}
-            {transferNeedsConfirmation && transferBalanceAfter !== null ? (
+            {transferNeedsConfirmation ? (
               <div className="space-y-2">
-                <ShellBanner tone="warning" withIcon>{text.negativeWarning(money(String(transferBalanceAfter)))}</ShellBanner>
+                {transferDisplayBalanceAfter !== null ? (
+                  <ShellBanner tone="warning" withIcon>{text.negativeWarning(money(transferDisplayBalanceAfter))}</ShellBanner>
+                ) : null}
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -781,7 +897,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
             <label className="block space-y-1.5 text-sm"><span>{text.reference}</span><Input maxLength={120} value={transferForm.reference} onChange={(event) => setTransferForm((current) => ({ ...current, reference: event.target.value }))} /></label>
             <label className="block space-y-1.5 text-sm"><span>{text.note}</span><Input maxLength={2000} value={transferForm.note} onChange={(event) => setTransferForm((current) => ({ ...current, note: event.target.value }))} /></label>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setTransferOpen(false)}>{text.cancel}</Button>
+              <Button type="button" variant="outline" onClick={closeTransferDialog}>{text.cancel}</Button>
               <Button
                 type="submit"
                 variant={transferNeedsConfirmation ? "destructive" : "default"}
@@ -802,7 +918,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(reverseTransfer)} onOpenChange={(open) => { if (!open) setReverseTransfer(null); }}>
+      <Dialog open={Boolean(reverseTransfer)} onOpenChange={(open) => { if (!open) closeReverseTransferDialog(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={CornerUpLeft}>{text.transferReversalTitle}</SectionHeading></DialogTitle>
@@ -823,12 +939,12 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
             <label className="block space-y-1.5 text-sm"><span>{text.date}</span><Input required type="date" value={reverseTransferForm.effectiveOn} onChange={(event) => setReverseTransferForm((current) => ({ ...current, effectiveOn: event.target.value }))} /></label>
             <label className="block space-y-1.5 text-sm"><span>{text.reversalReason}</span><Input required maxLength={120} value={reverseTransferForm.reference} onChange={(event) => setReverseTransferForm((current) => ({ ...current, reference: event.target.value }))} /></label>
             <label className="block space-y-1.5 text-sm"><span>{text.note}</span><Input maxLength={2000} value={reverseTransferForm.note} onChange={(event) => setReverseTransferForm((current) => ({ ...current, note: event.target.value }))} /></label>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setReverseTransfer(null)}>{text.cancel}</Button><Button type="submit" variant="destructive" disabled={reverseTransferBusy || !reverseTransferForm.reference.trim()}>{text.reverse}</Button></div>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeReverseTransferDialog}>{text.cancel}</Button><Button type="submit" variant="destructive" disabled={reverseTransferBusy || !reverseTransferForm.reference.trim()}>{text.reverse}</Button></div>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={editAccount !== null} onOpenChange={(open) => { if (!open) setEditAccount(null); }}>
+      <Dialog open={editAccount !== null} onOpenChange={(open) => { if (!open) closeEditDialog(); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader><DialogTitle><SectionHeading icon={SquarePen}>{text.editTitle}</SectionHeading></DialogTitle></DialogHeader>
           <form className="space-y-4" onSubmit={handleEdit}>
@@ -841,21 +957,21 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={editForm.openingBalanceOn} onChange={(event) => setEditForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
             </div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editForm.isActive} disabled={editAccount?.is_default} onChange={(event) => setEditForm((current) => ({ ...current, isActive: event.target.checked }))} />{text.activeAccount}</label>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setEditAccount(null)}>{text.cancel}</Button><Button type="submit" disabled={editBusy || !editForm.name.trim()}>{text.save}</Button></div>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeEditDialog}>{text.cancel}</Button><Button type="submit" disabled={editBusy || !editForm.name.trim()}>{text.save}</Button></div>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleteAccount !== null} onOpenChange={(open) => { if (!open) setDeleteAccount(null); }}>
+      <Dialog open={deleteAccount !== null} onOpenChange={(open) => { if (!open) closeDeleteDialog(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle><SectionHeading icon={Trash2}>{text.deleteTitle}</SectionHeading></DialogTitle><DialogDescription>{text.deleteDescription}</DialogDescription></DialogHeader>
           {deleteError ? <ShellBanner tone="error">{deleteError}</ShellBanner> : null}
           <p className="text-sm font-medium">{deleteAccount?.name}</p>
-          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setDeleteAccount(null)}>{text.cancel}</Button><Button type="button" variant="destructive" data-action="write" disabled={deleteBusy} onClick={() => void handleDelete()}>{text.delete}</Button></div>
+          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeDeleteDialog}>{text.cancel}</Button><Button type="button" variant="destructive" data-action="write" disabled={deleteBusy} onClick={() => void handleDelete()}>{text.delete}</Button></div>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog open={createOpen} onOpenChange={(open) => { if (!open) closeCreateDialog(); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader><DialogTitle><SectionHeading icon={ListPlus}>{text.createTitle}</SectionHeading></DialogTitle></DialogHeader>
           <form className="space-y-4" onSubmit={handleCreate}>
@@ -868,12 +984,12 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               <label className="block space-y-1.5 text-sm"><span>{text.openingDate}</span><Input required type="date" value={createForm.openingBalanceOn} onChange={(event) => setCreateForm((current) => ({ ...current, openingBalanceOn: event.target.value }))} /></label>
             </div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={createForm.isDefault} onChange={(event) => setCreateForm((current) => ({ ...current, isDefault: event.target.checked }))} />{text.defaultAccount}</label>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>{text.cancel}</Button><Button type="submit" disabled={createBusy || !createForm.name.trim()}>{text.save}</Button></div>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeCreateDialog}>{text.cancel}</Button><Button type="submit" disabled={createBusy || !createForm.name.trim()}>{text.save}</Button></div>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(adjustAccount)} onOpenChange={(open) => { if (!open) setAdjustAccount(null); }}>
+      <Dialog open={Boolean(adjustAccount)} onOpenChange={(open) => { if (!open) closeAdjustDialog(); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader><DialogTitle><SectionHeading icon={SlidersHorizontal}>{text.adjustmentTitle}</SectionHeading></DialogTitle><DialogDescription>{adjustAccount ? `${adjustAccount.name} · ${text.currentBalance}: ${money(adjustAccount.current_balance)}` : ""}</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={handleAdjustment}>
@@ -888,19 +1004,19 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">{text.cashCannotGoNegative}</p>
             ) : null}
             <label className="block space-y-1.5 text-sm"><span>{text.note}</span><Input maxLength={2000} value={adjustForm.note} onChange={(event) => setAdjustForm((current) => ({ ...current, note: event.target.value }))} /></label>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAdjustAccount(null)}>{text.cancel}</Button><Button type="submit" disabled={adjustBusy || !(adjustAmount > 0) || !adjustForm.reason.trim() || adjustCashBlocked}>{text.save}</Button></div>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeAdjustDialog}>{text.cancel}</Button><Button type="submit" disabled={adjustBusy || !(adjustAmount > 0) || !adjustForm.reason.trim() || adjustCashBlocked}>{text.save}</Button></div>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(reverseAdjustment)} onOpenChange={(open) => { if (!open) setReverseAdjustment(null); }}>
+      <Dialog open={Boolean(reverseAdjustment)} onOpenChange={(open) => { if (!open) closeReverseAdjustmentDialog(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle><SectionHeading icon={Undo2}>{text.reversalTitle}</SectionHeading></DialogTitle><DialogDescription>{reverseAdjustment ? `${reverseAdjustment.account_name} · ${money(reverseAdjustment.amount)}` : ""}</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={handleReverse}>
             {reverseError ? <ShellBanner tone="error">{reverseError}</ShellBanner> : null}
             <label className="block space-y-1.5 text-sm"><span>{text.date}</span><Input required type="date" value={reverseForm.effectiveOn} onChange={(event) => setReverseForm((current) => ({ ...current, effectiveOn: event.target.value }))} /></label>
             <label className="block space-y-1.5 text-sm"><span>{text.reversalReason}</span><Input required maxLength={500} value={reverseForm.reason} onChange={(event) => setReverseForm((current) => ({ ...current, reason: event.target.value }))} /></label>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setReverseAdjustment(null)}>{text.cancel}</Button><Button type="submit" variant="destructive" disabled={reverseBusy || !reverseForm.reason.trim()}>{text.reverse}</Button></div>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={closeReverseAdjustmentDialog}>{text.cancel}</Button><Button type="submit" variant="destructive" disabled={reverseBusy || !reverseForm.reason.trim()}>{text.reverse}</Button></div>
           </form>
         </DialogContent>
       </Dialog>

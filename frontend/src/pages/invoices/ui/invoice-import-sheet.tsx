@@ -62,11 +62,22 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const request = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const saveInProgress = useRef(false);
+  const mounted = useRef(true);
+  const uncommittedDocumentId = useRef("");
 
-  useEffect(() => () => {
-    generation.current += 1;
-    request.current?.abort();
-    if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      request.current?.abort();
+      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
+      const orphan = uncommittedDocumentId.current;
+      if (orphan) {
+        uncommittedDocumentId.current = "";
+        void discardInvoiceImportSource(orphan).catch(() => {});
+      }
+    };
   }, []);
 
   const patientMatch = useMemo(() => preview ? preview.structured
@@ -147,6 +158,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       setError("");
       try {
         await discardInvoiceImportSource(documentId);
+        if (uncommittedDocumentId.current === documentId) uncommittedDocumentId.current = "";
         setDocumentId("");
       } catch {
         setError(tx("Не удалось заменить оригинал. Обновите список счетов и повторите.", "Das Original konnte nicht ersetzt werden. Rechnungsliste aktualisieren und erneut versuchen."));
@@ -171,6 +183,28 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     void recognize(nextFile);
   }
 
+  async function discardUncommittedSource(sourceId: string) {
+    if (!sourceId) return;
+    if (uncommittedDocumentId.current === sourceId) uncommittedDocumentId.current = "";
+    if (mounted.current) {
+      setDocumentId((current) => (current === sourceId ? "" : current));
+    }
+    try {
+      await discardInvoiceImportSource(sourceId);
+    } catch {
+      // Best-effort cleanup so a discard error never masks the save error or blocks closing.
+    }
+  }
+
+  function handleDialogClose() {
+    if (saveInProgress.current) return;
+    const orphan = uncommittedDocumentId.current || documentId;
+    if (orphan) {
+      void discardUncommittedSource(orphan);
+    }
+    onClose();
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!ready || !file || parsing || saveInProgress.current) return;
@@ -178,26 +212,41 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     if (scope === "patient_order") setManualPatientId(patientId);
     setSaving(true);
     setError("");
+    let uploadedSourceId = "";
     try {
       let sourceId = documentId;
       if (!sourceId) {
         const uploaded = await uploadInvoiceSource(file, scope, patientId, orderId, fields);
         sourceId = uploaded.id;
+        uploadedSourceId = sourceId;
+        if (!mounted.current) {
+          void discardInvoiceImportSource(sourceId).catch(() => {});
+          return;
+        }
+        uncommittedDocumentId.current = sourceId;
         setDocumentId(sourceId);
       }
       const created = scope === "company"
         ? await confirmCompanyInvoiceImport(sourceId, fields, notes, systemSupplier ? supplierProvider?.id : undefined)
         : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined);
+      uncommittedDocumentId.current = "";
+      if (mounted.current) setDocumentId("");
       onCreated({ id: created.id, scope, orderId: scope === "patient_order" ? orderId || undefined : undefined });
     } catch (failure) {
-      setError(failure instanceof ApiRequestError && failure.status === 409
-        ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
-        : scope === "company"
-          ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
-          : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen."));
+      const orphanedId = uploadedSourceId || uncommittedDocumentId.current || documentId;
+      if (orphanedId) {
+        await discardUncommittedSource(orphanedId);
+      }
+      if (mounted.current) {
+        setError(failure instanceof ApiRequestError && failure.status === 409
+          ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
+          : scope === "company"
+            ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
+            : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen."));
+      }
     } finally {
       saveInProgress.current = false;
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
@@ -250,7 +299,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     : null;
 
   return (
-    <Dialog open dirty={Boolean(file)} onOpenChange={(open) => { if (!open && !saveInProgress.current) onClose(); }}>
+    <Dialog open dirty={Boolean(file)} onOpenChange={(open) => { if (!open) handleDialogClose(); }}>
       <DialogContent className="left-1/2 right-auto top-1/2 bottom-auto flex h-[min(940px,calc(100dvh-16px))] max-h-[calc(100dvh-16px)] w-[calc(100vw-16px)] max-w-[1480px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-xl border-border/70 bg-card p-0 shadow-2xl sm:h-[min(92dvh,940px)] sm:w-[min(96vw,1480px)] sm:max-w-[1480px] sm:pb-0">
         <form onSubmit={save} className="flex min-h-0 flex-1 flex-col" aria-label={tx("Импорт инвойса", "Rechnungsimport")}>
           <DialogHeader className="shrink-0 gap-0 border-b border-border/70 bg-muted/20 px-5 py-4 pr-14 sm:px-6">

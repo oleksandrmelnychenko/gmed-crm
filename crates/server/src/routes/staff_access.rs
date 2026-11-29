@@ -199,7 +199,7 @@ struct PreparedDirectRule {
     capability: AccessCapability,
     effect: AccessEffect,
     reason: Option<String>,
-    valid_from: DateTime<Utc>,
+    valid_from: Option<DateTime<Utc>>,
     valid_until: Option<DateTime<Utc>>,
 }
 
@@ -1023,7 +1023,7 @@ async fn update_user_access(
             r#"INSERT INTO staff_user_access_rules
                    (user_id, granted_for_role, resource_type, scope_type, resource_id,
                     capability, effect, reason, granted_by, valid_from, valid_until)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"#,
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, now()), $11)"#,
         )
         .bind(user_id)
         .bind(target_role_name)
@@ -1210,10 +1210,10 @@ async fn prepare_direct_rules(
         }
         let reason = normalize_description(rule.reason.as_deref())
             .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))?;
-        let valid_from = rule.valid_from.unwrap_or(now);
+        let effective_valid_from = rule.valid_from.unwrap_or(now);
         if rule
             .valid_until
-            .is_some_and(|valid_until| valid_until <= valid_from)
+            .is_some_and(|valid_until| valid_until <= effective_valid_from)
         {
             return Err(err(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1265,7 +1265,7 @@ async fn prepare_direct_rules(
             capability: rule.capability,
             effect: rule.effect,
             reason,
-            valid_from,
+            valid_from: rule.valid_from,
             valid_until: rule.valid_until,
         });
     }

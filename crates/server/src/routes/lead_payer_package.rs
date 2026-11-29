@@ -1344,6 +1344,18 @@ async fn send(
             json!({}),
         );
     }
+    // Defense-in-depth sanctions/country gate alongside the router middleware (CAB-01).
+    match crate::sanctions::gate::evaluate(
+        &state,
+        crate::sanctions::gate::Scope::lead(lead_id),
+        crate::sanctions::gate::GateAction::AgencyCountersign,
+    )
+    .await
+    {
+        Ok(Some(block)) => return block.response(),
+        Ok(None) => {}
+        Err(error) => return database(error, "evaluate sanctions gate for payer package"),
+    }
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => return database(error, "begin payer package"),

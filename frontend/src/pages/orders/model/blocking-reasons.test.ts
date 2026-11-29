@@ -5,9 +5,12 @@ import {
   isOrderReadinessGateApplicable,
   isOverageDeclineBlockingReason,
   isPatientInvoiceBlockingReason,
+  isPendingOverageBlockingReason,
   joinBlockingReasons,
   orderBlockingReasonAnchor,
+  orderBlockingReasonPlanningStep,
   orderBlockingReasonSection,
+  orderBlockingReasonSubTab,
   prepaymentGateAmount,
   resolveOrderBlockingReason,
   SIGNATURE_RESET_REASON,
@@ -24,9 +27,12 @@ describe("withStandingBlockingReasons (QA3 C S2-3)", () => {
 
 describe("overage blockers (QA 2026-11-01, Z1 N2)", () => {
   it("opens where the blocker is resolved", () => {
-    expect(orderBlockingReasonSection("1 approved package overage(s) have no quote to bill them")).toBe("services");
+    expect(orderBlockingReasonSection("1 approved package overage(s) have no quote to bill them")).toBe("commercial");
+    expect(orderBlockingReasonSubTab("1 approved package overage(s) have no quote to bill them")).toBe("services");
     expect(isOverageDeclineBlockingReason("1 approved package overage(s) have no price")).toBe(true);
     expect(isOverageDeclineBlockingReason("1 approved package overage(s) have no quote to bill them")).toBe(false);
+    expect(isPendingOverageBlockingReason("2 package overage(s) still await a decision")).toBe(true);
+    expect(isPendingOverageBlockingReason("1 approved package overage(s) have no price")).toBe(false);
   });
   it("shows the paid amount, not the rest of 0 (Z1 N7)", () => {
     const tracking = { required_amount: "119", remaining_amount: "0" };
@@ -122,16 +128,18 @@ describe("resolveOrderBlockingReason", () => {
 });
 
 describe("outdated estimate blocker (owner 2026-11-11)", () => {
-  it("is translated and opens the services", () => {
+  it("is translated and opens the commercial services sub-tab", () => {
     expect(resolveOrderBlockingReason(ESTIMATE_OUTDATED_REASON)).toEqual({ key: "orders_blocking_estimate_outdated" });
-    expect(orderBlockingReasonSection(ESTIMATE_OUTDATED_REASON)).toBe("services");
+    expect(orderBlockingReasonSection(ESTIMATE_OUTDATED_REASON)).toBe("commercial");
+    expect(orderBlockingReasonSubTab(ESTIMATE_OUTDATED_REASON)).toBe("services");
   });
 });
 
 describe("orderBlockingReasonSection", () => {
-  it("opens the task list for open execution checklist items", () => {
-    expect(orderBlockingReasonSection("1 execution checklist item(s) remain open")).toBe("workflow");
-    expect(orderBlockingReasonSection("12 execution checklist item(s) remain open")).toBe("workflow");
+  it("opens the followup tasks sub-tab for open execution checklist items", () => {
+    expect(orderBlockingReasonSection("1 execution checklist item(s) remain open")).toBe("followup");
+    expect(orderBlockingReasonSubTab("1 execution checklist item(s) remain open")).toBe("tasks");
+    expect(orderBlockingReasonSection("12 execution checklist item(s) remain open")).toBe("followup");
   });
 
   it("opens the follow-up section for results handoff and follow-up scheduling", () => {
@@ -145,6 +153,7 @@ describe("orderBlockingReasonSection", () => {
       "No follow-up reminder, task or appointment has been launched yet",
     ]) {
       expect(orderBlockingReasonSection(reason), reason).toBe("followup");
+      expect(orderBlockingReasonSubTab(reason), reason).toBe("milestones");
     }
   });
 
@@ -170,17 +179,20 @@ describe("orderBlockingReasonSection", () => {
     ]) {
       expect(orderBlockingReasonSection(reason), reason).toBe("followup");
     }
-    expect(orderBlockingReasonSection("4 workflow checklist item(s) are still open")).toBe("workflow");
-    expect(orderBlockingReasonSection("2 service item(s) are not approved or invoiced")).toBe("services");
+    expect(orderBlockingReasonSection("4 workflow checklist item(s) are still open")).toBe("followup");
+    expect(orderBlockingReasonSubTab("4 workflow checklist item(s) are still open")).toBe("tasks");
+    expect(orderBlockingReasonSection("2 service item(s) are not approved or invoiced")).toBe("commercial");
+    expect(orderBlockingReasonSubTab("2 service item(s) are not approved or invoiced")).toBe("services");
   });
 
-  it("lists open billing as blockers on the invoices section", () => {
+  it("lists open billing as blockers on the commercial invoices sub-tab", () => {
     for (const reason of [
       "2 approved service item(s) are not invoiced yet",
       "1 draft patient invoice(s) are not issued yet",
       "Patient invoice RE-2026-0007 is not paid yet (overdue)",
     ]) {
-      expect(orderBlockingReasonSection(reason), reason).toBe("invoices");
+      expect(orderBlockingReasonSection(reason), reason).toBe("commercial");
+      expect(orderBlockingReasonSubTab(reason), reason).toBe("invoices");
       expect(isPatientInvoiceBlockingReason(reason), reason).toBe(true);
     }
     expect(isPatientInvoiceBlockingReason("2 service item(s) are not approved or invoiced")).toBe(false);
@@ -283,11 +295,15 @@ describe("orderBlockingReasonSection", () => {
     expect(orderBlockingReasonAnchor("Order signatures are still incomplete")).toBeNull();
   });
 
-  it("sends planning blockers to planning and everything else to the gates", () => {
+  it("sends planning blockers to planning (with step) and general gates to overview", () => {
     expect(orderBlockingReasonSection("Assigned interpreter has not confirmed yet")).toBe("planning");
+    expect(orderBlockingReasonPlanningStep("Assigned interpreter has not confirmed yet")).toBe("interpreters");
     expect(orderBlockingReasonSection("Treatment plan must be finalized before execution")).toBe("planning");
+    expect(orderBlockingReasonPlanningStep("Treatment plan must be finalized before execution")).toBe("plan");
+    expect(orderBlockingReasonPlanningStep("At least one confirmed medical appointment is required")).toBe("appointments");
     expect(orderBlockingReasonSection("2 required patient document(s) are missing")).toBe("planning");
-    expect(orderBlockingReasonSection("Order signatures are still incomplete")).toBe("gates");
-    expect(orderBlockingReasonSection("Order status must be active (currently paused)")).toBe("gates");
+    expect(orderBlockingReasonPlanningStep("2 required patient document(s) are missing")).toBe("interpreters");
+    expect(orderBlockingReasonSection("Order signatures are still incomplete")).toBe("overview");
+    expect(orderBlockingReasonSection("Order status must be active (currently paused)")).toBe("overview");
   });
 });

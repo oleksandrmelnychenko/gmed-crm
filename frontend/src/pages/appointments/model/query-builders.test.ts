@@ -1,6 +1,49 @@
 import { describe, expect, it } from "vitest";
 
-import { buildConflictQuery } from "./query-builders";
+import { buildAppointmentsQuery, buildConflictQuery } from "./query-builders";
+
+describe("buildAppointmentsQuery", () => {
+  it("passes order_id when filtering calendar by order", () => {
+    const query = buildAppointmentsQuery({
+      search: "",
+      appointmentType: "",
+      carePathKind: "",
+      status: "",
+      patientId: "patient-1",
+      orderId: "order-42",
+      providerId: "",
+      providerTaxonomyNodeId: "",
+      doctorId: "",
+      ownerUserId: "",
+      interpreterId: "",
+      dateFrom: "",
+      dateTo: "",
+    });
+    const url = new URL(query, "http://localhost");
+    expect(url.pathname).toBe("/appointments");
+    expect(url.searchParams.get("patient_id")).toBe("patient-1");
+    expect(url.searchParams.get("order_id")).toBe("order-42");
+  });
+
+  it("omits order_id when empty", () => {
+    const query = buildAppointmentsQuery({
+      search: "",
+      appointmentType: "",
+      carePathKind: "",
+      status: "",
+      patientId: "",
+      orderId: "",
+      providerId: "",
+      providerTaxonomyNodeId: "",
+      doctorId: "",
+      ownerUserId: "",
+      interpreterId: "",
+      dateFrom: "",
+      dateTo: "",
+    });
+    expect(query).toBe("/appointments");
+  });
+});
 
 describe("buildConflictQuery", () => {
   it("includes the doctor id in appointment conflict prechecks", () => {

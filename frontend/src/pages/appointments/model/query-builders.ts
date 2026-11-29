@@ -9,6 +9,7 @@ export function buildAppointmentsQuery(filters: FiltersState): string {
   if (filters.carePathKind) params.set("care_path_kind", filters.carePathKind);
   if (filters.status) params.set("status", filters.status);
   if (filters.patientId) params.set("patient_id", filters.patientId);
+  if (filters.orderId) params.set("order_id", filters.orderId);
   if (filters.providerId) params.set("provider_id", filters.providerId);
   if (filters.providerTaxonomyNodeId)
     params.set("provider_taxonomy_node_id", filters.providerTaxonomyNodeId);

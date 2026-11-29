@@ -1,4 +1,19 @@
+use std::sync::OnceLock;
+
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use tokio::sync::Semaphore;
+
+/// Bound concurrent CPU-intensive Argon2id operations so credential sprays
+/// cannot starve Tokio worker threads or exhaust memory.
+fn argon2_semaphore() -> &'static Semaphore {
+    static SEM: OnceLock<Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let permits = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 16))
+            .unwrap_or(8);
+        Semaphore::new(permits)
+    })
+}
 
 /// Hash a password with Argon2id (OWASP 2025 recommended).
 ///
@@ -16,6 +31,31 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, argon2::passw
     Ok(Argon2::default()
         .verify_password(password.as_bytes(), &parsed_hash)
         .is_ok())
+}
+
+/// Async Argon2id hashing offloaded to Tokio's blocking pool with bounded concurrency.
+pub async fn hash_password_async(password: String) -> Result<String, argon2::password_hash::Error> {
+    let _permit = argon2_semaphore()
+        .acquire()
+        .await
+        .expect("argon2 semaphore never closed");
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| argon2::password_hash::Error::Algorithm)?
+}
+
+/// Async Argon2id verification offloaded to Tokio's blocking pool with bounded concurrency.
+pub async fn verify_password_async(
+    password: String,
+    hash: String,
+) -> Result<bool, argon2::password_hash::Error> {
+    let _permit = argon2_semaphore()
+        .acquire()
+        .await
+        .expect("argon2 semaphore never closed");
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .map_err(|_| argon2::password_hash::Error::Algorithm)?
 }
 
 #[cfg(test)]

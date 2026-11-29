@@ -37,6 +37,7 @@ describe("payment correction", () => {
     expect(canCorrectPayment({ ...payment, transaction_type: "reversal" }, "paid")).toBe(false);
     expect(canCorrectPayment({ ...payment, payment_method: "legacy_import" }, "paid")).toBe(false);
     expect(canCorrectPayment({ ...payment, payment_method: "credit_transfer" }, "paid")).toBe(false);
+    expect(canCorrectPayment({ ...payment, payment_method: "mollie" }, "paid")).toBe(false);
   });
 
   it("requires a real change and a reason", () => {

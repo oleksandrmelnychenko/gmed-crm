@@ -111,18 +111,24 @@ type ReportSectionPatch =
   | Partial<ReportSectionState>
   | ((current: ReportSectionState) => Partial<ReportSectionState>);
 
-/** A returned report opens prefilled so the interpreter only edits what changed. */
+/** A returned report opens prefilled only for its own interpreter so a newly assigned interpreter never inherits a previous interpreter's rejected draft. */
 function createReportSectionState(
   detailReport: ReportSummary | null,
+  assignedInterpreterId?: string | null,
 ): ReportSectionState {
+  const isOwnRejectedReport =
+    detailReport !== null &&
+    detailReport.approval_status === "rejected" &&
+    (!detailReport.interpreter_id ||
+      !assignedInterpreterId ||
+      detailReport.interpreter_id === assignedInterpreterId);
   return {
-    form:
-      detailReport && detailReport.approval_status === "rejected"
-        ? {
-            hours: detailReport.hours,
-            reportText: detailReport.report_text ?? "",
-          }
-        : blankReportForm(),
+    form: isOwnRejectedReport
+      ? {
+          hours: detailReport.hours,
+          reportText: detailReport.report_text ?? "",
+        }
+      : blankReportForm(),
     rejectReason: "",
     busyAction: "",
     editorOpen: false,
@@ -155,8 +161,8 @@ function useAppointmentReportSectionContent({
   const tr = t as unknown as Record<string, string>;
   const [reportState, dispatchReportState] = useReducer(
     reportSectionReducer,
-    detailReport,
-    createReportSectionState,
+    { detailReport, interpreterId: detail.interpreter_id },
+    (init) => createReportSectionState(init.detailReport, init.interpreterId),
   );
   const { form, rejectReason, busyAction, editorOpen, formError } = reportState;
   const {
@@ -168,8 +174,8 @@ function useAppointmentReportSectionContent({
   } = reportActions;
 
   useEffect(() => {
-    dispatchReportState(createReportSectionState(detailReport));
-  }, [detail.id, detailReport]);
+    dispatchReportState(createReportSectionState(detailReport, detail.interpreter_id));
+  }, [detail.id, detail.interpreter_id, detailReport]);
 
   async function handleReportSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

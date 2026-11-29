@@ -61,7 +61,7 @@ services:
     # Tailscale IPv4 address, the port is published on the tailnet only and
     # no longer depends on the cloud firewall alone.
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9091:9091"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9091:9091"
 
   invoice-parser:
     build:
@@ -110,7 +110,10 @@ services:
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|var/lib/docker)($$|/)'
       # Host network: the listen address is the bind address. Empty default
       # = every interface (as before); GMED_METRICS_BIND_ADDR = tailnet only.
-      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-}:9100'
+      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9100'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     logging:
       driver: json-file
       options:
@@ -122,9 +125,11 @@ services:
     container_name: gmed-cadvisor
     restart: unless-stopped
     network_mode: host
-    privileged: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     devices:
-      - /dev/kmsg
+      - /dev/kmsg:/dev/kmsg:r
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -133,8 +138,7 @@ services:
       - /etc/machine-id:/etc/machine-id:ro
     command:
       - '--port=9080'
-      # Empty default = every interface (as before); see GMED_METRICS_BIND_ADDR.
-      - '--listen_ip=${GMED_METRICS_BIND_ADDR:-}'
+      - '--listen_ip=${GMED_METRICS_BIND_ADDR:-127.0.0.1}'
       - '--disable_metrics=disk,referenced_memory,udp,advtcp,sched,hugetlb,process'
       - '--store_container_labels=false'
     logging:
@@ -147,6 +151,9 @@ services:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
     container_name: gmed-postgres-exporter
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     environment:
       # DEV reuses the main creds (no dedicated metrics user). The
       # baseline docker-compose.yml hardcodes "gmed:gmed" — we honour
@@ -157,7 +164,7 @@ services:
       PG_EXPORTER_WEB_LISTEN_ADDRESS: ":9187"
     # Same bind address rule as the backend metrics port above.
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9187:9187"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9187:9187"
     depends_on:
       postgres:
         condition: service_healthy
@@ -167,24 +174,56 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: gmed-docker-socket-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONTAINERS: "1"
+      EVENTS: "1"
+      POST: "0"
+      AUTH: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      NETWORKS: "0"
+      SERVICES: "0"
+      VOLUMES: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-proxy-internal]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   promtail:
-    # See SECURITY NOTE in docker-compose.prod-hetzner.yml about the
-    # docker socket mount. The same caveat applies on DEV.
     image: grafana/promtail:3.3.4
     container_name: gmed-promtail
     restart: unless-stopped
-    user: "0:0"
+    depends_on:
+      - docker-socket-proxy
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     volumes:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/log:/var/log:ro
       - ./monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
       - promtail_positions:/var/lib/promtail
+    networks: [default, docker-proxy-internal]
     command:
       - '-config.file=/etc/promtail/config.yml'
       - '-config.expand-env=true'
     environment:
       LOKI_URL: "${LOKI_URL:-http://gmed-monitoring:3100/loki/api/v1/push}"
+      DOCKER_HOST: "http://docker-socket-proxy:2375"
       HOST_LABEL: "gmed-dev"
     logging:
       driver: json-file
@@ -197,4 +236,6 @@ volumes:
 
 networks:
   invoice-internal:
+    internal: true
+  docker-proxy-internal:
     internal: true

@@ -34,8 +34,12 @@ def extract_details(text: str, fields: dict, warnings: list[str]) -> dict:
             flat,
             re.I,
         )
-    positive_tax = re.search(r"(?:inkl\.?|einschl\.?|zuzüglich|zzgl\.?)\s*(?:\d+(?:,\d+)?\s*%\s*)?"
-                             r"(?:Umsatzsteuer|Mehrwertsteuer|MwSt)", flat, re.I)
+    positive_tax = re.search(
+        r"(?:inkl\.?|einschl\.?|zuzüglich|zzgl\.?)\s*(?:\d+(?:[.,]\d+)?\s*%\s*)?"
+        r"(?:Umsatzsteuer|Mehrwertsteuer|MwSt\.?|USt\.?)(?![A-Za-zÄÖÜäöüß])",
+        flat,
+        re.I,
+    )
     if no_vat and not positive_tax and fields.get("amount_gross") and fields.get("currency"):
         gross = Decimal(fields["amount_gross"])
         vat = fields.get("amount_vat")

@@ -108,21 +108,45 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_SECURITY_COOKIE_SECURE: "false"   # we're not behind HTTPS on the tailnet IP
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:3000:3000"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:3000:3000"
     depends_on:
       prometheus:
         condition: service_healthy
       loki:
         condition: service_healthy
 
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: gmed-docker-socket-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONTAINERS: "1"
+      EVENTS: "1"
+      POST: "0"
+      AUTH: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      NETWORKS: "0"
+      SERVICES: "0"
+      VOLUMES: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
   promtail:
-    image: grafana/promtail:3.3.1
+    image: grafana/promtail:3.3.4
     container_name: gmed-promtail
     restart: unless-stopped
-    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     volumes:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/log:/var/log:ro
       - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
       - promtail_positions:/var/lib/promtail
@@ -131,8 +155,11 @@ services:
       - '-config.expand-env=true'
     environment:
       LOKI_URL: "http://loki:3100/loki/api/v1/push"
+      DOCKER_HOST: "http://docker-socket-proxy:2375"
       HOST_LABEL: "gmed-monitoring"
     depends_on:
+      docker-socket-proxy:
+        condition: service_started
       loki:
         condition: service_healthy
 
@@ -142,6 +169,9 @@ services:
     restart: unless-stopped
     pid: host
     network_mode: host   # so it reports the HOST's network/IP, not the container's
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
@@ -151,7 +181,7 @@ services:
       - '--path.sysfs=/host/sys'
       - '--path.rootfs=/rootfs'
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
-      - '--web.listen-address=:9100'
+      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9100'
 
 volumes:
   prometheus_data:

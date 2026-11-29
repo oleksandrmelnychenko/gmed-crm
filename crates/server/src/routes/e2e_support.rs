@@ -139,14 +139,13 @@ async fn bootstrap_scenario(
     }
 }
 
-/// Compares the provided secret without stopping at the first difference.
+/// Compares the provided secret in constant time without leaking length or mismatch position.
 fn secret_matches(provided: &str, expected: &str) -> bool {
-    provided.len() == expected.len()
-        && provided
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
+    use sha2::{Digest, Sha256};
+    use subtle::ConstantTimeEq;
+    let a = Sha256::digest(provided.as_bytes());
+    let b = Sha256::digest(expected.as_bytes());
+    bool::from(a.ct_eq(&b))
 }
 
 fn e2e_support_enabled() -> bool {

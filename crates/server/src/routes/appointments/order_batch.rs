@@ -270,12 +270,16 @@ pub(super) async fn create_order_appointments(
     {
         return resp;
     }
+    if let Err(resp) = crate::routes::orders::ensure_order_steps_open(&state, order_id).await {
+        return resp;
+    }
 
     // The checks of a single visit, item by item.
     let mut failures = Vec::new();
     let mut slots = Vec::with_capacity(body.items.len());
     let mut interpreters_ok: HashMap<Uuid, bool> = HashMap::new();
     let mut providers_checked: HashSet<(Uuid, Option<Uuid>)> = HashSet::new();
+    let mut refused_providers: HashSet<(Uuid, Option<Uuid>)> = HashSet::new();
     for (index, item) in body.items.iter().enumerate() {
         if item.title.trim().is_empty() {
             failures.push(failure(index, "invalid", "title is required"));
@@ -315,12 +319,14 @@ pub(super) async fn create_order_appointments(
             )
             .await
             {
+                refused_providers.insert((item.provider_id, item.doctor_id));
                 failures.push(failure_from_response(index, "invalid", resp).await);
                 continue;
             }
             if let Err(resp) =
                 ensure_provider_accepts_new_work(&state, Some(item.provider_id)).await
             {
+                refused_providers.insert((item.provider_id, item.doctor_id));
                 failures.push(failure_from_response(index, "invalid", resp).await);
                 continue;
             }
@@ -357,13 +363,8 @@ pub(super) async fn create_order_appointments(
             },
         ));
     }
-    // A provider refused for one item is refused for its twins too.
-    let refused_providers: HashSet<(Uuid, Option<Uuid>)> = failures
-        .iter()
-        .filter_map(|entry| entry["index"].as_u64())
-        .map(|index| &body.items[index as usize])
-        .map(|item| (item.provider_id, item.doctor_id))
-        .collect();
+    // A provider refused for one item is refused for its twins too — only when
+    // the provider/doctor pair itself failed validation (not title or interpreter errors).
     let mut seen_failed: HashSet<usize> = failures
         .iter()
         .filter_map(|entry| entry["index"].as_u64().map(|value| value as usize))

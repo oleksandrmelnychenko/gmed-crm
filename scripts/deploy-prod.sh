@@ -101,7 +101,7 @@ finish() {
   local rc=$?
   trap - EXIT
   if [[ -n "${TMP_ENV:-}" ]]; then
-    rm -f "$TMP_ENV" || true
+    shred -u "$TMP_ENV" 2>/dev/null || rm -f "$TMP_ENV" || true
   fi
   echo "deploy-prod finished rc=$rc"
   exit "$rc"
@@ -323,6 +323,14 @@ set -a
 . "$RELEASE_ENV"
 set +a
 
+# Ensure every required secret/config value is actually non-empty after parsing.
+for key in "${required_keys[@]}"; do
+  if [[ -z "${!key:-}" ]]; then
+    echo "ERROR: secrets.sops.yaml has an empty required key: $key" >&2
+    exit 1
+  fi
+done
+
 # Image digests are public release metadata, not secrets. Keep them in a
 # separately reviewable Git-tracked file so promoting a signed release never
 # requires distributing the production age private key.
@@ -394,6 +402,22 @@ if [[ -z "${GMED_INVOICE_PARSER_API_KEY:-}" ]]; then
   fi
   export GMED_INVOICE_PARSER_API_KEY
   printf '\nGMED_INVOICE_PARSER_API_KEY=%s\n' "$GMED_INVOICE_PARSER_API_KEY" >> "$RELEASE_ENV"
+fi
+
+# Keep the internal machine-translation credential on this host when not supplied in SOPS.
+if [[ -z "${GMED_MT_API_KEY:-}" ]]; then
+  mt_api_key_file=/etc/gmed/mt-api.key
+  if [[ ! -s "$mt_api_key_file" ]]; then
+    (umask 077; openssl rand -hex 32 > "$mt_api_key_file")
+  fi
+  chmod 600 "$mt_api_key_file"
+  GMED_MT_API_KEY="$(cat "$mt_api_key_file")"
+  if [[ ! "$GMED_MT_API_KEY" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: invalid stored internal MT API key." >&2
+    exit 1
+  fi
+  export GMED_MT_API_KEY
+  printf '\nGMED_MT_API_KEY=%s\n' "$GMED_MT_API_KEY" >> "$RELEASE_ENV"
 fi
 
 if [[ "${PROD_EMPTY_DATABASE_ON_FIRST_DEPLOY:-false}" == "true" ]]; then
@@ -550,12 +574,21 @@ fi
 # This is intentionally separate from Prometheus: Healthchecks.io is the
 # outside watcher for "host or monitoring stack is gone".
 if [[ -n "${HEALTHCHECKS_PING_URL:-}" ]]; then
+  if [[ ! "$CADDY_HOSTNAME" =~ ^[A-Za-z0-9.-]+$ ]]; then
+    echo "ERROR: CADDY_HOSTNAME contains disallowed characters for healthcheck cron." >&2
+    exit 1
+  fi
+  healthchecks_url_re='^https://[A-Za-z0-9._:/?=%-]+$'
+  if [[ ! "$HEALTHCHECKS_PING_URL" =~ $healthchecks_url_re ]]; then
+    echo "ERROR: HEALTHCHECKS_PING_URL must be a strict HTTPS URL without shell metacharacters." >&2
+    exit 1
+  fi
   cat > /etc/cron.d/gmed-app-healthcheck <<EOF
 # Auto-installed by deploy-prod.sh. Pings Healthchecks.io only after
 # the public app health endpoint responds successfully.
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-*/5 * * * * root curl -fsS --max-time 10 "https://${CADDY_HOSTNAME}/health" >/dev/null 2>&1 && curl -fsS --retry 3 --max-time 10 "$HEALTHCHECKS_PING_URL" >/dev/null 2>&1
+*/5 * * * * root curl --proto =https --tlsv1.2 -fsS --max-time 10 "https://${CADDY_HOSTNAME}/health" >/dev/null 2>&1 && curl --proto =https --tlsv1.2 -fsS --retry 3 --max-time 10 "${HEALTHCHECKS_PING_URL}" >/dev/null 2>&1
 EOF
   chmod 600 /etc/cron.d/gmed-app-healthcheck
 else
@@ -571,8 +604,11 @@ if [[ -n "${GMED_METRICS_BIND_ADDR:-}" ]]; then
     echo "ERROR: GMED_METRICS_BIND_ADDR must be an IPv4 address. Got: $GMED_METRICS_BIND_ADDR" >&2
     exit 1
   fi
-  if [[ "$GMED_METRICS_BIND_ADDR" != "0.0.0.0" ]] &&
-     ! ip -4 -o addr show | grep -qF " ${GMED_METRICS_BIND_ADDR}/"; then
+  if [[ "$GMED_METRICS_BIND_ADDR" == "0.0.0.0" ]]; then
+    echo "ERROR: GMED_METRICS_BIND_ADDR must not be 0.0.0.0 in PROD (use the host Tailscale/private IP)." >&2
+    exit 1
+  fi
+  if ! ip -4 -o addr show | grep -qF " ${GMED_METRICS_BIND_ADDR}/"; then
     echo "ERROR: GMED_METRICS_BIND_ADDR=$GMED_METRICS_BIND_ADDR is not an address of this host (is Tailscale up?)." >&2
     exit 1
   fi
@@ -588,10 +624,10 @@ compose_cmd=(
   -f docker-compose.prod-hetzner.yml
   -f docker-compose.ghcr.yml
 )
-# Fine-tuned MT packages: only while the host folder exists (see the file).
-if [[ -d /home/gmed/mt-models-ft ]]; then
+# Fine-tuned MT packages: only while the root-owned folder exists (see the file).
+if [[ -d /opt/gmed/mt-models-ft ]]; then
   compose_cmd+=(-f docker-compose.prod-mt-ft.yml)
-  echo "Fine-tuned MT models enabled from /home/gmed/mt-models-ft"
+  echo "Fine-tuned MT models enabled from /opt/gmed/mt-models-ft"
 fi
 
 prepare_upload_volume() {

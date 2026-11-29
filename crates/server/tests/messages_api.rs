@@ -842,19 +842,51 @@ async fn download_uploaded_file() {
     let user_b = seed_user(app.pool(), &unique_tag("messages-download-b"), "billing").await;
     let auth_a = auth_header_with_id("ceo", user_a);
 
-    let file_content = b"PK\x03\x04download-test-content-12345";
-
-    // Upload
-    let (_, upload_body) = multipart_request(
+    // Disallowed .zip extension is rejected server-side (CHAT-12).
+    let (bad_status, _) = multipart_request(
         &app,
         &format!("/api/v1/messages/{user_b}/upload"),
         &auth_a,
-        file_content,
+        b"PK\x03\x04download-test-content-12345",
         "download-test.zip",
         "application/zip",
         None,
     )
     .await;
+    assert_eq!(bad_status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut docx_buf = std::io::Cursor::new(Vec::new());
+    {
+        use std::io::Write as _;
+        let mut writer = zip::ZipWriter::new(&mut docx_buf);
+        writer
+            .start_file(
+                "[Content_Types].xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer
+            .write_all(
+                b"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>",
+            )
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    let file_content = docx_buf.into_inner();
+    let docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    // Upload
+    let (upload_status, upload_body) = multipart_request(
+        &app,
+        &format!("/api/v1/messages/{user_b}/upload"),
+        &auth_a,
+        &file_content,
+        "download-test.docx",
+        docx_mime,
+        None,
+    )
+    .await;
+    assert_eq!(upload_status, StatusCode::OK, "{upload_body}");
     let file_key = upload_body["attachment_key"].as_str().unwrap();
 
     // Download by sender (A)
@@ -872,7 +904,7 @@ async fn download_uploaded_file() {
         .unwrap()
         .to_str()
         .unwrap();
-    assert_eq!(ct, "application/zip");
+    assert_eq!(ct, docx_mime);
 
     let cd = resp
         .headers()
@@ -880,12 +912,12 @@ async fn download_uploaded_file() {
         .unwrap()
         .to_str()
         .unwrap();
-    assert!(cd.contains("download-test.zip"));
+    assert!(cd.contains("download-test.docx"));
 
     let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
         .await
         .unwrap();
-    assert_eq!(bytes.as_ref(), file_content);
+    assert_eq!(bytes.as_ref(), file_content.as_slice());
 }
 
 #[tokio::test]
@@ -1287,11 +1319,6 @@ async fn upload_various_file_types() {
         ),
         ("data.csv", "text/csv", b"col1,col2\n1,2\n".to_vec()),
         ("scan.pdf", "application/pdf", b"%PDF-1.4\nscan".to_vec()),
-        (
-            "archive.zip",
-            "application/zip",
-            vec![b'P', b'K', 0x03, 0x04],
-        ),
     ];
 
     for (filename, mime, bytes) in cases {
@@ -1308,6 +1335,41 @@ async fn upload_various_file_types() {
         assert_eq!(status, StatusCode::OK, "upload {filename} should succeed");
         assert_eq!(body["attachment_filename"], filename);
         assert_eq!(body["attachment_mime"], mime);
+    }
+
+    // Disallowed extensions (including .zip, .html, .svg) are rejected server-side.
+    for (filename, mime, bytes) in [
+        (
+            "archive.zip",
+            "application/zip",
+            vec![b'P', b'K', 0x03, 0x04],
+        ),
+        (
+            "payload.html",
+            "text/html",
+            b"<html><script>alert(1)</script></html>".to_vec(),
+        ),
+        (
+            "vector.svg",
+            "image/svg+xml",
+            b"<svg xmlns='http://www.w3.org/2000/svg'></svg>".to_vec(),
+        ),
+    ] {
+        let (status, _) = multipart_request(
+            &app,
+            &format!("/api/v1/messages/{user_b}/upload"),
+            &auth_a,
+            &bytes,
+            filename,
+            mime,
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "upload {filename} should be blocked"
+        );
     }
 }
 

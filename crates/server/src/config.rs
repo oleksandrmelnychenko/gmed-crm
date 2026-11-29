@@ -1,22 +1,29 @@
 use std::net::SocketAddr;
 
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
+use sha2::{Digest, Sha256};
 
-use crate::crypto::KeyRegistry;
+use crate::crypto::{Domain, KeyRegistry, derive_hkdf_sha256};
+
+/// SHA-256 hex digest of the committed `.env.dev` `JWT_SECRET`.
+/// Refused on hosted/production deployments.
+const COMMITTED_DEV_JWT_SECRET_SHA256: &str =
+    "9821108a10352ce1f9e89a8dcc43771befa7aee373641e6c5f3265a8ed4046c5";
+
+const PRODUCTION_CONSOLE_URL: &str = "https://console.gmed-health.com";
 
 pub struct Config {
     pub database_url: String,
     pub listen_addr: SocketAddr,
-    pub jwt_secret: String,
+    pub jwt_secret: SecretString,
     /// Comma-separated exact web/native origins allowed to call the API.
     pub cors_origin: String,
     pub message_key_registry: KeyRegistry,
-    /// Salt used to pseudonymise peer IPs before they reach `audit_log`.
-    /// Falls back to `JWT_SECRET` when `AUDIT_IP_SALT` is not set so a
-    /// fresh deployment works out of the box, but operators rotating
-    /// `JWT_SECRET` should set a dedicated `AUDIT_IP_SALT` beforehand
-    /// to keep IP-hash stability across the rotation.
-    pub audit_ip_salt: String,
+    /// Salt used to pseudonymise peer IPs and login throttle subjects.
+    /// Production deployments must set a dedicated `AUDIT_IP_SALT` (>= 32 chars).
+    /// Non-production environments derive a separate domain-scoped fallback via
+    /// HKDF-SHA256 rather than reusing the raw `JWT_SECRET`.
+    pub audit_ip_salt: SecretString,
     /// Address the Prometheus `/metrics` endpoint binds to. Defaults to
     /// `0.0.0.0:9091`. Set to an empty string to disable the metrics
     /// listener entirely (useful in unit tests; PROD always runs it).
@@ -114,6 +121,56 @@ fn env_flag(name: &str) -> (bool, bool) {
     }
 }
 
+fn is_loopback_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    trimmed.starts_with("http://localhost")
+        || trimmed.starts_with("https://localhost")
+        || trimmed.starts_with("http://127.0.0.1")
+        || trimmed.starts_with("https://127.0.0.1")
+        || trimmed.starts_with("http://[::1]")
+        || trimmed.starts_with("https://[::1]")
+        || trimmed == "capacitor://localhost"
+        || trimmed == "ionic://localhost"
+}
+
+pub fn is_production_env(console_url: Option<&str>, cors_origin: &str) -> bool {
+    let explicit_prod = std::env::var("GMED_ENV").ok().is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "prod" | "production"
+        )
+    });
+    let same_prod = |url: &str| {
+        url.trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(PRODUCTION_CONSOLE_URL)
+    };
+    explicit_prod || console_url.is_some_and(same_prod) || cors_origin.split(',').any(same_prod)
+}
+
+/// Process-env check used by helpers that run before `Config` is constructed
+/// (for example `rate_limit::limiter_disabled_for_e2e`).
+pub fn is_production_env_from_process() -> bool {
+    let console_url = std::env::var("GMED_CONSOLE_URL").ok();
+    let cors_origin =
+        std::env::var("CORS_ORIGIN").unwrap_or_else(|_| "http://localhost:8080".into());
+    is_production_env(console_url.as_deref(), &cors_origin)
+}
+
+fn is_hosted_env(console_url: Option<&str>, cors_origin: &str) -> bool {
+    if is_production_env(console_url, cors_origin) {
+        return true;
+    }
+    if console_url.is_some_and(|url| !is_loopback_origin(url)) {
+        return true;
+    }
+    cors_origin
+        .split(',')
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .any(|o| !is_loopback_origin(o))
+}
+
 impl Config {
     pub fn from_env() -> Self {
         let port: u16 = std::env::var("PORT")
@@ -121,32 +178,90 @@ impl Config {
             .and_then(|p| p.parse().ok())
             .unwrap_or(3000);
 
-        let jwt_secret = std::env::var("JWT_SECRET")
-            .expect("JWT_SECRET must be set. Generate with: openssl rand -base64 48");
+        let cors_origin =
+            std::env::var("CORS_ORIGIN").unwrap_or_else(|_| "http://localhost:8080".into());
+        let mail_api_url = env_text("GMED_MAIL_API_URL");
+        let console_url = console_url_from(env_text("GMED_CONSOLE_URL"), &cors_origin);
+        let is_prod = is_production_env(console_url.as_deref(), &cors_origin);
+        let is_hosted = is_hosted_env(console_url.as_deref(), &cors_origin);
 
-        if jwt_secret.len() < 32 {
+        let jwt_secret_raw = std::env::var("JWT_SECRET")
+            .expect("JWT_SECRET must be set. Generate with: openssl rand -base64 48");
+        let jwt_secret_trimmed = jwt_secret_raw.trim().to_string();
+
+        if jwt_secret_trimmed.len() < 32 {
             panic!("JWT_SECRET must be at least 32 characters");
         }
-        if jwt_secret == "dev-only-secret-minimum-32-characters-long!!"
-            || jwt_secret == "change-me-in-production"
+        if is_prod && jwt_secret_trimmed.len() < 48 {
+            panic!(
+                "JWT_SECRET must be at least 48 characters on production. Generate with: openssl rand -base64 48"
+            );
+        }
+        if jwt_secret_trimmed == "dev-only-secret-minimum-32-characters-long!!"
+            || jwt_secret_trimmed == "change-me-in-production"
         {
             panic!("JWT_SECRET is set to a known placeholder value — rotate immediately");
         }
+        if is_hosted {
+            let jwt_hash = hex::encode(Sha256::digest(jwt_secret_trimmed.as_bytes()));
+            if jwt_hash == COMMITTED_DEV_JWT_SECRET_SHA256 {
+                panic!(
+                    "JWT_SECRET matches the committed .env.dev secret — rotate immediately before starting a hosted environment"
+                );
+            }
+        }
+        let jwt_secret = SecretString::from(jwt_secret_trimmed);
 
         let message_key_registry = KeyRegistry::from_env().unwrap_or_else(|e| {
             panic!(
                 "Failed to load message encryption keys: {e}. Set MESSAGE_ENCRYPTION_KEYS=v1:<base64 32 bytes> (generate with: openssl rand -base64 32)."
             )
         });
+        if is_hosted && let Err(problem) = message_key_registry.validate_for_hosted_environment() {
+            panic!("{problem}");
+        }
 
-        let audit_ip_salt = std::env::var("AUDIT_IP_SALT").unwrap_or_else(|_| {
-            tracing::warn!(
-                "AUDIT_IP_SALT is not set — reusing JWT_SECRET as the salt. Rotating JWT_SECRET will \
-                 invalidate all historical audit-IP hash correlations. Set a dedicated AUDIT_IP_SALT \
-                 (e.g. `openssl rand -base64 32`) to keep hash stability across rotations."
+        if env_flag("GMED_DOCUMENT_ENCRYPTION_DISABLED").0 && is_hosted {
+            panic!(
+                "GMED_DOCUMENT_ENCRYPTION_DISABLED cannot be enabled on hosted or production environments"
             );
-            jwt_secret.clone()
-        });
+        }
+        if env_flag("ENABLE_E2E_SUPPORT").0 && is_prod {
+            panic!("ENABLE_E2E_SUPPORT must never be enabled on production");
+        }
+
+        let audit_ip_salt = match std::env::var("AUDIT_IP_SALT") {
+            Ok(raw) => {
+                let trimmed = raw.trim().to_string();
+                if trimmed.is_empty() {
+                    panic!(
+                        "AUDIT_IP_SALT is set but empty — remove it or provide at least 32 random characters"
+                    );
+                }
+                if is_hosted && trimmed.len() < 32 {
+                    panic!(
+                        "AUDIT_IP_SALT must be at least 32 characters on hosted/production environments"
+                    );
+                }
+                SecretString::from(trimmed)
+            }
+            Err(_) if is_prod => {
+                panic!(
+                    "AUDIT_IP_SALT must be explicitly set on production (generate with: openssl rand -base64 32)"
+                );
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "AUDIT_IP_SALT is not set — deriving a domain-separated fallback via HKDF-SHA256. \
+                     Set a dedicated AUDIT_IP_SALT (e.g. `openssl rand -base64 32`) to keep hash stability across JWT rotations."
+                );
+                let derived = derive_hkdf_sha256(
+                    jwt_secret.expose_secret().as_bytes(),
+                    Domain::AuditIpSalt.kdf_info(),
+                );
+                SecretString::from(hex::encode(*derived))
+            }
+        };
 
         // Empty METRICS_LISTEN disables the endpoint. Unset uses the
         // default (`0.0.0.0:9091`). Anything else must parse to a valid
@@ -200,13 +315,13 @@ impl Config {
             panic!("GMED_OPENAI_MODEL contains unsupported characters");
         }
 
-        let cors_origin =
-            std::env::var("CORS_ORIGIN").unwrap_or_else(|_| "http://localhost:8080".into());
-        let mail_api_url = env_text("GMED_MAIL_API_URL");
-        let console_url = console_url_from(env_text("GMED_CONSOLE_URL"), &cors_origin);
         let dev_skip_totp = env_flag("GMED_DEV_SKIP_TOTP").0;
         if dev_skip_totp
-            && !crate::auth::mfa_policy::dev_skip_totp_allowed(console_url.as_deref(), &cors_origin)
+            && (is_prod
+                || !crate::auth::mfa_policy::dev_skip_totp_allowed(
+                    console_url.as_deref(),
+                    &cors_origin,
+                ))
         {
             panic!("GMED_DEV_SKIP_TOTP is only allowed on DEV or a local console");
         }

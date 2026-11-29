@@ -12,6 +12,7 @@
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::Row;
+use uuid::Uuid;
 
 use super::final_delivery;
 use crate::money;
@@ -42,6 +43,11 @@ pub(super) async fn closing_interims(
     if !delivery.extras.is_empty() {
         return Ok(None);
     }
+    let cancelled_ids: Vec<String> = ctx
+        .cancelled_source_line_ids
+        .iter()
+        .map(Uuid::to_string)
+        .collect();
     let row = sqlx::query(
         r#"SELECT
                NOT EXISTS (
@@ -52,7 +58,8 @@ pub(super) async fn closing_interims(
                         ) WITH ORDINALITY AS line(value, position)
                    LEFT JOIN quote_line_invoiced_quantities(q.id) billed
                           ON billed.quote_line_index = line.position - 1
-                   WHERE COALESCE(NULLIF(line.value ->> 'quantity', '')::NUMERIC, 0)
+                   WHERE NOT (COALESCE(line.value ->> 'source_order_leistung_id', '') = ANY($3))
+                     AND COALESCE(NULLIF(line.value ->> 'quantity', '')::NUMERIC, 0)
                          > COALESCE(billed.quantity, 0)
                ) AS fully_billed,
                EXISTS (
@@ -60,6 +67,8 @@ pub(super) async fn closing_interims(
                    WHERE final_invoice.order_id = q.order_id
                      AND final_invoice.invoice_type = 'final'
                      AND final_invoice.status <> 'cancelled'
+                     AND (final_invoice.total_gross <= 0
+                          OR final_invoice.credited_amount < final_invoice.total_gross)
                      AND final_invoice.id IS DISTINCT FROM $2
                ) AS has_final,
                ARRAY(
@@ -78,6 +87,7 @@ pub(super) async fn closing_interims(
     )
     .bind(ctx.quote_id)
     .bind(ctx.editing_invoice_id)
+    .bind(&cancelled_ids)
     .fetch_optional(db)
     .await?;
     let Some(row) = row else {

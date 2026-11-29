@@ -221,7 +221,13 @@ export function blankCreateOrderForm(): CreateOrderFormState {
 export function orderServiceTariff(
   leistungen: readonly Leistung[] | undefined,
   agencyServiceId: string,
-): { priceVersionId: string; unitPrice: string; vatRate: string; discountPercent: string } | null {
+): {
+  priceVersionId: string;
+  unitPrice: string;
+  vatRate: string;
+  discountPercent: string;
+  taxProfileId: string;
+} | null {
   const line = (leistungen ?? []).find((item) => (
     item.agency_service_id === agencyServiceId
     && item.status !== "cancelled"
@@ -234,6 +240,7 @@ export function orderServiceTariff(
     unitPrice: String(line.unit_price_snapshot ?? line.unit_price ?? ""),
     vatRate: String(line.vat_rate_snapshot ?? line.vat_rate ?? "0"),
     discountPercent: Number.isFinite(discount) && discount > 0 ? String(discount) : "",
+    taxProfileId: line.tax_profile_id ?? "",
   };
 }
 

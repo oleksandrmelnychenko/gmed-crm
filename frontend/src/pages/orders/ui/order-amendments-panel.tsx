@@ -437,12 +437,21 @@ export function OrderAmendmentsPanel({
                   </span>
                   <span className="flex flex-wrap items-center gap-1.5">
                     {item.order_leistung_id ? (
-                      <Badge
-                        variant="outline"
-                        className="rounded-full border-sky-200 bg-sky-50 text-sky-700"
-                      >
-                        {tx("В услугах заказа", "In den Auftragsleistungen")}
-                      </Badge>
+                      item.order_leistung_status === "cancelled" ? (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full border-border bg-muted/40 text-muted-foreground"
+                        >
+                          {tx("Услуга отменена", "Leistung storniert")}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full border-sky-200 bg-sky-50 text-sky-700"
+                        >
+                          {tx("В услугах заказа", "In den Auftragsleistungen")}
+                        </Badge>
+                      )
                     ) : item.billable ? (
                       <Badge
                         variant="outline"

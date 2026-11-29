@@ -15,6 +15,7 @@
 # Nothing is staged on disk: the archive streams straight into the upload.
 
 set -euo pipefail
+umask 077
 
 RELEASE_ENV="${RELEASE_ENV:-/opt/gmed/release.env}"
 UPLOADS_VOLUME="${UPLOADS_VOLUME:-gmed-crm_uploads}"
@@ -100,6 +101,10 @@ echo "[$(date -u +%FT%TZ)] backup uploaded"
 # (Art. 5 Abs. 1 lit. e DSGVO). Default 35 days; the deletion is a plain
 # object delete, a failure here does not fail the backup.
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-35}"
+if [[ ! "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: BACKUP_RETENTION_DAYS must be a positive integer." >&2
+  exit 1
+fi
 if rclone delete --min-age "${RETENTION_DAYS}d" "$REMOTE_NAME:$BACKUP_S3_BUCKET/$PREFIX/"; then
   echo "[$(date -u +%FT%TZ)] pruned copies older than ${RETENTION_DAYS} days"
 else

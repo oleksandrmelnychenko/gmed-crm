@@ -1,7 +1,7 @@
 //! Declared DATEV onboarding profile, separate from verified API connectivity.
 use axum::{
     Extension, Json, Router,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
@@ -88,7 +88,10 @@ impl Profile {
             (&mut self.client_number, 5),
         ] {
             *value = value.trim().to_string();
-            if value.len() > max || !value.bytes().all(|c| c.is_ascii_digit()) {
+            if value.len() > max
+                || !value.bytes().all(|c| c.is_ascii_digit())
+                || (!value.is_empty() && value.parse::<u32>().ok().is_none_or(|n| n == 0))
+            {
                 return Err("datev_numbers_invalid");
             }
         }
@@ -160,9 +163,10 @@ async fn load(
 async fn save(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(mut body): Json<SaveRequest>,
+    body: Result<Json<SaveRequest>, JsonRejection>,
 ) -> Result<Json<Value>, Response> {
     auth.require_capability(Capability::DatevAdmin)?;
+    let Json(mut body) = body.map_err(IntoResponse::into_response)?;
     body.profile
         .validate()
         .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -213,6 +217,15 @@ mod tests {
         profile.client_number = "123456".into();
         assert!(profile.validate().is_err());
         profile.client_number = "1e3".into();
+        assert!(profile.validate().is_err());
+        profile.client_number = "0".into();
+        assert!(profile.validate().is_err());
+        profile.client_number = "00000".into();
+        assert!(profile.validate().is_err());
+        profile.client_number = "00012".into();
+        profile.consultant_number = "0".into();
+        assert!(profile.validate().is_err());
+        profile.consultant_number = "0000000".into();
         assert!(profile.validate().is_err());
     }
 

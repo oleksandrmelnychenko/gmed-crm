@@ -90,7 +90,6 @@ pub(crate) fn other_representative_payer_sql(invoice: &str, viewer: &str) -> Str
     );
     format!(
         r#"({viewer}::uuid IS NOT NULL
-            AND {invoice}.payer_patient_relation_id IS NOT NULL
             AND EXISTS (
                 SELECT 1 FROM patient_assignments viewer_access
                 WHERE viewer_access.user_id = {viewer}::uuid
@@ -100,9 +99,47 @@ pub(crate) fn other_representative_payer_sql(invoice: &str, viewer: &str) -> Str
             AND EXISTS (
                 SELECT 1 FROM patient_relations own_relation
                 WHERE own_relation.patient_id = {invoice}.patient_id AND {own})
-            AND NOT EXISTS (
-                SELECT 1 FROM patient_relations own_relation
-                WHERE own_relation.id = {invoice}.payer_patient_relation_id AND {own}))"#
+            AND (
+                ({invoice}.payer_patient_relation_id IS NOT NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM patient_relations own_relation
+                     WHERE own_relation.id = {invoice}.payer_patient_relation_id AND {own}))
+                OR ({invoice}.payer_patient_relation_id IS NULL
+                    AND {invoice}.payer_role = 'contracting_party'
+                    AND {invoice}.payer_patient_id IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM patient_relations own_relation
+                        WHERE own_relation.patient_id = {invoice}.patient_id
+                          AND own_relation.related_patient_id = {invoice}.payer_patient_id
+                          AND {own})
+                    AND NOT EXISTS (
+                        SELECT 1 FROM patient_assignments own_record
+                        WHERE own_record.user_id = {viewer}::uuid
+                          AND own_record.patient_id = {invoice}.payer_patient_id
+                          AND own_record.revoked_at IS NULL
+                          AND own_record.source = 'manual'))
+                OR ({invoice}.payer_patient_relation_id IS NULL
+                    AND {invoice}.payer_role = 'contracting_party'
+                    AND {invoice}.payer_patient_id IS NULL
+                    AND NULLIF(btrim({invoice}.payer_contact_name), '') IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM patient_relations own_relation
+                        WHERE own_relation.patient_id = {invoice}.patient_id
+                          AND {own}
+                          AND (
+                              (NULLIF(btrim({invoice}.payer_contact_email), '') IS NOT NULL
+                               AND (
+                                   (NULLIF(btrim(own_relation.email), '') IS NOT NULL
+                                    AND lower(btrim(own_relation.email))
+                                      = lower(btrim({invoice}.payer_contact_email)))
+                                   OR lower(btrim({invoice}.payer_contact_email)) = (
+                                       SELECT lower(btrim(viewer_user.email))
+                                       FROM users viewer_user
+                                       WHERE viewer_user.id = {viewer}::uuid)))
+                              OR (NULLIF(btrim(own_relation.related_name), '') IS NOT NULL
+                                  AND lower(regexp_replace(btrim(own_relation.related_name), '\s+', ' ', 'g'))
+                                    = lower(regexp_replace(btrim({invoice}.payer_contact_name), '\s+', ' ', 'g'))))))
+            ))"#
     )
 }
 
@@ -1000,7 +1037,12 @@ pub(crate) async fn store_invoice_payer(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    if record.is_set() {
+    if record.is_set()
+        && !matches!(
+            record.payer_role.as_deref(),
+            Some(PAYER_ROLE_INVOICE_ADDRESS | PAYER_ROLE_CONTRACTING_PARTY)
+        )
+    {
         hide_payer_invoice_from_minor_portal(conn, invoice_id).await?;
     }
     Ok(updated)
@@ -1022,6 +1064,8 @@ async fn hide_payer_invoice_from_minor_portal(
            WHERE invoice.id = $1
              AND patient.id = invoice.patient_id
              AND invoice.visibility_updated_at IS NULL
+             AND invoice.payer_role IS DISTINCT FROM 'invoice_address'
+             AND invoice.payer_role IS DISTINCT FROM 'contracting_party'
              AND patient.birth_date > ($2::date - INTERVAL '18 years')
              -- A parent or guardian who pays is no third party: the invoice
              -- addressed to them stays in the minor's portal, which they use
@@ -1830,12 +1874,16 @@ pub(crate) async fn update_invoice_payer(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(mut body): Json<PayerInput>,
+    body: super::JsonBody<PayerInput>,
 ) -> axum::response::Response {
     const FAILED: &str = "Failed to update invoice payer";
     if !auth.can(Capability::InvoicesPayer) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let mut body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     if let Err(error) = body.resolve_patient_pid(&state.db).await {
         return payer_pid_error(error);
     }
@@ -1875,7 +1923,7 @@ pub(crate) async fn update_invoice_payer(
         }
     };
     let sql = format!(
-        "SELECT i.patient_id, i.released_at IS NOT NULL AS released, {} FROM invoices i WHERE i.id = $1 FOR UPDATE",
+        "SELECT i.patient_id, i.released_at IS NOT NULL AS released, i.status::text AS status, {} FROM invoices i WHERE i.id = $1 FOR UPDATE",
         payer_columns("i", "")
     );
     let locked = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
@@ -1897,7 +1945,9 @@ pub(crate) async fn update_invoice_payer(
         );
     }
     // The recipient is part of the issued document (§ 14 UStG, GoBD).
-    if locked.try_get::<bool, _>("released").unwrap_or(false) {
+    if locked.try_get::<bool, _>("released").unwrap_or(false)
+        || locked.try_get::<String, _>("status").ok().as_deref() != Some("draft")
+    {
         return err(
             StatusCode::CONFLICT,
             "The payer of a released invoice cannot change; cancel the invoice and issue a new one",

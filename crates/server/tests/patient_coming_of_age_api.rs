@@ -232,7 +232,13 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
             .await
             .unwrap();
 
-    // Before: the father opens the child's record in the portal.
+    // Before turning 18 (birthday tomorrow): the father opens the child's record.
+    sqlx::query("UPDATE patients SET birth_date = $2 WHERE id = $1")
+        .bind(child)
+        .bind(birth.succ_opt().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
     let (status, body) = request(
         &suite.app,
         "GET",
@@ -242,6 +248,24 @@ async fn parents_lose_access_on_the_eighteenth_birthday_and_staff_is_told_once()
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    // On the 18th birthday itself, request-time enforcement already denies
+    // guardian access even before the scheduled coming-of-age job runs (CAB-07).
+    sqlx::query("UPDATE patients SET birth_date = $2 WHERE id = $1")
+        .bind(child)
+        .bind(birth)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = request(
+        &suite.app,
+        "GET",
+        "/api/v1/me/export",
+        &bearer(father, "patient"),
+        Some(child),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
     // The day before the birthday nothing happens.
     let eve = today.pred_opt().unwrap();

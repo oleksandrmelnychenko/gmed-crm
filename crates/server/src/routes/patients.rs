@@ -2445,8 +2445,9 @@ fn patient_pdf_brand(
 }
 
 /// The list row's balance from the card header's statement summary: the
-/// patient's own signed balance (third parties' open invoices left out, as
-/// the header does), its side, and the summary for the same presentation.
+/// patient's own signed balance (third parties' invoices, advances and
+/// overpayments left out, as the header does), its side, and the summary for
+/// the same presentation.
 fn apply_staff_balance_summary(map: &mut Map<String, Value>, summary: Value) {
     use rust_decimal::Decimal;
     let amount = |key: &str| {
@@ -2454,25 +2455,35 @@ fn apply_staff_balance_summary(map: &mut Map<String, Value>, summary: Value) {
             .as_str()
             .and_then(|value| value.trim().parse::<Decimal>().ok())
     };
-    let third_party = amount("third_party_open_due")
-        .unwrap_or(Decimal::ZERO)
-        .max(Decimal::ZERO);
-    let (balance, side) = match amount("closing_balance") {
-        Some(closing) if summary["balance_side"] != "reconciliation_required" => {
-            let own = closing - third_party;
-            let side = if own > Decimal::ZERO {
-                "debit"
-            } else if own < Decimal::ZERO {
-                "credit"
-            } else {
-                "settled"
-            };
-            (own, side)
-        }
-        _ => (
-            amount("provisional_balance").unwrap_or(Decimal::ZERO),
-            "reconciliation_required",
-        ),
+    let third_party_net = amount("third_party_net_balance").unwrap_or_else(|| {
+        amount("third_party_open_due")
+            .unwrap_or(Decimal::ZERO)
+            .max(Decimal::ZERO)
+    });
+    let (balance, side) = if summary["balance_side"] == "reconciliation_required" {
+        let own_provisional = amount("patient_own_provisional_balance").unwrap_or_else(|| {
+            amount("provisional_balance").unwrap_or(Decimal::ZERO) - third_party_net
+        });
+        (own_provisional, "reconciliation_required")
+    } else if let Some(own) = amount("patient_own_balance").or_else(|| {
+        let third_party_open = amount("third_party_open_due")
+            .unwrap_or(Decimal::ZERO)
+            .max(Decimal::ZERO);
+        amount("closing_balance").map(|closing| closing - third_party_open)
+    }) {
+        let side = if own > Decimal::ZERO {
+            "debit"
+        } else if own < Decimal::ZERO {
+            "credit"
+        } else {
+            "settled"
+        };
+        (own, side)
+    } else {
+        let own_provisional = amount("patient_own_provisional_balance").unwrap_or_else(|| {
+            amount("provisional_balance").unwrap_or(Decimal::ZERO) - third_party_net
+        });
+        (own_provisional, "reconciliation_required")
     };
     if let Some(currency) = summary["currency"].as_str() {
         map.insert("account_balance_currency".to_string(), json!(currency));
@@ -2567,7 +2578,37 @@ async fn list_patients(
         Role::Ceo | Role::CeoAssistant | Role::PatientManager
     );
     let list_sql = format!(
-        r#"WITH source_allocations AS (
+        r#"WITH patient_currencies AS (
+               SELECT invoice.patient_id, UPPER(TRIM(invoice.currency)) AS currency
+               FROM invoices invoice
+               WHERE $6::boolean = true
+                 AND invoice.status <> 'cancelled'
+                 AND TRIM(COALESCE(invoice.currency, '')) <> ''
+               UNION
+               SELECT external.patient_id, UPPER(TRIM(external.currency)) AS currency
+               FROM external_invoices external
+               WHERE $6::boolean = true
+                 AND external.patient_id IS NOT NULL
+                 AND external.status <> 'cancelled'
+                 AND TRIM(COALESCE(external.currency, '')) <> ''
+               UNION
+               SELECT adjustment.patient_id, UPPER(TRIM(adjustment.currency)) AS currency
+               FROM patient_balance_adjustments adjustment
+               WHERE $6::boolean = true
+                 AND TRIM(COALESCE(adjustment.currency, '')) <> ''
+               UNION
+               SELECT settlement.patient_id, UPPER(TRIM(settlement.currency)) AS currency
+               FROM order_termination_settlements settlement
+               WHERE $6::boolean = true
+                 AND settlement.status = 'open'
+                 AND TRIM(COALESCE(settlement.currency, '')) <> ''
+           ), primary_currency AS (
+               SELECT DISTINCT ON (patient_id)
+                      patient_id,
+                      currency
+               FROM patient_currencies
+               ORDER BY patient_id, (currency <> 'EUR'), currency
+           ), source_allocations AS (
                SELECT allocation.advance_invoice_id,
                       COALESCE(SUM(allocation.amount_gross), 0) AS allocated
                FROM invoice_prepayment_allocations allocation
@@ -2607,10 +2648,12 @@ async fn list_patients(
                             AND invoice.status NOT IN ('draft', 'cancelled')
                       )::bigint AS released_invoice_count
                FROM invoices invoice
+               JOIN primary_currency pc
+                 ON pc.patient_id = invoice.patient_id
+                AND UPPER(TRIM(invoice.currency)) = pc.currency
                LEFT JOIN source_allocations source
                  ON source.advance_invoice_id = invoice.id
                WHERE $6::boolean = true
-                 AND UPPER(invoice.currency) = 'EUR'
                GROUP BY invoice.patient_id
            ), external_allocations AS (
                SELECT allocation.external_invoice_id,
@@ -2629,6 +2672,9 @@ async fn list_patients(
                           0
                       )), 0) AS external_receivable
                FROM external_invoices external
+               JOIN primary_currency pc
+                 ON pc.patient_id = external.patient_id
+                AND UPPER(TRIM(external.currency)) = pc.currency
                JOIN external_invoice_receivable_balances receivable
                  ON receivable.external_invoice_id = external.id
                LEFT JOIN external_allocations allocation
@@ -2636,7 +2682,6 @@ async fn list_patients(
                WHERE $6::boolean = true
                  AND external.status <> 'cancelled'
                  AND receivable.patient_receivable_gross > 0
-                 AND UPPER(external.currency) = 'EUR'
                GROUP BY external.patient_id
            ), manual_positions AS (
                SELECT adjustment.patient_id,
@@ -2647,17 +2692,14 @@ async fn list_patients(
                           END
                       ), 0) AS manual_balance
                FROM patient_balance_adjustments adjustment
+               JOIN primary_currency pc
+                 ON pc.patient_id = adjustment.patient_id
+                AND UPPER(TRIM(adjustment.currency)) = pc.currency
                WHERE $6::boolean = true
-                 AND UPPER(adjustment.currency) = 'EUR'
                GROUP BY adjustment.patient_id
-           ), scoped_financial_patients AS (
-               SELECT patient_id FROM invoice_positions
-               UNION
-               SELECT patient_id FROM external_positions
-               UNION
-               SELECT patient_id FROM manual_positions
            ), financial_positions AS (
                SELECT scoped.patient_id,
+                      scoped.currency AS account_balance_currency,
                       COALESCE(invoice.invoice_due, 0)
                           + COALESCE(external.external_receivable, 0)
                           + COALESCE(manual.manual_balance, 0)
@@ -2665,7 +2707,7 @@ async fn list_patients(
                       COALESCE(external.external_receivable, 0) > 0
                           AND COALESCE(invoice.released_invoice_count, 0) > 0
                           AS reconciliation_required
-               FROM scoped_financial_patients scoped
+               FROM primary_currency scoped
                LEFT JOIN invoice_positions invoice ON invoice.patient_id = scoped.patient_id
                LEFT JOIN external_positions external ON external.patient_id = scoped.patient_id
                LEFT JOIN manual_positions manual ON manual.patient_id = scoped.patient_id
@@ -2676,6 +2718,7 @@ async fn list_patients(
                    p.insurance_provider, p.insurance_type,
                    p.is_active, p.lifecycle_status, p.created_at,
                    COALESCE(financial.account_balance, 0)::text AS account_balance,
+                   COALESCE(financial.account_balance_currency, 'EUR') AS account_balance_currency,
                    CASE
                        WHEN COALESCE(financial.reconciliation_required, false)
                            THEN 'reconciliation_required'
@@ -2798,7 +2841,7 @@ async fn list_patients(
         Ok(rows) => {
             let policies = load_patient_field_policies(&state, &auth).await?;
             let mut patients = Vec::with_capacity(rows.len());
-            let mut with_ledger: Vec<(usize, Uuid)> = Vec::new();
+            let mut with_ledger: Vec<(usize, Uuid, Option<String>)> = Vec::new();
             for r in rows {
                 let patient_id: Uuid = r.try_get("id").map_err(|_| {
                     err(
@@ -2815,6 +2858,12 @@ async fn list_patients(
                 {
                     continue;
                 }
+
+                let row_currency = r
+                    .try_get::<Option<String>, _>("account_balance_currency")
+                    .ok()
+                    .flatten()
+                    .filter(|value| !value.trim().is_empty());
 
                 let mut summary = build_patient_summary_json(
                     &auth,
@@ -2849,7 +2898,7 @@ async fn list_patients(
                                 .unwrap_or_else(|_| "0".to_string())
                         }),
                         account_balance_currency: include_financial_balance
-                            .then(|| "EUR".to_string()),
+                            .then(|| row_currency.clone().unwrap_or_else(|| "EUR".to_string())),
                         account_balance_side: include_financial_balance.then(|| {
                             r.try_get("account_balance_side")
                                 .unwrap_or_else(|_| "settled".to_string())
@@ -2873,7 +2922,7 @@ async fn list_patients(
                     && r.try_get::<bool, _>("has_financial_position")
                         .unwrap_or(false)
                 {
-                    with_ledger.push((patients.len(), patient_id));
+                    with_ledger.push((patients.len(), patient_id, row_currency));
                 }
                 patients.push(summary);
             }
@@ -2883,13 +2932,16 @@ async fn list_patients(
             let mut summaries = Vec::with_capacity(with_ledger.len());
             for chunk in with_ledger.chunks(8) {
                 let mut tasks = tokio::task::JoinSet::new();
-                for &(index, patient_id) in chunk {
+                for (index, patient_id, currency) in chunk {
                     let state = state.clone();
+                    let index = *index;
+                    let patient_id = *patient_id;
+                    let currency = currency.clone();
                     tasks.spawn(async move {
                         (
                             index,
                             crate::routes::patient_financials::staff_balance_summary(
-                                &state, patient_id,
+                                &state, patient_id, currency,
                             )
                             .await,
                         )
@@ -4495,6 +4547,21 @@ async fn update_patient(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Failed to update patient",
                 );
+            }
+            // If `birth_date` was updated such that the patient is now 18+,
+            // immediately revoke guardian access synchronously instead of
+            // waiting for the hourly coming-of-age scheduler (CAB-07).
+            let today = crate::app_time::today();
+            if birth_date_supplied
+                && !is_minor_birth_date(birth_date, today)
+                && let Err(error) = crate::services::coming_of_age::process_patient_and_notify(
+                    &state,
+                    patient_uuid,
+                    today,
+                )
+                .await
+            {
+                tracing::warn!(%error, patient_id = %patient_uuid, "coming-of-age revocation after birth_date update failed");
             }
             crate::document_signatures::withdraw_invalidated_consents(
                 &state,
@@ -7935,13 +8002,17 @@ async fn activate_patient_portal_account(
         })?;
         crate::auth::password_policy::validate_password_policy(supplied)
             .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))?;
-        Some(password::hash_password(supplied).map_err(|error| {
-            tracing::error!(%error,"hash patient portal password");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to activate patient account",
-            )
-        })?)
+        Some(
+            password::hash_password_async(supplied.to_string())
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error,"hash patient portal password");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to activate patient account",
+                    )
+                })?,
+        )
     };
     let mut created = false;
     let user_id = if let Some(linked) = linked_accounts.first() {
@@ -7952,6 +8023,15 @@ async fn activate_patient_portal_account(
                 "Failed to activate patient account",
             )
         })?;
+        // Enforce centralized credential-management scope across ALL active
+        // patients reachable by this login (CAB-02).
+        super::lead_portal_account::require_credential_management_scope(
+            &state,
+            &auth,
+            linked_user_id,
+            Some(patient_uuid),
+        )
+        .await?;
         let conflicting_owner = sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM users WHERE lower(trim(email)) = $1 AND id <> $2 LIMIT 1",
         )
@@ -7982,7 +8062,11 @@ async fn activate_patient_portal_account(
             )
         })?
     {
-        return Err(super::lead_portal_account::email_taken_response(owner));
+        drop(tx);
+        return Err(super::lead_portal_account::email_taken_response_for_caller(
+            &state, &auth, owner,
+        )
+        .await);
     } else {
         created = true;
         sqlx::query_scalar::<_, Uuid>(
@@ -8113,6 +8197,21 @@ async fn activate_patient_portal_account(
             "Failed to activate patient account",
         )
     })?;
+    if !created && !reused {
+        crate::auth::tokens::revoke_all_families_in_tx(
+            &mut tx,
+            user_id,
+            "patient_account_activated",
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, patient_id = %patient_uuid, user_id = %user_id, "revoke sessions during portal activation");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to activate patient account",
+            )
+        })?;
+    }
     tx.commit().await.map_err(|error| {
         tracing::error!(%error, patient_id = %patient_uuid, user_id = %user_id, "commit patient portal activation");
         err(
@@ -8120,11 +8219,6 @@ async fn activate_patient_portal_account(
             "Failed to activate patient account",
         )
     })?;
-
-    if !created && !reused {
-        crate::auth::tokens::revoke_all_families(&state.db, user_id, "patient_account_activated")
-            .await;
-    }
 
     state.audit_sender.try_send(audit::domain_event(
         "activate_patient_portal_account",
@@ -8405,8 +8499,10 @@ async fn list_patient_appointments(
     let rows = sqlx::query(
         r#"SELECT a.id, a.title, a.date, a.time_start, a.appointment_type, a.care_path_kind, a.status,
                   a.interpreter_id, a.interpreter_response,
+                  a.order_id, o.order_number,
                   p.name AS provider_name, d.name AS doctor_name
            FROM appointments a
+           LEFT JOIN orders o ON o.id = a.order_id
            LEFT JOIN providers p ON p.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
            WHERE a.patient_id = $1
@@ -8450,6 +8546,8 @@ async fn list_patient_appointments(
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "provider_name": if blocked { None } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
                 "doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
+                "order_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default() },
+                "order_number": if blocked { None } else { row.try_get::<Option<String>, _>("order_number").unwrap_or_default() },
                 // The booked interpreter and their answer (the interpreter
                 // reads its own answer per visit, owner 2026-11-28).
                 "interpreter_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default() },
@@ -13039,6 +13137,13 @@ async fn has_baseline_patient_access(
         return Ok(true);
     }
 
+    // Roles without the PatientsView capability (e.g. Sales, ItAdmin) never
+    // receive baseline patient access even though they are not in the
+    // assignment-scoped role list (RBAC-01).
+    if !auth.can(Capability::PatientsView) {
+        return Ok(false);
+    }
+
     if !access::requires_patient_assignment(auth.role) {
         return Ok(true);
     }
@@ -13065,7 +13170,9 @@ async fn load_patient_field_policies(
     state: &AppState,
     auth: &AuthUser,
 ) -> Result<HashMap<String, FieldPolicy>, axum::response::Response> {
-    if auth.role.has_full_access() || auth.role == Role::PatientManager {
+    // Only full-access roles (CEO) bypass field_access_policies; PatientManager
+    // respects CEO-configured field policies just like every other staff role (RBAC-04).
+    if auth.role.has_full_access() {
         return Ok(HashMap::new());
     }
 
@@ -13818,8 +13925,12 @@ fn field_access(
     field_name: &str,
     is_full_access: bool,
 ) -> Option<FieldAccess> {
-    if is_full_access || policies.is_empty() {
+    if is_full_access {
         return Some(FieldAccess::Visible);
+    }
+    // Fail closed when a non-CEO role has no configured policies (RBAC-05).
+    if policies.is_empty() {
+        return Some(FieldAccess::Hidden);
     }
 
     let policy = policies.get(field_name)?;

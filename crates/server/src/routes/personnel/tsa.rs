@@ -14,6 +14,14 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 
 /// OID 2.16.840.1.101.3.4.2.1 (SHA-256), DER content bytes.
 const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+/// OID 1.2.840.113549.1.7.2 (id-signedData), DER content bytes.
+const OID_SIGNED_DATA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
+/// OID 1.2.840.113549.1.9.16.1.4 (id-ct-TSTInfo), DER content bytes.
+const OID_TST_INFO: &[u8] = &[
+    0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x01, 0x04,
+];
+/// Maximum accepted TSA HTTP response body size (64 KiB).
+const MAX_TSA_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// A granted time stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +179,19 @@ pub fn parse_response(
     digest: &[u8; 32],
     nonce: &[u8; 8],
 ) -> Result<DateTime<Utc>, String> {
-    let (outer, _) = read_element(response)?;
+    parse_response_inner(response, digest, nonce, false)
+}
+
+fn parse_response_inner(
+    response: &[u8],
+    digest: &[u8; 32],
+    nonce: &[u8; 8],
+    require_signer_info: bool,
+) -> Result<DateTime<Utc>, String> {
+    let (outer, trailing) = read_element(response)?;
+    if !trailing.is_empty() {
+        return Err("unexpected trailing bytes after TimeStampResp".into());
+    }
     let outer = expect(Some(&outer), 0x30, "TimeStampResp")?;
     let parts = children(outer.content)?;
     let status_info = expect(parts.first(), 0x30, "PKIStatusInfo")?;
@@ -186,28 +206,56 @@ pub fn parse_response(
     // ContentInfo { contentType, [0] SignedData }
     let token = expect(parts.get(1), 0x30, "timeStampToken")?;
     let token_parts = children(token.content)?;
+    let content_type = expect(token_parts.first(), 0x06, "ContentInfo.contentType")?;
+    if content_type.content != OID_SIGNED_DATA {
+        return Err("timeStampToken is not CMS SignedData".into());
+    }
     let signed_data = expect(token_parts.get(1), 0xA0, "SignedData wrapper")?;
     let signed_data = expect(children(signed_data.content)?.first(), 0x30, "SignedData")?;
-    // SignedData { version, digestAlgorithms, encapContentInfo, ... }
+    // SignedData { version, digestAlgorithms, encapContentInfo, [0] certs?, [1] crls?, signerInfos }
     let signed_parts = children(signed_data.content)?;
     let encap = expect(signed_parts.get(2), 0x30, "encapContentInfo")?;
     let encap_parts = children(encap.content)?;
+    let e_content_type = expect(encap_parts.first(), 0x06, "eContentType")?;
+    if e_content_type.content != OID_TST_INFO {
+        return Err("encapContentInfo is not TSTInfo".into());
+    }
     let e_content = expect(encap_parts.get(1), 0xA0, "eContent wrapper")?;
     let tst_octets = expect(children(e_content.content)?.first(), 0x04, "eContent")?;
-    let (tst_info, _) = read_element(tst_octets.content)?;
+    let (tst_info, tst_trailing) = read_element(tst_octets.content)?;
+    if !tst_trailing.is_empty() {
+        return Err("unexpected trailing bytes after TSTInfo".into());
+    }
     let tst_info = expect(Some(&tst_info), 0x30, "TSTInfo")?;
+    // Verify CMS SignerInfos SET is present (and non-empty for live network TSAs).
+    let signer_infos = expect(signed_parts.last(), 0x31, "SignedData.signerInfos")?;
+    if require_signer_info && children(signer_infos.content)?.is_empty() {
+        return Err("the time stamp token carries no CMS SignerInfo".into());
+    }
     // TSTInfo { version, policy, messageImprint, serialNumber, genTime, ... nonce }
     let tst = children(tst_info.content)?;
     let imprint = expect(tst.get(2), 0x30, "messageImprint")?;
-    let hashed = expect(children(imprint.content)?.get(1), 0x04, "hashedMessage")?;
+    let imprint_parts = children(imprint.content)?;
+    let hash_alg = expect(imprint_parts.first(), 0x30, "hashAlgorithm")?;
+    let hash_oid = expect(
+        children(hash_alg.content)?.first(),
+        0x06,
+        "hashAlgorithm OID",
+    )?;
+    if hash_oid.content != OID_SHA256 {
+        return Err("the time stamp does not use SHA-256".into());
+    }
+    let hashed = expect(imprint_parts.get(1), 0x04, "hashedMessage")?;
     if hashed.content != digest {
         return Err("the time stamp does not cover the anchor hash".into());
     }
     let gen_time = expect(tst.get(4), 0x18, "genTime")?;
     let gen_time = parse_generalized_time(gen_time.content)?;
-    if let Some(nonce_element) = tst.iter().skip(5).find(|element| element.tag == 0x02)
-        && unsigned(nonce_element.content) != unsigned(nonce)
-    {
+    // RFC 3161 §2.4.1: because build_request always sends a nonce, the TSA MUST echo it back.
+    let Some(nonce_element) = tst.iter().skip(5).find(|element| element.tag == 0x02) else {
+        return Err("the time stamp omitted the request nonce".into());
+    };
+    if unsigned(nonce_element.content) != unsigned(nonce) {
         return Err("the time stamp answers another request (nonce)".into());
     }
     Ok(gen_time)
@@ -352,7 +400,7 @@ pub async fn request_time_stamp(url: &str, digest: &[u8; 32]) -> Result<TimeStam
     let client = builder
         .build()
         .map_err(|error| format!("http client: {error}"))?;
-    let response = client
+    let mut response = client
         .post(endpoint)
         .header(reqwest::header::CONTENT_TYPE, "application/timestamp-query")
         .header(reqwest::header::ACCEPT, "application/timestamp-reply")
@@ -369,16 +417,25 @@ pub async fn request_time_stamp(url: &str, digest: &[u8; 32]) -> Result<TimeStam
             response.status().as_u16()
         ));
     }
-    let bytes = response.bytes().await.map_err(|error| {
-        tracing::warn!(error = %error.without_url(), "time-stamping authority response failed");
-        "time-stamping authority response could not be read".to_string()
-    })?;
-    if bytes.len() > 64 * 1024 {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_TSA_RESPONSE_BYTES as u64)
+    {
         return Err("time-stamping authority response is too large".into());
     }
-    let gen_time = parse_response(&bytes, digest, &nonce)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        tracing::warn!(error = %error.without_url(), "time-stamping authority response failed");
+        "time-stamping authority response could not be read".to_string()
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_TSA_RESPONSE_BYTES {
+            return Err("time-stamping authority response is too large".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let gen_time = parse_response_inner(&bytes, digest, &nonce, true)?;
     Ok(TimeStamp {
-        response: bytes.to_vec(),
+        response: bytes,
         gen_time,
     })
 }

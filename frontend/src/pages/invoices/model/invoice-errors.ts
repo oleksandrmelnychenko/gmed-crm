@@ -481,6 +481,10 @@ const CODES: Record<string, Pair> = {
     "Diese Anzahlung ist in eine Schlussrechnung eingerechnet. Zuerst die Schlussrechnung stornieren oder per Gutschrift korrigieren.",
     "Этот аванс зачтён в финальный счёт. Сначала сторнируйте финальный счёт или скорректируйте его кредит-нотой.",
   ],
+  credit_note_external_invoice_rebilled: [
+    "Die Gutschrift kann nicht storniert werden: Die freigegebene Eingangsrechnung wurde bereits auf einer anderen Patientenrechnung erneut weiterberechnet.",
+    "Кредит-ноту нельзя сторнировать: освобождённый входящий счёт уже повторно перевыставлен в другом счёте пациента.",
+  ],
   // Money QA 2026-11-15.
   prepayment_locked_by_issued_final: [
     "Die Vorauszahlung ist in der ausgestellten Schlussrechnung angerechnet. Zuerst die Schlussrechnung stornieren.",
@@ -574,8 +578,10 @@ export function invoiceReleaseWarningText(
     scope?: string;
     invoice_address_not_party?: boolean;
     contracting_party_name?: string | null;
+    currency?: string | null;
   },
   lang: string,
+  currency?: string | null,
 ) {
   return localizeInvoiceError(
     {
@@ -587,10 +593,12 @@ export function invoiceReleaseWarningText(
         scope: warning.scope,
         invoice_address_not_party: warning.invoice_address_not_party,
         contracting_party_name: warning.contracting_party_name,
+        currency: warning.currency,
       },
     },
     lang,
     warning.code,
+    currency ?? warning.currency,
   );
 }
 
@@ -650,24 +658,38 @@ function dunningDeadlineText(body: Record<string, unknown> | null, lang: string)
   return `Срок оплаты из ${level} действует до ${deadline}; следующий уровень можно отправить только после него.${override ? " CEO может отправить раньше, указав причину." : ""}`;
 }
 
+function optionalCurrency(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return "EUR";
+}
+
 /**
  * The advances of another recipient a final invoice will settle, named with
  * recipient and amounts so billing sees what it confirms (QA D2-03). From
  * the release warning (`advances`) or the 409 (`details.advances`).
  */
-function mismatchedAdvancesText(body: Record<string, unknown> | null, lang: string) {
+function mismatchedAdvancesText(
+  body: Record<string, unknown> | null,
+  lang: string,
+  currency?: string | null,
+) {
   const details = body?.details;
-  const raw =
-    body?.advances ??
-    (details && typeof details === "object" ? (details as Record<string, unknown>).advances : null);
+  const detailsObj =
+    details && typeof details === "object" ? (details as Record<string, unknown>) : null;
+  const raw = body?.advances ?? detailsObj?.advances ?? null;
   if (!Array.isArray(raw) || raw.length === 0) return "";
   const listed = raw
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     .map((item) => {
       const number = typeof item.invoice_number === "string" ? item.invoice_number : "—";
       const recipient = typeof item.recipient_name === "string" ? item.recipient_name : "—";
+      const itemCurrency = optionalCurrency(item.currency, detailsObj?.currency, body?.currency, currency);
       const money = (value: unknown) =>
-        typeof value === "string" || typeof value === "number" ? formatMoneyAmount(value) : "–";
+        typeof value === "string" || typeof value === "number"
+          ? formatMoneyAmount(value, itemCurrency)
+          : "–";
       return lang === "de"
         ? `${number} (Empfänger: ${recipient}, bezahlt ${money(item.paid_gross)}, offen ${money(item.open_gross)})`
         : `${number} (получатель: ${recipient}, оплачено ${money(item.paid_gross)}, открыто ${money(item.open_gross)})`;
@@ -696,13 +718,22 @@ function errorMessage(error: unknown) {
   return "";
 }
 
-export function localizeInvoiceError(error: unknown, lang: string, fallback: string) {
+export function localizeInvoiceError(
+  error: unknown,
+  lang: string,
+  fallback: string,
+  currency?: string | null,
+) {
   // A refund, payment reversal or lower corrected receipt booked on a cash
   // default account (Kasse) never takes it below zero (2026-10-12).
   if (errorCode(error) === "cash_account_insufficient_balance") {
-    const raw = errorBody(error)?.available_balance;
+    const body = errorBody(error);
+    const raw = body?.available_balance;
+    const balanceCurrency = optionalCurrency(body?.currency, currency);
     const available =
-      typeof raw === "string" || typeof raw === "number" ? formatMoneyAmount(raw) : "–";
+      typeof raw === "string" || typeof raw === "number"
+        ? formatMoneyAmount(raw, balanceCurrency)
+        : "–";
     return lang === "de"
       ? `Die Kasse (Standardkonto für Zahlungen) kann nicht ins Minus gehen. Verfügbar: ${available}.`
       : `Касса (счёт по умолчанию для оплат) не может уйти в минус. Доступно: ${available}.`;
@@ -714,7 +745,7 @@ export function localizeInvoiceError(error: unknown, lang: string, fallback: str
   if (coded) {
     const text = lang === "de" ? coded[0] : coded[1];
     if (errorCode(error) === "advance_recipient_mismatch") {
-      return `${text}${mismatchedAdvancesText(errorBody(error), lang)}`;
+      return `${text}${mismatchedAdvancesText(errorBody(error), lang, currency)}`;
     }
     if (errorCode(error) === "payer_not_identified") {
       return `${text}${invoiceAddressNotPartyText(errorBody(error), lang)}`;

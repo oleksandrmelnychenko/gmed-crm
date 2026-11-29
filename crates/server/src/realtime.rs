@@ -185,7 +185,7 @@ pub async fn publish_appointment_event(
     payload: Value,
 ) {
     let row = sqlx::query(
-        "SELECT patient_id, owner_user_id, interpreter_id FROM appointments WHERE id = $1",
+        "SELECT patient_id, order_id, owner_user_id, interpreter_id FROM appointments WHERE id = $1",
     )
     .bind(appointment_id)
     .fetch_optional(&state.db)
@@ -199,8 +199,16 @@ pub async fn publish_appointment_event(
         Ok(value) => value,
         Err(_) => return,
     };
+    let order_id: Option<Uuid> = row.try_get("order_id").unwrap_or_default();
     let owner_user_id: Option<Uuid> = row.try_get("owner_user_id").unwrap_or_default();
     let interpreter_id: Option<Uuid> = row.try_get("interpreter_id").unwrap_or_default();
+    let mut payload = payload;
+    if let Some(order_id) = order_id
+        && let Some(map) = payload.as_object_mut()
+    {
+        map.entry("order_id".to_string())
+            .or_insert_with(|| Value::String(order_id.to_string()));
+    }
     let mut target_user_ids = load_active_patient_assignment_user_ids(state, patient_id)
         .await
         .unwrap_or_default();
@@ -1037,16 +1045,53 @@ pub async fn publish_lead_event(
         RealtimeEvent::new(event_type, "lead", lead_id)
             .actor(actor_user_id)
             .target_users(targets)
-            .roles(&[
-                "ceo",
-                "ceo_assistant",
-                "patient_manager",
-                "concierge",
-                "sales",
-            ])
+            .roles(&["ceo", "ceo_assistant", "patient_manager", "sales"])
             .payload(payload),
     )
     .await;
+}
+
+/// Periodically purges persisted `realtime_events` older than 48 hours so
+/// `?last_seq=0` replay tables cannot grow without bound.
+pub fn spawn_realtime_events_purger(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let mut total_deleted = 0u64;
+            for _ in 0..20 {
+                match sqlx::query(
+                    r#"DELETE FROM realtime_events
+                       WHERE seq IN (
+                           SELECT seq FROM realtime_events
+                           WHERE occurred_at < now() - interval '48 hours'
+                           ORDER BY seq ASC
+                           LIMIT 5000
+                       )"#,
+                )
+                .execute(&state.db)
+                .await
+                {
+                    Ok(res) => {
+                        let n = res.rows_affected();
+                        total_deleted += n;
+                        if n < 5000 {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "purge expired realtime_events");
+                        break;
+                    }
+                }
+            }
+            if total_deleted > 0 {
+                tracing::info!(deleted = total_deleted, "purged expired realtime_events");
+            }
+        }
+    });
 }
 
 /// The cabinet logins of a lead lost the request behind their backs: the

@@ -619,6 +619,9 @@ async fn create_company_financial_account(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
+    if account_type == "cash" && opening_balance < Decimal::ZERO {
+        return cash_account_insufficient_balance(Decimal::ZERO);
+    }
     let opening_balance_on = match parse_date(&body.opening_balance_on, "opening_balance_on") {
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
@@ -704,6 +707,24 @@ async fn create_company_financial_account(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.create".to_string(),
+            Some(auth.user_id),
+            "company_financial_account",
+            Some(account_id),
+            json!({ "name": name, "account_type": account_type, "currency": currency, "is_default": is_default }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, account_id = %account_id, "audit company financial account create");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create financial account",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, "commit company financial account");
         return err(
@@ -711,13 +732,6 @@ async fn create_company_financial_account(
             "Failed to create financial account",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.create".to_string(),
-        Some(auth.user_id),
-        "company_financial_account",
-        Some(account_id),
-        json!({ "name": name, "account_type": account_type, "currency": currency, "is_default": is_default }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -799,7 +813,7 @@ async fn update_company_financial_account(
         }
     };
     let current = match sqlx::query(
-        "SELECT currency, is_default, is_active FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
+        "SELECT currency, account_type, opening_balance, is_default, is_active FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
     )
     .bind(account_id)
     .fetch_optional(&mut *transaction)
@@ -813,8 +827,18 @@ async fn update_company_financial_account(
         }
     };
     let currency = current.try_get::<String, _>("currency").unwrap_or_default();
+    let current_account_type = current
+        .try_get::<String, _>("account_type")
+        .unwrap_or_default();
+    let current_opening_balance = current
+        .try_get::<Decimal, _>("opening_balance")
+        .unwrap_or(Decimal::ZERO);
     let current_default = current.try_get::<bool, _>("is_default").unwrap_or(false);
     let current_active = current.try_get::<bool, _>("is_active").unwrap_or(false);
+    let target_account_type = account_type
+        .as_deref()
+        .unwrap_or(current_account_type.as_str());
+    let target_opening_balance = opening_balance.unwrap_or(current_opening_balance);
     let target_default = body.is_default.unwrap_or(current_default);
     let target_active = body.is_active.unwrap_or(current_active);
     if current_default && body.is_default == Some(false) {
@@ -829,6 +853,30 @@ async fn update_company_financial_account(
             "Default account must remain active",
         );
     }
+    let checks_cash_balance = target_account_type == "cash"
+        && (current_account_type != "cash"
+            || opening_balance.is_some()
+            || opening_balance_on.is_some());
+    let balance_before = if checks_cash_balance {
+        let balance = match account_balance(&mut transaction, account_id).await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, account_id = %account_id, "load company financial account balance before update");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update financial account",
+                );
+            }
+        };
+        if target_opening_balance < Decimal::ZERO
+            && (current_account_type != "cash" || target_opening_balance != current_opening_balance)
+        {
+            return cash_account_insufficient_balance(balance);
+        }
+        Some(balance)
+    } else {
+        None
+    };
     if target_default
         && let Err(error) = sqlx::query(
             "UPDATE company_financial_accounts SET is_default = false WHERE currency = $1 AND id <> $2 AND is_default",
@@ -875,6 +923,39 @@ async fn update_company_financial_account(
             );
         }
     }
+    if let Some(before) = balance_before {
+        let after = match account_balance(&mut transaction, account_id).await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, account_id = %account_id, "load company financial account balance after update");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update financial account",
+                );
+            }
+        };
+        if after < Decimal::ZERO {
+            return cash_account_insufficient_balance(before);
+        }
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.update".to_string(),
+            Some(auth.user_id),
+            "company_financial_account",
+            Some(account_id),
+            json!({ "is_default": body.is_default, "is_active": body.is_active }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, account_id = %account_id, "audit company financial account update");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update financial account",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, account_id = %account_id, "commit company financial account update");
         return err(
@@ -882,13 +963,6 @@ async fn update_company_financial_account(
             "Failed to update financial account",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.update".to_string(),
-        Some(auth.user_id),
-        "company_financial_account",
-        Some(account_id),
-        json!({ "is_default": body.is_default, "is_active": body.is_active }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -911,11 +985,21 @@ async fn delete_company_financial_account(
     if !can_manage_company_accounts(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let mut transaction = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, account_id = %account_id, "begin delete company financial account");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to delete financial account",
+            );
+        }
+    };
     let deleted = sqlx::query_scalar::<_, Uuid>(
         "DELETE FROM company_financial_accounts WHERE id = $1 RETURNING id",
     )
     .bind(account_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *transaction)
     .await;
     match deleted {
         Ok(Some(_)) => {}
@@ -934,13 +1018,31 @@ async fn delete_company_financial_account(
             );
         }
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.delete".to_string(),
-        Some(auth.user_id),
-        "company_financial_account",
-        Some(account_id),
-        json!({}),
-    ));
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.delete".to_string(),
+            Some(auth.user_id),
+            "company_financial_account",
+            Some(account_id),
+            json!({}),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, account_id = %account_id, "audit company financial account delete");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete financial account",
+        );
+    }
+    if let Err(error) = transaction.commit().await {
+        tracing::error!(error = %error, account_id = %account_id, "commit company financial account delete");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete financial account",
+        );
+    }
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -1121,6 +1223,24 @@ async fn create_company_financial_account_adjustment(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.adjustment.create".to_string(),
+            Some(auth.user_id),
+            "company_financial_account_adjustment",
+            Some(adjustment_id),
+            json!({ "financial_account_id": account_id, "direction": direction, "amount": decimal_to_string(amount) }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, account_id = %account_id, "audit company account adjustment");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to record account adjustment",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, account_id = %account_id, "commit company account adjustment");
         return err(
@@ -1128,13 +1248,6 @@ async fn create_company_financial_account_adjustment(
             "Failed to record account adjustment",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.adjustment.create".to_string(),
-        Some(auth.user_id),
-        "company_financial_account_adjustment",
-        Some(adjustment_id),
-        json!({ "financial_account_id": account_id, "direction": direction, "amount": decimal_to_string(amount) }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -1247,6 +1360,23 @@ async fn reverse_company_financial_account_adjustment(
         }))
         .into_response();
     }
+    let account_type = match sqlx::query_scalar::<_, String>(
+        "SELECT account_type FROM company_financial_accounts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(account_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Financial account not found"),
+        Err(error) => {
+            tracing::error!(error = %error, account_id = %account_id, "lock account for adjustment reversal");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to reverse account adjustment",
+            );
+        }
+    };
     let original = match sqlx::query(
         r#"SELECT direction, amount
            FROM company_financial_account_adjustments
@@ -1280,6 +1410,21 @@ async fn reverse_company_financial_account_adjustment(
     let amount = original
         .try_get::<Decimal, _>("amount")
         .unwrap_or(Decimal::ZERO);
+    if direction == "outflow" && account_type == "cash" {
+        let balance = match account_balance(&mut transaction, account_id).await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, account_id = %account_id, "load reversed adjustment account balance");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to reverse account adjustment",
+                );
+            }
+        };
+        if balance < amount {
+            return cash_account_insufficient_balance(balance);
+        }
+    }
     let reversal_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO company_financial_account_adjustments (
                financial_account_id, transaction_type, request_id,
@@ -1309,6 +1454,24 @@ async fn reverse_company_financial_account_adjustment(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "company_financial_account.adjustment.reverse".to_string(),
+            Some(auth.user_id),
+            "company_financial_account_adjustment",
+            Some(reversal_id),
+            json!({ "financial_account_id": account_id, "reverses_adjustment_id": adjustment_id }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, reversal_id = %reversal_id, "audit company account adjustment reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse account adjustment",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, reversal_id = %reversal_id, "commit company account adjustment reversal");
         return err(
@@ -1316,13 +1479,6 @@ async fn reverse_company_financial_account_adjustment(
             "Failed to reverse account adjustment",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "company_financial_account.adjustment.reverse".to_string(),
-        Some(auth.user_id),
-        "company_financial_account_adjustment",
-        Some(reversal_id),
-        json!({ "financial_account_id": account_id, "reverses_adjustment_id": adjustment_id }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),
@@ -1403,22 +1559,42 @@ async fn assign_accounting_entry_financial_account(
         .try_get::<String, _>("currency")
         .unwrap_or_default()
         .to_uppercase();
-    let target = match sqlx::query(
-        "SELECT currency, is_active FROM company_financial_accounts WHERE id = $1 FOR SHARE",
+    let current_account_id = entry
+        .try_get::<Option<Uuid>, _>("financial_account_id")
+        .unwrap_or_default();
+    let mut lock_account_ids = vec![body.financial_account_id];
+    if let Some(source_account_id) = current_account_id
+        && source_account_id != body.financial_account_id
+    {
+        lock_account_ids.push(source_account_id);
+    }
+    lock_account_ids.sort();
+    lock_account_ids.dedup();
+    let locked_accounts = match sqlx::query(
+        r#"SELECT id, currency, is_active, account_type
+           FROM company_financial_accounts
+           WHERE id = ANY($1)
+           ORDER BY id
+           FOR UPDATE"#,
     )
-    .bind(body.financial_account_id)
-    .fetch_optional(&mut *transaction)
+    .bind(&lock_account_ids)
+    .fetch_all(&mut *transaction)
     .await
     {
-        Ok(Some(row)) => row,
-        Ok(None) => return err(StatusCode::NOT_FOUND, "Financial account not found"),
+        Ok(rows) => rows,
         Err(error) => {
-            tracing::error!(error = %error, "load financial account for assignment");
+            tracing::error!(error = %error, "lock financial accounts for assignment");
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to assign financial account",
             );
         }
+    };
+    let Some(target) = locked_accounts
+        .iter()
+        .find(|row| row.try_get::<Uuid, _>("id").ok() == Some(body.financial_account_id))
+    else {
+        return err(StatusCode::NOT_FOUND, "Financial account not found");
     };
     if target.try_get::<String, _>("currency").unwrap_or_default() != currency
         || !target.try_get::<bool, _>("is_active").unwrap_or(false)
@@ -1428,11 +1604,7 @@ async fn assign_accounting_entry_financial_account(
             "Financial account must be active and use the movement currency",
         );
     }
-    if entry
-        .try_get::<Option<Uuid>, _>("financial_account_id")
-        .unwrap_or_default()
-        == Some(body.financial_account_id)
-    {
+    if current_account_id == Some(body.financial_account_id) {
         return Json(json!({ "updated_count": 0, "idempotent_replay": true })).into_response();
     }
     if entry.try_get::<bool, _>("cash_reversed").unwrap_or(false)
@@ -1445,6 +1617,23 @@ async fn assign_accounting_entry_financial_account(
             StatusCode::CONFLICT,
             "Reverse and rebook the payment to correct its financial account",
         );
+    }
+    let mut cash_balances_before: Vec<(Uuid, Decimal)> = Vec::new();
+    for account in &locked_accounts {
+        if account.try_get::<String, _>("account_type").ok().as_deref() == Some("cash") {
+            let acc_id = account.try_get::<Uuid, _>("id").unwrap_or_default();
+            let before = match account_balance(&mut transaction, acc_id).await {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::error!(error = %error, account_id = %acc_id, "load cash account balance before assignment");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to assign financial account",
+                    );
+                }
+            };
+            cash_balances_before.push((acc_id, before));
+        }
     }
     let payment_transaction_id = entry
         .try_get::<Option<Uuid>, _>("source_invoice_payment_transaction_id")
@@ -1475,6 +1664,43 @@ async fn assign_accounting_entry_financial_account(
             );
         }
     };
+    for (acc_id, before) in &cash_balances_before {
+        let after = match account_balance(&mut transaction, *acc_id).await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, account_id = %acc_id, "load cash account balance after assignment");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to assign financial account",
+                );
+            }
+        };
+        if after < Decimal::ZERO && after < *before {
+            return cash_account_insufficient_balance(*before);
+        }
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "accounting_entry.financial_account.assign".to_string(),
+            Some(auth.user_id),
+            "accounting_entry",
+            Some(entry_id),
+            json!({
+                "old_financial_account_id": current_account_id,
+                "financial_account_id": body.financial_account_id,
+                "updated_count": updated_count,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, entry_id = %entry_id, "audit accounting entry financial account assignment");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to assign financial account",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, entry_id = %entry_id, "commit accounting entry financial account assignment");
         return err(
@@ -1482,13 +1708,6 @@ async fn assign_accounting_entry_financial_account(
             "Failed to assign financial account",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "accounting_entry.financial_account.assign".to_string(),
-        Some(auth.user_id),
-        "accounting_entry",
-        Some(entry_id),
-        json!({ "financial_account_id": body.financial_account_id, "updated_count": updated_count }),
-    ));
     crate::realtime::publish_company_finance_event(
         &state,
         Some(auth.user_id),

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { orderBudgetState, orderBudgetText, type OrderBudget } from "@/components/order-budget/order-budget";
 
 import { finalInvoiceTotals } from "./final-invoice";
-import { invoiceDisplayStatus, invoiceLineQuantityAvailable, isInvoiceSelectionValid, lineBlockedText } from "./invoice-model";
+import { createInvoiceLineSelection, invoiceDisplayStatus, invoiceLineQuantityAvailable, isInvoiceSelectionValid, lineBlockedText } from "./invoice-model";
 import type { CreateForm, DeliveredOrderService, InvoiceLineItem } from "./types";
 
 function line(overrides: Partial<InvoiceLineItem> = {}): InvoiceLineItem {
@@ -102,6 +102,8 @@ describe("QA3 billing rules in the create dialog (qa-fix-114)", () => {
     expect(isInvoiceSelectionValid(lines, form({ orderServiceQuantities: { "svc-1": "2" } }), [extra])).toBe(true);
     expect(isInvoiceSelectionValid(lines, form({ orderServiceQuantities: { "svc-1": "3" } }), [extra])).toBe(false);
     expect(isInvoiceSelectionValid(lines, form({}), [extra])).toBe(false);
+    expect(createInvoiceLineSelection(lines, "interim", [extra]).orderServiceQuantities).toEqual({ "svc-1": "2" });
+    expect(createInvoiceLineSelection(lines, "advance", [extra]).orderServiceQuantities).toEqual({});
   });
 
   it("subtracts the credit of a quantity billed before and never delivered", () => {

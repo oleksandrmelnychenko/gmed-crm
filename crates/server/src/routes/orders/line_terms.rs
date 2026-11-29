@@ -8,7 +8,7 @@
 
 use axum::{
     Json,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
 };
@@ -24,14 +24,24 @@ use crate::money;
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
+fn deserialize_optional_nullable_uuid<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<Uuid>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<Uuid>::deserialize(deserializer)?))
+}
+
 #[derive(Deserialize)]
 pub(super) struct UpdateLeistungTermsRequest {
     /// Discount in percent (0–100, two decimals); left out keeps it.
     #[serde(default)]
     discount_percent: Option<serde_json::Value>,
-    /// The position's tax profile; left out keeps it.
-    #[serde(default)]
-    tax_profile_id: Option<Uuid>,
+    /// The position's tax profile; left out keeps it, explicit `null` resets to
+    /// the catalogue / rate default.
+    #[serde(default, deserialize_with = "deserialize_optional_nullable_uuid")]
+    tax_profile_id: Option<Option<Uuid>>,
     #[serde(default)]
     confirm_signature_reset: bool,
 }
@@ -43,7 +53,7 @@ pub(super) async fn update_leistung_terms(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<UpdateLeistungTermsRequest>,
+    body: Result<Json<UpdateLeistungTermsRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(response) = auth.require_any_role(&[Role::PatientManager]) {
         return response;
@@ -52,6 +62,13 @@ pub(super) async fn update_leistung_terms(
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(response) => return response,
+    }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
+    if let Err(response) = super::ensure_order_steps_open(&state, order_id).await {
+        return response;
     }
     let requested_discount = match body.discount_percent.as_ref() {
         Some(value) => match money::discount_percent_input(Some(value)) {
@@ -143,7 +160,11 @@ pub(super) async fn update_leistung_terms(
     let vat_rate = line
         .try_get::<Decimal, _>("vat_rate")
         .unwrap_or(Decimal::ZERO);
-    let chosen = body.tax_profile_id.or(current_profile);
+    let explicit_reset = matches!(body.tax_profile_id, Some(None));
+    let chosen = match body.tax_profile_id {
+        Some(explicit) => explicit,
+        None => current_profile,
+    };
     let catalog_profile = line
         .try_get::<Option<Uuid>, _>("catalog_profile_id")
         .unwrap_or_default();
@@ -158,6 +179,7 @@ pub(super) async fn update_leistung_terms(
         };
     let (profile_id, new_rate) = match profile {
         Some(profile) => (Some(profile.id), profile.vat_rate),
+        None if explicit_reset => (None, vat_rate),
         None => (current_profile, vat_rate),
     };
     if let Err(error) = sqlx::query(
@@ -165,13 +187,18 @@ pub(super) async fn update_leistung_terms(
            SET discount_percent = $2,
                tax_profile_id = $3,
                vat_rate = $4,
-               vat_source = CASE WHEN $3::uuid IS NULL THEN vat_source ELSE 'tax_profile' END
+               vat_source = CASE
+                   WHEN $3::uuid IS NOT NULL THEN 'tax_profile'
+                   WHEN $5::boolean THEN 'manual'
+                   ELSE vat_source
+               END
            WHERE id = $1"#,
     )
     .bind(leistung_id)
     .bind(discount)
     .bind(profile_id)
     .bind(new_rate)
+    .bind(explicit_reset)
     .execute(&mut *tx)
     .await
     {
@@ -225,6 +252,18 @@ pub(super) async fn update_leistung_terms(
         tracing::error!(%error, %order_id, "commit order line terms");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.updated",
+        order_id,
+        serde_json::json!({
+            "action": "update_order_line_terms",
+            "leistung_id": leistung_id,
+            "signature_reset": change.signature_reset(),
+        }),
+    )
+    .await;
     Json(serde_json::json!({
         "id": leistung_id,
         "discount_percent": money::money_string(discount),

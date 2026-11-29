@@ -2,7 +2,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -303,11 +303,15 @@ async fn list_tax_profiles(
 async fn create_tax_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Json(body): Json<CreateTaxProfileRequest>,
+    body: Result<Json<CreateTaxProfileRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if !can_manage_tax_profiles(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
 
     let profile_key = match normalize_required_key(&body.profile_key, "profile_key") {
         Ok(value) => value,
@@ -339,6 +343,23 @@ async fn create_tax_profile(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     };
+    let effective_valid_from = valid_from.unwrap_or_else(crate::app_time::today);
+    if let Some(to) = valid_to
+        && to < effective_valid_from
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "valid_to cannot be earlier than valid_from",
+        );
+    }
+    let is_default = body.is_default.unwrap_or(false);
+    let is_active = body.is_active.unwrap_or(true);
+    if is_default && !is_active {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Default tax profile must be active",
+        );
+    }
     let (exemption_reason, exemption_code) = match exemption_fields(&body) {
         Ok(value) => value,
         Err(resp) => return resp,
@@ -355,7 +376,7 @@ async fn create_tax_profile(
         }
     };
 
-    if body.is_default.unwrap_or(false)
+    if is_default
         && let Err(e) =
             sqlx::query("UPDATE tax_profiles SET is_default = false WHERE is_default = true")
                 .execute(&mut *tx)
@@ -373,17 +394,17 @@ async fn create_tax_profile(
                 profile_key, name, description, vat_rate, vat_category,
                 is_default, is_active, valid_from, valid_to,
                 exemption_reason, exemption_reason_code
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, CURRENT_DATE), $9, $10, $11)
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING id"#,
     )
-    .bind(profile_key)
-    .bind(name)
+    .bind(&profile_key)
+    .bind(&name)
     .bind(normalize_optional(body.description.as_deref()))
     .bind(vat_rate)
-    .bind(vat_category)
-    .bind(body.is_default.unwrap_or(false))
-    .bind(body.is_active.unwrap_or(true))
-    .bind(valid_from)
+    .bind(&vat_category)
+    .bind(is_default)
+    .bind(is_active)
+    .bind(effective_valid_from)
     .bind(valid_to)
     .bind(exemption_reason.flatten())
     .bind(exemption_code.flatten())
@@ -402,6 +423,32 @@ async fn create_tax_profile(
             );
         }
     };
+    let profile_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+    if let Err(e) = crate::audit::write_in_transaction(
+        &mut tx,
+        &crate::audit::domain_event(
+            "create_tax_profile",
+            Some(auth.user_id),
+            "tax_profile",
+            Some(profile_id),
+            serde_json::json!({
+                "profile_key": profile_key,
+                "name": name,
+                "vat_rate": decimal_to_string(vat_rate),
+                "vat_category": vat_category,
+                "is_default": is_default,
+                "is_active": is_active,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, profile_id = %profile_id, "audit create tax profile");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create tax profile",
+        );
+    }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, "commit create tax profile");
         return err(
@@ -413,7 +460,7 @@ async fn create_tax_profile(
     (
         StatusCode::CREATED,
         Json(serde_json::json!({
-            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "id": profile_id,
         })),
     )
         .into_response()
@@ -423,11 +470,15 @@ async fn update_tax_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(profile_id): Path<Uuid>,
-    Json(body): Json<CreateTaxProfileRequest>,
+    body: Result<Json<CreateTaxProfileRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if !can_manage_tax_profiles(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
 
     let profile_key = match normalize_required_key(&body.profile_key, "profile_key") {
         Ok(value) => value,
@@ -475,7 +526,148 @@ async fn update_tax_profile(
         }
     };
 
-    if body.is_default.unwrap_or(false)
+    let current = match sqlx::query(
+        r#"SELECT profile_key, vat_rate, vat_category, exemption_reason, exemption_reason_code,
+                  is_default, is_active, valid_from
+           FROM tax_profiles
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(profile_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Tax profile not found"),
+        Err(e) => {
+            tracing::error!(error = %e, profile_id = %profile_id, "lock tax profile for update");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update tax profile",
+            );
+        }
+    };
+    let current_key = current
+        .try_get::<String, _>("profile_key")
+        .unwrap_or_default();
+    let current_vat_rate = current
+        .try_get::<Decimal, _>("vat_rate")
+        .unwrap_or(Decimal::ZERO)
+        .round_commercial(2);
+    let current_vat_category = current
+        .try_get::<String, _>("vat_category")
+        .unwrap_or_default();
+    let current_exemption_reason = current
+        .try_get::<Option<String>, _>("exemption_reason")
+        .unwrap_or_default();
+    let current_exemption_code = current
+        .try_get::<Option<String>, _>("exemption_reason_code")
+        .unwrap_or_default();
+    let current_default = current.try_get::<bool, _>("is_default").unwrap_or(false);
+    let current_active = current.try_get::<bool, _>("is_active").unwrap_or(true);
+    let current_valid_from = current
+        .try_get::<NaiveDate, _>("valid_from")
+        .unwrap_or_else(|_| crate::app_time::today());
+    let is_default = body.is_default.unwrap_or(current_default);
+    let is_active = body.is_active.unwrap_or(current_active);
+
+    if SYSTEM_TAX_PROFILE_KEYS.contains(&current_key.as_str()) {
+        if profile_key != current_key {
+            return coded_err(
+                StatusCode::CONFLICT,
+                "tax_profile_system",
+                "System tax profile keys cannot be renamed",
+            );
+        }
+        if !is_active {
+            return coded_err(
+                StatusCode::CONFLICT,
+                "tax_profile_system",
+                "System tax profiles cannot be deactivated",
+            );
+        }
+    }
+
+    let next_exemption_reason = match &exemption_reason {
+        Some(value) => value.clone(),
+        None => current_exemption_reason.clone(),
+    };
+    let next_exemption_code = match &exemption_code {
+        Some(value) => value.clone(),
+        None => current_exemption_code.clone(),
+    };
+    let changes_tax_semantics = profile_key != current_key
+        || vat_rate != current_vat_rate
+        || vat_category != current_vat_category
+        || next_exemption_reason != current_exemption_reason
+        || next_exemption_code != current_exemption_code;
+    if changes_tax_semantics {
+        let usage_count = match sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+            "SELECT {}",
+            tax_profile_usage_sql("$1::uuid")
+        )))
+        .bind(profile_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(count) => count,
+            Err(e) => {
+                tracing::error!(error = %e, profile_id = %profile_id, "count tax profile usage on update");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update tax profile",
+                );
+            }
+        };
+        if usage_count > 0 {
+            return coded_err(
+                StatusCode::CONFLICT,
+                "tax_profile_in_use",
+                "This tax profile is already in use; create a new tax profile instead of modifying its rate or exemption rules",
+            );
+        }
+    }
+    if is_default && !is_active {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Default tax profile must be active",
+        );
+    }
+    let effective_valid_from = valid_from.unwrap_or(current_valid_from);
+    if let Some(to) = valid_to
+        && to < effective_valid_from
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "valid_to cannot be earlier than valid_from",
+        );
+    }
+    if current_default && !is_default {
+        let has_other_active_default = match sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM tax_profiles WHERE id <> $1 AND is_default = true AND is_active = true)",
+        )
+        .bind(profile_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::error!(error = %e, profile_id = %profile_id, "check remaining default tax profile");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update tax profile",
+                );
+            }
+        };
+        if !has_other_active_default {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Choose another default tax profile instead of removing the current default",
+            );
+        }
+    }
+
+    if is_default
         && let Err(e) = sqlx::query("UPDATE tax_profiles SET is_default = false WHERE id <> $1")
             .bind(profile_id)
             .execute(&mut *tx)
@@ -504,13 +696,13 @@ async fn update_tax_profile(
            WHERE id = $1"#,
     )
     .bind(profile_id)
-    .bind(profile_key)
-    .bind(name)
+    .bind(&profile_key)
+    .bind(&name)
     .bind(normalize_optional(body.description.as_deref()))
     .bind(vat_rate)
-    .bind(vat_category)
-    .bind(body.is_default.unwrap_or(false))
-    .bind(body.is_active.unwrap_or(true))
+    .bind(&vat_category)
+    .bind(is_default)
+    .bind(is_active)
     .bind(valid_from)
     .bind(valid_to)
     .bind(exemption_reason.is_some())
@@ -534,6 +726,31 @@ async fn update_tax_profile(
     };
     if result.rows_affected() == 0 {
         return err(StatusCode::NOT_FOUND, "Tax profile not found");
+    }
+    if let Err(e) = crate::audit::write_in_transaction(
+        &mut tx,
+        &crate::audit::domain_event(
+            "update_tax_profile",
+            Some(auth.user_id),
+            "tax_profile",
+            Some(profile_id),
+            serde_json::json!({
+                "profile_key": profile_key,
+                "name": name,
+                "vat_rate": decimal_to_string(vat_rate),
+                "vat_category": vat_category,
+                "is_default": is_default,
+                "is_active": is_active,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, profile_id = %profile_id, "audit update tax profile");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update tax profile",
+        );
     }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, profile_id = %profile_id, "commit update tax profile");
@@ -677,19 +894,21 @@ async fn delete_tax_profile(
         Ok(count) => count,
         Err(error) => return failed(error, "count usage"),
     };
+    let today = crate::app_time::today();
     let action = if usage_count > 0 {
         if let Err(error) = sqlx::query(
             r#"UPDATE tax_profiles
                SET is_active = false,
                    is_default = false,
                    valid_to = CASE
-                       WHEN valid_to IS NULL OR valid_to > CURRENT_DATE THEN CURRENT_DATE
+                       WHEN valid_to IS NULL OR valid_to > $2 THEN $2
                        ELSE valid_to
                    END,
                    updated_at = now()
                WHERE id = $1"#,
         )
         .bind(profile_id)
+        .bind(today)
         .execute(&mut *tx)
         .await
         {

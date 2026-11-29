@@ -250,21 +250,28 @@ function SubscriptionCard({ subscription }: { subscription: PortalSubscriptionIt
     : subscription.ends_on
       ? `${t.portal_subscriptions_until} ${formatPortalDate(subscription.ends_on)}`
       : t.portal_subscriptions_ongoing;
+  const amountHiddenLabel =
+    (lang as string) === "uk"
+      ? "Суму приховано"
+      : (lang as string) === "en"
+        ? "Amount hidden"
+        : t.portal_subscriptions_amount_hidden;
   const financialLabel = {
     not_invoiced: t.portal_subscriptions_financial_not_invoiced,
     open: t.portal_subscriptions_financial_open,
     partially_paid: t.portal_subscriptions_financial_partially_paid,
     paid: t.portal_subscriptions_financial_paid,
     overdue: t.portal_subscriptions_financial_overdue,
-  }[subscription.financial.status];
+    amount_hidden: amountHiddenLabel,
+  }[subscription.financial.status] ?? amountHiddenLabel;
   const paused = isPausedSubscription(subscription);
   const lifecycleLabel = (paused ? PAUSED_BADGE : LIFECYCLE_BADGE[subscription.lifecycle])[lang === "de" ? "de" : "ru"];
   const balanceValue =
     subscription.financial.balance_disclosure === "visible"
-      ? formatPortalCurrency(subscription.financial.balance_due)
+      ? formatPortalCurrency(subscription.financial.balance_due, subscription.currency)
       : subscription.financial.balance_disclosure === "shared_order"
         ? t.portal_subscriptions_balance_shared_order
-        : t.portal_subscriptions_amount_hidden;
+        : amountHiddenLabel;
 
   return (
     <article className={cn("portal-subscription-card min-w-0 space-y-3 rounded-xl p-3 shadow-none [overflow-wrap:anywhere]", tokens.surface.card)}>

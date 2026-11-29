@@ -11,10 +11,11 @@
 //! * `SANCTIONS_LIST_DOWNLOAD=false` switches the download off (environments
 //!   without internet); the CEO then uploads the file in the admin settings.
 
+use std::net::IpAddr;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE};
-use reqwest::{Client, StatusCode, redirect};
+use reqwest::{Client, StatusCode, Url, redirect};
 
 use super::fsf::MAX_XML_BYTES;
 use super::store::{self, ImportOutcome, ImportSource};
@@ -27,14 +28,72 @@ const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(120);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_REDIRECTS: usize = 3;
 /// Advisory lock so that only one server instance downloads at a time.
 const DOWNLOAD_LOCK_KEY: i64 = 0x5341_4e43_5449_4f4e;
+
+fn is_disallowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| is_disallowed_ip(IpAddr::V4(v4)))
+        }
+    }
+}
+
+pub(crate) fn is_allowed_sanctions_url(url: &Url, allowed_override_host: Option<&str>) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+    {
+        return false;
+    }
+    if let Ok(ip) = host_lower.trim_matches(['[', ']']).parse::<IpAddr>() {
+        let _ = is_disallowed_ip(ip);
+        return false;
+    }
+    if host_lower == "ec.europa.eu" || host_lower.ends_with(".ec.europa.eu") {
+        return true;
+    }
+    allowed_override_host.is_some_and(|override_host| host_lower == override_host)
+}
 
 pub fn source_url() -> String {
     std::env::var("SANCTIONS_LIST_URL")
         .ok()
         .map(|value| value.trim().to_string())
-        .filter(|value| value.starts_with("https://"))
+        .filter(|value| {
+            Url::parse(value).ok().is_some_and(|parsed| {
+                let host = parsed
+                    .host_str()
+                    .map(|h| h.trim_end_matches('.').to_ascii_lowercase());
+                is_allowed_sanctions_url(&parsed, host.as_deref())
+            })
+        })
         .unwrap_or_else(|| DEFAULT_SOURCE_URL.to_string())
 }
 
@@ -51,6 +110,8 @@ pub fn automatic_download_enabled() -> bool {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
+    #[error("disallowed sanctions source URL")]
+    DisallowedUrl,
     #[error("client configuration failed: {0}")]
     Client(reqwest::Error),
     #[error("request failed: {0}")]
@@ -66,6 +127,7 @@ pub enum DownloadError {
 impl DownloadError {
     pub fn public_code(&self) -> &'static str {
         match self {
+            Self::DisallowedUrl => "download_disallowed_url",
             Self::Client(_) => "download_client",
             Self::Http(error) if error.is_timeout() => "download_timeout",
             Self::Http(_) => "download_failed",
@@ -76,18 +138,36 @@ impl DownloadError {
     }
 }
 
-/// Fetches the list file with size and type checks.
+/// Fetches the list file with size, host-allowlist redirect and type checks.
 pub async fn fetch_list(url: &str) -> Result<Vec<u8>, DownloadError> {
+    let parsed_initial = Url::parse(url).map_err(|_| DownloadError::DisallowedUrl)?;
+    let configured_override_host = parsed_initial
+        .host_str()
+        .map(|h| h.trim_end_matches('.').to_ascii_lowercase());
+    if !is_allowed_sanctions_url(&parsed_initial, configured_override_host.as_deref()) {
+        return Err(DownloadError::DisallowedUrl);
+    }
+    let allowed_host_for_redirects = configured_override_host.clone();
+    let redirect_policy = redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if !is_allowed_sanctions_url(attempt.url(), allowed_host_for_redirects.as_deref()) {
+            attempt.error("redirect target not allowed")
+        } else {
+            attempt.follow()
+        }
+    });
+
     let client = Client::builder()
         .https_only(true)
-        .redirect(redirect::Policy::limited(3))
+        .redirect(redirect_policy)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(DOWNLOAD_TIMEOUT)
         .user_agent("GMED-Sanctions-Screening/1.0")
         .build()
         .map_err(DownloadError::Client)?;
     let mut response = client
-        .get(url)
+        .get(parsed_initial)
         .header(ACCEPT, "application/xml, text/xml;q=0.9")
         .send()
         .await
@@ -240,5 +320,25 @@ mod tests {
             DEFAULT_SOURCE_URL.starts_with("https://webgate.ec.europa.eu/fsd/fsf/public/files/")
         );
         assert!(DEFAULT_SOURCE_URL.contains("xmlFullSanctionsList_1_1"));
+    }
+
+    #[test]
+    fn redirect_and_source_url_policy_rejects_private_and_foreign_hosts() {
+        let eu = Url::parse(DEFAULT_SOURCE_URL).unwrap();
+        assert!(is_allowed_sanctions_url(&eu, None));
+        let eu_sub = Url::parse("https://cdn.ec.europa.eu/list.xml").unwrap();
+        assert!(is_allowed_sanctions_url(&eu_sub, None));
+
+        for blocked in [
+            "http://webgate.ec.europa.eu/list.xml",
+            "https://169.254.169.254/latest/meta-data",
+            "https://127.0.0.1/list.xml",
+            "https://localhost/list.xml",
+            "https://ec.europa.eu.evil.example/list.xml",
+            "https://evil.example/list.xml",
+        ] {
+            let parsed = Url::parse(blocked).unwrap();
+            assert!(!is_allowed_sanctions_url(&parsed, None), "{blocked}");
+        }
     }
 }

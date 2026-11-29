@@ -956,7 +956,8 @@ async fn load_patient_export_chat_logins(
                             AND l.repeat_patient_id IS DISTINCT FROM $1
                       ) AS only_this_patient,
                       (SELECT count(*) FROM direct_messages dm
-                       WHERE dm.from_user = u.id OR dm.to_user = u.id) AS message_count
+                       WHERE (dm.from_user = u.id OR dm.to_user = u.id)
+                         AND dm.patient_id IS NULL) AS message_count
                FROM patient_assignments pa
                JOIN users u ON u.id = pa.user_id
                WHERE pa.patient_id = $1
@@ -1203,9 +1204,9 @@ pub(crate) async fn build_patient_export_payload(
         None => load_patient_export_chat_logins(state, patient_id).await?,
     };
 
-    let messages = if patient_user_ids.is_empty() {
-        Vec::<PgRow>::new()
-    } else {
+    let messages = if portal_login.is_some() {
+        // Portal Art. 15 export: only this login's own thread scoped to this
+        // child (never another child's messages on a multi-child guardian).
         require_patient_export_section(
             sqlx::query(
                 r#"SELECT dm.id, dm.from_user, dm.to_user, dm.message, dm.message_ciphertext,
@@ -1217,10 +1218,38 @@ pub(crate) async fn build_patient_export_payload(
                FROM direct_messages dm
                LEFT JOIN users fu ON fu.id = dm.from_user
                LEFT JOIN users tu ON tu.id = dm.to_user
-               WHERE dm.from_user = ANY($1::uuid[]) OR dm.to_user = ANY($1::uuid[])
+               WHERE (dm.from_user = ANY($1::uuid[]) OR dm.to_user = ANY($1::uuid[]))
+                 AND (dm.patient_id IS NULL OR dm.patient_id = $2)
                ORDER BY dm.created_at DESC"#,
             )
             .bind(&patient_user_ids)
+            .bind(patient_id)
+            .fetch_all(&state.db)
+            .await,
+            "messages",
+        )?
+    } else {
+        // Admin Art. 15 export: all messages explicitly tagged with this
+        // patient_id (even for multi-child guardians) plus legacy NULL-tagged
+        // messages belonging solely to this patient's logins.
+        require_patient_export_section(
+            sqlx::query(
+                r#"SELECT dm.id, dm.from_user, dm.to_user, dm.message, dm.message_ciphertext,
+                      dm.message_nonce, dm.encryption_key_id, dm.is_read, dm.read_at, dm.created_at,
+                      dm.attachment_filename, dm.attachment_mime, dm.attachment_size,
+                      dm.redacted_at, dm.redaction_reason,
+                      fu.name AS from_user_name, fu.role AS from_user_role,
+                      tu.name AS to_user_name, tu.role AS to_user_role
+               FROM direct_messages dm
+               LEFT JOIN users fu ON fu.id = dm.from_user
+               LEFT JOIN users tu ON tu.id = dm.to_user
+               WHERE dm.patient_id = $2
+                  OR (dm.patient_id IS NULL
+                      AND (dm.from_user = ANY($1::uuid[]) OR dm.to_user = ANY($1::uuid[])))
+               ORDER BY dm.created_at DESC"#,
+            )
+            .bind(&patient_user_ids)
+            .bind(patient_id)
             .fetch_all(&state.db)
             .await,
             "messages",
@@ -1511,7 +1540,7 @@ pub(crate) async fn build_patient_export_payload(
         "invoices": invoices.into_iter().map(|row| with_internal_note(serde_json::json!({
             "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
             "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
-            "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_else(|_| Uuid::nil()),
+            "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
             "invoice_number": row.try_get::<String, _>("invoice_number").unwrap_or_default(),
             "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
             "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -1594,10 +1623,19 @@ pub(crate) async fn build_patient_export_payload(
                 .flatten()
                 .unwrap_or_else(|| crate::crypto::LEGACY_KEY_ID.to_string());
             let legacy_plain = row.try_get::<Option<String>, _>("message").unwrap_or_default();
+            let from_user = row.try_get::<Uuid, _>("from_user").unwrap_or_else(|_| Uuid::nil());
+            let to_user = row.try_get::<Uuid, _>("to_user").unwrap_or_else(|_| Uuid::nil());
+            let body_aad = super::messages::message_body_aad(from_user, to_user);
             let message = match (ciphertext, nonce) {
                 (Some(ciphertext), Some(nonce)) => state
                     .message_keys
-                    .decrypt_to_string(&key_id, &ciphertext, &nonce)
+                    .decrypt_to_string_aad(
+                        &key_id,
+                        crate::crypto::Domain::DirectMessages,
+                        body_aad.as_bytes(),
+                        &ciphertext,
+                        &nonce,
+                    )
                     .unwrap_or_else(|_| "[decryption failed]".to_string()),
                 _ => legacy_plain.unwrap_or_default(),
             };
@@ -1648,6 +1686,13 @@ pub(crate) async fn build_patient_export_payload(
     })
 }
 
+static DSAR_ZIP_EXPORT_SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> =
+    std::sync::OnceLock::new();
+
+fn dsar_zip_export_semaphore() -> &'static tokio::sync::Semaphore {
+    DSAR_ZIP_EXPORT_SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(2))
+}
+
 pub(crate) async fn export_patient_data_response(
     state: &AppState,
     patient_id: Uuid,
@@ -1659,6 +1704,24 @@ pub(crate) async fn export_patient_data_response(
     match format {
         PatientExportFormat::Json => Ok(Json(payload).into_response()),
         PatientExportFormat::Zip => {
+            let _permit = match tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                dsar_zip_export_semaphore().acquire(),
+            )
+            .await
+            {
+                Ok(Ok(permit)) => permit,
+                _ => {
+                    return Err((
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({
+                            "error": "export_busy",
+                            "message": "Another data export archive is currently being prepared. Please retry shortly."
+                        })),
+                    )
+                        .into_response());
+                }
+            };
             let documents =
                 load_patient_export_files(state, patient_id, audience.portal_login(actor_id))
                     .await?;
@@ -1668,6 +1731,8 @@ pub(crate) async fn export_patient_data_response(
             axum::response::Response::builder()
                 .header("content-type", "application/zip")
                 .header("content-disposition", disposition)
+                .header("cache-control", "private, no-store")
+                .header("x-content-type-options", "nosniff")
                 .body(Body::from(zip_bytes))
                 .map_err(|error| {
                     tracing::error!(error = %error, "build patient export zip response");
@@ -5820,17 +5885,19 @@ async fn redact_patient_direct_messages(
     patient_id: Uuid,
     patient_user_ids: &[Uuid],
 ) -> Result<(u64, Vec<String>), axum::response::Response> {
-    if patient_user_ids.is_empty() {
-        return Ok((0, Vec::new()));
-    }
-
+    // Always redact messages explicitly tagged with `patient_id` (even when a
+    // multi-child guardian account stays active for another child), plus any
+    // legacy untagged rows belonging solely to disabled single-patient logins.
     let attachment_rows = sqlx::query(
         r#"SELECT attachment_key
            FROM direct_messages
-           WHERE (from_user = ANY($1) OR to_user = ANY($1))
+           WHERE (patient_id = $2
+                  OR (patient_id IS NULL
+                      AND (from_user = ANY($1) OR to_user = ANY($1))))
              AND attachment_key IS NOT NULL"#,
     )
     .bind(patient_user_ids)
+    .bind(patient_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(|e| {
@@ -5864,10 +5931,13 @@ async fn redact_patient_direct_messages(
                read_at = COALESCE(read_at, now()),
                redacted_at = now(),
                redaction_reason = 'dsgvo_erasure'
-           WHERE (from_user = ANY($1) OR to_user = ANY($1))
+           WHERE (patient_id = $2
+                  OR (patient_id IS NULL
+                      AND (from_user = ANY($1) OR to_user = ANY($1))))
              AND redacted_at IS NULL"#,
     )
     .bind(patient_user_ids)
+    .bind(patient_id)
     .execute(&mut **tx)
     .await
     .map_err(|e| {

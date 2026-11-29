@@ -14,8 +14,11 @@
 //! addresses exist nor which are held.
 
 use chrono::{DateTime, Duration, Utc};
-use sha2::{Digest, Sha256};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use sqlx::{PgPool, Row};
+
+use crate::crypto::{Domain, derive_hkdf_sha256};
 
 /// The account-wide lock needs this many times `max_failed_login_attempts`
 /// failures in a row (from any address).
@@ -27,12 +30,24 @@ const MAX_LOCK_MINUTES: i64 = 24 * 60;
 /// A hold level older than this starts over at the base duration.
 const LOCK_LEVEL_DECAY_HOURS: i64 = 24;
 
-/// Pseudonymous key of the e-mail address as typed (also for unknown ones).
-pub fn subject_hash(email: &str) -> String {
+/// Default salt matching `AuditSender::noop()` so legacy unit/integration tests
+/// that construct `AppState::new` without `spawn_writer` stay deterministic.
+const NOOP_THROTTLE_SALT: &str = "noop-salt";
+
+/// Keyed HMAC-SHA256 pseudonymous key of the e-mail address (resists offline
+/// dictionary/rainbow attacks against leaked `login_attempt_throttle` rows).
+pub fn subject_hash_with_salt(email: &str, salt: &str) -> String {
     let normalized = email.trim().to_lowercase();
-    hex::encode(Sha256::digest(
-        format!("gmed-login-throttle:{normalized}").as_bytes(),
-    ))
+    let key = derive_hkdf_sha256(salt.as_bytes(), Domain::LoginThrottle.kdf_info());
+    let mut mac = Hmac::<Sha256>::new_from_slice(&*key).expect("HMAC-SHA256 accepts 32-byte key");
+    mac.update(normalized.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Deterministic fallback for tests using `AuditSender::noop()`. Production
+/// handlers MUST call `state.audit_sender.hash_login_subject(email)`.
+pub fn subject_hash(email: &str) -> String {
+    subject_hash_with_salt(email, NOOP_THROTTLE_SALT)
 }
 
 /// Duration of the `lock_level`-th hold (1 = first): the base doubled for
@@ -128,13 +143,18 @@ pub async fn clear_pair(pool: &PgPool, subject: &str, ip_hash: &str) -> Result<(
         .map(|_| ())
 }
 
-/// An administrator's unlock lifts every hold of the account.
-pub async fn clear_account(pool: &PgPool, email: &str) -> Result<(), sqlx::Error> {
+/// An administrator's unlock lifts every hold of the account (by pre-hashed subject).
+pub async fn clear_account_subject(pool: &PgPool, subject: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM login_attempt_throttle WHERE subject_hash = $1")
-        .bind(subject_hash(email))
+        .bind(subject)
         .execute(pool)
         .await
         .map(|_| ())
+}
+
+/// Legacy helper for unit tests using the noop salt.
+pub async fn clear_account(pool: &PgPool, email: &str) -> Result<(), sqlx::Error> {
+    clear_account_subject(pool, &subject_hash(email)).await
 }
 
 /// Forgets counts and holds that ended long ago (session sweeper).

@@ -30,6 +30,9 @@ describe("login redirect (QA E-24 / E-37)", () => {
   it("ignores foreign or malformed targets", () => {
     expect(resolveLoginRedirect({ from: "https://evil.example.com" }, "anna")).toBe("/");
     expect(resolveLoginRedirect({ from: "//evil.example.com" }, "anna")).toBe("/");
+    expect(resolveLoginRedirect({ from: "/\\evil.example.com" }, "anna")).toBe("/");
+    expect(resolveLoginRedirect({ from: "/patients\n/evil" }, "anna")).toBe("/");
+    expect(resolveLoginRedirect({ from: "/patients\u007f/evil" }, "anna")).toBe("/");
     expect(resolveLoginRedirect(null, "anna")).toBe("/");
   });
 });

@@ -1483,7 +1483,7 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
         seed_assignment(&pool, patient_id, user_id, admin_id).await;
     }
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
-    let first_advance = seed_invoice(
+    let first_advance = seed_invoice_in_status(
         &pool,
         order_id,
         patient_id,
@@ -1492,8 +1492,22 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
         "advance",
         500,
         false,
+        "draft",
     )
     .await;
+    sqlx::query(
+        r#"UPDATE invoices
+           SET status = 'sent',
+               invoice_number = $2,
+               issued_at = now() - interval '3 days',
+               released_at = now() - interval '3 days'
+           WHERE id = $1"#,
+    )
+    .bind(first_advance)
+    .bind(format!("INV-{tag}-adv1"))
+    .execute(&pool)
+    .await
+    .unwrap();
     let second_advance = seed_invoice(
         &pool,
         order_id,
@@ -1516,11 +1530,6 @@ async fn released_final_invoice_takes_paid_advances_and_to_pay_figures_are_net()
         false,
     )
     .await;
-    sqlx::query("UPDATE invoices SET issued_at = now() - interval '3 days' WHERE id = $1")
-        .bind(first_advance)
-        .execute(&pool)
-        .await
-        .unwrap();
     // A draft: a released invoice can never return to draft.
     let final_invoice = seed_invoice_in_status(
         &pool,
@@ -2269,7 +2278,7 @@ async fn advance_payment_and_final_release_at_once_always_set_off_the_advance() 
         let billing_id = seed_user(&pool, &tag, "billing").await;
         seed_assignment(&pool, patient_id, billing_id, admin_id).await;
         let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
-        let advance = seed_invoice(
+        let advance = seed_invoice_in_status(
             &pool,
             order_id,
             patient_id,
@@ -2278,13 +2287,22 @@ async fn advance_payment_and_final_release_at_once_always_set_off_the_advance() 
             "advance",
             500,
             false,
+            "draft",
         )
         .await;
-        sqlx::query("UPDATE invoices SET issued_at = now() - interval '1 day' WHERE id = $1")
-            .bind(advance)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            r#"UPDATE invoices
+               SET status = 'sent',
+                   invoice_number = $2,
+                   issued_at = now() - interval '1 day',
+                   released_at = now() - interval '1 day'
+               WHERE id = $1"#,
+        )
+        .bind(advance)
+        .bind(format!("INV-{tag}-adv"))
+        .execute(&pool)
+        .await
+        .unwrap();
         let final_invoice = seed_invoice_in_status(
             &pool,
             order_id,

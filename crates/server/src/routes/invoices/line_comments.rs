@@ -95,12 +95,16 @@ pub(crate) async fn update_invoice_line_comments(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<UpdateLineCommentsRequest>,
+    body: super::JsonBody<UpdateLineCommentsRequest>,
 ) -> axum::response::Response {
     const FAILED: &str = "Failed to update invoice line comments";
     if !auth.can(Capability::InvoicesCreate) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let patient_id =
         match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
             .bind(invoice_id)

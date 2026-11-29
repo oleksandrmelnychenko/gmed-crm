@@ -5408,7 +5408,10 @@ async fn create_lead(
                     .await
                     {
                         Ok(Some(owner)) => {
-                            crate::routes::lead_portal_account::email_taken_response(owner)
+                            crate::routes::lead_portal_account::email_taken_response_for_caller(
+                                &state, &auth, owner,
+                            )
+                            .await
                         }
                         _ => err(StatusCode::CONFLICT, "Email already belongs to an account"),
                     };
@@ -7060,7 +7063,10 @@ async fn update_lead(
             {
                 Ok(None) => Some(email),
                 Ok(Some(owner)) => {
-                    return crate::routes::lead_portal_account::email_taken_response(owner);
+                    return crate::routes::lead_portal_account::email_taken_response_for_caller(
+                        &state, &auth, owner,
+                    )
+                    .await;
                 }
                 Err(error) => {
                     tracing::error!(%error, lead_id = %lead_id, "check lead portal email");
@@ -8309,7 +8315,20 @@ async fn import_lead_attachments_internal(
         let attachment_id: Uuid = attachment.try_get("id").unwrap_or_default();
         let file_name: String = attachment.try_get("file_name").unwrap_or_default();
         let content_type: Option<String> = attachment.try_get("content_type").unwrap_or_default();
-        let data: Vec<u8> = attachment.try_get("data").unwrap_or_default();
+        let raw_data: Vec<u8> = attachment.try_get("data").unwrap_or_default();
+        let data = match state
+            .message_keys
+            .open_blob_with_policy(&raw_data, crate::crypto::require_encrypted_blobs())
+        {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                tracing::error!(error = %error, lead_id = %lead_id, attachment_id = %attachment_id, "decrypt questionnaire attachment for import");
+                return Err(err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to import attachments",
+                ));
+            }
+        };
 
         let checked = check_lead_attachment(&file_name, content_type.as_deref(), &data).await;
         let canonical_mime = match checked {
@@ -8320,13 +8339,12 @@ async fn import_lead_attachments_internal(
                 return Err(LeadAttachmentRefusal::ScanUnavailable.into_response());
             }
             Err(refusal) => {
-                // Refused for its content: recorded on the row, so the next
-                // import does not try it again; the import goes on with the
-                // next file (QA 2026-10-24: one bad file stopped them all).
+                // Refused for its content: recorded on the row and payload wiped
+                // so rejected/infected bytes never linger in the DB (CAB-11).
                 let code = refusal.code();
                 sqlx::query(
                     r#"UPDATE lead_attachments
-                       SET import_refused_at = now(), import_refusal_code = $2
+                       SET import_refused_at = now(), import_refusal_code = $2, data = ''::bytea
                        WHERE id = $1 AND imported_at IS NULL"#,
                 )
                 .bind(attachment_id)
@@ -11626,7 +11644,24 @@ async fn download_attachment(
         Ok(Some(row)) => {
             let file_name: String = row.try_get("file_name").unwrap_or_default();
             let mut content_type: Option<String> = row.try_get("content_type").ok().flatten();
-            let mut data: Vec<u8> = row.try_get("data").unwrap_or_default();
+            let raw_data: Vec<u8> = row.try_get("data").unwrap_or_default();
+            let mut data: Vec<u8> = if raw_data.is_empty() {
+                raw_data
+            } else {
+                match state
+                    .message_keys
+                    .open_blob_with_policy(&raw_data, crate::crypto::require_encrypted_blobs())
+                {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        tracing::error!(error = %error, lead_id = %lead_id, attachment_id = %attachment_id, "decrypt questionnaire attachment");
+                        return err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to read attachment",
+                        );
+                    }
+                }
+            };
             // An imported upload keeps no plaintext copy here: its bytes are
             // the imported document's sealed file (none once that document
             // is deleted — the empty file as before).
@@ -12012,12 +12047,8 @@ async fn ingest_lead_intake(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    let remote_ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let remote_ip =
+        crate::rate_limit::extract_forwarded_client_ip(&headers).map(|ip| ip.to_string());
 
     let submitted_at_parsed = submitted_at
         .as_deref()
@@ -12186,6 +12217,18 @@ async fn ingest_lead_intake(
     };
 
     for file in &parsed.files {
+        // Seal raw website intake attachments at rest in PostgreSQL using the
+        // versioned GMEDENC2 envelope (CAB-11).
+        let sealed_data = match state.message_keys.seal_blob(&file.data) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                tracing::error!(error = %error, lead = %lead_id, "lead intake: seal attachment");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to store attachment",
+                );
+            }
+        };
         let attach = sqlx::query(
             r#"INSERT INTO lead_attachments
                 (lead_id, file_name, content_type, size_bytes, data)
@@ -12195,7 +12238,7 @@ async fn ingest_lead_intake(
         .bind(&file.file_name)
         .bind(&file.content_type)
         .bind(file.data.len() as i64)
-        .bind(&file.data)
+        .bind(&sealed_data)
         .execute(&mut *tx)
         .await;
 

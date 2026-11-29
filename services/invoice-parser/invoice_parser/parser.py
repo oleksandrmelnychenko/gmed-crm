@@ -201,7 +201,7 @@ def parse_invoice(extraction: Any, templates: list) -> dict:
     amounts = [fields[key] for key in ("amount_net", "amount_vat", "amount_gross")]
     if all(value is not None for value in amounts):
         net, vat, gross = map(Decimal, amounts)
-        if abs(net + vat - gross) > Decimal("0.01"):
+        if net + vat != gross:
             warnings.append("totals_mismatch")
     if fields["invoice_date"] and fields["due_date"] and fields["due_date"] < fields["invoice_date"]:
         warnings.append("due_date_before_invoice_date")

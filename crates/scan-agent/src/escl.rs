@@ -5,6 +5,7 @@
 //! `Location`, and every `GET <job>/NextDocument` returns one page until the
 //! scanner answers 404 (no more pages).
 
+use std::io::Read;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,14 +13,18 @@ use anyhow::{Context, Result, anyhow, bail};
 use quick_xml::Reader;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::Event;
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use reqwest::header::{CONTENT_TYPE, LOCATION};
-use reqwest::{StatusCode, Url};
+use reqwest::{StatusCode, Url, redirect};
 
 pub const JPEG: &str = "image/jpeg";
 
 /// How long a busy scanner (HTTP 503) is waited for before giving up.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_ESCL_XML_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ESCL_PAGE_BYTES: usize = 25 * 1024 * 1024;
+const MAX_SCAN_PAGES: usize = 200;
+const MAX_ESCL_XML_EVENTS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Source {
@@ -264,11 +269,17 @@ fn walk_xml(xml: &str, mut visit: impl FnMut(&[String], &str)) -> Result<()> {
     reader.config_mut().trim_text(true);
     let mut stack: Vec<String> = Vec::new();
     let mut text = String::new();
+    let mut events = 0usize;
     loop {
+        events += 1;
+        if events > MAX_ESCL_XML_EVENTS {
+            bail!("XML response from the scanner is too large");
+        }
         match reader
             .read_event()
             .context("malformed XML from the scanner")?
         {
+            Event::DocType(_) => bail!("scanner XML must not declare a DOCTYPE"),
             Event::Start(element) => {
                 stack.push(element.local_name().as_ref().to_owned());
                 text.clear();
@@ -379,16 +390,37 @@ pub struct Scanner {
     base: Url,
 }
 
+fn read_bounded(response: Response, max_bytes: usize, label: &str) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        bail!("{label} exceeds the {max_bytes}-byte safety limit");
+    }
+    let mut bytes = Vec::new();
+    let mut limited = response.take((max_bytes as u64).saturating_add(1));
+    limited
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("read {label}"))?;
+    if bytes.len() > max_bytes {
+        bail!("{label} exceeds the {max_bytes}-byte safety limit");
+    }
+    Ok(bytes)
+}
+
 impl Scanner {
     pub fn new(target: &str) -> Result<Self> {
         let base = normalize_scanner_url(target)?;
         // Scanners serve eSCL over plain HTTP or HTTPS with a self-signed
         // certificate that cannot be verified; TLS here only adds encryption.
+        // Disable HTTP redirects so a rogue scanner cannot redirect requests
+        // to another internal host.
         let http = Client::builder()
             .user_agent(concat!("gmed-scan/", env!("CARGO_PKG_VERSION")))
             // The scanner is on the local network: never route it through
             // an HTTP(S)_PROXY meant for the internet.
             .no_proxy()
+            .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(300))
             .danger_accept_invalid_certs(true)
@@ -411,7 +443,8 @@ impl Scanner {
         if !response.status().is_success() {
             bail!("the scanner answered {} for {url}", response.status());
         }
-        response.text().context("read the scanner response")
+        let bytes = read_bounded(response, MAX_ESCL_XML_BYTES, "scanner XML response")?;
+        String::from_utf8(bytes).context("scanner response was not valid UTF-8")
     }
 
     pub fn capabilities(&self) -> Result<Capabilities> {
@@ -491,7 +524,10 @@ impl Scanner {
                     bail!("the scanner refused the job (409): busy or no paper loaded")
                 }
                 status => {
-                    let body = response.text().unwrap_or_default();
+                    let body = read_bounded(response, 8 * 1024, "scanner error response")
+                        .ok()
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                        .unwrap_or_default();
                     bail!("the scanner refused the job ({status}): {}", body.trim())
                 }
             }
@@ -512,7 +548,10 @@ impl Scanner {
                 .send()
                 .with_context(|| cannot_reach(&url))?;
             match response.status() {
-                StatusCode::OK => return Ok(Some(response.bytes()?.to_vec())),
+                StatusCode::OK => {
+                    let bytes = read_bounded(response, MAX_ESCL_PAGE_BYTES, "scanned page")?;
+                    return Ok(Some(bytes));
+                }
                 StatusCode::NOT_FOUND | StatusCode::GONE => return Ok(None),
                 StatusCode::SERVICE_UNAVAILABLE if Instant::now() < deadline => {
                     sleep(Duration::from_secs(1))
@@ -541,6 +580,10 @@ impl Scanner {
         loop {
             match self.next_document(&job) {
                 Ok(Some(page)) => {
+                    if pages.len() >= MAX_SCAN_PAGES {
+                        self.cancel(&job);
+                        bail!("the scanner delivered more than {MAX_SCAN_PAGES} pages in one job");
+                    }
                     pages.push(page);
                     on_page(pages.len());
                 }

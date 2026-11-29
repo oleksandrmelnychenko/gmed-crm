@@ -1,7 +1,7 @@
 use crate::{audit, auth::middleware::AuthUser, state::AppState};
 use axum::{
     Json, Router,
-    extract::{Extension, Path, Query, State},
+    extract::{Extension, Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -127,11 +127,15 @@ async fn update_patient_payment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
-    Json(body): Json<PatientPaymentRequest>,
+    body: Result<Json<PatientPaymentRequest>, JsonRejection>,
 ) -> axum::response::Response {
     if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
         return response.into_response();
     }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
     let paid_on = match chrono::NaiveDate::parse_from_str(body.paid_on.trim(), "%Y-%m-%d") {
         Ok(value) if value <= crate::app_time::today() => value,
         _ => {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { InvoiceLineItem } from "@/pages/invoices/model/types";
+import { lineGross } from "./patient-billing-tab";
 import {
   conciergeLineAmounts,
   conciergeServiceState,
@@ -63,5 +65,42 @@ describe("formatBillingQuantity (QA 2026-11-13 F-B6)", () => {
     expect(formatBillingQuantity("2.5000")).toBe("2,5");
     expect(formatBillingQuantity(3)).toBe("3");
     expect(formatBillingQuantity("1.125")).toBe("1,125");
+  });
+});
+
+describe("lineGross fractional quantities (FE-5)", () => {
+  const fractionalLine = (overrides: Partial<InvoiceLineItem> = {}): InvoiceLineItem => ({
+    description: "Dolmetscher",
+    quantity: "0.5",
+    remaining_quantity: "0.5",
+    unit_price: "200.00",
+    vat_rate: "19",
+    is_cost_passthrough: false,
+    line_net: "100.00",
+    line_vat: "19.00",
+    line_gross: "119.00",
+    ...overrides,
+  });
+
+  it("never clamps 0 < line.quantity < 1 to denominator 1 on interim invoices", () => {
+    expect(lineGross(fractionalLine(), "interim")).toBe(119);
+    expect(
+      lineGross(
+        fractionalLine({
+          quantity: "0.5",
+          remaining_quantity: "0.25",
+          invoiced_quantity: "0.25",
+          invoiced_net: "50.00",
+          invoiced_gross: "59.50",
+        }),
+        "interim",
+      ),
+    ).toBe(59.5);
+    // Fallback path when unit_price is absent still divides by exact fractional quantity.
+    expect(lineGross(fractionalLine({ unit_price: "" }), "interim")).toBe(119);
+  });
+
+  it("uses finalLineAmounts for final invoices", () => {
+    expect(lineGross(fractionalLine({ final_quantity: "0.5" }), "final")).toBe(119);
   });
 });

@@ -89,10 +89,11 @@ describe("orderCancellationOverInvoiced (QA 2026-11-11, F7)", () => {
     expect(orderCancellationOverInvoiced({ ...base, invoiced_gross: 1771.2, to_credit_gross: 1771.2 })).toBe(1771.2);
   });
 
-  it("names an advance beyond the rendered amount while no other invoice exists", () => {
+  it("names an advance beyond the rendered amount even when an interim invoice exists", () => {
     expect(orderCancellationOverInvoiced({ ...base, advance_invoiced_gross: 300 })).toBe(300);
     expect(orderCancellationOverInvoiced({ ...base, advance_invoiced_gross: 300, accrued_gross: 663.05 })).toBe(0);
     expect(orderCancellationOverInvoiced({ ...base, advance_invoiced_gross: 300, accrued_gross: 663.05, invoiced_gross: 663.05 })).toBe(0);
+    expect(orderCancellationOverInvoiced({ ...base, advance_invoiced_gross: 500, accrued_gross: 200, invoiced_gross: 200 })).toBe(300);
   });
 
   it("is 0 without a settlement", () => {

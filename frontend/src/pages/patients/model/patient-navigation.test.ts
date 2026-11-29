@@ -1,27 +1,107 @@
 import { describe, expect, it } from "vitest";
 import { t } from "@/lib/i18n";
-import { patientWorkspaceNavigation } from "./patient-navigation";
-import { canViewPatientFinanceSurface, normalizePatientDetailTab } from "./detail-model";
+import {
+  isPatientFinanceHubTab,
+  isPatientTeamHubTab,
+  patientNavItemMatchesTab,
+  patientWorkspaceNavigation,
+} from "./patient-navigation";
+import {
+  canViewPatientFinanceSurface,
+  normalizePatientDetailTab,
+} from "./detail-model";
 
 describe("patient navigation", () => {
-  it.each(["ru", "de"] as const)("groups all sections once and keeps the period overview first in finance (%s)", lang => {
-    const items = patientWorkspaceNavigation("ceo", lang, t(lang));
-    expect([...new Set(items.map(item => item.group))]).toEqual(["patient", "medicine", "coordination", "finance"]);
-    expect(new Set(items.map(item => item.key)).size).toBe(items.length);
-    expect(items.filter(item => item.group === "finance").map(item => item.key)).toEqual(["finance", "billing", "invoices", "contracts"]);
-    expect(items.every(item => item.label && item.groupLabel)).toBe(true);
+  it.each(["ru", "de"] as const)(
+    "consolidates the sidebar into 7 structured items across 3 groups (%s)",
+    (lang) => {
+      const items = patientWorkspaceNavigation("ceo", lang, t(lang));
+      expect(items).toHaveLength(7);
+      expect([...new Set(items.map((item) => item.group))]).toEqual([
+        "work",
+        "medical",
+        "finance_team",
+      ]);
+      expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+      expect(items.map((item) => item.key)).toEqual([
+        "profile",
+        "orders",
+        "appointments",
+        "clinical",
+        "documents",
+        "invoices",
+        "relations",
+      ]);
+      expect(items.every((item) => item.label && item.groupLabel)).toBe(true);
+    },
+  );
+
+  it("highlights the finance and team hubs for all consolidated sub-tabs", () => {
+    const items = patientWorkspaceNavigation("ceo", "ru", t("ru"));
+    const financeHub = items.find((item) => item.key === "invoices")!;
+    const teamHub = items.find((item) => item.key === "relations")!;
+
+    for (const tab of ["invoices", "billing", "finance", "contracts"]) {
+      expect(isPatientFinanceHubTab(tab)).toBe(true);
+      expect(patientNavItemMatchesTab(financeHub, tab)).toBe(true);
+      expect(patientNavItemMatchesTab(teamHub, tab)).toBe(false);
+    }
+
+    for (const tab of ["relations", "curators", "workflow", "timeline"]) {
+      expect(isPatientTeamHubTab(tab)).toBe(true);
+      expect(patientNavItemMatchesTab(teamHub, tab)).toBe(true);
+      expect(patientNavItemMatchesTab(financeHub, tab)).toBe(false);
+    }
   });
-  it.each(["ceo", "ceo_assistant", "patient_manager", "billing", "it_admin", "doctor", "lab", "partner", undefined])("matches financial API access for %s, including direct links", role => {
-    const allowed = ["ceo", "ceo_assistant", "patient_manager", "billing"].includes(role ?? "");
+
+  it.each([
+    "ceo",
+    "ceo_assistant",
+    "patient_manager",
+    "billing",
+    "it_admin",
+    "doctor",
+    "lab",
+    "partner",
+    undefined,
+  ])("matches financial API access for %s, including direct links", (role) => {
+    const allowed = [
+      "ceo",
+      "ceo_assistant",
+      "patient_manager",
+      "billing",
+    ].includes(role ?? "");
     expect(canViewPatientFinanceSurface(role)).toBe(allowed);
-    expect(patientWorkspaceNavigation(role, "ru", t("ru")).some(item => item.key === "finance")).toBe(allowed);
-    expect(normalizePatientDetailTab("finance", { canViewFinance: allowed, canViewInvoices: true, canViewDocuments: true, canViewContracts: true, canViewOperationalSurface: true })).toBe(allowed ? "finance" : "profile");
-    expect(normalizePatientDetailTab("billing", { canViewFinance: true, canViewInvoices: allowed, canViewDocuments: true, canViewContracts: true, canViewOperationalSurface: true })).toBe(allowed ? "billing" : "profile");
+    const hasFinanceHub = patientWorkspaceNavigation(role, "ru", t("ru")).some(
+      (item) => isPatientFinanceHubTab(item.key),
+    );
+    expect(hasFinanceHub).toBe(allowed);
+    expect(
+      normalizePatientDetailTab("finance", {
+        canViewFinance: allowed,
+        canViewInvoices: true,
+        canViewDocuments: true,
+        canViewContracts: true,
+        canViewOperationalSurface: true,
+      }),
+    ).toBe(allowed ? "finance" : "profile");
+    expect(
+      normalizePatientDetailTab("billing", {
+        canViewFinance: true,
+        canViewInvoices: allowed,
+        canViewDocuments: true,
+        canViewContracts: true,
+        canViewOperationalSurface: true,
+      }),
+    ).toBe(allowed ? "billing" : "profile");
   });
-  it("lists appointments for the concierge but not orders or the timeline", () => {
-    const keys = patientWorkspaceNavigation("concierge", "ru", t("ru")).map(item => item.key);
+
+  it("lists appointments for the concierge but not orders", () => {
+    const keys = patientWorkspaceNavigation("concierge", "ru", t("ru")).map(
+      (item) => item.key,
+    );
     expect(keys).toContain("appointments");
     expect(keys).not.toContain("orders");
-    expect(keys).not.toContain("timeline");
+    expect(keys).not.toContain("invoices");
   });
 });

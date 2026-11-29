@@ -212,23 +212,28 @@ async function deriveDecryptionKey(
   const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, [
     "deriveKey",
   ]);
+  // Per-message key (derived with this message's unique 16-byte salt). Making
+  // it extractable allows handing ONLY this single message's K_msg to the
+  // server during legacy rescue so the server cryptographically verifies the
+  // AES-GCM tag before replacing e2e_ciphertext, without ever exposing the
+  // user's ECDH private key or any other message's key.
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: toBufferSource(salt), info: HKDF_INFO },
     hkdfKey,
     { name: "AES-GCM", length: 256 },
-    false,
+    true,
     ["decrypt"],
   );
 }
 
-async function decryptEnvelopeBytes(
+async function decryptEnvelopeBytesWithKey(
   ciphertextBase64: string,
   nonceBase64: string,
   saltBase64: string,
   algorithm: string,
   myKey: MessageKeyRecord,
   peerKey: MessageKeyEnvelope,
-) {
+): Promise<{ bytes: Uint8Array; keyBase64: string }> {
   if (algorithm !== CHAT_E2E_ALGORITHM) {
     throw new Error("Unsupported E2E algorithm");
   }
@@ -242,7 +247,11 @@ async function decryptEnvelopeBytes(
     aesKey,
     base64ToBytes(ciphertextBase64),
   );
-  return new Uint8Array(plaintext);
+  const rawKey = new Uint8Array(await crypto.subtle.exportKey("raw", aesKey));
+  return {
+    bytes: new Uint8Array(plaintext),
+    keyBase64: bytesToBase64(rawKey),
+  };
 }
 
 function isNotFoundError(error: unknown) {
@@ -368,11 +377,11 @@ export async function getLocalMessageKey(ownerUserId: string, fingerprint: strin
   return getStoredKey(ownerUserId, fingerprint);
 }
 
-export async function decryptMessageFromPeer(
+export async function decryptMessageFromPeerWithKey(
   envelope: E2EMessageEnvelope,
   myKey: MessageKeyRecord,
   peerKey: MessageKeyEnvelope,
-) {
+): Promise<{ text: string; keyBase64: string }> {
   if (
     !envelope.e2e_ciphertext ||
     !envelope.e2e_nonce ||
@@ -381,7 +390,7 @@ export async function decryptMessageFromPeer(
   ) {
     throw new Error("Incomplete E2E envelope");
   }
-  const plaintext = await decryptEnvelopeBytes(
+  const { bytes, keyBase64 } = await decryptEnvelopeBytesWithKey(
     envelope.e2e_ciphertext,
     envelope.e2e_nonce,
     envelope.e2e_salt,
@@ -389,15 +398,24 @@ export async function decryptMessageFromPeer(
     myKey,
     peerKey,
   );
-  return new TextDecoder().decode(plaintext);
+  return { text: new TextDecoder().decode(bytes), keyBase64 };
 }
 
-export async function decryptAttachmentFromPeer(
+export async function decryptMessageFromPeer(
+  envelope: E2EMessageEnvelope,
+  myKey: MessageKeyRecord,
+  peerKey: MessageKeyEnvelope,
+) {
+  const { text } = await decryptMessageFromPeerWithKey(envelope, myKey, peerKey);
+  return text;
+}
+
+export async function decryptAttachmentFromPeerWithKey(
   envelope: E2EAttachmentEnvelope,
   ciphertext: Uint8Array,
   myKey: MessageKeyRecord,
   peerKey: MessageKeyEnvelope,
-) {
+): Promise<{ bytes: Uint8Array; keyBase64: string }> {
   if (!(ciphertext instanceof Uint8Array) || ciphertext.length === 0) {
     throw new Error("Missing E2E attachment ciphertext");
   }
@@ -408,7 +426,7 @@ export async function decryptAttachmentFromPeer(
   ) {
     throw new Error("Incomplete E2E attachment envelope");
   }
-  return decryptEnvelopeBytes(
+  return decryptEnvelopeBytesWithKey(
     bytesToBase64(ciphertext),
     envelope.attachment_e2e_nonce,
     envelope.attachment_e2e_salt,
@@ -416,4 +434,14 @@ export async function decryptAttachmentFromPeer(
     myKey,
     peerKey,
   );
+}
+
+export async function decryptAttachmentFromPeer(
+  envelope: E2EAttachmentEnvelope,
+  ciphertext: Uint8Array,
+  myKey: MessageKeyRecord,
+  peerKey: MessageKeyEnvelope,
+) {
+  const { bytes } = await decryptAttachmentFromPeerWithKey(envelope, ciphertext, myKey, peerKey);
+  return bytes;
 }

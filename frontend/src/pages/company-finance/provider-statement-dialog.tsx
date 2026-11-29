@@ -16,6 +16,7 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { localizeCompanyFinanceError } from "./errors";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
 
 import { fetchCompanyProviderStatement } from "./data";
@@ -138,7 +139,7 @@ export function ProviderStatementDialog({
       })
       .catch((requestError: unknown) => {
         if (!active) return;
-        setError(requestError instanceof Error ? requestError.message : text.loadFailed);
+        setError(localizeCompanyFinanceError(requestError, lang, text.loadFailed, filterCurrency || "EUR"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -146,7 +147,7 @@ export function ProviderStatementDialog({
     return () => {
       active = false;
     };
-  }, [from, to, filterCurrency, providerId, reloadToken, text.loadFailed]);
+  }, [from, to, filterCurrency, lang, providerId, reloadToken, text.loadFailed]);
 
   const currency = statement?.currency ?? filters.currency ?? "EUR";
   const closingBalance = Number(statement?.summary.closing_balance ?? 0);

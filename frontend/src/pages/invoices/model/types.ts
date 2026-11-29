@@ -422,7 +422,21 @@ export type PayerRelationOption = {
   is_default_payer?: boolean;
 };
 
+export type InvoiceMollieIssue = {
+  id: string;
+  mollie_id: string;
+  status: string;
+  amount_gross: string;
+  currency: string;
+  booking_problem: string | null;
+  amount_refunded: string;
+  amount_charged_back: string;
+  updated_at: string;
+};
+
 export type InvoiceItem = {
+  /** Staff-only Mollie payments needing billing review (unbooked, chargeback, external refund). */
+  mollie_issues?: InvoiceMollieIssue[];
   /** Days a release without a due date adds to the invoice date. */
   payment_term_days?: number;
   /** Money noted on the draft as received before the invoice. */

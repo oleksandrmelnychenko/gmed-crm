@@ -33,6 +33,23 @@ describe("money-relevant confirmations and refusals name their facts", () => {
     expect(
       invoiceReleaseWarningText({ code: "advance_recipient_mismatch", advances }, "ru"),
     ).toContain("Затронутые авансы: INV-20261012-0005");
+
+    const usdAdvances = [
+      { ...advances[0], currency: "USD" },
+    ];
+    expect(
+      localizeInvoiceError(
+        {
+          code: "advance_recipient_mismatch",
+          body: { error: "advance_recipient_mismatch", details: { advances: usdAdvances } },
+        },
+        "de",
+        "x",
+      ),
+    ).toMatch(/bezahlt 214,20\s\$/);
+    expect(
+      invoiceReleaseWarningText({ code: "advance_recipient_mismatch", advances }, "ru", "CHF"),
+    ).toMatch(/оплачено 214,20\sCHF/);
   });
 
   it("says until when the previous dunning letter runs (QA D2-06)", () => {
@@ -87,7 +104,26 @@ describe("localizeInvoiceError", () => {
     const ru = localizeInvoiceError(error, "ru", "Ошибка");
     expect(ru).toContain("Касса");
     expect(ru).toContain("30,00");
+    expect(ru).toContain("€");
     expect(localizeInvoiceError(error, "de", "Fehler")).toContain("Kasse");
+
+    const chfBodyError = Object.assign(new Error("A cash account cannot go below zero"), {
+      code: "cash_account_insufficient_balance",
+      body: { error: "cash_account_insufficient_balance", available_balance: "30", currency: "CHF" },
+    });
+    expect(localizeInvoiceError(chfBodyError, "ru", "Ошибка")).toContain("CHF");
+    expect(localizeInvoiceError(chfBodyError, "ru", "Ошибка")).not.toContain("€");
+    expect(localizeInvoiceError(error, "de", "Fehler", "CHF")).toContain("CHF");
+    expect(localizeInvoiceError(error, "de", "Fehler", "CHF")).not.toContain("€");
+  });
+
+  it("localizes credit_note_external_invoice_rebilled in RU and DE", () => {
+    const error = {
+      code: "credit_note_external_invoice_rebilled",
+      body: { error: "credit_note_external_invoice_rebilled" },
+    };
+    expect(localizeInvoiceError(error, "ru", "x")).toContain("повторно перевыставлен");
+    expect(localizeInvoiceError(error, "de", "x")).toContain("erneut weiterberechnet");
   });
 
   it("says a credit note was already reversed in the UI language", () => {

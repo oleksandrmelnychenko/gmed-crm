@@ -28,6 +28,14 @@ describe("patient finance periods", () => {
     const [period] = buildPatientFinancePeriods(statement(rows, "0", "35"), { from: "2026-09-01", to: "2026-09-30" });
     expect(period).toMatchObject({ invoices: 8500n, payments: 7000n, refunds: 1000n, adjustments: 1000n, closing: 3500n });
   });
+  it("reduces invoices (not adjustments) when a cancelled invoice produces a storno movement", () => {
+    const rows = [
+      movement("invoice", "2026-10-01", "250.00"),
+      movement("storno", "2026-10-05", "0", "250.00"),
+    ];
+    const [period] = buildPatientFinancePeriods(statement(rows, "0", "0"), { from: "2026-10-01", to: "2026-10-31" });
+    expect(period).toMatchObject({ invoices: 0n, payments: 0n, refunds: 0n, adjustments: 0n, closing: 0n });
+  });
   it("keeps a credit transfer between invoices out of payments and refunds (QA D3-05)", () => {
     const rows = [movement("invoice", "2026-10-01", "100"), movement("payment", "2026-10-02", "0", "130"),
       movement("credit_transfer_out", "2026-10-03", "30"), movement("credit_transfer_in", "2026-10-03", "0", "30")];

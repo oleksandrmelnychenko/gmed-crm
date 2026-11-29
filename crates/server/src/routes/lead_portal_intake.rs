@@ -7366,6 +7366,13 @@ pub(crate) async fn store_my_upload(
         if upload_kind == UploadKind::SelfFundsProof && !pays_himself(&mut tx, lead_id).await? {
             return Ok(None);
         }
+        if upload_kind == UploadKind::RelationshipProof
+            && !lead_payer::load_declaration(&mut tx, lead_id)
+                .await?
+                .is_some_and(|payer| payer.is_third_party())
+        {
+            return Ok(None);
+        }
         // The person may have been removed meanwhile; a parent staff entered
         // gets the row the file is linked to.
         if let Some((representative_id, _)) = &representative

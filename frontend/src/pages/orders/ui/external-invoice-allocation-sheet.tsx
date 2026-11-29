@@ -29,6 +29,94 @@ type ExternalInvoiceAllocationSheetProps = {
   onChanged: () => void | Promise<void>;
 };
 
+const ALLOCATION_ERROR_MESSAGES: Record<string, [de: string, ru: string]> = {
+  "insufficient permissions": [
+    "Für diese Aktion fehlen die Berechtigungen.",
+    "Недостаточно прав для этого действия.",
+  ],
+  forbidden: [
+    "Für diese Aktion fehlen die Berechtigungen.",
+    "Недостаточно прав для этого действия.",
+  ],
+  "external invoice not found": [
+    "Die Eingangsrechnung wurde nicht gefunden. Seite neu laden.",
+    "Входящий счёт не найден. Обновите страницу.",
+  ],
+  "failed to load invoice allocations": [
+    "Die Zuordnungen konnten nicht geladen werden.",
+    "Не удалось загрузить распределения.",
+  ],
+  "positive allocation amount is required": [
+    "Bitte einen positiven Zuordnungsbetrag angeben.",
+    "Укажите положительную сумму распределения.",
+  ],
+  "request_id was already used for another receivable allocation": [
+    "Diese Anfrage wurde bereits mit anderen Angaben gesendet. Bitte erneut versuchen.",
+    "Этот запрос уже был отправлен с другими параметрами. Повторите попытку.",
+  ],
+  "external invoice has no allocatable patient receivable": [
+    "Diese Eingangsrechnung hat keine zuordenbare Patientenforderung (storniert oder nicht weiterberechenbar).",
+    "У этого входящего счёта нет суммы к распределению (счёт отменён или не перевыставляется пациенту).",
+  ],
+  "patient invoice not found": [
+    "Die Patientenrechnung wurde nicht gefunden. Seite neu laden.",
+    "Счёт пациента не найден. Обновите данные.",
+  ],
+  "invoices must share order, patient and currency": [
+    "Eingangs- und Patientenrechnung müssen zu demselben Auftrag, Patienten und derselben Währung gehören.",
+    "Входящий счёт и счёт пациента должны относиться к одному заказу, пациенту и валюте.",
+  ],
+  "patient invoice is not eligible for allocation": [
+    "Diese Patientenrechnung kann nicht zugeordnet werden (Entwurf, storniert oder Anzahlungsrechnung).",
+    "Этот счёт пациента нельзя использовать для распределения (черновик, отменён или авансовый счёт).",
+  ],
+  "allocation exceeds remaining external receivable": [
+    "Der Betrag übersteigt die noch offene Forderung der Eingangsrechnung.",
+    "Сумма превышает оставшееся требование по входящему счёту.",
+  ],
+  "allocation exceeds adjusted patient invoice total": [
+    "Der Betrag übersteigt die verfügbare Summe der Patientenrechnung.",
+    "Сумма превышает доступную сумму счёта пациента.",
+  ],
+  "allocation conflicts with current balances": [
+    "Die Zuordnung steht im Konflikt mit den aktuellen Salden. Bitte neu laden und erneut versuchen.",
+    "Распределение противоречит текущим балансам. Обновите данные и повторите попытку.",
+  ],
+  "failed to allocate receivable": [
+    "Die Zuordnung konnte nicht gespeichert werden.",
+    "Не удалось сохранить распределение.",
+  ],
+  "reversal note is required": [
+    "Bitte geben Sie einen Grund für die Stornierung an.",
+    "Укажите причину сторнирования.",
+  ],
+  "active allocation not found": [
+    "Aktive Zuordnung nicht gefunden (möglicherweise bereits storniert).",
+    "Активное распределение не найдено (возможно, оно уже сторнировано).",
+  ],
+  "failed to reverse allocation": [
+    "Die Zuordnung konnte nicht storniert werden.",
+    "Не удалось сторнировать распределение.",
+  ],
+};
+
+export function localizeExternalInvoiceAllocationError(
+  error: unknown,
+  lang: string,
+  fallback: string,
+): string {
+  const de = lang === "de";
+  const status = error && typeof error === "object" && "status" in error
+    ? (error as { status?: unknown }).status
+    : undefined;
+  const rawMessage = error instanceof Error ? error.message.trim() : "";
+  const matched =
+    ALLOCATION_ERROR_MESSAGES[rawMessage.toLowerCase()]
+    ?? (status === 403 ? ALLOCATION_ERROR_MESSAGES["insufficient permissions"] : undefined);
+  if (matched) return de ? matched[0] : matched[1];
+  return rawMessage || fallback;
+}
+
 function suggestedAmount(workspace: ExternalInvoiceAllocationWorkspace, invoiceId: string) {
   const candidate = workspace.candidate_invoices.find((item) => item.id === invoiceId);
   const remaining = Number(workspace.remaining_receivable_gross);
@@ -68,11 +156,13 @@ export function ExternalInvoiceAllocationSheet({
       setAmountGross(suggestedAmount(next, nextInvoiceId));
     } catch (loadError) {
       setError(
-        loadError instanceof Error
-          ? loadError.message
-          : lang === "de"
+        localizeExternalInvoiceAllocationError(
+          loadError,
+          lang,
+          lang === "de"
             ? "Die Zuordnungen konnten nicht geladen werden."
             : "Не удалось загрузить распределения.",
+        ),
       );
     } finally {
       setLoading(false);
@@ -120,12 +210,20 @@ export function ExternalInvoiceAllocationSheet({
       await load();
       await onChanged();
     } catch (saveError) {
-      setError(
+      if (
         saveError instanceof Error
-          ? saveError.message
-          : lang === "de"
+        && saveError.message.toLowerCase().includes("request_id was already used")
+      ) {
+        setAllocationRequestId(crypto.randomUUID());
+      }
+      setError(
+        localizeExternalInvoiceAllocationError(
+          saveError,
+          lang,
+          lang === "de"
             ? "Die Zuordnung konnte nicht gespeichert werden."
             : "Не удалось сохранить распределение.",
+        ),
       );
     } finally {
       setBusy(false);
@@ -156,11 +254,13 @@ export function ExternalInvoiceAllocationSheet({
       await onChanged();
     } catch (reverseError) {
       setError(
-        reverseError instanceof Error
-          ? reverseError.message
-          : lang === "de"
+        localizeExternalInvoiceAllocationError(
+          reverseError,
+          lang,
+          lang === "de"
             ? "Die Zuordnung konnte nicht storniert werden."
             : "Не удалось сторнировать распределение.",
+        ),
       );
     } finally {
       setBusy(false);
@@ -320,10 +420,24 @@ export function ExternalInvoiceAllocationSheet({
                                 </p>
                               </div>
                               <div className="flex items-center gap-2">
-                                <StatusBadge tone={allocation.is_effective ? "success" : "neutral"}>
+                                <StatusBadge
+                                  tone={
+                                    allocation.is_effective
+                                      ? "success"
+                                      : allocation.reversed_at
+                                        ? "neutral"
+                                        : allocation.invoice_status === "draft"
+                                          ? "warning"
+                                          : "neutral"
+                                  }
+                                >
                                   {allocation.is_effective
                                     ? lang === "de" ? "Aktiv" : "Активно"
-                                    : lang === "de" ? "Storniert" : "Сторнировано"}
+                                    : allocation.reversed_at
+                                      ? lang === "de" ? "Storniert" : "Сторнировано"
+                                      : allocation.invoice_status === "draft"
+                                        ? lang === "de" ? "Entwurf" : "Черновик"
+                                        : lang === "de" ? "Inaktiv" : "Неактивно"}
                                 </StatusBadge>
                                 <span className="text-sm font-semibold">
                                   {formatMoneyAmount(allocation.amount_gross, currency)}

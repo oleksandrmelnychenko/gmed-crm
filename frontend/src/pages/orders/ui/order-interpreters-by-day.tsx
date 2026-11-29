@@ -122,7 +122,7 @@ export function OrderInterpretersByDay({
   };
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [conflictState, setConflicts] = useState<{
-    interpreterId: string;
+    key: string;
     hints: Record<string, string>;
   } | null>(null);
   const [suggestions, setSuggestions] = useState<{
@@ -174,18 +174,42 @@ export function OrderInterpretersByDay({
     onEmptyChange?.(noDays);
   }, [noDays, onEmptyChange]);
   const sheetDay = sheet ? days.find((day) => day.date === sheet.date) ?? null : null;
-  const suggestionTarget = sheetDay?.appointments.find(
-    (appointment) => sheet?.selected.includes(appointment.id),
+  const selectedDayAppointments = useMemo(
+    () =>
+      sheetDay && sheet
+        ? sheetDay.appointments.filter((appointment) => sheet.selected.includes(appointment.id))
+        : [],
+    [sheet, sheetDay],
   );
+  const suggestionKey = selectedDayAppointments.map((appointment) => appointment.id).join(",");
 
-  // Ranked interpreters (language, history with the patient) for the day.
+  // Ranked interpreters (language, history with the patient) across ALL
+  // selected visits of the day so busy status reflects any overlap on the day.
   useEffect(() => {
-    if (!suggestionTarget) return;
+    if (selectedDayAppointments.length === 0) return;
     let cancelled = false;
-    const key = suggestionTarget.id;
-    fetchInterpreterSuggestions(key)
-      .then((items) => {
-        if (!cancelled) setSuggestions({ key, items });
+    const key = suggestionKey;
+    Promise.all(
+      selectedDayAppointments.map((appointment) => fetchInterpreterSuggestions(appointment.id)),
+    )
+      .then((lists) => {
+        if (cancelled) return;
+        const primary = lists[0] ?? [];
+        const busyIds = new Set<string>();
+        for (const list of lists) {
+          for (const item of list) {
+            if (item.is_busy) busyIds.add(item.interpreter_id);
+          }
+        }
+        const merged = primary
+          .map((item) => (busyIds.has(item.interpreter_id) ? { ...item, is_busy: true } : item))
+          .sort(
+            (left, right) =>
+              Number(left.is_busy) - Number(right.is_busy) ||
+              right.score - left.score ||
+              left.interpreter_name.localeCompare(right.interpreter_name),
+          );
+        setSuggestions({ key, items: merged });
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -199,16 +223,23 @@ export function OrderInterpretersByDay({
     return () => {
       cancelled = true;
     };
-  }, [suggestionTarget]);
+  }, [selectedDayAppointments, suggestionKey]);
 
   // Overlaps of the chosen interpreter, shown beside each row of the day.
   const conflictTargets = useMemo(() => {
-    if (!sheet?.interpreterId || !sheetDay || !patientId) return [];
-    return sheetDay.appointments.filter((appointment) => sheet.selected.includes(appointment.id));
-  }, [patientId, sheet?.interpreterId, sheet?.selected, sheetDay]);
+    if (!sheet?.interpreterId || !patientId) return [];
+    return selectedDayAppointments;
+  }, [patientId, selectedDayAppointments, sheet?.interpreterId]);
+  const conflictKey = sheet?.interpreterId
+    ? `${sheet.interpreterId}:${conflictTargets.map((item) => item.id).join(",")}`
+    : "";
   useEffect(() => {
-    if (!sheet?.interpreterId || !patientId || conflictTargets.length === 0) return;
+    if (!sheet?.interpreterId || !patientId || conflictTargets.length === 0) {
+      setConflicts(null);
+      return;
+    }
     let cancelled = false;
+    const key = conflictKey;
     const interpreterId = sheet.interpreterId;
     Promise.all(
       conflictTargets.map((appointment) =>
@@ -228,14 +259,14 @@ export function OrderInterpretersByDay({
     ).then((entries) => {
       if (cancelled) return;
       setConflicts({
-        interpreterId,
+        key,
         hints: Object.fromEntries(entries.filter(([, hint]) => hint)),
       });
     });
     return () => {
       cancelled = true;
     };
-  }, [conflictItemTitle, conflictTargets, patientId, sheet?.interpreterId]);
+  }, [conflictItemTitle, conflictKey, conflictTargets, patientId, sheet?.interpreterId]);
 
   // Nothing to staff yet: the appointment list above already says so.
   if (!enabled || noDays) return null;
@@ -246,7 +277,10 @@ export function OrderInterpretersByDay({
     setConflicts(null);
     setSuggestions(null);
     const booked = day.appointments.find(
-      (appointment) => canTakeInterpreter(appointment) && appointment.interpreter_id,
+      (appointment) =>
+        canTakeInterpreter(appointment) &&
+        appointment.interpreter_id &&
+        appointment.interpreter_response !== "declined",
     );
     setSheet({
       date: day.date ?? "",
@@ -327,13 +361,16 @@ export function OrderInterpretersByDay({
     if (sheet?.interpreterId) void save(sheet.interpreterId);
   };
 
-  // Hints of a previously chosen interpreter are not shown for another one.
+  // Hints of a previously chosen interpreter or selection are not shown for another one.
   const conflicts =
-    sheet?.interpreterId && conflictState?.interpreterId === sheet.interpreterId
+    conflictKey && conflictState?.key === conflictKey
       ? conflictState.hints
       : {};
   const suggestionItems =
-    suggestions && suggestionTarget && suggestions.key === suggestionTarget.id ? suggestions : null;
+    suggestions && suggestionKey && suggestions.key === suggestionKey ? suggestions : null;
+  const hasAssignedSelected = selectedDayAppointments.some(
+    (appointment) => Boolean(appointment.interpreter_id),
+  );
 
   return (
     <div data-testid="order-interpreters-by-day" className="overflow-hidden rounded-xl border border-border bg-card">
@@ -378,7 +415,7 @@ export function OrderInterpretersByDay({
               variant="outline"
               size="sm"
               className="h-8 rounded-lg"
-              disabled={busy || !sheet || sheet.selected.length === 0}
+              disabled={busy || !sheet || sheet.selected.length === 0 || !hasAssignedSelected}
               onClick={() => setConfirmRemove(true)}
             >
               {tx("Снять переводчика", "Dolmetscher entfernen")}
@@ -457,7 +494,7 @@ export function OrderInterpretersByDay({
             <InterpreterSuggestionsPanel
               suggestions={suggestionItems?.items ?? []}
               selectedInterpreterId={sheet.interpreterId}
-              loading={!suggestionItems}
+              loading={Boolean(suggestionKey) && !suggestionItems}
               error={suggestionItems?.error}
               onSelect={chooseInterpreter}
             />
@@ -561,7 +598,8 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                 && appointment.status !== "completed"
                 && appointment.status !== "cancelled"
                 && Boolean(appointment.interpreter_name)
-                && (appointment.interpreter_response === "pending"
+                && (appointment.interpreter_response == null
+                  || appointment.interpreter_response === "pending"
                   || appointment.interpreter_response === "discussion_requested");
               return (
                 <li

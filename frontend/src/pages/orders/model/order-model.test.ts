@@ -15,6 +15,7 @@ import {
   leistungLineAmounts,
   leistungVatLabel,
   orderProcessGatesToForm,
+  orderServiceTariff,
   sumLeistungGross,
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
@@ -297,5 +298,26 @@ describe("position tax profile (owner 2026-11-19)", () => {
   it("takes the VAT rate of a picked profile", () => {
     expect(withTaxProfile({ ...blankLeistungForm(), vatRate: "7" }, "std", profiles)).toMatchObject({ taxProfileId: "std", vatRate: "19" });
     expect(withTaxProfile(blankLeistungForm(), "", profiles).taxProfileId).toBe("");
+  });
+
+  it("carries the order tariff's tax profile and discount to subsequent lines of the same service", () => {
+    const existing = {
+      id: "l1",
+      agency_service_id: "svc-1",
+      agency_service_price_version_id: "pv-1",
+      status: "planned",
+      is_cost_passthrough: false,
+      unit_price_snapshot: "120",
+      vat_rate_snapshot: "0",
+      discount_percent: "15",
+      tax_profile_id: "tp-0",
+    } as Leistung;
+    expect(orderServiceTariff([existing], "svc-1")).toEqual({
+      priceVersionId: "pv-1",
+      unitPrice: "120",
+      vatRate: "0",
+      discountPercent: "15",
+      taxProfileId: "tp-0",
+    });
   });
 });

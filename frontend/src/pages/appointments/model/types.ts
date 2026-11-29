@@ -628,6 +628,7 @@ export type FiltersState = {
   carePathKind: string;
   status: string;
   patientId: string;
+  orderId?: string;
   providerId: string;
   providerTaxonomyNodeId: string;
   doctorId: string;

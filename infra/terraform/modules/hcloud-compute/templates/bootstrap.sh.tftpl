@@ -52,7 +52,20 @@ systemctl enable --now unattended-upgrades
 #    indistinguishable from the host being down.
 # ---------------------------------------------------------------------------
 if ! command -v docker >/dev/null 2>&1; then
-  curl -fsSL https://get.docker.com | sh
+  install -m 0755 -d /etc/apt/keyrings
+  curl --proto =https --tlsv1.2 -fsSL https://download.docker.com/linux/ubuntu/gpg \
+    -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  . /etc/os-release
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $${VERSION_CODENAME} stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y --no-install-recommends \
+    docker-ce \
+    docker-ce-cli \
+    containerd.io \
+    docker-buildx-plugin \
+    docker-compose-plugin
 fi
 
 mkdir -p /etc/docker
@@ -300,10 +313,19 @@ apt-get install -y --no-install-recommends age
 SOPS_VERSION="v3.9.4"
 ARCH="$(dpkg --print-architecture)"
 if [[ ! -x /usr/local/bin/sops ]] || ! /usr/local/bin/sops --version | grep -q "$${SOPS_VERSION#v}"; then
-  curl -fsSL \
-    "https://github.com/getsops/sops/releases/download/$${SOPS_VERSION}/sops-$${SOPS_VERSION}.linux.$${ARCH}" \
-    -o /usr/local/bin/sops
-  chmod +x /usr/local/bin/sops
+  (
+    SOPS_TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$SOPS_TMP_DIR"' EXIT
+    cd "$SOPS_TMP_DIR"
+    SOPS_BIN="sops-$${SOPS_VERSION}.linux.$${ARCH}"
+    curl --proto =https --tlsv1.2 -fsSLO \
+      "https://github.com/getsops/sops/releases/download/$${SOPS_VERSION}/$${SOPS_BIN}"
+    curl --proto =https --tlsv1.2 -fsSLO \
+      "https://github.com/getsops/sops/releases/download/$${SOPS_VERSION}/sops-$${SOPS_VERSION}.checksums.txt"
+    grep " $${SOPS_BIN}$" "sops-$${SOPS_VERSION}.checksums.txt" > sops.checksum
+    sha256sum -c sops.checksum
+    install -o root -g root -m 755 "$${SOPS_BIN}" /usr/local/bin/sops
+  )
 fi
 
 # ===========================================================================

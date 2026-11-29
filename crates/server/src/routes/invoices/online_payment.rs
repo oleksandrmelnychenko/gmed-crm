@@ -119,15 +119,26 @@ pub(crate) struct OnlineReceipt<'a> {
     pub amount_gross: Decimal,
     pub reference: &'a str,
     pub paid_at: DateTime<Utc>,
+    pub amount_refunded: Decimal,
+    pub amount_charged_back: Decimal,
 }
 
-/// Books a paid Mollie payment on its invoice once. `Ok(None)` when it was
-/// booked before (another webhook call or the return page) or the invoice
-/// takes no payments any more (logged and audited for billing).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BookingResult {
+    /// Newly booked on the invoice.
+    Booked(Uuid),
+    /// Already booked by an earlier sync or webhook.
+    AlreadyBooked,
+    /// The invoice is cancelled or draft and cannot take payments.
+    InvoiceClosed,
+}
+
+/// Books a paid Mollie payment on its invoice once, atomically marking the
+/// `mollie_payments` row `paid` together with `payment_transaction_id`.
 pub(crate) async fn book_mollie_payment(
     state: &AppState,
     receipt: &OnlineReceipt<'_>,
-) -> Result<Option<Uuid>, axum::response::Response> {
+) -> Result<BookingResult, axum::response::Response> {
     let failed = |error: sqlx::Error, step: &str| {
         tracing::error!(%error, step, payment = %receipt.mollie_payment_row_id, "book mollie payment");
         err(
@@ -149,7 +160,7 @@ pub(crate) async fn book_mollie_payment(
     .await
     .map_err(|e| failed(e, "lock mollie payment"))?
     else {
-        return Ok(None);
+        return Ok(BookingResult::AlreadyBooked);
     };
     if online
         .get::<Option<Uuid>, _>("payment_transaction_id")
@@ -159,7 +170,7 @@ pub(crate) async fn book_mollie_payment(
             .commit()
             .await
             .map_err(|e| failed(e, "commit"))?;
-        return Ok(None);
+        return Ok(BookingResult::AlreadyBooked);
     }
     let invoice_id: Uuid = online.get("invoice_id");
     // The patient who paid in the portal; for a pay link (no sign-in) the
@@ -248,21 +259,25 @@ pub(crate) async fn book_mollie_payment(
                 invoice_id,
                 receipt.reference,
                 "invoice_closed",
+                Some("paid"),
             )
             .await;
-            return Ok(None);
+            return Ok(BookingResult::InvoiceClosed);
         }
         Err(response) => return Err(response),
     };
     sqlx::query(
         r#"UPDATE mollie_payments
-           SET payment_transaction_id = $2, paid_at = $3, booking_problem = NULL,
-               updated_at = now()
+           SET status = 'paid', payment_transaction_id = $2, paid_at = $3,
+               booking_problem = NULL, amount_refunded = $4, amount_charged_back = $5,
+               last_synced_at = now(), updated_at = now()
            WHERE id = $1"#,
     )
     .bind(receipt.mollie_payment_row_id)
     .bind(payment_id)
     .bind(receipt.paid_at)
+    .bind(receipt.amount_refunded)
+    .bind(receipt.amount_charged_back)
     .execute(&mut *transaction)
     .await
     .map_err(|e| failed(e, "link mollie payment"))?;
@@ -310,7 +325,7 @@ pub(crate) async fn book_mollie_payment(
         },
     )
     .await;
-    Ok(Some(payment_id))
+    Ok(BookingResult::Booked(payment_id))
 }
 
 /// Sets `online_payment_available` on the patient's invoice payloads: Mollie

@@ -400,7 +400,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         })
         .catch((requestError: unknown) => {
           if (!active) return;
-          setError(localizeCompanyFinanceError(requestError, lang, text.loadFailed));
+          setError(localizeCompanyFinanceError(requestError, lang, text.loadFailed, filters.currency || "EUR"));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -814,7 +814,8 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       await assignAccountingEntryFinancialAccount(entryId, financialAccountId);
       setReloadToken((current) => current + 1);
     } catch (requestError) {
-      setAssignmentError(localizeCompanyFinanceError(requestError, lang, text.assignmentFailed));
+      const targetCurrency = accounts?.items.find((account) => account.id === financialAccountId)?.currency || currency;
+      setAssignmentError(localizeCompanyFinanceError(requestError, lang, text.assignmentFailed, targetCurrency));
     } finally {
       setAssignmentBusyId("");
     }

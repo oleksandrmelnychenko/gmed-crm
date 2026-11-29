@@ -133,6 +133,34 @@ export function isValidForceNote(note: string) {
   return note.trim().length >= FORCE_SETTLE_NOTE_MIN;
 }
 
+const SETTLEMENT_WARNING_LABELS: Record<string, [ru: string, de: string]> = {
+  order_service_amount_invalid: [
+    "Хотя бы одна услуга содержит некорректную сумму. Итоги расчёта могут быть неполными.",
+    "Mindestens eine Leistung enthält einen ungültigen Betrag. Die Abrechnungssummen sind möglicherweise unvollständig.",
+  ],
+  order_service_currency_mismatch: [
+    "Хотя бы одна услуга имеет другую валюту, чем заказ. Итоги расчёта могут быть неполными.",
+    "Mindestens eine Leistung hat eine andere Währung als der Auftrag. Die Abrechnungssummen können unvollständig sein.",
+  ],
+  external_invoice_currency_mismatch: [
+    "Хотя бы один счёт партнёра имеет другую валюту, чем заказ. Расходы третьих лиц могут быть учтены не полностью.",
+    "Mindestens eine Partnerrechnung hat eine andere Währung als der Auftrag. Fremdkosten können unvollständig berücksichtigt sein.",
+  ],
+  unmatched_invoice_lines: [
+    "Хотя бы одна строка счёта не соотносится ни с одной услугой заказа. Проверьте счета этого заказа перед закрытием расчёта.",
+    "Mindestens eine Rechnungsposition lässt sich keiner Auftragsleistung zuordnen. Prüfen Sie die Rechnungen dieses Auftrags vor dem Abschluss.",
+  ],
+};
+
+/** Translates backend warning codes of a termination settlement into RU/DE copy. */
+export function settlementWarningLabel(warning: string, lang: Lang): string {
+  const labels = SETTLEMENT_WARNING_LABELS[warning];
+  if (labels) return lang === "de" ? labels[1] : labels[0];
+  return lang === "de"
+    ? "Abweichung bei der Berechnung erkannt. Bitte prüfen Sie Leistungen und Rechnungen dieses Auftrags."
+    : "Обнаружено расхождение при расчёте. Проверьте услуги и счета этого заказа.";
+}
+
 /** User-facing message for final-invoice / settle failures. */
 export function settlementActionErrorMessage(error: unknown, lang: Lang, fallback: string) {
   const de = lang === "de";

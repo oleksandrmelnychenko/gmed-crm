@@ -3786,32 +3786,83 @@ async fn reverse_billed_reports_in_tx(
         let line_id: Option<Uuid> = report.try_get("order_leistung_id").unwrap_or_default();
         let line_status: Option<String> =
             report.try_get("order_leistung_status").unwrap_or_default();
+        if let Err(error) = sqlx::query(
+            "DELETE FROM interpreter_report_invoiced_line_consumptions WHERE report_id = $1",
+        )
+        .bind(report_id)
+        .execute(&mut **tx)
+        .await
+        {
+            tracing::error!(%error, %report_id, "clear invoiced line consumptions on report reversal");
+            discard_all(reversals).await;
+            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+        }
         let mut reversed_line = None;
         let mut credit_notes = Vec::new();
         if let Some(line_id) = line_id
             && line_status.as_deref() != Some("cancelled")
         {
-            match service_reversal::reverse_order_service_in_tx(
-                tx,
-                &service_reversal::ReverseServiceRequest {
-                    leistung_id: line_id,
-                    reason,
-                    allow_credit_note: true,
-                    actor: auth,
-                    origin: "appointment_cancellation",
-                    origin_id: Some(appointment_id),
-                },
+            let shared_with_other_reports = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM interpreter_report_invoiced_line_consumptions WHERE order_leistung_id = $1)",
             )
+            .bind(line_id)
+            .fetch_one(&mut **tx)
             .await
-            {
-                Ok(reversal) => {
-                    reversed_line = Some(line_id);
-                    credit_notes = reversal.credit_notes_json();
-                    reversals.push(reversal);
-                }
-                Err(response) => {
+            .unwrap_or(false);
+            if shared_with_other_reports {
+                // Keep the shared pre-invoiced pool line intact for the other
+                // approved reports consuming it; hand off its representative
+                // report link to another remaining consumer (or NULL).
+                let replacement_report: Option<Uuid> = sqlx::query_scalar(
+                    r#"SELECT c.report_id
+                       FROM interpreter_report_invoiced_line_consumptions c
+                       WHERE c.order_leistung_id = $1
+                         AND NOT EXISTS (
+                             SELECT 1 FROM order_leistungen ol
+                             WHERE ol.source_interpreter_report_id = c.report_id
+                         )
+                       ORDER BY c.created_at, c.id
+                       LIMIT 1"#,
+                )
+                .bind(line_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .unwrap_or_default();
+                if let Err(error) = sqlx::query(
+                    "UPDATE order_leistungen SET source_interpreter_report_id = $2 WHERE id = $1",
+                )
+                .bind(line_id)
+                .bind(replacement_report)
+                .execute(&mut **tx)
+                .await
+                {
+                    tracing::error!(%error, %line_id, "reassign shared invoiced interpreter line report link");
                     discard_all(reversals).await;
-                    return Err(response);
+                    return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+                }
+            } else {
+                match service_reversal::reverse_order_service_in_tx(
+                    tx,
+                    &service_reversal::ReverseServiceRequest {
+                        leistung_id: line_id,
+                        reason,
+                        allow_credit_note: true,
+                        actor: auth,
+                        origin: "appointment_cancellation",
+                        origin_id: Some(appointment_id),
+                    },
+                )
+                .await
+                {
+                    Ok(reversal) => {
+                        reversed_line = Some(line_id);
+                        credit_notes = reversal.credit_notes_json();
+                        reversals.push(reversal);
+                    }
+                    Err(response) => {
+                        discard_all(reversals).await;
+                        return Err(response);
+                    }
                 }
             }
         }
@@ -4354,7 +4405,50 @@ pub(crate) async fn cancel_open_appointments_in_tx(
     close_terminal_appointment_artifacts_in_tx(tx, &cancelled_ids, cancelled_by).await?;
     close_auto_concierge_artifacts_in_tx(tx, &cancelled_ids, cancelled_by).await?;
     end_interpreter_links_of_cancelled_in_tx(tx, &cancelled_ids, cancelled_by).await?;
+    cancel_planned_medical_lines_for_cancelled_appointments_in_tx(tx, &cancelled_ids, cancelled_by)
+        .await?;
     Ok(cancelled_ids)
+}
+
+/// Cancels unbilled planned order lines linked directly to a cancelled medical
+/// appointment («Добавить в смету») so cancelled visits do not stay active in
+/// the order estimate; the DB trigger releases `source_medical_appointment_id`.
+async fn cancel_planned_medical_lines_for_cancelled_appointments_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    appointment_ids: &[Uuid],
+    cancelled_by: Uuid,
+) -> Result<(), axum::response::Response> {
+    if appointment_ids.is_empty() {
+        return Ok(());
+    }
+    let mut affected_orders: Vec<Uuid> = sqlx::query_scalar(
+        r#"UPDATE order_leistungen
+           SET status = 'cancelled',
+               cancelled_at = now(),
+               cancelled_by = $2,
+               cancellation_reason = 'Termin storniert'
+           WHERE source_medical_appointment_id = ANY($1)
+             AND status = 'planned'
+             AND delivered_at IS NULL
+           RETURNING order_id"#,
+    )
+    .bind(appointment_ids)
+    .bind(cancelled_by)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "cancel planned medical order lines for cancelled appointments");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    affected_orders.sort();
+    affected_orders.dedup();
+    for order_id in affected_orders {
+        if let Err(e) = crate::routes::orders::sync_order_total_estimated(tx, order_id).await {
+            tracing::error!(error = %e, %order_id, "sync order total after cancelling visit line");
+            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+        }
+    }
+    Ok(())
 }
 
 /// The interpreters of cancelled appointments keep their patient link only
@@ -5727,6 +5821,23 @@ async fn delete_appointment(
         }
     };
 
+    if let Err(error) = sqlx::query(
+        r#"DELETE FROM interpreter_report_invoiced_line_consumptions
+           WHERE report_id IN (
+               SELECT id FROM interpreter_reports WHERE appointment_id = $1
+           )"#,
+    )
+    .bind(apt_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %error, appointment_id = %apt_id, "clear interpreter invoiced consumptions before appointment delete");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete appointment",
+        );
+    }
+
     let detached_interpreter_billing_rows = match sqlx::query(
         r#"UPDATE order_leistungen
            SET source_interpreter_report_id = NULL
@@ -6642,11 +6753,44 @@ async fn update_appointment(
             || target.location != location
             || recurrence_rule.is_some();
         let interpreter_changed = target.interpreter_id != body.interpreter_id;
+        if interpreter_changed && target.interpreter_id.is_some() {
+            match sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(
+                       SELECT 1 FROM interpreter_reports
+                       WHERE appointment_id = $1
+                         AND approval_status = 'approved'
+                   )"#,
+            )
+            .bind(target.id)
+            .fetch_one(&mut *tx)
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) => {
+                    return err(
+                        StatusCode::CONFLICT,
+                        "An approved interpreter report already exists for this appointment; reverse its billing before changing the interpreter",
+                    );
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, appointment_id = %target.id, "check approved interpreter reports before changing interpreter");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        }
         let reported = reported_target_ids.contains(&target.id);
         let interpreter_response = match body.interpreter_id {
             // A submitted or approved report already shows that the booked
             // interpreter took the visit; moving it does not ask again.
             Some(_) if !interpreter_changed && reported => target.interpreter_response.as_deref(),
+            // An interpreter who already declined stays declined when the visit
+            // schedule/location is edited without changing the interpreter.
+            Some(_)
+                if !interpreter_changed
+                    && target.interpreter_response.as_deref() == Some("declined") =>
+            {
+                Some("declined")
+            }
             Some(_) if interpreter_changed || schedule_changed => Some("pending"),
             Some(_) => target.interpreter_response.as_deref(),
             None => None,
@@ -6814,6 +6958,7 @@ async fn update_appointment(
         }
         if let Some(interpreter_id) = body.interpreter_id
             && (interpreter_changed || schedule_changed)
+            && interpreter_response != Some("declined")
         {
             booked_pairs.push((target.patient_id, interpreter_id));
         }
@@ -7710,6 +7855,15 @@ async fn update_status(
         {
             return resp;
         }
+        if let Err(resp) = cancel_planned_medical_lines_for_cancelled_appointments_in_tx(
+            &mut tx,
+            &target_ids,
+            auth.user_id,
+        )
+        .await
+        {
+            return resp;
+        }
     }
 
     // Last step before the commit: the credit-note PDFs it archives are
@@ -7977,6 +8131,32 @@ async fn assign_interpreter(
         .try_get("interpreter_response")
         .unwrap_or_default();
 
+    if previous_interpreter_id.is_some_and(|prev| prev != body.interpreter_id) {
+        match sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM interpreter_reports
+                   WHERE appointment_id = $1
+                     AND approval_status = 'approved'
+               )"#,
+        )
+        .bind(apt_id)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(false) => {}
+            Ok(true) => {
+                return err(
+                    StatusCode::CONFLICT,
+                    "An approved interpreter report already exists for this appointment; reverse its billing before changing the interpreter",
+                );
+            }
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "check approved interpreter reports before reassigning interpreter");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    }
+
     if let Err(resp) = acquire_appointment_schedule_locks(
         &mut tx,
         patient_id,
@@ -8128,6 +8308,18 @@ async fn assign_interpreter(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     publish_appointment_notifications(&state, &notifications).await;
+    crate::realtime::publish_appointment_event(
+        &state,
+        Some(auth.user_id),
+        "appointment.updated",
+        apt_id,
+        serde_json::json!({
+            "action": "assign_interpreter",
+            "interpreter_id": body.interpreter_id,
+            "previous_interpreter_id": previous_interpreter_id,
+        }),
+    )
+    .await;
 
     state.audit_sender.try_send(audit::domain_event(
         "assign_interpreter",
@@ -8257,7 +8449,11 @@ async fn interpreter_response(
     let result = sqlx::query(
         r#"UPDATE appointments
            SET interpreter_response = $2,
-               interpreter_response_comment = $4,
+               interpreter_response_comment = CASE
+                   WHEN $2 = 'accepted' THEN NULL
+                   WHEN $5::boolean AND $4::text IS NULL THEN interpreter_response_comment
+                   ELSE $4
+               END,
                updated_at = now()
            WHERE id = $1
              AND interpreter_id = $3"#,
@@ -8266,6 +8462,7 @@ async fn interpreter_response(
     .bind(&body.response)
     .bind(interpreter_id)
     .bind(comment.as_deref())
+    .bind(on_behalf)
     .execute(&mut *tx)
     .await;
     match result {
@@ -8373,6 +8570,18 @@ async fn interpreter_response(
     ));
     publish_interpreter_work_notifications(&state, apt_id, &notifications).await;
     publish_appointment_notifications(&state, &interpreter_notifications).await;
+    crate::realtime::publish_appointment_event(
+        &state,
+        Some(auth.user_id),
+        "appointment.updated",
+        apt_id,
+        serde_json::json!({
+            "action": "interpreter_response",
+            "interpreter_id": interpreter_id,
+            "interpreter_response": body.response,
+        }),
+    )
+    .await;
     Json(serde_json::json!({"ok": true})).into_response()
 }
 
@@ -9375,6 +9584,7 @@ async fn submit_report(
     if let Err(e) = sqlx::query(
         r#"UPDATE appointments
            SET interpreter_response = 'accepted',
+               interpreter_response_comment = NULL,
                updated_at = now()
            WHERE id = $1
              AND interpreter_id = $2
@@ -9385,6 +9595,9 @@ async fn submit_report(
     .execute(&mut *tx)
     .await
     {
+        if let Some(resp) = appointment_write_error_response(&e) {
+            return resp;
+        }
         tracing::error!(error = %e, appointment_id = %apt_id, report_id = %report_id, "accept interpreter assignment on report submission");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
@@ -9432,6 +9645,17 @@ async fn submit_report(
         }),
     ));
     publish_interpreter_work_notifications(&state, apt_id, &notifications).await;
+    crate::realtime::publish_appointment_event(
+        &state,
+        Some(auth.user_id),
+        "appointment.updated",
+        apt_id,
+        serde_json::json!({
+            "action": "submit_interpreter_report",
+            "report_id": report_id,
+        }),
+    )
+    .await;
 
     tracing::info!(by = %auth.user_id, apt = %apt_id, hours = %hours, "Interpreter report submitted");
     (
@@ -10286,6 +10510,7 @@ async fn sync_completed_medical_appointment_to_billing(
         vec!["Automatisch aus dem abgeschlossenen medizinischen Termin erstellt".to_string()];
     notes.extend(context_notes);
 
+    let mut tx = state.db.begin().await?;
     let result = sqlx::query(
         r#"INSERT INTO order_leistungen (
                 order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
@@ -10313,8 +10538,13 @@ async fn sync_completed_medical_appointment_to_billing(
     .bind(appointment_id)
     .bind(catalog_item.id)
     .bind(catalog_item.price_version_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+
+    if result.rows_affected() > 0 {
+        crate::routes::orders::sync_order_total_estimated(&mut tx, order_id).await?;
+    }
+    tx.commit().await?;
 
     if result.rows_affected() > 0 {
         state.audit_sender.try_send(audit::domain_event(
@@ -10457,6 +10687,42 @@ async fn consume_planned_treatment_organization_line(
         tx.commit().await?;
         return Ok(Some(ConsumedPlannedLine {
             leistung_id: linked_id,
+            split_from: None,
+            remaining_planned_quantity: None,
+        }));
+    }
+    // An ahead-invoiced visit line (status = 'invoiced', delivered_at IS NULL)
+    // still needs its delivery timestamp recorded when the visit actually
+    // happens, so cancellation/termination settlements count it as delivered.
+    let linked_invoiced_undelivered = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM order_leistungen
+           WHERE source_medical_appointment_id = $1
+             AND status = 'invoiced'
+             AND delivered_at IS NULL
+           FOR UPDATE"#,
+    )
+    .bind(appointment_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(invoiced_id) = linked_invoiced_undelivered {
+        let mut notes = vec![
+            "Bereits abgerechnete Leistung durch den abgeschlossenen medizinischen Termin erbracht"
+                .to_string(),
+        ];
+        notes.extend(context_notes.iter().cloned());
+        sqlx::query(
+            r#"UPDATE order_leistungen
+               SET delivered_at = now(),
+                   notes = concat_ws(E'\n', NULLIF(btrim(COALESCE(notes, '')), ''), $2)
+               WHERE id = $1 AND delivered_at IS NULL"#,
+        )
+        .bind(invoiced_id)
+        .bind(notes.join("\n"))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(Some(ConsumedPlannedLine {
+            leistung_id: invoiced_id,
             split_from: None,
             remaining_planned_quantity: None,
         }));
@@ -10611,6 +10877,11 @@ async fn load_interpreter_report_billing_candidates(
                   ON ol.source_interpreter_report_id = ir.id
            WHERE ir.approval_status = 'approved'
              AND ol.id IS NULL
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM interpreter_report_invoiced_line_consumptions c
+                 WHERE c.report_id = ir.id
+             )
              AND ir.billing_reversed_at IS NULL
              AND ($1::UUID IS NULL OR ir.appointment_id = $1)
            ORDER BY ir.approved_at NULLS LAST, ir.created_at, ir.id"#,
@@ -10786,7 +11057,8 @@ async fn sync_interpreter_report_billing_candidate(
         return Ok(InterpreterReportBillingOutcome::NotApproved);
     }
     let already_linked = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM order_leistungen WHERE source_interpreter_report_id = $1)",
+        r#"SELECT EXISTS(SELECT 1 FROM order_leistungen WHERE source_interpreter_report_id = $1)
+           OR EXISTS(SELECT 1 FROM interpreter_report_invoiced_line_consumptions WHERE report_id = $1)"#,
     )
     .bind(candidate.report_id)
     .fetch_one(&mut *tx)
@@ -10862,21 +11134,37 @@ async fn sync_interpreter_report_billing_candidate(
         });
     }
 
-    // Hours already on an issued invoice are billed: the report takes that line
-    // as its source, and only hours beyond it get a new line (QA 2026-10-31,
-    // R3-2). A line of an issued invoice keeps its quantity. It matches like an
-    // open line: a free-text line billed the hours too (QA 2026-11-01, R3 BUG-1).
-    let invoiced_line = sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT ol.id, ol.quantity
+    // Hours already on an issued invoice are billed: approved reports absorb
+    // hours from pre-invoiced interpreter lines up to each line's remaining
+    // unconsumed quantity (tracked in
+    // `interpreter_report_invoiced_line_consumptions`), and only hours beyond
+    // the remaining pool get a new approved line. This avoids both repeated
+    // subtraction (when report.hours > invoiced_hours) and premature 1:1 lockup
+    // (when report.hours < invoiced_hours across multiple reports).
+    let invoiced_lines = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SELECT ol.id,
+                  ol.quantity,
+                  ol.source_interpreter_report_id,
+                  COALESCE((
+                      SELECT SUM(c.consumed_hours)
+                      FROM interpreter_report_invoiced_line_consumptions c
+                      WHERE c.order_leistung_id = ol.id
+                  ), 0) AS already_consumed
            FROM order_leistungen ol
            LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
            WHERE ol.order_id = $1
              AND ol.status = 'invoiced'
-             AND ol.source_interpreter_report_id IS NULL
              AND ol.source_medical_appointment_id IS NULL
+             AND (
+                 ol.source_interpreter_report_id IS NULL
+                 OR EXISTS (
+                     SELECT 1
+                     FROM interpreter_report_invoiced_line_consumptions c
+                     WHERE c.order_leistung_id = ol.id
+                 )
+             )
              AND {service}
            ORDER BY ol.created_at, ol.id
-           LIMIT 1
            FOR UPDATE OF ol SKIP LOCKED"#,
         service = order_line_is_catalog_service_sql("$2", "$3", "$4", "$5"),
     )))
@@ -10885,33 +11173,69 @@ async fn sync_interpreter_report_billing_candidate(
     .bind(catalog_item.as_ref().map(|item| item.service_name.clone()))
     .bind(catalog_item.as_ref().map(|item| item.unit_price))
     .bind(catalog_item.as_ref().map(|item| item.vat_rate))
-    .fetch_optional(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    let invoiced_hours = match &invoiced_line {
-        Some(line) => line.try_get::<rust_decimal::Decimal, _>("quantity")?,
-        None => rust_decimal::Decimal::ZERO,
-    };
-    if let Some(line) = invoiced_line.filter(|_| candidate.hours <= invoiced_hours) {
+    let mut remaining_hours = candidate.hours;
+    let mut first_consumed: Option<(Uuid, rust_decimal::Decimal, bool)> = None;
+    for line in &invoiced_lines {
+        if remaining_hours <= rust_decimal::Decimal::ZERO {
+            break;
+        }
         let leistung_id: Uuid = line.try_get("id")?;
+        let quantity: rust_decimal::Decimal = line.try_get("quantity")?;
+        let already_consumed: rust_decimal::Decimal = line.try_get("already_consumed")?;
+        let available = (quantity - already_consumed).max(rust_decimal::Decimal::ZERO);
+        if available <= rust_decimal::Decimal::ZERO {
+            continue;
+        }
+        let take = remaining_hours.min(available);
+        sqlx::query(
+            r#"INSERT INTO interpreter_report_invoiced_line_consumptions (
+                   report_id, order_leistung_id, consumed_hours
+               ) VALUES ($1, $2, $3)"#,
+        )
+        .bind(candidate.report_id)
+        .bind(leistung_id)
+        .bind(take)
+        .execute(&mut *tx)
+        .await?;
         let notes = interpreter_report_billing_notes(
             candidate,
             "Freigegebener Dolmetscherbericht zur bereits abgerechneten Leistung".to_string(),
         );
         sqlx::query(
             r#"UPDATE order_leistungen
-               SET source_interpreter_report_id = $2,
-                   notes = concat_ws(E'\n', NULLIF(btrim(COALESCE(notes, '')), ''), $3)
+               SET notes = concat_ws(E'\n', NULLIF(btrim(COALESCE(notes, '')), ''), $2)
                WHERE id = $1"#,
         )
         .bind(leistung_id)
-        .bind(candidate.report_id)
         .bind(notes)
         .execute(&mut *tx)
         .await?;
+        if first_consumed.is_none() {
+            let existing_report: Option<Uuid> = line.try_get("source_interpreter_report_id")?;
+            first_consumed = Some((leistung_id, quantity, existing_report.is_none()));
+        }
+        remaining_hours -= take;
+    }
+    if remaining_hours <= rust_decimal::Decimal::ZERO
+        && let Some((first_id, first_qty, was_unlinked)) = first_consumed
+    {
+        if was_unlinked {
+            sqlx::query(
+                r#"UPDATE order_leistungen
+                   SET source_interpreter_report_id = $2
+                   WHERE id = $1 AND source_interpreter_report_id IS NULL"#,
+            )
+            .bind(first_id)
+            .bind(candidate.report_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         return Ok(InterpreterReportBillingOutcome::ConsumedPlanned {
-            leistung_id,
-            planned_quantity: invoiced_hours,
+            leistung_id: first_id,
+            planned_quantity: first_qty,
         });
     }
 
@@ -10947,7 +11271,7 @@ async fn sync_interpreter_report_billing_candidate(
     .bind(order_id)
     .bind(candidate.patient_id)
     .bind(description)
-    .bind(candidate.hours - invoiced_hours)
+    .bind(remaining_hours)
     .bind(catalog_item.unit_price)
     .bind(&catalog_item.currency)
     .bind(catalog_item.vat_rate)
@@ -10959,6 +11283,9 @@ async fn sync_interpreter_report_billing_candidate(
     .bind(catalog_item.price_version_id)
     .fetch_optional(&mut *tx)
     .await?;
+    if inserted.is_some() {
+        crate::routes::orders::sync_order_total_estimated(&mut tx, order_id).await?;
+    }
     tx.commit().await?;
     Ok(match inserted {
         Some(leistung_id) => InterpreterReportBillingOutcome::Created {
@@ -10984,7 +11311,15 @@ async fn load_interpreter_report_billing_projection(
         r#"SELECT ol.id, catalog.service_key
            FROM order_leistungen ol
            LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
-           WHERE ol.source_interpreter_report_id = $1"#,
+           WHERE ol.source_interpreter_report_id = $1
+              OR EXISTS (
+                  SELECT 1
+                  FROM interpreter_report_invoiced_line_consumptions c
+                  WHERE c.report_id = $1
+                    AND c.order_leistung_id = ol.id
+              )
+           ORDER BY (ol.source_interpreter_report_id = $1) DESC, ol.created_at, ol.id
+           LIMIT 1"#,
     )
     .bind(report_id)
     .fetch_optional(&state.db)
@@ -11361,6 +11696,9 @@ async fn get_report(
         Err(resp) => return resp,
     }
 
+    // An interpreter only reads their own report on the appointment so a newly
+    // assigned interpreter never sees a prior interpreter's rejected report.
+    let only_own_reports = auth.role == Role::Interpreter;
     match sqlx::query(
         r#"SELECT ir.id, ir.interpreter_id, ir.hours, ir.report_text, ir.approval_status,
                   ir.notes,
@@ -11371,10 +11709,13 @@ async fn get_report(
            JOIN users u ON u.id = ir.interpreter_id
            LEFT JOIN users approver ON approver.id = ir.approved_by
            WHERE ir.appointment_id = $1
+             AND (NOT $2::boolean OR ir.interpreter_id = $3)
            ORDER BY ir.created_at DESC
            LIMIT 1"#,
     )
     .bind(apt_id)
+    .bind(only_own_reports)
+    .bind(auth.user_id)
     .fetch_optional(&state.db)
     .await
     {
@@ -11587,6 +11928,17 @@ async fn approve_report(
         }),
     ));
     publish_interpreter_work_notifications(&state, apt_id, &notifications).await;
+    crate::realtime::publish_appointment_event(
+        &state,
+        Some(auth.user_id),
+        "appointment.updated",
+        apt_id,
+        serde_json::json!({
+            "action": "approve_interpreter_report",
+            "report_id": report_id,
+        }),
+    )
+    .await;
 
     let sync_summary = match sync_interpreter_report_billing_candidates(&state, Some(apt_id)).await
     {
@@ -11738,6 +12090,17 @@ async fn reject_report(
         }),
     ));
     publish_interpreter_work_notifications(&state, apt_id, &notifications).await;
+    crate::realtime::publish_appointment_event(
+        &state,
+        Some(auth.user_id),
+        "appointment.updated",
+        apt_id,
+        serde_json::json!({
+            "action": "reject_interpreter_report",
+            "report_id": report_id,
+        }),
+    )
+    .await;
     Json(serde_json::json!({"ok": true, "report_id": report_id})).into_response()
 }
 

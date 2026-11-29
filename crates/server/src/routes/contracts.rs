@@ -161,6 +161,8 @@ struct QuoteLineItemInput {
     provider_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     notes: Option<String>,
+    #[serde(default)]
+    tax_profile_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -700,6 +702,7 @@ fn quote_line_signature(
     vat_rate: Decimal,
     is_cost_passthrough: bool,
     discount_percent: Decimal,
+    tax_profile_id: Option<Uuid>,
 ) -> String {
     json!([
         description.trim(),
@@ -708,11 +711,15 @@ fn quote_line_signature(
         decimal_to_string(vat_rate),
         is_cost_passthrough,
         decimal_to_string(discount_percent),
+        tax_profile_id.map(|id| id.to_string()),
     ])
     .to_string()
 }
 
-fn normalized_quote_line_signatures(items: &[QuoteLineItem]) -> Vec<String> {
+fn normalized_quote_line_signatures(
+    items: &[QuoteLineItem],
+    include_tax_profile: bool,
+) -> Vec<String> {
     let mut signatures = items
         .iter()
         .filter_map(|item| {
@@ -725,6 +732,7 @@ fn normalized_quote_line_signatures(items: &[QuoteLineItem]) -> Vec<String> {
                 item.discount_percent
                     .as_deref()
                     .map_or(Some(Decimal::ZERO), |value| value.parse::<Decimal>().ok())?,
+                include_tax_profile.then_some(item.tax_profile_id).flatten(),
             ))
         })
         .collect::<Vec<_>>();
@@ -737,6 +745,10 @@ fn stored_quote_line_signatures(value: &Value) -> Option<Vec<String>> {
     let mut signatures = Vec::with_capacity(items.len());
     for item in items {
         let item = item.as_object()?;
+        let tax_profile_id = item
+            .get("tax_profile_id")
+            .and_then(Value::as_str)
+            .and_then(|raw| Uuid::parse_str(raw).ok());
         signatures.push(quote_line_signature(
             item.get("description")?.as_str()?,
             strict_quote_decimal_value(item.get("quantity"))?,
@@ -744,6 +756,7 @@ fn stored_quote_line_signatures(value: &Value) -> Option<Vec<String>> {
             strict_quote_decimal_value(item.get("vat_rate"))?,
             crate::money::json_line_pass_through(&item),
             money::json_discount_percent(&Value::Object(item.clone())),
+            tax_profile_id,
         ));
     }
     signatures.sort();
@@ -754,7 +767,7 @@ fn quote_lines_match_persisted(value: &Value, persisted: &[QuoteLineItem]) -> bo
     let Some(stored) = stored_quote_line_signatures(value) else {
         return false;
     };
-    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted)
+    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted, true)
 }
 
 /// The quote lines with what invoices bill of them and what a final invoice
@@ -2056,6 +2069,63 @@ async fn update_agency_service(
             );
         }
     };
+
+    match sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM agency_service_catalog WHERE id = $1 FOR UPDATE",
+    )
+    .bind(service_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Agency service not found"),
+        Err(error) => {
+            tracing::error!(%error, %service_id, "lock agency service for update");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update agency service",
+            );
+        }
+    }
+
+    // GoBD: a price version already referenced by an order line, service group,
+    // or package keeps its amount, VAT, and currency.
+    let existing_version = match sqlx::query_as::<_, (Decimal, Decimal, String, bool)>(
+        r#"SELECT price.unit_price, price.vat_rate, price.currency,
+                  (EXISTS (SELECT 1 FROM order_leistungen WHERE agency_service_price_version_id = price.id)
+                   OR EXISTS (SELECT 1 FROM order_service_groups WHERE agency_service_price_version_id = price.id)
+                   OR EXISTS (SELECT 1 FROM service_package_items WHERE agency_service_price_version_id = price.id)
+                   OR EXISTS (SELECT 1 FROM service_package_consumptions WHERE agency_service_price_version_id = price.id)) AS used
+           FROM agency_service_price_versions price
+           WHERE price.agency_service_id = $1 AND price.valid_from = $2
+           FOR UPDATE OF price"#,
+    )
+    .bind(service_id)
+    .bind(payload.valid_from)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(%error, %service_id, "check agency price version usage before catalog update");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update agency service",
+            );
+        }
+    };
+    if let Some((current_price, current_vat, current_currency, is_used)) = existing_version
+        && is_used
+        && (current_price.round_cents() != payload.unit_price
+            || current_vat.round_commercial(2) != payload.vat_rate
+            || !current_currency.eq_ignore_ascii_case(&payload.currency))
+    {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "price_version_used_locked",
+            "This price version is already used; create a new price version instead",
+        );
+    }
 
     let updated = match sqlx::query(
         r#"WITH updated AS (
@@ -3604,15 +3674,31 @@ async fn set_framework_contract_party(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    let patient_id = current.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    if current.try_get::<String, _>("status").unwrap_or_default() == "terminated" {
+    let patient_id = current
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    let status = current.try_get::<String, _>("status").unwrap_or_default();
+    if status == "terminated" {
         return coded_err(
             StatusCode::CONFLICT,
             "framework_contract_terminated_locked",
             "A terminated framework contract cannot be changed",
         );
     }
+    if status == "signed" {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "framework_contract_signed_locked",
+            "A signed framework contract cannot change its contracting party",
+        );
+    }
     if !body.contracting_relation_ids.is_empty() {
+        let Some(patient_id) = patient_id else {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Legal representatives must be relations of the patient",
+            );
+        };
         match sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM patient_relations WHERE patient_id = $1 AND id = ANY($2)",
         )
@@ -3666,27 +3752,34 @@ async fn set_framework_contract_party(
         tracing::error!(%error, %contract_id, "audit framework contract party");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
-    let party = match crate::services::contracting_party::resolve(
-        &mut transaction,
-        patient_id,
-        None,
-        Some(contract_id),
-        crate::app_time::today(),
-    )
-    .await
-    {
-        Ok(party) => party,
-        Err(error) => {
-            tracing::error!(%error, %contract_id, "resolve framework contract party");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+    let party_json = if let Some(patient_id) = patient_id {
+        match crate::services::contracting_party::resolve(
+            &mut transaction,
+            patient_id,
+            None,
+            Some(contract_id),
+            crate::app_time::today(),
+        )
+        .await
+        {
+            Ok(party) => party.to_json(),
+            Err(error) => {
+                tracing::error!(%error, %contract_id, "resolve framework contract party");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+            }
         }
+    } else {
+        json!({
+            "kind": body.contracting_party,
+            "explicit": body.contracting_party.is_some(),
+            "representatives": [],
+        })
     };
     if let Err(error) = transaction.commit().await {
         tracing::error!(%error, %contract_id, "commit framework contract party");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
-    Json(json!({ "contract_id": contract_id, "contracting_party": party.to_json() }))
-        .into_response()
+    Json(json!({ "contract_id": contract_id, "contracting_party": party_json })).into_response()
 }
 
 async fn update_framework_contract_status(
@@ -4384,7 +4477,7 @@ fn normalize_custom_line_items(
             provider_id: item.provider_id,
             doctor_id: item.doctor_id,
             notes: item.notes.clone(),
-            tax_profile_id: None,
+            tax_profile_id: item.tax_profile_id,
             vat_category: None,
         });
     }
@@ -5425,8 +5518,9 @@ async fn create_order_quote(
             Ok(items) => items,
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
         };
-        if normalized_quote_line_signatures(&requested)
-            != normalized_quote_line_signatures(&persisted_line_items)
+        let compare_tax_profiles = requested.iter().any(|item| item.tax_profile_id.is_some());
+        if normalized_quote_line_signatures(&requested, compare_tax_profiles)
+            != normalized_quote_line_signatures(&persisted_line_items, compare_tax_profiles)
         {
             return coded_err(
                 StatusCode::CONFLICT,
@@ -6482,12 +6576,13 @@ async fn extend_estimate_quote_validity(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update quote");
     }
     let quote = match sqlx::query(
-        r#"SELECT q.id, q.status, q.valid_until, q.quote_number
+        r#"SELECT q.id, q.status, q.valid_until, q.quote_number, o.status AS order_status
            FROM quotes q
+           JOIN orders o ON o.id = q.order_id
            WHERE q.order_id = $1 AND q.status <> 'superseded'
            ORDER BY q.created_at DESC, q.id DESC
            LIMIT 1
-           FOR UPDATE"#,
+           FOR UPDATE OF q"#,
     )
     .bind(order_id)
     .fetch_optional(&mut *tx)
@@ -6500,6 +6595,17 @@ async fn extend_estimate_quote_validity(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update quote");
         }
     };
+    if quote
+        .try_get::<String, _>("order_status")
+        .unwrap_or_default()
+        == "cancelled"
+    {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "order_cancelled",
+            "Cannot extend quote validity on a cancelled order",
+        );
+    }
     if quote
         .try_get::<String, _>("quote_number")
         .unwrap_or_default()
@@ -6868,6 +6974,7 @@ mod tests {
             provider_id: None,
             doctor_id: None,
             notes: None,
+            tax_profile_id: None,
         }
     }
 
@@ -6925,5 +7032,24 @@ mod tests {
         assert_eq!(totals.total_net, Decimal::new(47500, 2));
         assert_eq!(totals.total_vat, Decimal::new(9026, 2));
         assert_eq!(totals.total_gross, Decimal::new(56526, 2));
+    }
+
+    #[test]
+    fn quote_line_matching_distinguishes_zero_vat_tax_profiles() {
+        let profile_a = uuid::Uuid::new_v4();
+        let profile_b = uuid::Uuid::new_v4();
+        let mut line_a = quote_line(1.0, 200.0, 0.0);
+        line_a.tax_profile_id = Some(profile_a);
+        let mut line_b = quote_line(1.0, 200.0, 0.0);
+        line_b.tax_profile_id = Some(profile_b);
+
+        let items_a = normalize_custom_line_items(&[line_a]).expect("valid");
+        let items_b = normalize_custom_line_items(&[line_b]).expect("valid");
+        let stored_a = serde_json::to_value(&items_a).expect("json");
+        assert!(quote_lines_match_persisted(&stored_a, &items_a));
+        assert!(
+            !quote_lines_match_persisted(&stored_a, &items_b),
+            "changing between 0% tax profiles must mark the quote line as changed"
+        );
     }
 }

@@ -41,6 +41,7 @@ pub struct AppState {
     /// unless `GMED_MOLLIE_API_URL` overrides it, tests only).
     pub mollie_api_url: Arc<String>,
     pub mollie_connection_cache: Arc<crate::payments::mollie_connection::Cache>,
+    pub cors_origin: Arc<String>,
     pub dev_demo_onboarding: bool,
 }
 
@@ -87,8 +88,17 @@ impl AppState {
                 crate::payments::mollie_client::MOLLIE_DEFAULT_API_URL.to_string(),
             ),
             mollie_connection_cache: Arc::new(Mutex::new(None)),
+            cors_origin: Arc::new(
+                std::env::var("CORS_ORIGIN")
+                    .unwrap_or_else(|_| "http://localhost:5173,http://localhost:8080".to_string()),
+            ),
             dev_demo_onboarding: false,
         }
+    }
+
+    pub fn with_cors_origin(mut self, cors_origin: impl Into<String>) -> Self {
+        self.cors_origin = Arc::new(cors_origin.into());
+        self
     }
 
     /// Install a live audit sender on an otherwise-constructed state.
@@ -161,10 +171,14 @@ pub struct WebSocketConnectionRegistry {
 // active chat tabs for one authenticated account.
 pub const MAX_WEBSOCKET_CONNECTIONS_PER_USER: usize = 16;
 pub const MAX_WEBSOCKET_CONNECTIONS_GLOBAL: usize = 512;
+pub const MAX_WEBSOCKET_HANDSHAKES_PER_IP: usize = 8;
+pub const MAX_WEBSOCKET_HANDSHAKES_GLOBAL: usize = 128;
 
 #[derive(Debug, Default)]
 struct WebSocketConnectionCounts {
     by_user: HashMap<uuid::Uuid, usize>,
+    handshakes_by_ip: HashMap<std::net::IpAddr, usize>,
+    handshakes_total: usize,
     total: usize,
 }
 
@@ -174,6 +188,26 @@ impl WebSocketConnectionRegistry {
     /// The returned permit can be bound to a user after authentication without
     /// incrementing the global count a second time.
     pub fn try_acquire_handshake(self: &Arc<Self>) -> Option<WebSocketConnectionPermit> {
+        self.try_acquire_handshake_inner(None, false)
+    }
+
+    /// Like [`try_acquire_handshake`], while also bounding unauthenticated
+    /// handshakes globally ([`MAX_WEBSOCKET_HANDSHAKES_GLOBAL`]) and per source
+    /// IP ([`MAX_WEBSOCKET_HANDSHAKES_PER_IP`]) so pre-auth flooders cannot
+    /// exhaust the authenticated socket pool. The handshake slot is released as
+    /// soon as [`WebSocketConnectionPermit::try_bind_user`] succeeds.
+    pub fn try_acquire_handshake_for_ip(
+        self: &Arc<Self>,
+        client_ip: Option<std::net::IpAddr>,
+    ) -> Option<WebSocketConnectionPermit> {
+        self.try_acquire_handshake_inner(client_ip, true)
+    }
+
+    fn try_acquire_handshake_inner(
+        self: &Arc<Self>,
+        client_ip: Option<std::net::IpAddr>,
+        enforce_handshake_budget: bool,
+    ) -> Option<WebSocketConnectionPermit> {
         let mut state = self.state.lock().ok()?;
         if state.total >= MAX_WEBSOCKET_CONNECTIONS_GLOBAL {
             metrics::counter!(
@@ -183,12 +217,41 @@ impl WebSocketConnectionRegistry {
             .increment(1);
             return None;
         }
+        if enforce_handshake_budget {
+            if state.handshakes_total >= MAX_WEBSOCKET_HANDSHAKES_GLOBAL {
+                metrics::counter!(
+                    crate::business_metrics::CHAT_WEBSOCKET_REJECTIONS_TOTAL,
+                    "reason" => "handshake_global"
+                )
+                .increment(1);
+                return None;
+            }
+            if let Some(ip) = client_ip {
+                let current_ip = state.handshakes_by_ip.get(&ip).copied().unwrap_or_default();
+                if current_ip >= MAX_WEBSOCKET_HANDSHAKES_PER_IP {
+                    metrics::counter!(
+                        crate::business_metrics::CHAT_WEBSOCKET_REJECTIONS_TOTAL,
+                        "reason" => "handshake_per_ip"
+                    )
+                    .increment(1);
+                    return None;
+                }
+                state.handshakes_by_ip.insert(ip, current_ip + 1);
+            }
+            state.handshakes_total += 1;
+        }
         state.total += 1;
         metrics::gauge!(crate::business_metrics::CHAT_WEBSOCKET_CONNECTIONS)
             .set(state.total as f64);
         Some(WebSocketConnectionPermit {
             registry: Arc::clone(self),
             user_id: None,
+            handshake_ip: if enforce_handshake_budget {
+                client_ip
+            } else {
+                None
+            },
+            holds_handshake_slot: enforce_handshake_budget,
         })
     }
 
@@ -218,6 +281,8 @@ impl WebSocketConnectionRegistry {
 pub struct WebSocketConnectionPermit {
     registry: Arc<WebSocketConnectionRegistry>,
     user_id: Option<uuid::Uuid>,
+    handshake_ip: Option<std::net::IpAddr>,
+    holds_handshake_slot: bool,
 }
 
 impl WebSocketConnectionPermit {
@@ -242,6 +307,21 @@ impl WebSocketConnectionPermit {
         }
         state.by_user.insert(user_id, current + 1);
         self.user_id = Some(user_id);
+        if self.holds_handshake_slot {
+            self.holds_handshake_slot = false;
+            state.handshakes_total = state.handshakes_total.saturating_sub(1);
+            if let Some(ip) = self.handshake_ip.take() {
+                let remove_ip = if let Some(ip_count) = state.handshakes_by_ip.get_mut(&ip) {
+                    *ip_count = ip_count.saturating_sub(1);
+                    *ip_count == 0
+                } else {
+                    false
+                };
+                if remove_ip {
+                    state.handshakes_by_ip.remove(&ip);
+                }
+            }
+        }
         true
     }
 }
@@ -252,6 +332,21 @@ impl Drop for WebSocketConnectionPermit {
             return;
         };
         state.total = state.total.saturating_sub(1);
+        if self.holds_handshake_slot {
+            self.holds_handshake_slot = false;
+            state.handshakes_total = state.handshakes_total.saturating_sub(1);
+            if let Some(ip) = self.handshake_ip.take() {
+                let remove_ip = if let Some(ip_count) = state.handshakes_by_ip.get_mut(&ip) {
+                    *ip_count = ip_count.saturating_sub(1);
+                    *ip_count == 0
+                } else {
+                    false
+                };
+                if remove_ip {
+                    state.handshakes_by_ip.remove(&ip);
+                }
+            }
+        }
         if let Some(user_id) = self.user_id {
             let remove_user = if let Some(current) = state.by_user.get_mut(&user_id) {
                 *current = current.saturating_sub(1);
@@ -336,5 +431,35 @@ mod tests {
         drop(permit);
         assert_eq!(registry.active_total(), 0);
         assert_eq!(registry.active_for(user_id), 0);
+    }
+
+    #[test]
+    fn websocket_handshake_enforces_per_ip_limit_and_releases_on_bind() {
+        let registry = Arc::new(WebSocketConnectionRegistry::default());
+        let ip: std::net::IpAddr = "203.0.113.5".parse().unwrap();
+        let other_ip: std::net::IpAddr = "203.0.113.6".parse().unwrap();
+
+        let mut permits = (0..MAX_WEBSOCKET_HANDSHAKES_PER_IP)
+            .map(|_| {
+                registry
+                    .try_acquire_handshake_for_ip(Some(ip))
+                    .expect("within per-ip handshake quota")
+            })
+            .collect::<Vec<_>>();
+        assert!(registry.try_acquire_handshake_for_ip(Some(ip)).is_none());
+        assert!(
+            registry
+                .try_acquire_handshake_for_ip(Some(other_ip))
+                .is_some()
+        );
+
+        let user_id = uuid::Uuid::new_v4();
+        assert!(permits[0].try_bind_user(user_id));
+        let extra = registry
+            .try_acquire_handshake_for_ip(Some(ip))
+            .expect("slot freed after auth bind");
+        drop(extra);
+        drop(permits);
+        assert_eq!(registry.active_total(), 0);
     }
 }

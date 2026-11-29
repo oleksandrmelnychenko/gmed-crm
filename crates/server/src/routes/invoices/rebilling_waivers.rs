@@ -136,11 +136,15 @@ async fn create_rebilling_waiver(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(external_invoice_id): Path<Uuid>,
-    Json(body): Json<CreateRebillingWaiverRequest>,
+    body: super::JsonBody<CreateRebillingWaiverRequest>,
 ) -> axum::response::Response {
     if !can_waive(&auth) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let Some(reason) = normalize_reason(body.reason.as_deref()) else {
         return reason_required();
     };
@@ -278,11 +282,15 @@ async fn reverse_rebilling_waiver(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path((external_invoice_id, waiver_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<ReverseRebillingWaiverRequest>,
+    body: super::JsonBody<ReverseRebillingWaiverRequest>,
 ) -> axum::response::Response {
     if !can_waive(&auth) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
+    let body = match super::read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
     let Some(reason) = normalize_reason(body.reason.as_deref()) else {
         return reason_required();
     };
@@ -306,6 +314,14 @@ async fn reverse_rebilling_waiver(
         && let Err(response) = ensure_patient_access(&state, &auth, patient_id).await
     {
         return response;
+    }
+    if external.status == "cancelled" {
+        return coded_err(
+            StatusCode::CONFLICT,
+            REBILLING_WAIVER_NOT_POSSIBLE,
+            "A rebilling waiver cannot be reversed on a cancelled supplier invoice",
+            json!({}),
+        );
     }
     // A closed settlement counted the cost as GMED's: the amount coming back
     // would be a debt nothing settles (QA 2026-10-31, R4-4).

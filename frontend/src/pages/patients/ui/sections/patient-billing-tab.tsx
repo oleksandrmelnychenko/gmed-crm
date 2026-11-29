@@ -17,7 +17,7 @@ import { apiFetch } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
-import { formatMoneyAmount } from "@/lib/money";
+import { formatMoneyAmount, moneyLinePartAmounts, roundCents } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
   invoiceCreationErrorMessage,
@@ -136,11 +136,33 @@ function availableQuantity(line: InvoiceLineItem, invoiceType: InvoiceType = "in
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function lineGross(line: InvoiceLineItem, invoiceType: InvoiceType) {
+export function lineGross(line: InvoiceLineItem, invoiceType: InvoiceType) {
   const quantity = availableQuantity(line, invoiceType);
-  return invoiceType === "final"
-    ? finalLineAmounts(line, quantity).gross
-    : quantity * Number(line.line_gross || 0) / Math.max(Number(line.quantity || 1), 1);
+  if (!(quantity > 0)) return 0;
+  if (invoiceType === "final") {
+    return finalLineAmounts(line, quantity).gross;
+  }
+  const unitPriceRaw = String(line.unit_price ?? "").trim();
+  const unitPrice = unitPriceRaw !== "" ? Number(unitPriceRaw) : Number.NaN;
+  const vatRate = Number(line.vat_rate ?? 0);
+  if (Number.isFinite(unitPrice) && Number.isFinite(vatRate)) {
+    const billedKnown = line.invoiced_net !== undefined && line.invoiced_gross !== undefined;
+    return moneyLinePartAmounts({
+      quantity,
+      unitPriceNet: unitPrice,
+      vatRatePercent: vatRate,
+      discountPercent: Number(line.discount_percent ?? 0) || 0,
+      lineQuantity: Number(line.quantity),
+      billedQuantity: Number(line.invoiced_quantity ?? 0) || 0,
+      lineNet: billedKnown ? Number(line.line_net) : Number.NaN,
+      lineGross: billedKnown ? Number(line.line_gross) : Number.NaN,
+      billedNet: Number(line.invoiced_net ?? 0) || 0,
+      billedGross: Number(line.invoiced_gross ?? 0) || 0,
+    }).gross;
+  }
+  const lineQty = Number(line.quantity);
+  if (!(lineQty > 0)) return 0;
+  return roundCents((quantity * Number(line.line_gross || 0)) / lineQty);
 }
 
 export function PatientBillingTab({ patientId }: { patientId: string }) {
@@ -351,7 +373,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const billsAllOpenLines = selectedLines.length > 0
     && serviceLines.every((line, index) => availableQuantity(line, invoiceType) <= 0 || selectedLines.includes(index));
   // Every line is billed: an interim invoice bills the overage alone (QA 2026-11-01, X3 NEW-1).
-  const overageOnly = isOverageOnlyInvoice(quote, { invoiceType: "interim" });
+  const overageOnly = isOverageOnlyInvoice(quote, { invoiceType });
   const overageTotal = billsAllOpenLines || overageOnly ? Number(quote?.open_package_overage_gross ?? 0) : 0;
   const conciergeTotal = billableConciergeIds.reduce((sum, id) => {
     const service = pricedConcierge.find(item => item.id === id);
@@ -382,7 +404,10 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     try {
       // A quote without an open position bills nothing: the draft takes the
       // ticked costs alone (QA 2026-11-01, it answered «check the positions»).
-      const billedQuote = selectedLines.length || overageOnly ? quote : null;
+      const billedQuote =
+        selectedLines.length > 0 || (invoiceType === "final" && finalExtras.length > 0) || overageOnly
+          ? quote
+          : null;
       const invoice = await apiFetch<CreatedInvoice>(`/patients/${patientId}/billing-invoices`, {
         method: "POST",
         body: JSON.stringify({
@@ -398,7 +423,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
           }) : null,
           external_invoice_ids: selectedExpenses,
           concierge_service_ids: billableConciergeIds,
-          ...(billedQuote && invoiceType === "final"
+          ...(billedQuote && invoiceType === "final" && finalExtras.length > 0
             ? { order_services: finalExtras.map(extra => ({ order_leistung_id: extra.order_leistung_id, quantity: extra.quantity })) }
             : {}),
         }),

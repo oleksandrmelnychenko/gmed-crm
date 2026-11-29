@@ -1,6 +1,6 @@
 import type { UiTextValues } from "@/lib/i18n";
 
-import type { OrderSectionKey } from "../sections";
+import type { OrderPlanningStep, OrderSectionKey } from "../sections";
 
 export type OrderBlockingReasonTranslation = {
   key: string;
@@ -354,6 +354,9 @@ const FOLLOWUP_MILESTONE_REASONS = new Set([
 /** DOM id of the follow-up milestone planner (see `OrderFollowupMilestones`). */
 export const FOLLOWUP_MILESTONES_ANCHOR_ID = "order-followup-milestones";
 
+/** DOM id of the compact readiness & gates block in the order overview. */
+export const READINESS_GATES_ANCHOR_ID = "order-readiness-gates";
+
 /**
  * DOM ids of the blocks of the planning section that resolve a planning
  * blocker: the appointments of the order, the plan agreement, the
@@ -378,6 +381,61 @@ const PLANNING_REASON_ANCHORS: Record<string, string> = {
   "Preparation documents still need to be sent": PLANNING_ANCHOR_IDS.control,
 };
 
+const PLANNING_REASON_STEPS: Record<string, OrderPlanningStep> = {
+  "At least one confirmed medical appointment is required": "appointments",
+  "Required non-medical services still need a confirmed booking": "appointments",
+  "Treatment plan must be finalized before execution": "plan",
+  "Interpreter is required but not assigned yet": "interpreters",
+  "Assigned interpreter has not confirmed yet": "interpreters",
+  "Interpreter briefing is still pending": "interpreters",
+  "Preparation documents still need to be sent": "interpreters",
+};
+
+/**
+ * Planning sub-step that resolves a planning blocker (`appointments`, `plan`,
+ * or `interpreters`), or null if the blocker is outside planning.
+ */
+export function orderBlockingReasonPlanningStep(reason: string): OrderPlanningStep | null {
+  if (reason in PLANNING_REASON_STEPS) {
+    return PLANNING_REASON_STEPS[reason];
+  }
+  if (/^\d+ required patient document\(s\) are missing$/.test(reason)) {
+    return "interpreters";
+  }
+  return null;
+}
+
+/**
+ * Sub-tab inside the target order workspace section (`services` / `invoices`
+ * inside `commercial`, `milestones` / `tasks` inside `followup`), if any.
+ */
+export function orderBlockingReasonSubTab(reason: string): string | null {
+  if (
+    /^\d+ execution checklist item\(s\) remain open$/.test(reason) ||
+    /^\d+ workflow checklist item\(s\) are still open$/.test(reason)
+  ) {
+    return "tasks";
+  }
+  if (
+    reason === ESTIMATE_OUTDATED_REASON ||
+    /^\d+ service item\(s\) are not approved or invoiced$/.test(reason) ||
+    /^\d+ approved package overage\(s\) have no quote to bill them$/.test(reason)
+  ) {
+    return "services";
+  }
+  if (isPatientInvoiceBlockingReason(reason)) {
+    return "invoices";
+  }
+  if (
+    FOLLOWUP_REASONS.has(reason) ||
+    COMPLETION_FOLLOWUP_REASONS.has(reason) ||
+    followupCompletionReason(reason)
+  ) {
+    return "milestones";
+  }
+  return null;
+}
+
 /**
  * Element inside the target section that resolves the blocker, if any: the
  * "Open" link scrolls to it after opening the section.
@@ -399,8 +457,8 @@ export function orderBlockingReasonAnchor(reason: string): string | null {
  */
 /**
  * Blockers about patient billing: approved services without an invoice,
- * draft or unpaid patient invoices. They are resolved on the patient invoices
- * page, not on the order's supplier-invoice section.
+ * draft or unpaid patient invoices. They are resolved inside the commercial
+ * workspace's patient invoices sub-tab (or on the patient invoices page).
  */
 export function isPatientInvoiceBlockingReason(reason: string): boolean {
   return (
@@ -417,6 +475,11 @@ export function isPatientInvoiceBlockingReason(reason: string): boolean {
  */
 export function isOverageDeclineBlockingReason(reason: string): boolean {
   return /^\d+ approved package overage\(s\) have no price$/.test(reason);
+}
+
+/** A pending overage is approved or declined on the patient's invoices tab. */
+export function isPendingOverageBlockingReason(reason: string): boolean {
+  return /^\d+ package overage\(s\) still await a decision$/.test(reason);
 }
 
 /** What the order gate shows beside the prepayment status: a paid one its amount, not the rest of 0. */
@@ -436,31 +499,30 @@ export function orderBlockingReasonSection(reason: string): OrderSectionKey {
   ) {
     return "planning";
   }
-  // Checklist items are worked off in the order task list ("Задачи").
+  // Checklist items are worked off in the order task list ("Наблюдение и задачи" → "Чеклист и задачи").
   if (
     /^\d+ execution checklist item\(s\) remain open$/.test(reason) ||
     /^\d+ workflow checklist item\(s\) are still open$/.test(reason)
   ) {
-    return "workflow";
+    return "followup";
   }
-  // A new estimate starts from the order's services and costs (the banner of
-  // the order links to the quotes).
-  if (reason === ESTIMATE_OUTDATED_REASON) return "services";
+  // A new estimate, unapproved services, overages without quote, or patient invoices live in the commercial hub.
+  if (reason === ESTIMATE_OUTDATED_REASON) return "commercial";
   // The new versions of the Einzelauftrag and the estimate are made and
   // signed from the order overview (its «Устарел» banner).
   if (reason === SIGNATURE_RESET_REASON) return "overview";
   // Services still planned or delivered are approved, invoiced or cancelled
-  // in the service list.
+  // in the commercial hub's service list.
   if (/^\d+ service item\(s\) are not approved or invoiced$/.test(reason)) {
-    return "services";
+    return "commercial";
   }
   // Without a quote the service goes on the order first (QA 2026-11-01, Z1 N2).
   if (/^\d+ approved package overage\(s\) have no quote to bill them$/.test(reason)) {
-    return "services";
+    return "commercial";
   }
-  // Open billing is closed on the invoices section of the order.
+  // Open billing is closed in the commercial hub's patient invoices sub-tab.
   if (isPatientInvoiceBlockingReason(reason)) {
-    return "invoices";
+    return "commercial";
   }
   if (EXECUTION_REASONS.has(reason)) return "execution";
   if (
@@ -470,5 +532,5 @@ export function orderBlockingReasonSection(reason: string): OrderSectionKey {
   ) {
     return "followup";
   }
-  return "gates";
+  return "overview";
 }
