@@ -597,10 +597,14 @@ pub(crate) async fn reverse_order_service_in_tx(
     //    its consumption rows so worked hours can be re-synced and billed.
     if let Err(error) = sqlx::query(
         r#"UPDATE interpreter_reports ir
-           SET billing_reversed_at = COALESCE(ir.billing_reversed_at, now())
+           SET billing_reversed_at = now(),
+               billing_reversed_by = $2,
+               billing_reversal_reason = $3
            FROM order_leistungen ol
            WHERE ol.id = $1
              AND ir.id = ol.source_interpreter_report_id
+             AND ir.approval_status = 'approved'
+             AND ir.billing_reversed_at IS NULL
              AND NOT EXISTS (
                  SELECT 1 FROM order_leistungen active_line
                  WHERE active_line.source_interpreter_report_id = ir.id
@@ -608,6 +612,8 @@ pub(crate) async fn reverse_order_service_in_tx(
              )"#,
     )
     .bind(leistung_id)
+    .bind(request.actor.user_id)
+    .bind(reason)
     .execute(&mut **tx)
     .await
     {
