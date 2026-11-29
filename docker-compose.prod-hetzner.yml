@@ -244,7 +244,10 @@ services:
     image: tecnativa/docker-socket-proxy:0.3.0
     container_name: gmed-docker-socket-proxy
     restart: unless-stopped
-    read_only: true
+    # No read_only here: the image's entrypoint writes its haproxy.cfg from the
+    # template next to it at every start and exits on a read-only root (the
+    # container then restarts for ever and promtail finds no containers).
+    # Capabilities stay dropped and the socket stays read-only.
     tmpfs:
       - /run
     cap_drop: [ALL]
