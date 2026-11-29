@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { orderBudgetState, orderBudgetText, type OrderBudget } from "@/components/order-budget/order-budget";
 
-import { finalInvoiceTotals } from "./final-invoice";
+import { finalInvoiceTotals, finalLineComparison } from "./final-invoice";
 import { invoiceDisplayStatus, invoiceLineQuantityAvailable, isInvoiceSelectionValid, lineBlockedText } from "./invoice-model";
 import type { CreateForm, DeliveredOrderService, InvoiceLineItem } from "./types";
 
@@ -119,5 +119,19 @@ describe("QA3 billing rules in the create dialog (qa-fix-114)", () => {
     });
     const totals = finalInvoiceTotals([line(), outlays], { selectedLineIndexes: [0, 1], lineQuantities: { "0": "2", "1": "0" }, orderServiceQuantities: {} });
     expect(totals.gross).toBe(226.1 - 1500);
+  });
+
+  it("reads hours paid ahead and partly worked as the hours worked", () => {
+    // Eight hours on an interim, five reported: the line bills nothing more,
+    // three hours come back.
+    const hours = line({
+      quantity: "8",
+      final_quantity: "0",
+      invoiced_quantity: "8",
+      not_delivered_credit_quantity: "3",
+      delivery_basis: "actual",
+    });
+    const current = { selectedLineIndexes: [0], lineQuantities: { "0": "" }, orderServiceQuantities: {} };
+    expect(finalLineComparison(hours, 0, current)).toMatchObject({ estimate: 8, actual: 5, difference: -3, notDelivered: false });
   });
 });

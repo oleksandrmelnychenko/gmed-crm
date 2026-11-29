@@ -1612,13 +1612,26 @@ async fn hours_paid_ahead_are_settled_by_the_hours_worked() {
     assert_eq!(status, StatusCode::CREATED, "{interim:?}");
     release_invoice(&ctx, &ceo, interim["id"].as_str().unwrap()).await;
 
-    // Nothing reported yet: nothing of the eight hours is delivered.
+    // No report yet says nothing about the hours worked: the paid hours
+    // stand, and a final after the interim still closes the order at 0,00 €.
     let quote = get_quote(&ctx, &ceo, &case.quote_id).await;
-    assert_eq!(
-        money(&quote["line_items"][0]["not_delivered_credit_quantity"]),
-        Decimal::from(8),
+    assert!(
+        quote["line_items"][0]
+            .get("not_delivered_credit_quantity")
+            .is_none(),
         "{quote:?}"
     );
+    let (status, preview) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{}/final-preview", case.quote_id),
+        &ceo,
+        Some(json!({ "invoice_type": "final" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview:?}");
+    assert_eq!(money(&preview["total_gross"]), Decimal::ZERO, "{preview:?}");
+    assert_eq!(preview["rows"], json!([]), "{preview:?}");
 
     report_hours(&ctx, &ceo, &case, 2.0, 2).await;
     report_hours(&ctx, &ceo, &case, 3.0, 1).await;

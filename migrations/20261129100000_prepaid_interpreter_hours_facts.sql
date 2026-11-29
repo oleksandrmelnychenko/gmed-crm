@@ -8,6 +8,10 @@
 -- their own carries are the delivery of the hours invoiced ahead, the oldest
 -- such line first. `order_service_delivery_facts` hands them to the final
 -- invoice as `reported_quantity` with the days as `reported_days`.
+--
+-- An order without any approved report says nothing about the hours worked
+-- (the reports may simply be missing): its paid hours stand as before, and a
+-- final after an interim still closes the order at 0,00 €.
 
 CREATE OR REPLACE FUNCTION order_prepaid_interpreter_hours(target_order_id UUID)
 RETURNS TABLE (service_id UUID, reported_quantity NUMERIC, reported_days JSONB)
@@ -64,6 +68,7 @@ AS $$
                FROM covered
            ), '[]'::jsonb)
     FROM blocks
+    WHERE EXISTS (SELECT 1 FROM reports)
 $$;
 
 COMMENT ON FUNCTION order_prepaid_interpreter_hours(UUID) IS

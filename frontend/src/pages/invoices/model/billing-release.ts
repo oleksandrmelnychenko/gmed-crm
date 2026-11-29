@@ -17,6 +17,11 @@ const CREATE_FAILED: LocalizedText = {
 
 /** Messages of POST /quotes/{id}/invoices, keyed by the server's `error` text. */
 const INVOICE_CREATION_ERRORS: Record<string, LocalizedText> = {
+  // Owner 2026-11-29: hours paid ahead and fewer worked, nothing else to bill.
+  "The positions add up to a negative amount: more was billed before than was delivered. Credit the difference with a credit note on the earlier invoice": {
+    de: "Die Positionen ergeben einen negativen Betrag: Es wurde mehr abgerechnet als erbracht. Die Differenz per Gutschrift zur früheren Rechnung erstatten.",
+    ru: "Сумма позиций отрицательная: выставлено больше, чем оказано. Верните разницу кредит-нотой к ранее выставленному счёту.",
+  },
   "Cannot invoice a rejected or expired quote": {
     de: "Für ein abgelehntes oder abgelaufenes Angebot kann keine Rechnung erstellt werden.",
     ru: "Нельзя выставить счёт по отклонённому или просроченному предложению.",
