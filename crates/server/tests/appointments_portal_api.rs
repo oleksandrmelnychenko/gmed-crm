@@ -707,6 +707,29 @@ async fn approved_request_can_be_converted_and_patient_sees_schedule() {
     let appointment_id = body["appointment_id"].as_str().unwrap().to_string();
     assert_eq!(body["status"], "converted");
 
+    // A visit of an order stays hidden from the patient until the order's
+    // plan is released (cabinets audit 2026-11-29); a visit without an order
+    // is shown at once.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/me/appointments",
+        &patient_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.as_array().unwrap().is_empty(), "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/appointments/release-to-portal"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     let (status, body) = json_request(
         &app,
         "GET",
