@@ -75,6 +75,12 @@ async fn confirm(
     if let Some(response) = authorize(&state, &auth, patient_id).await {
         return response;
     }
+    if let Err(response) =
+        crate::routes::patients::ensure_patient_processing_allows(&state, patient_id, "BMP import")
+            .await
+    {
+        return response;
+    }
     audit_context.set_entity("patient", patient_id);
     audit_context.set_action("confirm_bmp_carrier_import");
     audit_context.set_context(json!({

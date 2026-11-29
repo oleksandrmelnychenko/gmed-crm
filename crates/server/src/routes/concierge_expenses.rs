@@ -3125,6 +3125,13 @@ async fn post_expense_for_scope(
         }
     };
     if let Err(error) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &error,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %error, expense_id = %expense_id, "commit Concierge expense post");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
     }
@@ -3904,6 +3911,13 @@ async fn reverse_expense_for_scope(
         }
     };
     if let Err(error) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &error,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %error, expense_id = %expense_id, "commit Concierge expense reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,

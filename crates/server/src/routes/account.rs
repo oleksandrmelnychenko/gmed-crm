@@ -300,27 +300,42 @@ async fn change_own_password(
             .unwrap_or(false)
     };
     if !current_valid {
-        let prev_attempts: i32 = row.try_get("failed_login_attempts").unwrap_or(0);
-        let new_attempts = prev_attempts.saturating_add(1);
-        let locked_now = if new_attempts >= max_attempts.max(1) {
-            let until = chrono::Utc::now() + chrono::Duration::minutes(lockout_minutes.max(1));
-            let _ = sqlx::query(
-                "UPDATE users SET failed_login_attempts = $2, locked_until = $3 WHERE id = $1",
+        let threshold = max_attempts.max(1);
+        let lock_until = chrono::Utc::now() + chrono::Duration::minutes(lockout_minutes.max(1));
+        let (new_attempts, locked_now): (i32, Option<chrono::DateTime<chrono::Utc>>) =
+            match sqlx::query_as(
+                r#"UPDATE users
+                   SET failed_login_attempts =
+                           CASE
+                               WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 0
+                               ELSE failed_login_attempts
+                           END + 1,
+                       locked_until = CASE
+                           WHEN (
+                               CASE
+                                   WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 0
+                                   ELSE failed_login_attempts
+                               END + 1
+                           ) >= $2 THEN $3
+                           WHEN locked_until IS NOT NULL AND locked_until <= now() THEN NULL
+                           ELSE locked_until
+                       END
+                   WHERE id = $1
+                   RETURNING failed_login_attempts, locked_until"#,
             )
             .bind(auth.user_id)
-            .bind(new_attempts)
-            .bind(until)
-            .execute(&state.db)
-            .await;
-            Some(until)
-        } else {
-            let _ = sqlx::query("UPDATE users SET failed_login_attempts = $2 WHERE id = $1")
-                .bind(auth.user_id)
-                .bind(new_attempts)
-                .execute(&state.db)
-                .await;
-            None
-        };
+            .bind(threshold)
+            .bind(lock_until)
+            .fetch_one(&state.db)
+            .await
+            {
+                Ok(values) => values,
+                Err(error) => {
+                    tracing::error!(%error, user_id = %auth.user_id, "record failed own password attempt");
+                    let prev_attempts: i32 = row.try_get("failed_login_attempts").unwrap_or(0);
+                    (prev_attempts.saturating_add(1), None)
+                }
+            };
         state.audit_sender.try_send(audit::domain_event(
             "change_own_password_rejected",
             Some(auth.user_id),

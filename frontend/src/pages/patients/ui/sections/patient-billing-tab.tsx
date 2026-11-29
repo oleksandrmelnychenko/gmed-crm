@@ -364,10 +364,18 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
   // Delivered services outside the estimate go on the final invoice too.
   const finalExtras = invoiceType === "final" ? quote?.delivered_services_outside_quote ?? [] : [];
-  const serviceTotal = selectedLines.reduce((sum, index) => {
-    const line = serviceLines[index];
-    return sum + (line ? lineGross(line, invoiceType) : 0);
-  }, 0) + finalExtras.reduce((sum, extra) => sum + finalServiceAmounts(extra, Number(extra.quantity)).gross, 0);
+  const creditLines = invoiceType === "final"
+    ? serviceLines.filter((line) => !(availableQuantity(line, "final") > 0) && Number(line.not_delivered_credit_gross ?? 0) > 0)
+    : [];
+  const creditTotal = creditLines.reduce((sum, line) => sum + Number(line.not_delivered_credit_gross ?? 0), 0);
+  const serviceTotal = roundCents(
+    selectedLines.reduce((sum, index) => {
+      const line = serviceLines[index];
+      return sum + (line ? lineGross(line, invoiceType) : 0);
+    }, 0)
+    + finalExtras.reduce((sum, extra) => sum + finalServiceAmounts(extra, Number(extra.quantity)).gross, 0)
+    - creditTotal,
+  );
   const expenseTotal = readyExpenses.filter(expense => selectedExpenses.includes(expense.id))
     .reduce((sum, expense) => sum + Number(expense.remaining_receivable_gross || 0), 0);
   // The approved overage the server adds to the invoice of the last open lines.
@@ -380,7 +388,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     const service = pricedConcierge.find(item => item.id === id);
     return sum + (service ? conciergeLineAmounts(service, conciergeVatRate).gross : 0);
   }, 0);
-  const total = serviceTotal + expenseTotal + overageTotal + conciergeTotal;
+  const total = roundCents(serviceTotal + expenseTotal + overageTotal + conciergeTotal);
+  const canSubmitDraft = total > 0 || (creditLines.length > 0 && total >= 0);
   const billingWarnings = doubleBillingWarnings({
     orders: workspace?.orders ?? [],
     expenses: workspace?.expenses ?? [],
@@ -399,14 +408,14 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (total <= 0 || saving) return;
+    if (!canSubmitDraft || saving) return;
     setSaving(true);
     setError(null);
     try {
       // A quote without an open position bills nothing: the draft takes the
       // ticked costs alone (QA 2026-11-01, it answered «check the positions»).
       const billedQuote =
-        selectedLines.length > 0 || (invoiceType === "final" && finalExtras.length > 0) || overageOnly
+        selectedLines.length > 0 || (invoiceType === "final" && (finalExtras.length > 0 || creditLines.length > 0)) || overageOnly
           ? quote
           : null;
       const invoice = await apiFetch<CreatedInvoice>(`/patients/${patientId}/billing-invoices`, {
@@ -641,7 +650,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
         <section className="overflow-hidden rounded-xl border border-border/70">
           <div className="border-b border-border/60 px-4 py-3"><AdminSectionTitle icon={BriefcaseMedical}>{copy.services}</AdminSectionTitle></div>
-          {!quote || (!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length) ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : <>{!order ? copy.noOrderForQuote : !quote ? (orderQuotes.length > 0 ? copy.selectQuote : copy.noOrderQuotes) : heldDraft ? <span data-testid="patient-billing-held-by-draft" className="flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-300"><span>{copy.heldByDraft}</span><StaffLink className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted" to={`/invoices?invoice=${heldDraft.id}`}>{copy.open}</StaffLink></span> : copy.noServices}</>}</p> : <div className="divide-y divide-border/60">
+          {!quote || (!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length && !creditLines.length) ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : <>{!order ? copy.noOrderForQuote : !quote ? (orderQuotes.length > 0 ? copy.selectQuote : copy.noOrderQuotes) : heldDraft ? <span data-testid="patient-billing-held-by-draft" className="flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-300"><span>{copy.heldByDraft}</span><StaffLink className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted" to={`/invoices?invoice=${heldDraft.id}`}>{copy.open}</StaffLink></span> : copy.noServices}</>}</p> : <div className="divide-y divide-border/60">
             {serviceLines.map((line, index) => {
               const available = availableQuantity(line, invoiceType);
               if (available <= 0) return null;
@@ -652,6 +661,20 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
                 <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{formatMoneyAmount(String(lineGross(line, invoiceType)), activeCurrency)}</span>
               </label>
                 {checked ? <label className="block space-y-1 px-4 pb-3 pl-[2.75rem] text-xs text-muted-foreground"><span>{copy.comment}</span><Input type="text" maxLength={INVOICE_LINE_COMMENT_MAX_LENGTH} disabled={saving} aria-label={`${copy.comment}: ${line.description}`} placeholder={copy.commentHint} value={lineComments[index] ?? ""} onChange={event => setLineComments(current => ({ ...current, [index]: event.target.value }))} /></label> : null}
+              </div>;
+            })}
+            {creditLines.map((line, index) => {
+              const creditQty = Number(line.not_delivered_credit_quantity ?? 0);
+              return <div key={`${quote.id}-credit-${line.quote_line_index ?? index}`} data-testid="patient-billing-credit-line" className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
+                <span />
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium"><ServiceDay date={line.service_date} /><span className="min-w-0">{line.description}</span></span>
+                  <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">
+                    {Number.isFinite(creditQty) && creditQty > 0 ? `${formatBillingQuantity(creditQty)} × ${formatMoneyAmount(line.unit_price, activeCurrency)} · ` : ""}
+                    {de ? "MwSt." : "НДС"} {line.vat_rate}% · {de ? "nicht erbracht – Gutschrift" : "не оказано — возврат"}
+                  </span>
+                </span>
+                <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-amber-700 dark:text-amber-300">−{formatMoneyAmount(line.not_delivered_credit_gross, activeCurrency)}</span>
               </div>;
             })}
             {finalExtras.map(extra => <div key={extra.order_leistung_id} data-testid="patient-billing-final-extra" className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
@@ -668,7 +691,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
 
         <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card/95 px-4 py-3 backdrop-blur">
           <div><p className="text-xs text-muted-foreground">{copy.total}</p><p className="font-mono text-lg font-semibold tabular-nums">{formatMoneyAmount(String(total), activeCurrency)}</p></div>
-          <div className="text-right"><Button type="submit" disabled={!canCreate || saving || total <= 0}>{saving ? <LoaderCircle className="size-4 animate-spin" /> : <FilePlus2 className="size-4" />}{saving ? copy.creating : copy.create}</Button>{total <= 0 ? <p className="mt-1 text-xs text-muted-foreground">{copy.choose}</p> : null}</div>
+          <div className="text-right"><Button type="submit" disabled={!canCreate || saving || !canSubmitDraft}>{saving ? <LoaderCircle className="size-4 animate-spin" /> : <FilePlus2 className="size-4" />}{saving ? copy.creating : copy.create}</Button>{!canSubmitDraft ? <p className="mt-1 text-xs text-muted-foreground">{copy.choose}</p> : null}</div>
         </div>
       </form>}
     </section>

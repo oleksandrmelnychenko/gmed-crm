@@ -67,7 +67,7 @@ function repairLegacyFreshMigrationFixture(containerName: string): boolean {
         "-d",
         "gmed_e2e",
         "-c",
-        "TRUNCATE TABLE invoices CASCADE",
+        "BEGIN; ALTER TABLE IF EXISTS invoices DISABLE TRIGGER invoices_no_truncate; ALTER TABLE IF EXISTS invoice_documents DISABLE TRIGGER invoice_documents_no_truncate; TRUNCATE TABLE invoices CASCADE; ALTER TABLE IF EXISTS invoices ENABLE TRIGGER invoices_no_truncate; ALTER TABLE IF EXISTS invoice_documents ENABLE TRIGGER invoice_documents_no_truncate; COMMIT;",
       ],
       { stdio: "ignore", windowsHide: true },
     );
@@ -113,7 +113,7 @@ export default async function globalSetup() {
       CORS_ORIGIN: FRONTEND_URL,
       AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
       MESSAGE_ENCRYPTION_KEYS:
-        "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
       ENABLE_E2E_SUPPORT: "1",
       // Synthetic test addresses have no mail DNS (email_domain.rs).
       GMED_EMAIL_DOMAIN_CHECK: process.env.GMED_EMAIL_DOMAIN_CHECK ?? "off",
@@ -175,7 +175,7 @@ export default async function globalSetup() {
           CORS_ORIGIN: FRONTEND_URL,
           AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
           MESSAGE_ENCRYPTION_KEYS:
-            "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
           ENABLE_E2E_SUPPORT: "1",
           // Synthetic test addresses have no mail DNS (email_domain.rs).
           GMED_EMAIL_DOMAIN_CHECK: process.env.GMED_EMAIL_DOMAIN_CHECK ?? "off",

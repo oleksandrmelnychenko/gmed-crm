@@ -900,12 +900,6 @@ pub(super) async fn update_invoice_draft(
                 "Select at least one invoice item",
             );
         }
-        if snapshot.total_gross < Decimal::ZERO {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "A final invoice cannot have a negative total; issue a credit note against the interim invoice instead",
-            );
-        }
         rebuilt = Some((snapshot, "quote_positions"));
         rebuilt_quote_lines = ctx.line_items.clone();
     } else if let Some(split) = body.advance_split.as_deref() {

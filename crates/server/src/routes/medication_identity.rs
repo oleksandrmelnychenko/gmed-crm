@@ -54,6 +54,15 @@ async fn generate_candidates(
     if let Some(response) = authorize(&state, &auth, patient_id).await {
         return response;
     }
+    if let Err(response) = crate::routes::patients::ensure_patient_processing_allows(
+        &state,
+        patient_id,
+        "medication identity matching",
+    )
+    .await
+    {
+        return response;
+    }
 
     audit_context.set_entity("patient", patient_id);
     audit_context.set_action("generate_medication_identity_candidates");
@@ -100,6 +109,15 @@ async fn confirm_candidate(
     Json(request): Json<ConfirmIdentityRequest>,
 ) -> axum::response::Response {
     if let Some(response) = authorize(&state, &auth, patient_id).await {
+        return response;
+    }
+    if let Err(response) = crate::routes::patients::ensure_patient_processing_allows(
+        &state,
+        patient_id,
+        "medication identity confirmation",
+    )
+    .await
+    {
         return response;
     }
 

@@ -120,6 +120,7 @@ async fn record(
         &state.db,
         &[crate::routes::lead_payer::SigningDocument {
             template: template_of(&source),
+            art: source.get("art"),
             lead_id: source.get("lead_id"),
             order_id: source.get("order_id"),
         }],

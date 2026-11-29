@@ -713,6 +713,8 @@ async fn list_all_attachments(
            WHERE attachment.deleted_at IS NULL
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL
+                  OR $4::text IN ('ceo', 'ceo_assistant', 'patient_manager'))
              AND ($1::text IS NULL OR task.task_kind = $1)
              AND ($2::text IS NULL
                   OR attachment.file_name ILIKE $2
@@ -1599,9 +1601,11 @@ async fn update_item(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut *tx)
     .await
     {
@@ -2082,9 +2086,11 @@ pub(crate) async fn update_item_status(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut *tx)
     .await
     {
@@ -2689,9 +2695,11 @@ async fn change_item_archive_state(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut *tx)
     .await
     {
@@ -2883,9 +2891,11 @@ async fn delete_item(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut *tx)
     .await
     {
@@ -4164,6 +4174,10 @@ async fn toggle_checklist_item(
     Json(checklist_item).into_response()
 }
 
+fn can_access_recommendation_tasks(role: Role) -> bool {
+    matches!(role, Role::Ceo | Role::CeoAssistant | Role::PatientManager)
+}
+
 async fn lock_item_access(
     tx: &mut Transaction<'_, Postgres>,
     auth: &AuthUser,
@@ -4200,6 +4214,7 @@ async fn lock_item_access(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $3::bool)
            FOR UPDATE OF task"#
     } else {
         r#"SELECT task.assigned_to, task.assigned_by, creator.role AS assigned_by_role,
@@ -4230,11 +4245,13 @@ async fn lock_item_access(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $3::bool)
            FOR SHARE OF task"#
     };
     let row = sqlx::query(query)
         .bind(item_id)
         .bind(auth.user_id)
+        .bind(can_access_recommendation_tasks(auth.role))
         .fetch_optional(&mut **tx)
         .await
         .map_err(|error| {
@@ -4318,10 +4335,12 @@ async fn ensure_operational_view_access(
            JOIN users creator ON creator.id = task.assigned_by
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
-             AND task.deleted_at IS NULL"#,
+             AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $3::bool)"#,
     )
     .bind(item_id)
     .bind(auth.user_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&state.db)
     .await
     .map_err(|error| {
@@ -4390,9 +4409,11 @@ async fn ensure_operational_attachment_upload_access(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
-             AND task.archived_at IS NULL"#,
+             AND task.archived_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&state.db)
     .await
     .map_err(|error| {
@@ -4430,9 +4451,11 @@ async fn lock_task_attachment_context(
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
              AND task.archived_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| {

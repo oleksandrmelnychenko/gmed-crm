@@ -260,15 +260,23 @@ export const securityReviewUiDe = {
 
   // 2FA administration
   twofactor_admin_reset_confirm: "Zwei-Faktor-Anmeldung dieses Mitarbeiters zurücksetzen? Alle Sitzungen werden beendet.",
+  twofactor_mandatory_notice:
+    "Für Ihre Rolle ist die Zwei-Faktor-Anmeldung Pflicht und kann nicht selbst abgeschaltet werden. Bei Verlust des Geräts wenden Sie sich bitte an eine Administratorin oder einen Administrator, um den zweiten Faktor zurückzusetzen.",
 
   // 2FA refusals (routes/totp.rs)
   twofactor_error_sign_in_again: "Die Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
   twofactor_error_already_active: "Die Zwei-Faktor-Anmeldung ist bereits eingerichtet.",
   twofactor_error_not_active: "Die Zwei-Faktor-Anmeldung ist nicht eingerichtet.",
+  twofactor_error_mandatory: "Die Zwei-Faktor-Anmeldung ist für Ihre Rolle Pflicht und kann nicht abgeschaltet werden.",
+  twofactor_error_too_many_attempts: "Zu viele falsche Codes. Bitte versuchen Sie es später erneut.",
   twofactor_error_start_first: "Bitte starten Sie die Einrichtung zuerst (neuer QR-Code).",
   twofactor_error_none_enrolled: "Für diese Person ist kein zweiter Faktor eingerichtet.",
   twofactor_error_account_disabled: "Das Konto ist deaktiviert.",
   twofactor_error_forbidden: "Für diese Aktion fehlen Ihnen die Rechte.",
+
+  // Password change rate limit
+  account_password_error_too_many_attempts:
+    "Zu viele Versuche. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
 } as const satisfies Record<string, string>;
 
 export const securityReviewUiRu = {
@@ -513,12 +521,19 @@ export const securityReviewUiRu = {
   compliance_error_failed: "Не удалось выполнить действие с запросом. Попробуйте ещё раз.",
 
   twofactor_admin_reset_confirm: "Сбросить двухфакторный вход этого сотрудника? Все его сессии завершатся.",
+  twofactor_mandatory_notice:
+    "Для вашей роли двухфакторный вход обязателен и не может быть отключён самостоятельно. При утере устройства обратитесь к администратору для сброса второго фактора.",
 
   twofactor_error_sign_in_again: "Сеанс входа истёк. Войдите снова.",
   twofactor_error_already_active: "Двухфакторный вход уже настроен.",
   twofactor_error_not_active: "Двухфакторный вход не настроен.",
+  twofactor_error_mandatory: "Двухфакторный вход обязателен для вашей роли и не может быть отключён.",
+  twofactor_error_too_many_attempts: "Слишком много неверных кодов. Попробуйте позже.",
   twofactor_error_start_first: "Сначала начните настройку (новый QR-код).",
   twofactor_error_none_enrolled: "У сотрудника нет подключённого второго фактора.",
   twofactor_error_account_disabled: "Учётная запись деактивирована.",
   twofactor_error_forbidden: "У вас нет прав на это действие.",
+
+  account_password_error_too_many_attempts:
+    "Слишком много попыток. Подождите немного и попробуйте снова.",
 } as const satisfies Record<keyof typeof securityReviewUiDe, string>;

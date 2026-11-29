@@ -70,11 +70,15 @@ import {
   timeAgo,
   truncate,
 } from "./model/chat-model";
-import type { ChatStreamEvent, Conversation, Message, UserItem } from "./model/types";
+import type { ChatSharedPatient, ChatStreamEvent, Conversation, Message, UserItem } from "./model/types";
 import { CHAT_ATTACHMENT_ACCEPT, CHAT_ATTACHMENT_MAX_COUNT, chatAttachmentMime, chatAttachmentProblem, type PendingChatAttachment } from "./model/attachments";
 import { createE2ERescueQueue, type E2ERescueJob } from "./model/e2e-rescue";
 import { buildAttachmentFormData, buildTextMessagePayload } from "./model/outgoing";
 import { ChatAttachment, PendingAttachment } from "./ui/chat-attachment";
+
+function formatSharedPatient(patient: ChatSharedPatient) {
+  return patient.patient_id ? `${patient.name} (${patient.patient_id})` : patient.name;
+}
 
 type ChatConnectionStatus = "connecting" | "connected" | "reconnecting" | "offline";
 
@@ -298,10 +302,12 @@ function useChatPageContent() {
   const scrollContentRef = useRef<{ newestId?: string; fileCount: number } | null>(null);
   const prependScrollRef = useRef<{ height: number; top: number } | null>(null);
   const outboxRef = useRef(new Map<string, Message>());
-  const draftRef = useRef(new Map<string, { input: string; pendingFiles: PendingChatAttachment[]; messageTimerSeconds: number }>());
+  const draftRef = useRef(new Map<string, { input: string; pendingFiles: PendingChatAttachment[]; messageTimerSeconds: number; selectedPatientId?: string }>());
   const uploadAttemptRef = useRef(new Map<string, {
-    caption: string; timer: number; id: string; formData?: FormData;
+    caption: string; timer: number; patientId?: string; id: string; formData?: FormData;
   }>());
+  const [selectedPatientId, setSelectedPatientId] = useState("");
+  const patientAutoDefaultPeerRef = useRef<string | null>(null);
   const [attachmentUpload, setAttachmentUpload] = useState<{ peerId: string; fileId: string; index: number; total: number; name: string } | null>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
   // A deep link (`/chat?peer=`, from handoff buttons also `&name=&role=`)
@@ -698,6 +704,9 @@ function useChatPageContent() {
     prependScrollRef.current = null;
     messageRequestIdRef.current += 1;
     activePeerRef.current = peer;
+    patientAutoDefaultPeerRef.current = null;
+    const savedDraft = draftRef.current.get(peer);
+    setSelectedPatientId(savedDraft?.selectedPatientId ?? "");
     setActivePeer(peer);
     setActiveName(name);
     setActiveRole(role);
@@ -707,7 +716,9 @@ function useChatPageContent() {
     setMessageError(false);
     setShowNewChat(false);
     dispatchChatState({
-      ...(draftRef.current.get(peer) ?? { input: "", pendingFiles: [], messageTimerSeconds: 0 }),
+      ...(savedDraft
+        ? { input: savedDraft.input, pendingFiles: savedDraft.pendingFiles, messageTimerSeconds: savedDraft.messageTimerSeconds }
+        : { input: "", pendingFiles: [], messageTimerSeconds: 0 }),
       olderMessagesLoading: false,
       deleteTarget: null,
       showScrollToLatest: false,
@@ -760,7 +771,7 @@ function useChatPageContent() {
       "";
 
     if (activePeer !== peer && name) {
-      if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds });
+      if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds, selectedPatientId });
       openPeerFromRoute(peer, name, role);
     } else if (activePeer === peer && name && (name !== activeName || role !== activeRole)) {
       // The server's name replaces the first display from the address.
@@ -989,7 +1000,7 @@ function useChatPageContent() {
       void loadMessagesForPeer(userId, true).catch(() => undefined);
       return;
     }
-    if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds });
+    if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds, selectedPatientId });
     ignoredRoutePeerRef.current = null;
     openPeerFromRoute(userId, name, role);
     setSearchParams(
@@ -1006,9 +1017,11 @@ function useChatPageContent() {
   };
 
   function clearActiveConversation() {
-    if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds });
+    if (activePeer) draftRef.current.set(activePeer, { input, pendingFiles, messageTimerSeconds, selectedPatientId });
     setInput("");
     setMessageTimerSeconds(0);
+    setSelectedPatientId("");
+    patientAutoDefaultPeerRef.current = null;
     messageRequestIdRef.current += 1;
     activePeerRef.current = null;
     setActivePeer(null);
@@ -1106,7 +1119,7 @@ function useChatPageContent() {
   }
 
   function finishAttachmentDraft(peerId: string, fileId: string, caption: string) {
-    const update = (draft: { pendingFiles: PendingChatAttachment[]; input: string; messageTimerSeconds: number }) => {
+    const update = (draft: { pendingFiles: PendingChatAttachment[]; input: string; messageTimerSeconds: number; selectedPatientId?: string }) => {
       const remaining = draft.pendingFiles.filter((entry) => entry.id !== fileId);
       return {
         pendingFiles: remaining,
@@ -1115,7 +1128,7 @@ function useChatPageContent() {
       };
     };
     const savedDraft = draftRef.current.get(peerId);
-    if (savedDraft) draftRef.current.set(peerId, update(savedDraft));
+    if (savedDraft) draftRef.current.set(peerId, { ...savedDraft, ...update(savedDraft) });
     if (activePeerRef.current === peerId) dispatchChatState((current) => update(current));
   }
 
@@ -1146,6 +1159,42 @@ function useChatPageContent() {
     );
   };
 
+  const activeSharedPatients: ChatSharedPatient[] = (() => {
+    if (!activePeer || user?.role === "patient") return [];
+    const fromConversation = conversations.find((item) => item.user_id === activePeer)?.shared_patients;
+    if (fromConversation && fromConversation.length > 0) return fromConversation;
+    const fromUserList = allUsers.find((item) => item.id === activePeer)?.shared_patients;
+    if (fromUserList && fromUserList.length > 0) return fromUserList;
+    const lookup = routePeers[activePeer];
+    if (lookup && typeof lookup === "object" && lookup.shared_patients && lookup.shared_patients.length > 0) {
+      return lookup.shared_patients;
+    }
+    return [];
+  })();
+  const hasMultipleSharedPatients = activeSharedPatients.length > 1;
+  const sharedPatientById = new Map(activeSharedPatients.map((patient) => [patient.id, patient]));
+  const needsPatientSelection = hasMultipleSharedPatients && !selectedPatientId;
+  const effectivePatientId = hasMultipleSharedPatients ? (selectedPatientId || undefined) : undefined;
+
+  useEffect(() => {
+    if (!activePeer || !hasMultipleSharedPatients) return;
+    if (selectedPatientId && !activeSharedPatients.some((patient) => patient.id === selectedPatientId)) {
+      setSelectedPatientId("");
+      return;
+    }
+    if (selectedPatientId || patientAutoDefaultPeerRef.current === activePeer) return;
+    const latestFromPeer = sortChatMessages(messages).find(
+      (message) =>
+        message.from_user === activePeer &&
+        Boolean(message.patient_id) &&
+        activeSharedPatients.some((patient) => patient.id === message.patient_id),
+    );
+    if (latestFromPeer?.patient_id) {
+      patientAutoDefaultPeerRef.current = activePeer;
+      setSelectedPatientId(latestFromPeer.patient_id);
+    }
+  }, [activePeer, activeSharedPatients, hasMultipleSharedPatients, messages, selectedPatientId]);
+
   const deliverTextMessage = async (message: Message) => {
     const peerId = message.to_user;
     const clientMessageId = message.client_message_id;
@@ -1156,7 +1205,7 @@ function useChatPageContent() {
       // Sent as text over TLS; the server seals it with its message keys.
       const receipt = await sendPeerMessage(
         peerId,
-        buildTextMessagePayload(text, clientMessageId, message.retry_expires_in_seconds),
+        buildTextMessagePayload(text, clientMessageId, message.retry_expires_in_seconds, message.patient_id),
       );
 
       applyDeliveryReceipt(peerId, clientMessageId, receipt);
@@ -1239,13 +1288,14 @@ function useChatPageContent() {
   // Send message
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activePeer || sendLockRef.current || (!input.trim() && !pendingFiles.length)) return;
+    if (!activePeer || sendLockRef.current || needsPatientSelection || (!input.trim() && !pendingFiles.length)) return;
 
     // Upload sequentially: each accepted file leaves the draft immediately.
     if (pendingFiles.length) {
       const peerId = activePeer;
       const queued = pendingFiles;
       const caption = input.trim();
+      const targetPatientId = effectivePatientId;
       setSending(true);
       sendLockRef.current = true;
       try {
@@ -1254,8 +1304,13 @@ function useChatPageContent() {
           const entryCaption = index === 0 ? caption : "";
           setAttachmentUpload({ peerId, fileId: entry.id, index: index + 1, total: queued.length, name: entry.file.name });
           let attempt = uploadAttemptRef.current.get(entry.id);
-          if (!attempt || attempt.caption !== entryCaption || attempt.timer !== messageTimerSeconds) {
-            attempt = { id: crypto.randomUUID(), caption: entryCaption, timer: messageTimerSeconds };
+          if (
+            !attempt ||
+            attempt.caption !== entryCaption ||
+            attempt.timer !== messageTimerSeconds ||
+            attempt.patientId !== targetPatientId
+          ) {
+            attempt = { id: crypto.randomUUID(), caption: entryCaption, timer: messageTimerSeconds, patientId: targetPatientId };
             uploadAttemptRef.current.set(entry.id, attempt);
           }
           // The file and caption travel over TLS; the server checks the
@@ -1266,11 +1321,13 @@ function useChatPageContent() {
             caption: entryCaption,
             clientMessageId: attempt.id,
             expiresInSeconds: messageTimerSeconds,
+            patientId: targetPatientId,
           });
           const receipt = await uploadPeerAttachment(peerId, attempt.formData);
           const delivered: Message = {
             id: receipt.id, client_message_id: attempt.id, created_at: receipt.created_at,
             expires_at: receipt.expires_at ?? null, from_user: myId, to_user: peerId,
+            patient_id: receipt.patient_id ?? targetPatientId ?? null,
             message: entryCaption || null, is_e2e: false, is_read: false, read_at: null,
             attachment_key: receipt.attachment_key, attachment_filename: entry.file.name,
             attachment_mime: chatAttachmentMime(entry.file.name), attachment_size: entry.file.size,
@@ -1305,11 +1362,13 @@ function useChatPageContent() {
     const msg = input.trim();
     const clientMessageId = crypto.randomUUID();
     const peerId = activePeer;
+    const targetPatientId = effectivePatientId;
     const createdAt = new Date().toISOString();
     const optimisticMessage: Message = {
       id: `local-${clientMessageId}`,
       from_user: myId,
       to_user: peerId,
+      patient_id: targetPatientId ?? null,
       message: msg,
       is_e2e: false,
       is_read: false,
@@ -1716,6 +1775,10 @@ function useChatPageContent() {
                     chatMessageDateKey(m.created_at);
                 const hasText = !!m.message?.trim();
                 const hasAttachment = !!m.attachment_key;
+                const messagePatient =
+                  hasMultipleSharedPatients && m.patient_id
+                    ? sharedPatientById.get(m.patient_id)
+                    : undefined;
                 const readReceipt =
                   mine && m.read_at ? `${t.chat_seen} ${user?.role === "patient" ? portalChatTime(m.read_at) : timeAgo(m.read_at, lang)}` : null;
                 const expiryLabel = m.expires_at
@@ -1746,6 +1809,14 @@ function useChatPageContent() {
                         mine ? "items-end" : "items-start",
                       )}
                     >
+                    {messagePatient ? (
+                      <span
+                        data-testid={`chat-message-patient-${m.id}`}
+                        className="mb-0.5 inline-flex max-w-[85%] items-center rounded-md border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:max-w-[70%]"
+                      >
+                        {formatSharedPatient(messagePatient)}
+                      </span>
+                    ) : null}
                     {hasAttachment ? <ChatAttachment message={m} mine={mine} loadBlob={loadAttachmentBlob} /> : null}
                     {/* Text bubble */}
                     {hasText && (
@@ -1881,6 +1952,42 @@ function useChatPageContent() {
               </div>
             ) : null}
 
+            {hasMultipleSharedPatients ? (
+              <div
+                data-testid="chat-patient-selector"
+                className="flex flex-wrap items-center gap-2 border-t bg-muted/20 px-3 py-1.5 text-xs sm:px-5"
+              >
+                <label htmlFor="chat-patient-context-select" className="shrink-0 font-medium text-muted-foreground">
+                  {lang === "de" ? "Patient:" : "Пациент:"}
+                </label>
+                <NativeComboboxSelect
+                  id="chat-patient-context-select"
+                  value={selectedPatientId}
+                  onChange={(event) => {
+                    patientAutoDefaultPeerRef.current = activePeer;
+                    setSelectedPatientId(event.target.value);
+                  }}
+                  disabled={sending}
+                  aria-label={lang === "de" ? "Patient für diese Nachricht" : "Пациент для этого сообщения"}
+                  className="h-8 min-w-[180px] max-w-xs flex-1 rounded-lg border border-input bg-card px-2.5 text-xs"
+                >
+                  <option value="">
+                    {lang === "de" ? "Patient auswählen…" : "Выберите пациента…"}
+                  </option>
+                  {activeSharedPatients.map((patient) => (
+                    <option key={patient.id} value={patient.id}>
+                      {formatSharedPatient(patient)}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+                {needsPatientSelection ? (
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300">
+                    {lang === "de" ? "Bitte vor dem Senden wählen" : "Выберите перед отправкой"}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
             {/* Input */}
             <form onSubmit={handleSend} onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
@@ -1965,7 +2072,7 @@ function useChatPageContent() {
               />
               <button
                 type="submit"
-                disabled={sending || (!input.trim() && !pendingFiles.length)}
+                disabled={sending || needsPatientSelection || (!input.trim() && !pendingFiles.length)}
                 aria-label={t.chat_send}
                 title={t.chat_send}
                 className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:size-10"

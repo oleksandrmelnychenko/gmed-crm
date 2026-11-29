@@ -479,6 +479,23 @@ pub(crate) async fn authenticate_websocket(
     Ok(auth)
 }
 
+/// Enforces runtime access policies (IP allow-list and maintenance mode) on
+/// WebSocket connections, both right after auth and on periodic/event
+/// revalidation ticks.
+pub(crate) async fn websocket_policy_allows(
+    state: &AppState,
+    role: Role,
+    client_ip: Option<&str>,
+) -> bool {
+    let settings = state.settings.get().await;
+    if settings.ip_whitelist_enabled
+        && crate::routes::auth::blocked_by_ip_whitelist(state, client_ip).await
+    {
+        return false;
+    }
+    !(settings.maintenance_mode && !matches!(role, Role::Ceo | Role::ItAdmin))
+}
+
 /// Shared transport decision used by the public WebSocket routes, which
 /// authenticate after the upgrade and must call this after authentication and
 /// after periodic revalidation. The event stream is open to every signed-in

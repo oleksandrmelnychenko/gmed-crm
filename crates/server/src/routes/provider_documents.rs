@@ -160,6 +160,11 @@ async fn upload_provider_document(
     if let Err(response) = require_provider_document_upload_role(&auth) {
         return response;
     }
+    if let Err(response) =
+        crate::routes::providers::ensure_provider_access(&state, &auth, provider_id, true).await
+    {
+        return response;
+    }
     let (provider_name, is_hotel) = match sqlx::query_as::<_, (String, bool)>(
         "SELECT provider.name, provider.provider_type = 'non_medical' AND EXISTS (
             SELECT 1 FROM provider_taxonomy_assignments assignment

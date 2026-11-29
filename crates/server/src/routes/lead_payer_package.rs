@@ -711,10 +711,11 @@ impl Facts {
         let (Some(declaration), Some(subject)) = (self.third_party(), self.subject.as_ref()) else {
             return Some("no_third_party");
         };
-        // Answers staff entered from the paper form have no confirmed
-        // address: the documents are then made for the paper signature
-        // (owner 2026-10-30), the electronic send needs the address.
-        if subject.submitted_at.is_none() || (subject.confirmed_email.is_none() && !subject.paper) {
+        // Answers submitted via the manual phone code or entered from the
+        // paper form may lack a confirmed e-mail address: documents can still
+        // be prepared for paper signature, while electronic QES sending stays
+        // gated on a verified address (`send`, `can_send`).
+        if subject.submitted_at.is_none() {
             return Some("payer_not_submitted");
         }
         if !self.declaration_missing().is_empty() {
@@ -735,11 +736,7 @@ impl Facts {
         if self.client_estimate_current == Some(false) {
             return Some("cost_estimate_outdated");
         }
-        let paper = self.subject.as_ref().is_some_and(|subject| subject.paper);
-        if !self
-            .signer()
-            .is_some_and(|signer| signer.complete() || (paper && signer.named()))
-        {
+        if !self.signer().is_some_and(|signer| signer.named()) {
             return Some("payer_signer_incomplete");
         }
         let own_request = self.package.as_ref().and_then(|package| package.request_id);

@@ -1137,43 +1137,78 @@ async fn list_concierge_services(
         query.assigned_concierge_id
     };
 
+    let redact_medical = !auth.role.can_see_medical_data();
+
     let sql = format!(
         r#"{SERVICE_ROW_SELECT}
            WHERE ($1::text = '%%'
                   OR de_normalize(concat_ws(' ',
-                       cs.title, cs.booking_reference, cs.vendor_name, cs.vendor_contact,
-                       cs.service_notes, cs.billing_notes,
-                       cs.patient_request_note, cs.patient_visible_note,
-                       pr.name, sc.service_name,
-                       ptn.code, ptn.name_de, ptn.name_ru,
-                       a.title, u.name,
+                       CASE
+                           WHEN $11::bool AND (
+                               (cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical')
+                               OR (cs.provider_id IS NOT NULL AND COALESCE(pr.provider_type, '') <> 'non_medical')
+                           ) THEN ''
+                           ELSE COALESCE(cs.title, '')
+                       END,
+                       CASE
+                           WHEN $11::bool AND cs.provider_id IS NOT NULL AND COALESCE(pr.provider_type, '') <> 'non_medical' THEN ''
+                           ELSE concat_ws(' ',
+                               cs.booking_reference, cs.vendor_name, cs.vendor_contact,
+                               pr.name, sc.service_name,
+                               ptn.code, ptn.name_de, ptn.name_ru
+                           )
+                       END,
+                       CASE
+                           WHEN $11::bool AND (
+                               (cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical')
+                               OR (cs.provider_id IS NOT NULL AND COALESCE(pr.provider_type, '') <> 'non_medical')
+                           ) THEN ''
+                           ELSE concat_ws(' ',
+                               cs.service_notes, cs.patient_request_note, cs.patient_visible_note
+                           )
+                       END,
+                       cs.billing_notes,
+                       CASE
+                           WHEN $11::bool AND cs.appointment_id IS NOT NULL AND COALESCE(a.appointment_type, '') <> 'non_medical' THEN ''
+                           ELSE COALESCE(a.title, '')
+                       END,
+                       u.name,
                        p.first_name, p.last_name, p.patient_id
                      )) LIKE de_normalize($1))
              AND ($2::uuid IS NULL OR cs.patient_id = $2)
              AND ($3::uuid IS NULL OR cs.appointment_id = $3)
-             AND ($4::uuid IS NULL OR cs.provider_id = $4)
+             AND (
+                 $4::uuid IS NULL
+                 OR (
+                     cs.provider_id = $4
+                     AND (NOT $11::bool OR COALESCE(pr.provider_type, '') = 'non_medical')
+                 )
+             )
              AND ($5::uuid IS NULL OR cs.assigned_concierge_id = $5)
              AND ($6::text IS NULL OR cs.service_kind = $6)
              AND ($7::text IS NULL OR cs.status = $7)
              AND ($8::text IS NULL OR cs.billing_status = $8)
              AND (
                 $9::uuid IS NULL
-                OR EXISTS (
-                    WITH RECURSIVE selected_taxonomy AS (
-                        SELECT n.id
-                        FROM provider_taxonomy_nodes n
-                        WHERE n.id = $9
+                OR (
+                    (NOT $11::bool OR cs.provider_id IS NULL OR COALESCE(pr.provider_type, '') = 'non_medical')
+                    AND EXISTS (
+                        WITH RECURSIVE selected_taxonomy AS (
+                            SELECT n.id
+                            FROM provider_taxonomy_nodes n
+                            WHERE n.id = $9
 
-                        UNION ALL
+                            UNION ALL
 
-                        SELECT child.id
-                        FROM provider_taxonomy_nodes child
-                        JOIN selected_taxonomy parent
-                          ON child.parent_id = parent.id
+                            SELECT child.id
+                            FROM provider_taxonomy_nodes child
+                            JOIN selected_taxonomy parent
+                              ON child.parent_id = parent.id
+                        )
+                        SELECT 1
+                        FROM selected_taxonomy st
+                        WHERE st.id = cs.taxonomy_node_id
                     )
-                    SELECT 1
-                    FROM selected_taxonomy st
-                    WHERE st.id = cs.taxonomy_node_id
                 )
              )
              AND ($10::uuid IS NULL OR COALESCE(cs.order_id, a.order_id) = $10)
@@ -1191,6 +1226,7 @@ async fn list_concierge_services(
         .bind(query.billing_status)
         .bind(query.taxonomy_node_id)
         .bind(query.order_id)
+        .bind(redact_medical)
         .fetch_all(&state.db)
         .await
     {
@@ -7219,7 +7255,7 @@ async fn can_read_service(
     assigned_concierge_id: Option<Uuid>,
 ) -> Result<bool, axum::response::Response> {
     if auth.role == Role::CeoAssistant {
-        return Ok(true);
+        return super::patients::has_patient_access(state, auth, patient_id).await;
     }
     can_access_service(state, auth, patient_id, assigned_concierge_id).await
 }

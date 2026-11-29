@@ -33,11 +33,11 @@
 //! cabinets [`crate::realtime::LEAD_PORTAL_ACCESS_ENDED`].
 //!
 //! An access staff granted explicitly (any other `source`) is never touched.
-//! Released documents keep their shares as history; the portal shows a
-//! patient's documents only through an active assignment
-//! ([`crate::routes::me::resolve_linked_patient_id`]), so the parents no
-//! longer see them. Every change is audited in its transaction, each patient
-//! in its own; a second run finds nothing to do.
+//! Active `document_shares` for revoked `lead_guardian` assignments on the
+//! patient's documents are also revoked (`revoked_at = now()`) in the same
+//! transaction so parents can no longer confirm or interact with them. Every
+//! change is audited in its transaction, each patient in its own; a second run
+//! finds nothing to do.
 
 use chrono::{Datelike, NaiveDate};
 use serde_json::json;
@@ -840,6 +840,26 @@ async fn process_patient(
     if revoked_assignments.is_empty() && revoked_accesses.is_empty() {
         tx.rollback().await?;
         return Ok(PatientOutcome::default());
+    }
+
+    // Revoke active document_shares for the turned-18 lead_guardian users on
+    // this patient's documents in the same transaction.
+    let revoked_guardian_users: Vec<Uuid> = revoked_assignments
+        .iter()
+        .map(|row| row.try_get::<Uuid, _>("user_id"))
+        .collect::<Result<_, _>>()?;
+    if !revoked_guardian_users.is_empty() {
+        sqlx::query(
+            r#"UPDATE document_shares
+               SET revoked_at = now()
+               WHERE revoked_at IS NULL
+                 AND shared_with_user_id = ANY($1)
+                 AND document_id IN (SELECT id FROM documents WHERE patient_id = $2)"#,
+        )
+        .bind(&revoked_guardian_users)
+        .bind(patient_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     let mut outcome = PatientOutcome {

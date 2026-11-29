@@ -702,7 +702,7 @@ async fn rewrap_notification_channels(
     for row in rows {
         let id: Uuid = row.try_get("id")?;
         let aad = super::notifications::notification_channel_aad(id);
-        let raw_bytes = match (
+        let config_value: serde_json::Value = match (
             row.try_get::<Option<String>, _>("config_key_id")
                 .ok()
                 .flatten(),
@@ -713,35 +713,39 @@ async fn rewrap_notification_channels(
                 .ok()
                 .flatten(),
         ) {
-            (Some(kid), Some(ct), Some(nonce)) => registry
-                .decrypt_aad_zeroizing(
-                    &kid,
-                    Domain::NotificationChannels,
-                    aad.as_bytes(),
-                    &ct,
-                    &nonce,
-                )
-                .map_err(|_| RewrapError::Decrypt(id))?
-                .to_vec(),
-            _ => {
-                let legacy: serde_json::Value = row
-                    .try_get("config")
-                    .unwrap_or_else(|_| serde_json::json!({}));
-                serde_json::to_vec(&legacy).map_err(|_| RewrapError::Encrypt)?
+            (Some(kid), Some(ct), Some(nonce)) => {
+                let decrypted = registry
+                    .decrypt_aad_zeroizing(
+                        &kid,
+                        Domain::NotificationChannels,
+                        aad.as_bytes(),
+                        &ct,
+                        &nonce,
+                    )
+                    .map_err(|_| RewrapError::Decrypt(id))?;
+                serde_json::from_slice(&decrypted).map_err(|_| RewrapError::Decrypt(id))?
             }
+            _ => row
+                .try_get("config")
+                .unwrap_or_else(|_| serde_json::json!({})),
         };
+        let raw_bytes = zeroize::Zeroizing::new(
+            serde_json::to_vec(&config_value).map_err(|_| RewrapError::Encrypt)?,
+        );
+        let masked = crate::routes::notifications::masked_config(&config_value);
         let (new_ct, new_nonce, _) = registry
             .encrypt_aad(Domain::NotificationChannels, aad.as_bytes(), &raw_bytes)
             .map_err(|_| RewrapError::Encrypt)?;
         sqlx::query(
             r#"UPDATE notification_channels
-               SET config_ciphertext = $1, config_nonce = $2, config_key_id = $3
+               SET config = $5, config_ciphertext = $1, config_nonce = $2, config_key_id = $3
                WHERE id = $4"#,
         )
         .bind(new_ct)
         .bind(new_nonce)
         .bind(active)
         .bind(id)
+        .bind(&masked)
         .execute(&mut *tx)
         .await?;
         count += 1;

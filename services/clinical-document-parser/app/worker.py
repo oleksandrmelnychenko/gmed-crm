@@ -204,24 +204,53 @@ def claim_naming_job(connection: Any) -> dict[str, Any] | None:
     from psycopg.rows import dict_row
 
     with connection.transaction(), connection.cursor(row_factory=dict_row) as cursor:
+        # Naming jobs whose lease ran out after MAX_ATTEMPTS claims fail for good
+        # so poison/OOM PDFs never starve clinical imports in an infinite loop.
+        cursor.execute(
+            """
+            UPDATE document_auto_naming_jobs
+            SET status = 'failed',
+                error_code = 'DOCUMENT_AUTO_NAMING_ATTEMPTS_EXHAUSTED',
+                worker_id = NULL,
+                locked_at = NULL,
+                completed_at = now(),
+                updated_at = now()
+            WHERE status = 'processing'
+              AND locked_at < now() - (%s * interval '1 second')
+              AND attempts >= %s
+            """,
+            (LEASE_SECONDS, MAX_ATTEMPTS),
+        )
+        if cursor.rowcount:
+            LOGGER.warning(
+                "document auto naming jobs failed after exhausting attempts",
+                extra={"count": cursor.rowcount},
+            )
         cursor.execute(
             """
             WITH next_job AS (
                 SELECT id
                 FROM document_auto_naming_jobs
-                WHERE status = 'queued'
-                   OR (status = 'processing' AND locked_at < now() - (%s * interval '1 second'))
+                WHERE (
+                    status = 'queued'
+                    OR (status = 'processing' AND locked_at < now() - (%s * interval '1 second'))
+                )
+                  AND attempts < %s
                 ORDER BY CASE WHEN status = 'queued' THEN 0 ELSE 1 END, created_at
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
             UPDATE document_auto_naming_jobs AS job
-            SET status = 'processing', worker_id = %s, locked_at = now(), updated_at = now()
+            SET status = 'processing',
+                worker_id = %s,
+                locked_at = now(),
+                updated_at = now(),
+                attempts = job.attempts + 1
             FROM next_job
             WHERE job.id = next_job.id
-            RETURNING job.id, job.document_id, job.provisional_auto_name, job.requested_by
+            RETURNING job.id, job.document_id, job.provisional_auto_name, job.requested_by, job.attempts
             """,
-            (LEASE_SECONDS, WORKER_ID),
+            (LEASE_SECONDS, MAX_ATTEMPTS, WORKER_ID),
         )
         claimed = cursor.fetchone()
         if not claimed:
@@ -827,131 +856,165 @@ def log_candidate_metrics(draft: ParseDraft) -> None:
     LOGGER.info("parser_metric %s", json.dumps(payload, sort_keys=True))
 
 
+# Allow headroom for the GMEDENC2 at-rest encryption header, key id, nonce,
+# and AES-GCM tag before enforcing MAX_FILE_BYTES on the decrypted plaintext.
+ENVELOPE_OVERHEAD_BYTES = 4096
+
+
+def _safe_rollback(connection: Any) -> None:
+    try:
+        if not getattr(connection, "closed", False):
+            connection.rollback()
+    except Exception:
+        pass
+
+
+def _read_sealed_document(storage_key: str) -> bytes:
+    upload_root = UPLOAD_DIR.resolve()
+    path = (upload_root / storage_key).resolve()
+    if not path.is_relative_to(upload_root):
+        raise RuntimeError("Invalid source document storage path")
+    if path.stat().st_size > MAX_FILE_BYTES + ENVELOPE_OVERHEAD_BYTES:
+        raise ValueError("Document exceeds the parser size limit")
+    # Uploads are sealed at rest; the parser opens them with the shared keys.
+    data = open_blob(path.read_bytes())
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("Document exceeds the parser size limit")
+    return data
+
+
 def run() -> None:
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is required")
     import psycopg
 
-    with psycopg.connect(DATABASE_URL) as connection:
-        LOGGER.info("parser worker %s started", WORKER_ID)
-        while True:
-            naming_job: dict[str, Any] | None = None
-            job: dict[str, Any] | None = None
-            try:
-                naming_job = claim_naming_job(connection)
-                if naming_job:
-                    if not naming_job.get("storage_key"):
-                        raise RuntimeError("Source document is unavailable")
-                    upload_root = UPLOAD_DIR.resolve()
-                    path = (upload_root / str(naming_job["storage_key"])).resolve()
-                    if not path.is_relative_to(upload_root):
-                        raise RuntimeError("Invalid source document storage path")
-                    if path.stat().st_size > MAX_FILE_BYTES:
-                        raise ValueError("Document exceeds the parser size limit")
-                    # Uploads are sealed at rest; the parser opens them with the shared keys.
-                    data = open_blob(path.read_bytes())
-                    extraction_started = time.monotonic()
-                    extracted = extract_document(
-                        data,
-                        naming_job.get("mime_type"),
-                        naming_job.get("extracted_text"),
-                    )
-                    log_extraction_metrics(
-                        extracted.metadata, time.monotonic() - extraction_started
-                    )
-                    suggestion = suggest_document_name(
-                        extracted_text=extracted.text,
-                        original_filename=naming_job.get("original_filename"),
-                        art=naming_job.get("art"),
-                        category=naming_job.get("category"),
-                        is_medical=bool(naming_job.get("is_medical")),
-                        patient_name=(
-                            naming_job.get("patient_name")
-                            or naming_job.get("patient_number")
-                        ),
-                    )
-                    finish_naming_job(
-                        connection,
-                        naming_job,
-                        extracted.text,
-                        extracted.metadata,
-                        suggestion,
-                    )
-                    LOGGER.info("named uploaded patient document")
-                    continue
-                job = claim_job(connection)
-                if not job:
-                    time.sleep(POLL_SECONDS)
-                    continue
-                if not job.get("storage_key"):
-                    raise RuntimeError("Source document is unavailable")
-                upload_root = UPLOAD_DIR.resolve()
-                path = (upload_root / str(job["storage_key"])).resolve()
-                if not path.is_relative_to(upload_root):
-                    raise RuntimeError("Invalid source document storage path")
-                if path.stat().st_size > MAX_FILE_BYTES:
-                    raise ValueError("Document exceeds the parser size limit")
-                data = open_blob(path.read_bytes())
-                extraction_started = time.monotonic()
-                # The upload-time text of the backend has no page boundaries,
-                # column layout or OCR confidence, so a first import would see
-                # a weaker text than a rescan of the same file. It only stands
-                # in when the file itself cannot be read.
-                extraction = extract_document(
-                    data,
-                    job.get("mime_type"),
-                    job.get("extracted_text"),
-                    prefer_source_file=True,
-                )
-                log_extraction_metrics(
-                    extraction.metadata, time.monotonic() - extraction_started
-                )
-                parsed = parse_clinical_text(extraction.text)
-                enriched = enrich_draft_with_extraction(
-                    parsed, extraction.metadata, extraction.text
-                )
-                log_candidate_metrics(enriched)
-                enriched = with_german_translation(enriched)
-                draft = enriched.model_dump()
-                finish_job(connection, str(job["id"]), draft)
-                LOGGER.info("parsed clinical document import")
-            except LeaseLostError:
-                connection.rollback()
-                LOGGER.warning("parser lease lost; result discarded")
-            except Exception as exc:  # keep the queue alive after a bad document
-                connection.rollback()
-                if naming_job and naming_job.get("id"):
-                    LOGGER.error("document auto naming failed (%s)", type(exc).__name__)
+    while True:
+        try:
+            with psycopg.connect(DATABASE_URL) as connection:
+                LOGGER.info("parser worker %s started", WORKER_ID)
+                while True:
+                    naming_job: dict[str, Any] | None = None
+                    job: dict[str, Any] | None = None
                     try:
-                        fail_naming_job(connection, naming_job, exc)
-                    except LeaseLostError:
-                        connection.rollback()
-                        LOGGER.warning("parser lease lost; naming failure not persisted")
-                    except Exception as persist_exc:
-                        connection.rollback()
-                        LOGGER.error(
-                            "could not persist document naming failure (%s)",
-                            type(persist_exc).__name__,
+                        naming_job = claim_naming_job(connection)
+                        if naming_job:
+                            if not naming_job.get("storage_key"):
+                                raise RuntimeError("Source document is unavailable")
+                            data = _read_sealed_document(str(naming_job["storage_key"]))
+                            extraction_started = time.monotonic()
+                            extracted = extract_document(
+                                data,
+                                naming_job.get("mime_type"),
+                                naming_job.get("extracted_text"),
+                            )
+                            log_extraction_metrics(
+                                extracted.metadata, time.monotonic() - extraction_started
+                            )
+                            suggestion = suggest_document_name(
+                                extracted_text=extracted.text,
+                                original_filename=naming_job.get("original_filename"),
+                                art=naming_job.get("art"),
+                                category=naming_job.get("category"),
+                                is_medical=bool(naming_job.get("is_medical")),
+                                patient_name=(
+                                    naming_job.get("patient_name")
+                                    or naming_job.get("patient_number")
+                                ),
+                            )
+                            finish_naming_job(
+                                connection,
+                                naming_job,
+                                extracted.text,
+                                extracted.metadata,
+                                suggestion,
+                            )
+                            LOGGER.info("named uploaded patient document")
+                            continue
+                        job = claim_job(connection)
+                        if not job:
+                            time.sleep(POLL_SECONDS)
+                            continue
+                        if not job.get("storage_key"):
+                            raise RuntimeError("Source document is unavailable")
+                        data = _read_sealed_document(str(job["storage_key"]))
+                        extraction_started = time.monotonic()
+                        # The upload-time text of the backend has no page boundaries,
+                        # column layout or OCR confidence, so a first import would see
+                        # a weaker text than a rescan of the same file. It only stands
+                        # in when the file itself cannot be read.
+                        extraction = extract_document(
+                            data,
+                            job.get("mime_type"),
+                            job.get("extracted_text"),
+                            prefer_source_file=True,
                         )
-                        time.sleep(POLL_SECONDS)
-                elif job and job.get("id"):
-                    LOGGER.error(
-                        "clinical document parsing failed (%s)", type(exc).__name__
-                    )
-                    try:
-                        fail_job(connection, str(job["id"]), exc)
-                    except LeaseLostError:
-                        connection.rollback()
-                        LOGGER.warning("parser lease lost; failure not persisted")
-                    except Exception as persist_exc:
-                        connection.rollback()
-                        LOGGER.error(
-                            "could not persist clinical document parser failure (%s)",
-                            type(persist_exc).__name__,
+                        log_extraction_metrics(
+                            extraction.metadata, time.monotonic() - extraction_started
                         )
-                        time.sleep(POLL_SECONDS)
-                else:
-                    time.sleep(POLL_SECONDS)
+                        parsed = parse_clinical_text(extraction.text)
+                        enriched = enrich_draft_with_extraction(
+                            parsed, extraction.metadata, extraction.text
+                        )
+                        log_candidate_metrics(enriched)
+                        enriched = with_german_translation(enriched)
+                        draft = enriched.model_dump()
+                        finish_job(connection, str(job["id"]), draft)
+                        LOGGER.info("parsed clinical document import")
+                    except LeaseLostError:
+                        _safe_rollback(connection)
+                        LOGGER.warning("parser lease lost; result discarded")
+                    except (psycopg.OperationalError, psycopg.InterfaceError) as db_exc:
+                        LOGGER.warning(
+                            "parser database connection lost (%s); reconnecting",
+                            type(db_exc).__name__,
+                        )
+                        break
+                    except Exception as exc:  # keep the queue alive after a bad document
+                        _safe_rollback(connection)
+                        if getattr(connection, "closed", False):
+                            LOGGER.warning(
+                                "parser database connection closed after error (%s); reconnecting",
+                                type(exc).__name__,
+                            )
+                            break
+                        if naming_job and naming_job.get("id"):
+                            LOGGER.error("document auto naming failed (%s)", type(exc).__name__)
+                            try:
+                                fail_naming_job(connection, naming_job, exc)
+                            except LeaseLostError:
+                                _safe_rollback(connection)
+                                LOGGER.warning("parser lease lost; naming failure not persisted")
+                            except Exception as persist_exc:
+                                _safe_rollback(connection)
+                                LOGGER.error(
+                                    "could not persist document naming failure (%s)",
+                                    type(persist_exc).__name__,
+                                )
+                                time.sleep(POLL_SECONDS)
+                        elif job and job.get("id"):
+                            LOGGER.error(
+                                "clinical document parsing failed (%s)", type(exc).__name__
+                            )
+                            try:
+                                fail_job(connection, str(job["id"]), exc)
+                            except LeaseLostError:
+                                _safe_rollback(connection)
+                                LOGGER.warning("parser lease lost; failure not persisted")
+                            except Exception as persist_exc:
+                                _safe_rollback(connection)
+                                LOGGER.error(
+                                    "could not persist clinical document parser failure (%s)",
+                                    type(persist_exc).__name__,
+                                )
+                                time.sleep(POLL_SECONDS)
+                        else:
+                            time.sleep(POLL_SECONDS)
+        except Exception as conn_exc:
+            LOGGER.error(
+                "parser database connect failed (%s); retrying",
+                type(conn_exc).__name__,
+            )
+            time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":

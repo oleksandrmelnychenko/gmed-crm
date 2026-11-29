@@ -7259,7 +7259,7 @@ pub(crate) async fn purge_in_tx(conn: &mut PgConnection, lead_id: Uuid) -> Resul
 /// Kostenübernahmeerklärung with QES).
 #[allow(dead_code)]
 pub(crate) struct SubmittedPayer {
-    pub email: String,
+    pub email: Option<String>,
     pub submitted_at: DateTime<Utc>,
     /// `link` or `cabinet`.
     pub source: String,
@@ -7284,7 +7284,7 @@ pub(crate) async fn submitted_payer(
             email: row
                 .try_get::<Option<String>, _>("confirmed_email")
                 .ok()
-                .flatten()?,
+                .flatten(),
             submitted_at: row.try_get("submitted_at").ok()?,
             source: row.try_get("source").ok()?,
             link_id: row.try_get::<Option<Uuid>, _>("link_id").ok().flatten(),
@@ -7536,7 +7536,12 @@ fn disclosure_of(
         organisation: built.organisation,
         payer_type: built.payer_type.clone(),
         submitted_at,
-        confirmed_email: statement.confirmed_email.clone(),
+        confirmed_email: statement.confirmed_email.clone().or_else(|| {
+            context
+                .declaration
+                .as_ref()
+                .and_then(|declaration| normalized_email(declaration.email.as_deref()))
+        }),
         beneficial_owners: answers.beneficial_owners.iter().map(owner).collect(),
         funds_sources: answers
             .funds_sources

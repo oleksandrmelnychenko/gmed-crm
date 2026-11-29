@@ -10006,9 +10006,6 @@ async fn create_patient_billing_invoice(
             Ok(ids) => extra_service_ids = ids,
             Err(response) => return response,
         }
-        if let Err(response) = ensure_invoice_total_not_negative(&value) {
-            return response;
-        }
         if let Err(response) =
             validate_invoice_creation_for_quote(&state, context, &invoice_type, false).await
         {
@@ -10345,11 +10342,8 @@ async fn create_patient_billing_invoice(
     snapshot.total_net = concierge_totals.0;
     snapshot.total_vat = concierge_totals.1;
     snapshot.total_gross = concierge_totals.2;
-    if snapshot.total_gross < Decimal::ZERO {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Invoice total cannot be negative; issue a credit note on the interim invoice instead",
-        );
+    if let Err(response) = ensure_invoice_total_not_negative(&snapshot) {
+        return response;
     }
     let Some(currency) = currency else {
         return err(
@@ -10829,12 +10823,6 @@ async fn create_invoice_from_quote(
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Select at least one invoice item",
-        );
-    }
-    if invoice_snapshot.total_gross < Decimal::ZERO {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Invoice total cannot be negative; issue a credit note on the interim invoice instead",
         );
     }
     // Without an amount the money received is what is left to pay at the
@@ -13114,6 +13102,13 @@ async fn create_invoice_payment(
         applied_advances,
     } = recorded;
     if let Err(e) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &e,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit invoice payment");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -13521,6 +13516,13 @@ async fn reverse_invoice_payment(
         );
     }
     if let Err(e) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &e,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit payment reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -14127,6 +14129,13 @@ async fn correct_invoice_payment(
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
     if let Err(e) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &e,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit payment correction");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
@@ -16031,6 +16040,13 @@ async fn create_invoice_refund(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to record refund");
     }
     if let Err(e) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &e,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit invoice refund");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to record refund");
     }
@@ -16356,6 +16372,13 @@ async fn reverse_invoice_refund(
         );
     }
     if let Err(e) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &e,
+            )
+        {
+            return response;
+        }
         tracing::error!(error = %e, invoice_id = %invoice_id, "commit refund reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -19621,6 +19644,13 @@ async fn update_invoice_status(
                 }
                 for credit in &mut storno_reversed_credits {
                     credit.discard_document().await;
+                }
+                if let Some(response) =
+                    crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                        &e,
+                    )
+                {
+                    return response;
                 }
                 return err(
                     StatusCode::INTERNAL_SERVER_ERROR,

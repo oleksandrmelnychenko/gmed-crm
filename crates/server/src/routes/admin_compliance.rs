@@ -4582,8 +4582,92 @@ fn identity_terms_pattern(terms: &[String]) -> Option<String> {
 /// name alone. Notifications about these tasks and appointments go, like the
 /// patient's own. Runs before the record is anonymised (the terms come from
 /// it).
+fn build_identity_terms_regexes(terms: &[String]) -> Option<(regex::Regex, Vec<regex::Regex>)> {
+    if terms.is_empty() {
+        return None;
+    }
+    let escaped: Vec<String> = terms.iter().map(|term| regex::escape(term)).collect();
+    let combined = regex::Regex::new(&format!("(?i)(?:{})", escaped.join("|"))).ok()?;
+    let anchored = escaped
+        .into_iter()
+        .filter_map(|part| regex::Regex::new(&format!("(?i)\\A(?:{part})")).ok())
+        .collect();
+    Some((combined, anchored))
+}
+
+fn is_identity_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn scrub_text_whole_words(
+    text: &str,
+    combined: &regex::Regex,
+    anchored: &[regex::Regex],
+    anon: &str,
+    limit: Option<usize>,
+) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut last_copied = 0usize;
+    let mut cursor = 0usize;
+    let mut changed = false;
+
+    while cursor < text.len() {
+        let Some(m) = combined.find_at(text, cursor) else {
+            break;
+        };
+        let left_ok = text[..m.start()]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_identity_word_char(c));
+        let matched_end = if left_ok {
+            let right_ok = text[m.end()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !is_identity_word_char(c));
+            if right_ok {
+                Some(m.end())
+            } else {
+                anchored.iter().find_map(|re| {
+                    let sub = re.find(&text[m.start()..])?;
+                    let abs_end = m.start() + sub.end();
+                    let sub_right_ok = text[abs_end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !is_identity_word_char(c));
+                    sub_right_ok.then_some(abs_end)
+                })
+            }
+        } else {
+            None
+        };
+
+        if let Some(end) = matched_end {
+            out.push_str(&text[last_copied..m.start()]);
+            out.push_str(anon);
+            last_copied = end;
+            cursor = end;
+            changed = true;
+        } else {
+            let step = text[m.start()..].chars().next().map_or(1, char::len_utf8);
+            cursor = m.start() + step;
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+    out.push_str(&text[last_copied..]);
+    if let Some(max_chars) = limit
+        && out.chars().count() > max_chars
+    {
+        out = out.chars().take(max_chars).collect();
+    }
+    Some(out)
+}
+
 async fn scrub_patient_free_text_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    keys: &crate::crypto::KeyRegistry,
     patient_id: Uuid,
     anon: &str,
 ) -> Result<ScrubbedFreeText, sqlx::Error> {
@@ -5078,7 +5162,7 @@ async fn scrub_patient_free_text_in_tx(
         scrubbed.internal_notes = sqlx::query(sqlx::AssertSqlSafe::<&str>(&scrub_statement(
             "internal_notes",
             &[("title", Some(255)), ("body", Some(20000))],
-            "$1::uuid IS NOT NULL",
+            "$1::uuid IS NOT NULL AND encryption_key_id IS NULL",
         )))
         .bind(patient_id)
         .bind(&strong_pattern)
@@ -5086,6 +5170,133 @@ async fn scrub_patient_free_text_in_tx(
         .execute(&mut **tx)
         .await?
         .rows_affected();
+
+        if let Some((strong_re, strong_anchored)) = build_identity_terms_regexes(&terms.strong) {
+            let encrypted_rows = sqlx::query(
+                r#"SELECT id, title, body,
+                          title_ciphertext, title_nonce,
+                          body_ciphertext, body_nonce,
+                          encryption_key_id
+                   FROM internal_notes
+                   WHERE encryption_key_id IS NOT NULL
+                   FOR UPDATE"#,
+            )
+            .fetch_all(&mut **tx)
+            .await?;
+
+            for row in encrypted_rows {
+                let note_id: Uuid = row.try_get("id")?;
+                let Some(key_id) = row.try_get::<Option<String>, _>("encryption_key_id")? else {
+                    continue;
+                };
+                let title_aad = crate::routes::internal_notes::note_title_aad(note_id);
+                let body_aad = crate::routes::internal_notes::note_body_aad(note_id);
+
+                let title_ct: Option<Vec<u8>> = row.try_get("title_ciphertext")?;
+                let title_nonce: Option<Vec<u8>> = row.try_get("title_nonce")?;
+                let title = match (title_ct.as_deref(), title_nonce.as_deref()) {
+                    (Some(ct), Some(nonce)) => keys
+                        .decrypt_to_string_aad(
+                            &key_id,
+                            crate::crypto::Domain::InternalNotes,
+                            title_aad.as_bytes(),
+                            ct,
+                            nonce,
+                        )
+                        .map_err(|e| {
+                            sqlx::Error::Protocol(format!(
+                                "decrypt internal_notes title {note_id}: {e}"
+                            ))
+                        })?,
+                    _ => row.try_get::<String, _>("title")?,
+                };
+
+                let body_ct: Option<Vec<u8>> = row.try_get("body_ciphertext")?;
+                let body_nonce: Option<Vec<u8>> = row.try_get("body_nonce")?;
+                let body: Option<String> = match (body_ct.as_deref(), body_nonce.as_deref()) {
+                    (Some(ct), Some(nonce)) => Some(
+                        keys.decrypt_to_string_aad(
+                            &key_id,
+                            crate::crypto::Domain::InternalNotes,
+                            body_aad.as_bytes(),
+                            ct,
+                            nonce,
+                        )
+                        .map_err(|e| {
+                            sqlx::Error::Protocol(format!(
+                                "decrypt internal_notes body {note_id}: {e}"
+                            ))
+                        })?,
+                    ),
+                    _ => row.try_get("body")?,
+                };
+
+                let new_title =
+                    scrub_text_whole_words(&title, &strong_re, &strong_anchored, anon, Some(255));
+                let new_body = body.as_deref().and_then(|text| {
+                    scrub_text_whole_words(text, &strong_re, &strong_anchored, anon, Some(20000))
+                });
+
+                if new_title.is_none() && new_body.is_none() {
+                    continue;
+                }
+
+                let final_title = new_title.as_deref().unwrap_or(&title);
+                let final_body = match (&new_body, &body) {
+                    (Some(scrubbed_body), _) => Some(scrubbed_body.as_str()),
+                    (None, Some(orig_body)) => Some(orig_body.as_str()),
+                    (None, None) => None,
+                };
+
+                let (enc_title_ct, enc_title_nonce, active_key_id) = keys
+                    .encrypt_str_aad(
+                        crate::crypto::Domain::InternalNotes,
+                        title_aad.as_bytes(),
+                        final_title,
+                    )
+                    .map_err(|e| {
+                        sqlx::Error::Protocol(format!(
+                            "encrypt internal_notes title {note_id}: {e}"
+                        ))
+                    })?;
+
+                let (enc_body_ct, enc_body_nonce) = match final_body {
+                    Some(text) if !text.is_empty() => {
+                        let (ct, nonce, _) = keys
+                            .encrypt_str_aad(
+                                crate::crypto::Domain::InternalNotes,
+                                body_aad.as_bytes(),
+                                text,
+                            )
+                            .map_err(|e| {
+                                sqlx::Error::Protocol(format!(
+                                    "encrypt internal_notes body {note_id}: {e}"
+                                ))
+                            })?;
+                        (Some(ct), Some(nonce))
+                    }
+                    _ => (None, None),
+                };
+
+                sqlx::query(
+                    r#"UPDATE internal_notes
+                       SET title = '', body = NULL,
+                           title_ciphertext = $1, title_nonce = $2,
+                           body_ciphertext = $3, body_nonce = $4,
+                           encryption_key_id = $5
+                       WHERE id = $6"#,
+                )
+                .bind(enc_title_ct)
+                .bind(enc_title_nonce)
+                .bind(enc_body_ct.as_deref())
+                .bind(enc_body_nonce.as_deref())
+                .bind(active_key_id)
+                .bind(note_id)
+                .execute(&mut **tx)
+                .await?;
+                scrubbed.internal_notes += 1;
+            }
+        }
     }
     Ok(scrubbed)
 }
@@ -5448,9 +5659,10 @@ async fn anonymize_patient_record(
     .map_err(|e| failed(e, "load patient name"))?;
     // The free text of tasks and appointments, while the record still names
     // the patient (the words to replace come from it).
-    let mut scrubbed_free_text = scrub_patient_free_text_in_tx(&mut tx, patient_id, &anon)
-        .await
-        .map_err(|e| failed(e, "scrub tasks and appointments"))?;
+    let mut scrubbed_free_text =
+        scrub_patient_free_text_in_tx(&mut tx, &state.message_keys, patient_id, &anon)
+            .await
+            .map_err(|e| failed(e, "scrub tasks and appointments"))?;
     let (task_attachments_deleted, task_attachment_files) =
         erase_patient_task_attachments_in_tx(&mut tx, patient_id, actor_id)
             .await

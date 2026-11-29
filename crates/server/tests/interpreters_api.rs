@@ -176,7 +176,7 @@ async fn manager_can_save_interpreter_profile_and_interpreter_can_view_self() {
     let profile = json!({
         "status": "active",
         "contractType": "freelancer",
-        "employmentKind": "external",
+        "employmentKind": "internal",
         "phone": "+49 170 000000",
         "workCountries": ["DE"],
         "workLocations": ["Berlin", "Charite"],

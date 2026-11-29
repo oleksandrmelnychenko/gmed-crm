@@ -670,12 +670,15 @@ pub(crate) async fn is_lead_only_login(
     db: &gmed_db::DbPool,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
+    let today = crate::app_time::today();
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         r#"SELECT NOT EXISTS(
                    SELECT 1 FROM patient_assignments a
                    JOIN patients p ON p.id = a.patient_id
                    WHERE a.user_id = $1 AND a.revoked_at IS NULL
                      AND p.lifecycle_status = 'active' AND p.is_active = true
+                     AND NOT (a.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                              AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
                )
                AND (
                    EXISTS(SELECT 1 FROM leads l WHERE l.portal_user_id = $1 AND {PORTAL_LEAD_SQL})
@@ -688,6 +691,7 @@ pub(crate) async fn is_lead_only_login(
                )"#
     )))
     .bind(user_id)
+    .bind(today)
     .fetch_one(db)
     .await
 }

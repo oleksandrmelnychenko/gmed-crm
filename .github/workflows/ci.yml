@@ -467,7 +467,7 @@ jobs:
         if: matrix.image == 'compose'
         env:
           GMED_JWT_SECRET: ci-secret-at-least-32-characters-long!!
-          GMED_MESSAGE_ENCRYPTION_KEYS: v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          GMED_MESSAGE_ENCRYPTION_KEYS: v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=
           GMED_MESSAGE_ENCRYPTION_KEY_ACTIVE: v1
           GMED_CORS_ORIGIN: http://localhost:8080
         run: docker compose -f docker-compose.yml -f docker-compose.release.yml config > /dev/null
@@ -477,7 +477,7 @@ jobs:
         env:
           GMED_DATABASE_URL: postgres://gmed:ci-password@postgres:5432/gmed
           GMED_JWT_SECRET: ci-secret-at-least-32-characters-long!!
-          GMED_MESSAGE_ENCRYPTION_KEYS: v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          GMED_MESSAGE_ENCRYPTION_KEYS: v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=
           GMED_MESSAGE_ENCRYPTION_KEY_ACTIVE: v1
           GMED_CORS_ORIGIN: https://console.example.test
           POSTGRES_USER: gmed
@@ -491,6 +491,7 @@ jobs:
           GMED_PARSER_IMAGE: ghcr.io/example/gmed-clinical-document-parser@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
           GMED_INVOICE_PARSER_IMAGE: ghcr.io/example/gmed-invoice-parser@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
           GMED_INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
+          GMED_MT_API_KEY: synthetic-compose-validation-mt-key-00000000
         run: >-
           docker compose
           -f docker-compose.yml

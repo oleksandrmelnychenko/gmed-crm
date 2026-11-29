@@ -514,6 +514,10 @@ pub enum Rule {
     /// for order and contract documents, other work for the rest
     /// ([`paper_signature_is_countersign`]).
     PaperSignature,
+    /// `POST /document-signature-requests/{id}/resolve-review`: `decision:
+    /// "accept"` promotes the signed result and applies legal effects;
+    /// `"reject"` winds down and passes.
+    SignatureReviewResolve,
 }
 
 impl Rule {
@@ -530,6 +534,9 @@ impl Rule {
         match self {
             Rule::Always(action) => Some(action),
             Rule::PaperSignature => Some(GateAction::OrderContractWork),
+            Rule::SignatureReviewResolve => (body.get("decision").and_then(Value::as_str)
+                == Some("accept"))
+            .then_some(GateAction::OrderContractWork),
             Rule::LeadQualify => (status == "qualified").then_some(GateAction::QualifyOrConvert),
             Rule::OrderStatus => (status != "cancelled").then_some(GateAction::OrderContractWork),
             Rule::OrderCommercialBasis => Some(
@@ -582,6 +589,7 @@ pub enum Target {
     Contract(Uuid),
     Quote(Uuid),
     Document(Uuid),
+    SignatureRequest(Uuid),
     /// Scope from the body: `patient_id`, `source_lead_id` / `lead_id`.
     BodySubjects,
     /// Scope from the body's `document_ids`.
@@ -755,6 +763,14 @@ fn classify_segments(
         ["documents", document, "paper-signature" | "mark-signed"] if *method == Method::POST => {
             Some((Target::Document(id(document)?), Rule::PaperSignature))
         }
+        ["document-signature-requests", request_id, "resolve-review"]
+            if *method == Method::POST =>
+        {
+            Some((
+                Target::SignatureRequest(id(request_id)?),
+                Rule::SignatureReviewResolve,
+            ))
+        }
         _ => None,
     })
 }
@@ -790,6 +806,28 @@ async fn documents_scope(
         scope.add_lead(row.try_get("order_lead_id")?);
     }
     Ok(())
+}
+
+/// All document ids covered by a signature request (source + package members).
+pub(crate) async fn signature_request_document_ids(
+    db: &gmed_db::DbPool,
+    request_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT DISTINCT doc_id FROM (
+               SELECT source_document_id AS doc_id
+               FROM document_signature_requests
+               WHERE id = $1
+               UNION ALL
+               SELECT document_id AS doc_id
+               FROM document_signature_members
+               WHERE request_id = $1
+           ) docs
+           WHERE doc_id IS NOT NULL"#,
+    )
+    .bind(request_id)
+    .fetch_all(db)
+    .await
 }
 
 /// The leads and patients of a target.
@@ -839,6 +877,10 @@ pub async fn resolve_scope(
             }
         }
         Target::Document(document_id) => documents_scope(db, &[document_id], &mut scope).await?,
+        Target::SignatureRequest(request_id) => {
+            let ids = signature_request_document_ids(db, request_id).await?;
+            documents_scope(db, &ids, &mut scope).await?;
+        }
         Target::BodySubjects => {
             scope.add_patient(body_uuid(body, "patient_id"));
             scope.add_lead(body_uuid(body, "source_lead_id"));
@@ -951,6 +993,70 @@ async fn paper_signature_exempt(
     }))
 }
 
+async fn signature_request_exempt(
+    db: &gmed_db::DbPool,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let ids = signature_request_document_ids(db, request_id).await?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let rows: Vec<(Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT compliance_kind, generated_template_id, COALESCE(art, '') FROM documents WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    Ok(!rows.is_empty()
+        && rows.iter().all(|(kind, template, art)| {
+            exempt_from_sanctions_hold(kind.as_deref(), template.as_deref(), art)
+        }))
+}
+
+async fn signature_request_is_countersign(
+    db: &gmed_db::DbPool,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let has_agency: Option<bool> = sqlx::query_scalar(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(signers) = 'array' THEN signers ELSE '[]'::jsonb END
+               ) AS s
+               WHERE s->>'role' = 'agency'
+           )
+           FROM document_signature_requests
+           WHERE id = $1"#,
+    )
+    .bind(request_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(has_agency.unwrap_or(false))
+}
+
+/// Defense-in-depth sanctions gate for accepting a signature review
+/// (`POST /document-signature-requests/{id}/resolve-review` with `decision = "accept"`).
+pub(crate) async fn check_signature_review_accept(
+    state: &AppState,
+    request_id: Uuid,
+) -> Result<Option<Block>, sqlx::Error> {
+    if signature_request_exempt(&state.db, request_id).await? {
+        return Ok(None);
+    }
+    let action = if signature_request_is_countersign(&state.db, request_id).await? {
+        GateAction::AgencyCountersign
+    } else {
+        GateAction::OrderContractWork
+    };
+    let scope = resolve_scope(
+        &state.db,
+        Target::SignatureRequest(request_id),
+        &Value::Null,
+    )
+    .await?;
+    evaluate(state, scope, action).await
+}
+
 /// Pre-check whether `auth` could legitimately execute a mutating route guarded
 /// by `(target, rule)`. Callers lacking the route's base capability (e.g.
 /// `Patient`, `ItAdmin`, read-only `CeoAssistant`, or unrelated staff roles)
@@ -982,14 +1088,16 @@ fn caller_may_reach_route(auth: &AuthUser, target: Target, rule: Rule) -> bool {
                 C::PatientsEdit,
             ]),
         Target::Contract(_) => auth.can_any(&[C::ContractsEdit, C::OrdersEdit]),
-        Target::Document(_) | Target::BodyDocuments => auth.can_any(&[
-            C::DocumentsUpload,
-            C::DocumentsManage,
-            C::DocumentsIntake,
-            C::LeadsEdit,
-            C::OrdersEdit,
-            C::ContractsEdit,
-        ]),
+        Target::Document(_) | Target::BodyDocuments | Target::SignatureRequest(_) => {
+            auth.can_any(&[
+                C::DocumentsUpload,
+                C::DocumentsManage,
+                C::DocumentsIntake,
+                C::LeadsEdit,
+                C::OrdersEdit,
+                C::ContractsEdit,
+            ])
+        }
     }
 }
 
@@ -1046,10 +1154,23 @@ pub async fn middleware(State(state): State<AppState>, request: Request, next: N
     {
         return next.run(request).await;
     }
+    if let (Rule::SignatureReviewResolve, Target::SignatureRequest(request_id)) = (rule, target)
+        && matches!(
+            signature_request_exempt(&state.db, request_id).await,
+            Ok(true)
+        )
+    {
+        return next.run(request).await;
+    }
     let outcome = async {
         let mut action = action;
         if let (Rule::PaperSignature, Target::Document(document_id)) = (rule, target)
             && paper_signature_is_countersign(&state.db, document_id).await?
+        {
+            action = GateAction::AgencyCountersign;
+        }
+        if let (Rule::SignatureReviewResolve, Target::SignatureRequest(request_id)) = (rule, target)
+            && signature_request_is_countersign(&state.db, request_id).await?
         {
             action = GateAction::AgencyCountersign;
         }
@@ -1588,6 +1709,22 @@ mod tests {
         assert_eq!(
             post("/documents/{id}/mark-signed"),
             Some((Target::Document(uuid()), Rule::PaperSignature))
+        );
+        // Accepting a signature review promotes the result and applies legal effects.
+        assert_eq!(
+            post("/document-signature-requests/{id}/resolve-review"),
+            Some((
+                Target::SignatureRequest(uuid()),
+                Rule::SignatureReviewResolve
+            ))
+        );
+        assert_eq!(
+            Rule::SignatureReviewResolve.action(&json!({"decision": "accept"})),
+            Some(GateAction::OrderContractWork)
+        );
+        assert_eq!(
+            Rule::SignatureReviewResolve.action(&json!({"decision": "reject"})),
+            None
         );
         assert!(!Rule::PaperSignature.needs_body());
         // The DSGVO consent and the identity document are never held (owner 2026-10-10).

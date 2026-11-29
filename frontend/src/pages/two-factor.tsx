@@ -145,13 +145,21 @@ export function TwoFactorSection({
         {status === null ? null : status.enrolled ? (
           <div className="space-y-3" data-testid="twofactor-active">
             <StatusChip tone="success"><ShieldCheck aria-hidden="true" />{l("twofactor_status_active")}</StatusChip>
-            <p className="text-xs text-muted-foreground">{l("twofactor_disable_hint")}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              {codeInput}
-              <Button type="button" variant="outline" className="h-8 rounded-lg text-xs" disabled={busy || code.trim().length < 6} onClick={() => void disable()}>
-                {l("twofactor_disable")}
-              </Button>
-            </div>
+            {status.required ? (
+              <p className="text-xs text-muted-foreground" data-testid="twofactor-mandatory-notice">
+                {l("twofactor_mandatory_notice")}
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">{l("twofactor_disable_hint")}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {codeInput}
+                  <Button type="button" variant="outline" className="h-8 rounded-lg text-xs" disabled={busy || code.trim().length < 6} onClick={() => void disable()}>
+                    {l("twofactor_disable")}
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         ) : enrolment ? (
           <div className="space-y-4" data-testid="twofactor-enrolment">

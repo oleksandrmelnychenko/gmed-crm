@@ -22,19 +22,52 @@ pub fn router() -> Router<AppState> {
         .route("/notifications/read-all", post(mark_all_read))
 }
 
-async fn effective_notification_patient_id(
+/// Effective portal patient filter for `user_notifications`:
+/// - Staff users: `(false, vec![])` (no portal patient filter).
+/// - Portal users with `x-patient-id`: `(true, vec![validated_patient_id])`.
+/// - Portal users without `x-patient-id`: `(true, active_non_expired_patient_ids)`
+///   so multi-child and coming-of-age (18+) boundaries are enforced even when
+///   no `x-patient-id` header is sent.
+async fn effective_notification_patient_filter(
     state: &AppState,
     auth: &AuthUser,
-) -> Result<Option<Uuid>, axum::response::Response> {
+) -> Result<(bool, Vec<Uuid>), axum::response::Response> {
     if auth.role != Role::Patient {
-        return Ok(None);
+        return Ok((false, Vec::new()));
     }
-    // Never trust a raw X-Patient-Id header without verifying the patient
-    // assignment (including coming-of-age checks) on the server.
-    if auth.selected_patient_id.is_none() {
-        return Ok(None);
+    if auth.selected_patient_id.is_some() {
+        let Some(pid) = crate::routes::me::resolve_linked_patient_id(state, auth).await? else {
+            return Ok((true, Vec::new()));
+        };
+        return Ok((true, vec![pid]));
     }
-    crate::routes::me::resolve_linked_patient_id(state, auth).await
+    let today = crate::app_time::today();
+    let active_patient_ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT DISTINCT pa.patient_id
+           FROM patient_assignments pa
+           JOIN patients p ON p.id = pa.patient_id
+           WHERE pa.user_id = $1
+             AND pa.revoked_at IS NULL
+             AND p.is_active = true
+             AND p.lifecycle_status = 'active'
+             AND NOT (
+                 pa.source = 'lead_guardian'
+                 AND p.birth_date IS NOT NULL
+                 AND p.birth_date <= ($2::date - INTERVAL '18 years')::date
+             )"#,
+    )
+    .bind(auth.user_id)
+    .bind(today)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, user_id = %auth.user_id, "resolve active linked patients for notifications");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load notifications",
+        )
+    })?;
+    Ok((true, active_patient_ids))
 }
 
 /// `kind` is the stable code of a notification and `params` its facts; the
@@ -50,17 +83,18 @@ async fn list_notifications(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
+    let (enforce_patient_filter, allowed_patient_ids) =
+        match effective_notification_patient_filter(&state, &auth).await {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
+        };
     let can_view_lead_names =
         auth.role.can(Capability::LeadsView) || auth.role.can(Capability::RiskReview);
 
     match sqlx::query(
         r#"SELECT n.id, n.kind, n.title, n.body,
                   CASE
-                      WHEN $3::bool AND n.kind = 'risk_review_required' AND n.entity_type = 'lead' THEN
+                      WHEN $4::bool AND n.kind = 'risk_review_required' AND n.entity_type = 'lead' THEN
                           COALESCE(n.params, '{}'::jsonb) || jsonb_build_object(
                               'lead_name',
                               (SELECT NULLIF(btrim(concat_ws(' ', l.first_name, l.last_name)), '')
@@ -71,15 +105,25 @@ async fn list_notifications(
                   END AS params,
                   n.entity_type, n.entity_id, n.is_read, n.created_at
            FROM user_notifications n
+           LEFT JOIN direct_messages dm ON dm.id = n.source_message_id
            WHERE n.user_id = $1
-             -- The portal's selected child (QA 2026-10-31, R2-C).
-             AND ($2::uuid IS NULL
-                  OR user_notification_patient(n.entity_type, n.entity_id) IS NULL
-                  OR user_notification_patient(n.entity_type, n.entity_id) = $2)
+             -- Portal patient isolation: selected child or active non-expired children.
+             AND (NOT $2::bool
+                  OR COALESCE(
+                      n.patient_id,
+                      dm.patient_id,
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) IS NULL
+                  OR COALESCE(
+                      n.patient_id,
+                      dm.patient_id,
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) = ANY($3::uuid[]))
            ORDER BY n.created_at DESC LIMIT 50"#,
     )
     .bind(auth.user_id)
-    .bind(patient_scope)
+    .bind(enforce_patient_filter)
+    .bind(&allowed_patient_ids)
     .bind(can_view_lead_names)
     .fetch_all(&state.db)
     .await
@@ -120,20 +164,31 @@ async fn unread_count(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
+    let (enforce_patient_filter, allowed_patient_ids) =
+        match effective_notification_patient_filter(&state, &auth).await {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
+        };
     let count = match sqlx::query_scalar::<_, i64>(
         r#"SELECT count(*)
-           FROM user_notifications
-           WHERE user_id = $1 AND NOT is_read
-             AND ($2::uuid IS NULL
-                  OR user_notification_patient(entity_type, entity_id) IS NULL
-                  OR user_notification_patient(entity_type, entity_id) = $2)"#,
+           FROM user_notifications n
+           LEFT JOIN direct_messages dm ON dm.id = n.source_message_id
+           WHERE n.user_id = $1 AND NOT n.is_read
+             AND (NOT $2::bool
+                  OR COALESCE(
+                      n.patient_id,
+                      dm.patient_id,
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) IS NULL
+                  OR COALESCE(
+                      n.patient_id,
+                      dm.patient_id,
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) = ANY($3::uuid[]))"#,
     )
     .bind(auth.user_id)
-    .bind(patient_scope)
+    .bind(enforce_patient_filter)
+    .bind(&allowed_patient_ids)
     .fetch_one(&state.db)
     .await
     {
@@ -155,11 +210,32 @@ async fn mark_read(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    let result = sqlx::query!(
-        "UPDATE user_notifications SET is_read = true WHERE id = $1 AND user_id = $2",
-        id,
-        auth.user_id
+    let (enforce_patient_filter, allowed_patient_ids) =
+        match effective_notification_patient_filter(&state, &auth).await {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
+        };
+    let result = sqlx::query(
+        r#"UPDATE user_notifications n
+           SET is_read = true
+           WHERE n.id = $1
+             AND n.user_id = $2
+             AND (NOT $3::bool
+                  OR COALESCE(
+                      n.patient_id,
+                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) IS NULL
+                  OR COALESCE(
+                      n.patient_id,
+                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) = ANY($4::uuid[]))"#,
     )
+    .bind(id)
+    .bind(auth.user_id)
+    .bind(enforce_patient_filter)
+    .bind(&allowed_patient_ids)
     .execute(&state.db)
     .await;
     let outcome = match result {
@@ -190,21 +266,32 @@ async fn mark_all_read(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    let patient_scope = match effective_notification_patient_id(&state, &auth).await {
-        Ok(id) => id,
-        Err(resp) => return resp,
-    };
-    // Only what the portal shows for the selected child (QA 2026-11-01, like the
-    // list above): the other child's notices stay unread.
+    let (enforce_patient_filter, allowed_patient_ids) =
+        match effective_notification_patient_filter(&state, &auth).await {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
+        };
+    // Only what the portal shows for the selected child (or active non-expired
+    // children when none is selected): other/expired children's notices stay untouched.
     if let Err(error) = sqlx::query(
-        r#"UPDATE user_notifications SET is_read = true
-           WHERE user_id = $1 AND NOT is_read
-             AND ($2::uuid IS NULL
-                  OR user_notification_patient(entity_type, entity_id) IS NULL
-                  OR user_notification_patient(entity_type, entity_id) = $2)"#,
+        r#"UPDATE user_notifications n
+           SET is_read = true
+           WHERE n.user_id = $1 AND NOT n.is_read
+             AND (NOT $2::bool
+                  OR COALESCE(
+                      n.patient_id,
+                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) IS NULL
+                  OR COALESCE(
+                      n.patient_id,
+                      (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
+                      user_notification_patient(n.entity_type, n.entity_id)
+                  ) = ANY($3::uuid[]))"#,
     )
     .bind(auth.user_id)
-    .bind(patient_scope)
+    .bind(enforce_patient_filter)
+    .bind(&allowed_patient_ids)
     .execute(&state.db)
     .await
     {
@@ -280,11 +367,17 @@ async fn online_users(
                     } else {
                         String::new()
                     };
+                    let role = r.try_get::<String, _>("role").unwrap_or_default();
+                    let can_chat =
+                        crate::auth::middleware::parse_role(&role).is_some_and(|peer_role| {
+                            crate::routes::messages::staff_roles_may_chat(auth.role, peer_role)
+                        });
                     serde_json::json!({
                         "user_id": row_user_id,
                         "user_name": r.try_get::<String, _>("user_name").unwrap_or_default(),
                         "user_email": email,
-                        "role": r.try_get::<String, _>("role").unwrap_or_default(),
+                        "role": role,
+                        "can_chat": can_chat,
                     })
                 })
                 .collect();

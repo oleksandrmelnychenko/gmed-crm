@@ -100,6 +100,9 @@ export function ProviderDocumentsSection({
   const { lang } = useLang();
   const labels = copy[lang];
   const fileRef = useRef<HTMLInputElement>(null);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
   const [documents, setDocuments] = useState<ProviderDocument[]>([]);
   const [patientFilter, setPatientFilter] = useState("");
   const [query, setQuery] = useState("");
@@ -144,6 +147,10 @@ export function ProviderDocumentsSection({
   }, [canManage, linkedPatientOptions]);
 
   const loadDocuments = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     try {
@@ -151,17 +158,28 @@ export function ProviderDocumentsSection({
       if (patientFilter) params.set("patient_id", patientFilter);
       if (query.trim()) params.set("q", query.trim());
       const path = `/providers/${detail.id}/documents${params.size ? `?${params.toString()}` : ""}`;
-      setDocuments(await apiFetch<ProviderDocument[]>(path, { forceFresh: true }));
+      const rows = await apiFetch<ProviderDocument[]>(path, {
+        forceFresh: true,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
+      setDocuments(rows);
     } catch (loadError) {
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
       setError(loadError instanceof Error ? loadError.message : labels.error);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [detail.id, labels.error, patientFilter, query]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadDocuments(), 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      loadAbortRef.current?.abort();
+    };
   }, [loadDocuments]);
 
   function openUpload() {
@@ -176,7 +194,8 @@ export function ProviderDocumentsSection({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || (isMedical && !patientId)) return;
+    if (submitting || submittingRef.current || !file || (isMedical && !patientId)) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -197,6 +216,7 @@ export function ProviderDocumentsSection({
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : labels.error);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -227,7 +247,7 @@ export function ProviderDocumentsSection({
                 <td className="px-3 py-2.5"><p>{document.patient_name || labels.noPatient}</p>{document.patient_number ? <p className="text-xs text-muted-foreground">{document.patient_number}</p> : null}</td>
                 <td className="px-3 py-2.5"><Badge variant="outline" className={document.is_medical ? "border-sky-200 bg-sky-50 text-sky-700" : ""}>{document.is_medical ? labels.medical : labels.provider}</Badge></td>
                 <td className="px-3 py-2.5"><p>{formatAppDate(document.created_at)}</p><p className="text-xs text-muted-foreground">{document.uploaded_by_name}</p></td>
-                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1"><DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} /><Button type="button" size="icon-sm" variant="ghost" title={document.original_filename || document.auto_name} onClick={() => void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name)}><Download /></Button></div></td>
+                <td className="px-1 py-2.5"><div className="flex items-center justify-end gap-1"><DocumentSignatureAction documentId={document.id} title={document.original_filename || document.auto_name} iconOnly onDone={() => void loadDocuments()} /><Button type="button" size="icon-sm" variant="ghost" title={document.original_filename || document.auto_name} onClick={() => { setError(""); void downloadApiFile(`/documents/${document.id}/download`, document.original_filename || document.auto_name).catch((downloadError: unknown) => { setError(downloadError instanceof Error ? downloadError.message : labels.error); }); }}><Download /></Button></div></td>
               </tr>
             ))}
             {!loading && documents.length === 0 ? <tr><td colSpan={5} className="px-3 py-5 text-center text-muted-foreground">{labels.empty}</td></tr> : null}

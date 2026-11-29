@@ -1,3 +1,9 @@
+export interface ChatSharedPatient {
+  id: string;
+  name: string;
+  patient_id?: string | null;
+}
+
 export interface Conversation {
   user_id: string;
   name: string;
@@ -10,12 +16,14 @@ export interface Conversation {
   is_mine: boolean;
   unread: number;
   is_e2e?: boolean;
+  shared_patients?: ChatSharedPatient[];
 }
 
 export interface Message {
   id: string;
   from_user: string;
   to_user: string;
+  patient_id?: string | null;
   message: string | null;
   /** Old end-to-end envelope; messages are encrypted on the server since 2026-10-07. */
   is_e2e?: boolean;
@@ -51,6 +59,7 @@ export interface UserItem {
   email: string;
   role: string;
   is_active: boolean;
+  shared_patients?: ChatSharedPatient[];
 }
 
 export type ChatStreamEvent = {

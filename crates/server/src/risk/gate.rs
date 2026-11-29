@@ -95,6 +95,7 @@ pub fn route(method: &Method, path: &str) -> Result<Option<RiskRoute>, Malformed
             | Rule::Always(GateAction::QualifyOrConvert)
             | Rule::SignatureRequest
             | Rule::PaperSignature
+            | Rule::SignatureReviewResolve
             | Rule::ContractStatus
             | Rule::OrderCommercialBasis
             | Rule::OrderIntake
@@ -123,6 +124,9 @@ impl RiskRoute {
                 _,
                 rule @ (Rule::ContractStatus | Rule::OrderCommercialBasis | Rule::OrderIntake),
             ) => rule.action(body) == Some(GateAction::AgencyCountersign),
+            RiskRoute::Mapped(_, Rule::SignatureReviewResolve) => {
+                body.get("decision").and_then(Value::as_str) == Some("accept")
+            }
             _ => true,
         }
     }
@@ -185,6 +189,10 @@ async fn scope_of(
         RiskRoute::PayerPackageSend(lead) | RiskRoute::PayerLink(lead) => Scope::lead(lead),
         RiskRoute::Mapped(Target::Document(document), _) => {
             document_leads(&state.db, &[document]).await?
+        }
+        RiskRoute::Mapped(Target::SignatureRequest(request_id), _) => {
+            let ids = sanctions_gate::signature_request_document_ids(&state.db, request_id).await?;
+            document_leads(&state.db, &ids).await?
         }
         RiskRoute::Mapped(Target::BodyDocuments, _) => {
             let ids: Vec<Uuid> = body
@@ -310,16 +318,49 @@ fn caller_may_reach_risk_route(auth: &AuthUser, risk_route: RiskRoute) -> bool {
                     C::PatientsEdit,
                 ]),
             Target::Contract(_) => auth.can_any(&[C::ContractsEdit, C::OrdersEdit]),
-            Target::Document(_) | Target::BodyDocuments => auth.can_any(&[
-                C::DocumentsUpload,
-                C::DocumentsManage,
-                C::DocumentsIntake,
-                C::LeadsEdit,
-                C::OrdersEdit,
-                C::ContractsEdit,
-            ]),
+            Target::Document(_) | Target::BodyDocuments | Target::SignatureRequest(_) => auth
+                .can_any(&[
+                    C::DocumentsUpload,
+                    C::DocumentsManage,
+                    C::DocumentsIntake,
+                    C::LeadsEdit,
+                    C::OrdersEdit,
+                    C::ContractsEdit,
+                ]),
         },
     }
+}
+
+/// Defense-in-depth risk gate for accepting a signature review
+/// (`POST /document-signature-requests/{id}/resolve-review` with `decision = "accept"`).
+pub(crate) async fn check_signature_review_accept(
+    state: &AppState,
+    request_id: Uuid,
+    actor: Option<Uuid>,
+    may_start: bool,
+) -> Result<Option<Response>, sqlx::Error> {
+    let route = RiskRoute::Mapped(
+        Target::SignatureRequest(request_id),
+        Rule::SignatureReviewResolve,
+    );
+    let mut held = Vec::new();
+    for lead_id in scope_of(state, route, &Value::Null).await? {
+        if holds(state, lead_id, route, actor, may_start).await? {
+            held.push(lead_id);
+        }
+    }
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let rejected = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM lead_risk_assessments WHERE lead_id = ANY($1) AND status = $2)",
+    )
+    .bind(&held)
+    .bind(store::STATUS_REJECTED)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false);
+    Ok(Some(blocked(rejected)))
 }
 
 /// Middleware on the protected router (after the sanctions gate).
@@ -447,6 +488,7 @@ mod tests {
             "/documents/{id}/signature-requests",
             "/documents/{id}/paper-signature",
             "/documents/{id}/mark-signed",
+            "/document-signature-requests/{id}/resolve-review",
             "/framework-contracts/{id}/status",
             "/framework-contracts",
             "/orders/{id}/commercial-basis",
@@ -549,5 +591,8 @@ mod tests {
         assert!(convert.applies(&Value::Null));
         let signature = post("/documents/{id}/signature-requests").unwrap();
         assert!(signature.applies(&json!({"signers": [{"role": "client"}]})));
+        let review = post("/document-signature-requests/{id}/resolve-review").unwrap();
+        assert!(review.applies(&json!({"decision": "accept"})));
+        assert!(!review.applies(&json!({"decision": "reject"})));
     }
 }

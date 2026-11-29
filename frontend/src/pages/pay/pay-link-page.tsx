@@ -36,6 +36,8 @@ export function PayLinkPage() {
   useEffect(() => {
     let cancelled = false;
     setPolling(true);
+    setInfo(null);
+    setProblem("");
     void (async () => {
       try {
         const attempts = returned ? 4 : 1;
@@ -46,7 +48,12 @@ export function PayLinkPage() {
             if (!cancelled) setInfo(latest);
           } catch (error) {
             if (!cancelled) {
-              setProblem(error instanceof PayLinkError && error.status === 404 ? text.notFound : text.failed);
+              if (error instanceof PayLinkError && error.status === 404) {
+                setInfo(null);
+                setProblem(text.notFound);
+              } else {
+                setProblem(text.failed);
+              }
             }
             return;
           }
@@ -87,13 +94,22 @@ export function PayLinkPage() {
       window.location.assign(started.checkout_url);
     } catch (error) {
       setBusy(false);
+      if (error instanceof PayLinkError && error.status === 404) {
+        setInfo(null);
+        setProblem(text.notFound);
+        return;
+      }
       setProblem(payLinkStartErrorMessage(error, lang));
       if (error instanceof PayLinkError && error.status === 409) {
         try {
           const refreshed = await fetchPayLink(token, false);
           setInfo(refreshed);
-        } catch {
-          // Keep the localized 409 message if refreshing fails.
+        } catch (refreshError) {
+          if (refreshError instanceof PayLinkError && refreshError.status === 404) {
+            setInfo(null);
+            setProblem(text.notFound);
+          }
+          // Keep the localized 409 message if refreshing fails otherwise.
         }
       }
     }
@@ -107,7 +123,12 @@ export function PayLinkPage() {
       const latest = await fetchPayLink(token, true);
       setInfo(latest);
     } catch (error) {
-      setProblem(error instanceof PayLinkError && error.status === 404 ? text.notFound : text.failed);
+      if (error instanceof PayLinkError && error.status === 404) {
+        setInfo(null);
+        setProblem(text.notFound);
+      } else {
+        setProblem(text.failed);
+      }
     } finally {
       setCheckingStatus(false);
     }

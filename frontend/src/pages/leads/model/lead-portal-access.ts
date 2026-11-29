@@ -159,6 +159,14 @@ const LOGIN_EMAIL_ERRORS: Record<string, { ru: string; de: string }> = {
     ru: "У входа нет корректного e-mail",
     de: "Der Zugang hat keine gültige E-Mail-Adresse",
   },
+  too_many_attempts: {
+    ru: "Слишком много попыток отправки. Подождите немного и попробуйте снова",
+    de: "Zu viele Sendeversuche. Bitte warten Sie einen Moment und versuchen Sie es erneut",
+  },
+  rate_limited: {
+    ru: "Слишком много попыток отправки. Подождите немного и попробуйте снова",
+    de: "Zu viele Sendeversuche. Bitte warten Sie einen Moment und versuchen Sie es erneut",
+  },
 };
 
 const DELIVERY_LABELS: Record<LoginEmailDeliveryStatus, { ru: string; de: string }> = {
@@ -226,9 +234,15 @@ export function loginEmailDelivery(status: LoginEmailDeliveryStatus, lang: Lang)
 /** Localized reason a sign-in e-mail was not sent, from the server's code. */
 export function loginEmailErrorMessage(error: unknown, lang: Lang): string | null {
   if (!error || typeof error !== "object") return null;
-  const body = (error as { body?: Record<string, unknown> | null }).body;
-  const code = body && typeof body.code === "string" ? body.code : null;
-  const message = code ? LOGIN_EMAIL_ERRORS[code] : undefined;
+  const record = error as { status?: unknown; code?: unknown; body?: Record<string, unknown> | null };
+  const body = record.body;
+  const code =
+    (body && typeof body.code === "string" ? body.code : null) ??
+    (body && typeof body.error === "string" ? body.error : null) ??
+    (typeof record.code === "string" ? record.code : null);
+  const message =
+    (code ? LOGIN_EMAIL_ERRORS[code] : undefined) ??
+    (record.status === 429 ? LOGIN_EMAIL_ERRORS.too_many_attempts : undefined);
   if (!message) return null;
   return lang === "de" ? message.de : message.ru;
 }

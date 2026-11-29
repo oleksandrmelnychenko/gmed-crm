@@ -38,6 +38,22 @@ describe("outgoing chat payloads are server-encrypted, not end-to-end", () => {
     });
     expect(form.has("message")).toBe(false);
     expect(form.has("expires_in_seconds")).toBe(false);
+    expect(form.has("patient_id")).toBe(false);
+  });
+
+  it("includes patient_id on text and attachment payloads when scoped to a child", () => {
+    expect(buildTextMessagePayload("For child A", "client-5", undefined, "patient-a")).toEqual({
+      message: "For child A",
+      client_message_id: "client-5",
+      patient_id: "patient-a",
+    });
+    const form = buildAttachmentFormData({
+      file: new File(["%PDF-1.4"], "plan.pdf"),
+      caption: "",
+      clientMessageId: "client-6",
+      patientId: "patient-a",
+    });
+    expect(form.get("patient_id")).toBe("patient-a");
   });
 });
 

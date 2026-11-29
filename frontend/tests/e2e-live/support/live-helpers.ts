@@ -286,7 +286,7 @@ async function ensureBackendHealthy(forceRestart = false) {
       CORS_ORIGIN: state.frontendUrl,
       AUDIT_IP_SALT: "gmed-e2e-audit-salt-at-least-32-bytes!!",
       MESSAGE_ENCRYPTION_KEYS:
-        "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
       ENABLE_E2E_SUPPORT: "1",
       E2E_SUPPORT_SECRET: state.secret,
       RUST_LOG: process.env.RUST_LOG ?? "warn",

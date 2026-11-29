@@ -186,7 +186,7 @@ fn masked_url(text: &str) -> Option<String> {
 /// `[{"name": "Authorization", "value": …}]`), and the credential part of
 /// every URL (final-D S3-2: the hook URL and list-form headers came back in
 /// clear).
-fn masked_config(config: &serde_json::Value) -> serde_json::Value {
+pub(crate) fn masked_config(config: &serde_json::Value) -> serde_json::Value {
     masked_value(config, false)
 }
 

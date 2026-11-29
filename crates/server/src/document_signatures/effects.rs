@@ -337,7 +337,10 @@ pub(super) async fn apply_business_effects(
         lead_id,
         order_id,
     } = *document;
-    if template == Some("framework_contract") || art == "framework_contract" {
+    if (template == Some("framework_contract") || art == "framework_contract")
+        && client_signed
+        && agency_signed
+    {
         // The contract the document was generated for: the order's, else the
         // latest of the patient or lead, also when the order has no contract
         // link (QA 2026-10-31; the fallback of the generation).

@@ -15,7 +15,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::company_financial_accounts::{
-    account_balance, cash_account_insufficient_balance, read_body,
+    account_balance, cash_account_insufficient_balance, cash_account_insufficient_balance_response,
+    read_body,
 };
 use crate::audit;
 use crate::auth::middleware::AuthUser;
@@ -342,6 +343,9 @@ async fn create_company_financial_account_transfer(
         }
     };
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, transfer_id = %transfer_id, "commit company account transfer");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -605,6 +609,9 @@ async fn reverse_company_financial_account_transfer(
         }
     };
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, reversal_id = %reversal_id, "commit company account transfer reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,

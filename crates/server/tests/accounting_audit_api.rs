@@ -139,33 +139,41 @@ async fn seed_order(pool: &PgPool, patient_id: Uuid, created_by: Uuid, tag: &str
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn seed_invoice(
+async fn seed_invoice_with_options(
     pool: &PgPool,
     order_id: Uuid,
     patient_id: Uuid,
     created_by: Uuid,
     tag: &str,
     invoice_type: &str,
+    status: &str,
     gross: i64,
     hide_amounts: bool,
+    quote_id: Option<Uuid>,
+    issued_days_ago: i32,
 ) -> Uuid {
     let net = Decimal::new(gross, 0) * Decimal::new(100, 0) / Decimal::new(119, 0);
     let net = gmed_server::money::round_cents(net);
     let gross = Decimal::new(gross, 0);
+    let invoice_number = (status != "draft").then(|| format!("INV-{tag}"));
     sqlx::query_scalar(
         r#"INSERT INTO invoices (
-                order_id, patient_id, invoice_number, invoice_type, status,
-                due_date, total_net, total_vat, total_gross, paid_amount,
+                quote_id, order_id, patient_id, invoice_number, invoice_type, status,
+                issued_at, due_date, total_net, total_vat, total_gross, paid_amount,
                 line_items, notes, portal_visible, hide_amounts_from_patient, created_by
            ) VALUES (
-                $1, $2, $3, $4, 'sent', CURRENT_DATE + 14,
-                $5, $6, $7, 0, $8, 'Payment journal test', true, $9, $10
+                $1, $2, $3, $4, $5, $6,
+                now() - make_interval(days => $7), CURRENT_DATE + 14,
+                $8, $9, $10, 0, $11, 'Payment journal test', true, $12, $13
            ) RETURNING id"#,
     )
+    .bind(quote_id)
     .bind(order_id)
     .bind(patient_id)
-    .bind(format!("INV-{tag}"))
+    .bind(invoice_number)
     .bind(invoice_type)
+    .bind(status)
+    .bind(issued_days_ago)
     .bind(net)
     .bind(gross - net)
     .bind(gross)
@@ -184,6 +192,33 @@ async fn seed_invoice(
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn seed_invoice(
+    pool: &PgPool,
+    order_id: Uuid,
+    patient_id: Uuid,
+    created_by: Uuid,
+    tag: &str,
+    invoice_type: &str,
+    gross: i64,
+    hide_amounts: bool,
+) -> Uuid {
+    seed_invoice_with_options(
+        pool,
+        order_id,
+        patient_id,
+        created_by,
+        tag,
+        invoice_type,
+        "sent",
+        gross,
+        hide_amounts,
+        None,
+        0,
+    )
+    .await
 }
 
 async fn record_payment(
@@ -466,22 +501,20 @@ async fn audit_payment_reversal_must_use_original_financial_account() {
 #[ignore = "Audit: draft invoices incorrectly contribute to order outstanding balance"]
 async fn audit_draft_invoice_must_not_be_patient_debt() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
-    let invoice = seed_invoice(
+    let _invoice = seed_invoice_with_options(
         &pool,
         order,
         patient,
         admin,
         &unique_tag("draft"),
         "final",
+        "draft",
         100,
         false,
+        None,
+        0,
     )
     .await;
-    sqlx::query("UPDATE invoices SET status='draft' WHERE id=$1")
-        .bind(invoice)
-        .execute(&pool)
-        .await
-        .unwrap();
     let (status, body) = json_request(
         &app,
         "GET",
@@ -794,34 +827,34 @@ async fn audit_ledger_keeps_currencies_separate() {
 #[ignore = "Requires explicit disposable audit database"]
 async fn audit_released_advance_remains_in_historical_statement() {
     let (app, pool, admin, patient, order, bearer) = audit_case().await;
-    let source = seed_invoice(
+    let source = seed_invoice_with_options(
         &pool,
         order,
         patient,
         admin,
         &unique_tag("history-source"),
         "advance",
+        "sent",
         100,
         false,
+        None,
+        3,
     )
     .await;
-    let target = seed_invoice(
+    let target = seed_invoice_with_options(
         &pool,
         order,
         patient,
         admin,
         &unique_tag("history-target"),
         "interim",
+        "sent",
         100,
         false,
+        None,
+        3,
     )
     .await;
-    sqlx::query("UPDATE invoices SET issued_at=now()-interval '3 days' WHERE id IN ($1,$2)")
-        .bind(source)
-        .bind(target)
-        .execute(&pool)
-        .await
-        .unwrap();
     let payment_date = (gmed_server::app_time::today() - chrono::Duration::days(2)).to_string();
     let (status,body)=json_request(&app,"POST",&format!("/api/v1/invoices/{source}/payments"),&bearer,Some(json!({"request_id":Uuid::new_v4(),"amount_gross":100,"payment_method":"bank_transfer","received_on":payment_date}))).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -917,22 +950,20 @@ async fn audit_draft_invoice_cannot_consume_an_advance() {
         false,
     )
     .await;
-    let target = seed_invoice(
+    let target = seed_invoice_with_options(
         &pool,
         order,
         patient,
         admin,
         &unique_tag("draft-target"),
         "final",
+        "draft",
         100,
         false,
+        None,
+        0,
     )
     .await;
-    sqlx::query("UPDATE invoices SET status='draft' WHERE id=$1")
-        .bind(target)
-        .execute(&pool)
-        .await
-        .unwrap();
     record_payment(&app, &bearer, source, Uuid::new_v4(), 100, "available").await;
     let (status, body) = json_request(
         &app,
@@ -1133,24 +1164,21 @@ async fn audit_quote_manual_flag_is_not_a_payment() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let invoice = seed_invoice(
+    // Cash counts for the quote whose invoice received it (QA D-23).
+    let invoice = seed_invoice_with_options(
         &pool,
         order,
         patient,
         admin,
         &unique_tag("quote-cash"),
         "advance",
+        "sent",
         100,
         false,
+        Some(quote),
+        0,
     )
     .await;
-    // Cash counts for the quote whose invoice received it (QA D-23).
-    sqlx::query("UPDATE invoices SET quote_id = $1 WHERE id = $2")
-        .bind(quote)
-        .bind(invoice)
-        .execute(&pool)
-        .await
-        .unwrap();
     record_payment(&app, &bearer, invoice, Uuid::new_v4(), 40, "received").await;
     let (status, body) = json_request(
         &app,

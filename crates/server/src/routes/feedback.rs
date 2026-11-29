@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::access::has_active_patient_assignment;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::routes::me::resolve_self_patient_id;
@@ -218,7 +217,7 @@ async fn list_my_feedback(
 
     Json(
         rows.into_iter()
-            .map(|row| feedback_row_json(row, false))
+            .map(|row| feedback_row_json(row, false, false))
             .collect::<Vec<_>>(),
     )
     .into_response()
@@ -279,11 +278,16 @@ async fn list_feedback(
         Ok(rows) => rows,
         Err(resp) => return resp,
     };
+    let scoped_rows = match filter_accessible_feedback_rows(&state, &auth, rows).await {
+        Ok(rows) => rows,
+        Err(resp) => return resp,
+    };
+    let redact_clinical = feedback_role_redacts_clinical(auth.role);
 
     Json(
-        rows.into_iter()
-            .filter(|row| role_can_see_feedback_row(&auth, row))
-            .map(|row| feedback_row_json(row, true))
+        scoped_rows
+            .into_iter()
+            .map(|row| feedback_row_json(row, true, redact_clinical))
             .collect::<Vec<_>>(),
     )
     .into_response()
@@ -309,19 +313,12 @@ async fn create_staff_feedback(
     };
 
     if !auth.role.has_full_access() {
-        let assigned = match has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-            .await
-        {
-            Ok(value) => value,
-            Err(e) => {
-                tracing::error!(error = %e, user_id = %auth.user_id, patient_id = %patient_id, "validate staff feedback assignment");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to validate patient assignment",
-                );
-            }
-        };
-        if !assigned {
+        let allowed =
+            match crate::routes::patients::has_patient_access(&state, &auth, patient_id).await {
+                Ok(value) => value,
+                Err(resp) => return resp,
+            };
+        if !allowed {
             return err(StatusCode::FORBIDDEN, "Insufficient permissions");
         }
     }
@@ -345,10 +342,11 @@ async fn get_feedback_summary(
         Ok(rows) => rows,
         Err(resp) => return resp,
     };
-    let scoped_rows = rows
-        .into_iter()
-        .filter(|row| role_can_see_feedback_row(&auth, row))
-        .collect::<Vec<_>>();
+    let scoped_rows = match filter_accessible_feedback_rows(&state, &auth, rows).await {
+        Ok(rows) => rows,
+        Err(resp) => return resp,
+    };
+    let redact_clinical = feedback_role_redacts_clinical(auth.role);
 
     let mut overall = SummaryAccumulator { sum: 0, count: 0 };
     let mut patient_manager = SummaryAccumulator { sum: 0, count: 0 };
@@ -436,23 +434,27 @@ async fn get_feedback_summary(
         );
         interpreter.push(counted_interpreter.map(|(_, score)| score));
         concierge.push(concierge_score);
-        treatment.push(treatment_score);
-        doctor.push(doctor_score);
+        if !redact_clinical {
+            treatment.push(treatment_score);
+            doctor.push(doctor_score);
+        }
         organization.push(organization_score);
         service.push(service_score);
         infrastructure.push(infrastructure_score);
         price_value.push(price_value_score);
 
-        if let Some(value) = treatment_success {
-            treatment_success_samples += 1;
-            match value.as_str() {
-                "yes" => treatment_success_yes += 1,
-                "partial" => treatment_success_partial += 1,
-                _ => {}
+        if !redact_clinical {
+            if let Some(value) = treatment_success {
+                treatment_success_samples += 1;
+                match value.as_str() {
+                    "yes" => treatment_success_yes += 1,
+                    "partial" => treatment_success_partial += 1,
+                    _ => {}
+                }
             }
-        }
-        if complication_reported {
-            complication_count += 1;
+            if complication_reported {
+                complication_count += 1;
+            }
         }
 
         if nps_score >= 9 {
@@ -509,15 +511,25 @@ async fn get_feedback_summary(
                 });
         }
 
-        if let Some(provider_id) = row
-            .try_get::<Option<Uuid>, _>("provider_id")
+        let is_non_medical_provider = row
+            .try_get::<Option<String>, _>("provider_type")
             .unwrap_or_default()
+            .as_deref()
+            == Some("non_medical");
+        if (!redact_clinical || is_non_medical_provider)
+            && let Some(provider_id) = row
+                .try_get::<Option<Uuid>, _>("provider_id")
+                .unwrap_or_default()
         {
             let provider_name = row
                 .try_get::<Option<String>, _>("provider_name")
                 .unwrap_or_default()
                 .unwrap_or_else(|| "Clinic".to_string());
-            let rating = treatment_score.or(overall_score).unwrap_or(0);
+            let rating = if redact_clinical {
+                overall_score.unwrap_or(0)
+            } else {
+                treatment_score.or(overall_score).unwrap_or(0)
+            };
             provider_map
                 .entry(provider_id)
                 .and_modify(|entry| {
@@ -593,15 +605,21 @@ async fn get_feedback_summary(
             "infrastructure": infrastructure.average(),
             "price_value": price_value.average(),
         },
-        "treatment_success_yes_rate": percentage(
-            treatment_success_yes,
-            treatment_success_samples,
-        ),
-        "treatment_success_partial_rate": percentage(
-            treatment_success_partial,
-            treatment_success_samples,
-        ),
-        "complication_rate": percentage(complication_count, total_feedback),
+        "treatment_success_yes_rate": if redact_clinical {
+            None
+        } else {
+            percentage(treatment_success_yes, treatment_success_samples)
+        },
+        "treatment_success_partial_rate": if redact_clinical {
+            None
+        } else {
+            percentage(treatment_success_partial, treatment_success_samples)
+        },
+        "complication_rate": if redact_clinical {
+            None
+        } else {
+            percentage(complication_count, total_feedback)
+        },
         "top_promoters": top_promoters.into_iter().take(10).map(|item| {
             json!({
                 "patient_id": item.patient_id,
@@ -1221,6 +1239,7 @@ async fn load_feedback_rows(
         auth.role,
         Role::PatientManager | Role::TeamleadInterpreter | Role::Concierge
     );
+    let redact_clinical = feedback_role_redacts_clinical(auth.role);
 
     sqlx::query(
         r#"SELECT f.id, f.patient_id, f.appointment_id, f.provider_id, f.doctor_id,
@@ -1236,8 +1255,10 @@ async fn load_feedback_rows(
                   p.patient_id AS patient_pid,
                   concat_ws(' ', p.first_name, p.last_name) AS patient_name,
                   a.title AS appointment_title,
+                  a.appointment_type AS appointment_type,
                   a.date AS appointment_date,
                   provider.name AS provider_name,
+                  provider.provider_type AS provider_type,
                   doctor.name AS doctor_name,
                   pm.name AS patient_manager_name,
                   interpreter_user.name AS interpreter_name,
@@ -1255,7 +1276,13 @@ async fn load_feedback_rows(
            LEFT JOIN users submitted_by_user ON submitted_by_user.id = f.submitted_by
            LEFT JOIN users reviewed_by_user ON reviewed_by_user.id = f.reviewed_by
            WHERE ($1::uuid IS NULL OR f.patient_id = $1)
-             AND ($2::uuid IS NULL OR f.provider_id = $2)
+             AND (
+                    $2::uuid IS NULL
+                    OR (
+                        f.provider_id = $2
+                        AND (NOT $10 OR provider.provider_type = 'non_medical')
+                    )
+                 )
              AND ($3::uuid IS NULL OR f.interpreter_id = $3)
              AND ($4 = '' OR f.status = $4)
              AND ($5 = '' OR f.source = $5)
@@ -1266,9 +1293,18 @@ async fn load_feedback_rows(
                         p.patient_id,
                         p.first_name,
                         p.last_name,
-                        COALESCE(a.title, ''),
-                        COALESCE(provider.name, ''),
-                        COALESCE(doctor.name, ''),
+                        CASE
+                            WHEN $10 AND a.appointment_type = 'medical' THEN ''
+                            ELSE COALESCE(a.title, '')
+                        END,
+                        CASE
+                            WHEN $10 AND COALESCE(provider.provider_type, 'medical') <> 'non_medical' THEN ''
+                            ELSE COALESCE(provider.name, '')
+                        END,
+                        CASE
+                            WHEN $10 THEN ''
+                            ELSE COALESCE(doctor.name, '')
+                        END,
                         COALESCE(interpreter_user.name, ''),
                         COALESCE(concierge_user.name, ''),
                         COALESCE(f.comments, ''),
@@ -1297,6 +1333,7 @@ async fn load_feedback_rows(
     .bind(scope_by_assignment)
     .bind(auth.user_id)
     .bind(limit)
+    .bind(redact_clinical)
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -1308,20 +1345,65 @@ async fn load_feedback_rows(
     })
 }
 
-fn role_can_see_feedback_row(auth: &AuthUser, row: &sqlx::postgres::PgRow) -> bool {
-    match auth.role {
+pub(crate) fn feedback_role_redacts_clinical(role: Role) -> bool {
+    matches!(role, Role::Concierge | Role::TeamleadInterpreter)
+        || (!role.can(Capability::PatientsMedicalView) && role != Role::Patient)
+}
+
+pub(crate) fn role_can_see_feedback_scores(
+    role: Role,
+    interpreter_score: Option<i32>,
+    concierge_score: Option<i32>,
+) -> bool {
+    match role {
         role if role.has_full_access() => true,
         Role::CeoAssistant | Role::PatientManager => true,
-        Role::TeamleadInterpreter => row
-            .try_get::<Option<i32>, _>("interpreter_score")
-            .unwrap_or_default()
-            .is_some(),
-        Role::Concierge => row
-            .try_get::<Option<i32>, _>("concierge_score")
-            .unwrap_or_default()
-            .is_some(),
+        Role::TeamleadInterpreter => interpreter_score.is_some(),
+        Role::Concierge => concierge_score.is_some(),
         _ => false,
     }
+}
+
+pub(crate) fn role_can_see_feedback_row(auth: &AuthUser, row: &sqlx::postgres::PgRow) -> bool {
+    role_can_see_feedback_scores(
+        auth.role,
+        row.try_get::<Option<i32>, _>("interpreter_score")
+            .unwrap_or_default(),
+        row.try_get::<Option<i32>, _>("concierge_score")
+            .unwrap_or_default(),
+    )
+}
+
+async fn filter_accessible_feedback_rows(
+    state: &AppState,
+    auth: &AuthUser,
+    rows: Vec<sqlx::postgres::PgRow>,
+) -> Result<Vec<sqlx::postgres::PgRow>, axum::response::Response> {
+    let mut allowed_patients: HashMap<Uuid, bool> = HashMap::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !role_can_see_feedback_row(auth, &row) {
+            continue;
+        }
+        if !auth.role.has_full_access() {
+            let patient_id = row
+                .try_get::<Uuid, _>("patient_id")
+                .unwrap_or_else(|_| Uuid::nil());
+            let allowed = if let Some(&cached) = allowed_patients.get(&patient_id) {
+                cached
+            } else {
+                let decision =
+                    crate::routes::patients::has_patient_access(state, auth, patient_id).await?;
+                allowed_patients.insert(patient_id, decision);
+                decision
+            };
+            if !allowed {
+                continue;
+            }
+        }
+        out.push(row);
+    }
+    Ok(out)
 }
 
 async fn ensure_feedback_access(
@@ -1331,35 +1413,36 @@ async fn ensure_feedback_access(
     interpreter_score: Option<i32>,
     concierge_score: Option<i32>,
 ) -> Result<(), axum::response::Response> {
-    match auth.role {
-        role if role.has_full_access() => Ok(()),
-        Role::CeoAssistant => Ok(()),
-        Role::PatientManager | Role::TeamleadInterpreter | Role::Concierge => {
-            let assigned = has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, user_id = %auth.user_id, patient_id = %patient_id, "validate feedback access");
-                    err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to validate feedback access",
-                    )
-                })?;
-            if !assigned {
-                return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
-            }
-            if auth.role == Role::TeamleadInterpreter && interpreter_score.is_none() {
-                return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
-            }
-            if auth.role == Role::Concierge && concierge_score.is_none() {
-                return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
-            }
-            Ok(())
-        }
-        _ => Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
+    if !role_can_see_feedback_scores(auth.role, interpreter_score, concierge_score) {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
+    if auth.role.has_full_access() {
+        return Ok(());
+    }
+    let allowed = crate::routes::patients::has_patient_access(state, auth, patient_id).await?;
+    if !allowed {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    Ok(())
 }
 
-fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Value {
+fn feedback_row_json(
+    row: sqlx::postgres::PgRow,
+    include_internal: bool,
+    redact_clinical: bool,
+) -> Value {
+    let is_medical_provider = row
+        .try_get::<Option<String>, _>("provider_type")
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("non_medical");
+    let is_medical_appointment = row
+        .try_get::<Option<String>, _>("appointment_type")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("medical");
     let mut object = serde_json::Map::from_iter([
         (
             "id".to_string(),
@@ -1392,10 +1475,14 @@ fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Valu
         ),
         (
             "appointment_title".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("appointment_title")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical && is_medical_appointment {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<String>, _>("appointment_title")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "appointment_date".to_string(),
@@ -1407,31 +1494,47 @@ fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Valu
         ),
         (
             "provider_id".to_string(),
-            json!(
-                row.try_get::<Option<Uuid>, _>("provider_id")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical && is_medical_provider {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<Uuid>, _>("provider_id")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "provider_name".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("provider_name")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical && is_medical_provider {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<String>, _>("provider_name")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "doctor_id".to_string(),
-            json!(
-                row.try_get::<Option<Uuid>, _>("doctor_id")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<Uuid>, _>("doctor_id")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "doctor_name".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("doctor_name")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<String>, _>("doctor_name")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "patient_manager_id".to_string(),
@@ -1510,17 +1613,25 @@ fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Valu
         ),
         (
             "treatment_score".to_string(),
-            json!(
-                row.try_get::<Option<i32>, _>("treatment_score")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<i32>, _>("treatment_score")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "doctor_score".to_string(),
-            json!(
-                row.try_get::<Option<i32>, _>("doctor_score")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<i32>, _>("doctor_score")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "organization_score".to_string(),
@@ -1552,17 +1663,25 @@ fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Valu
         ),
         (
             "treatment_success".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("treatment_success")
-                    .unwrap_or_default()
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<Option<String>, _>("treatment_success")
+                        .unwrap_or_default()
+                )
+            },
         ),
         (
             "complication_reported".to_string(),
-            json!(
-                row.try_get::<bool, _>("complication_reported")
-                    .unwrap_or(false)
-            ),
+            if redact_clinical {
+                Value::Null
+            } else {
+                json!(
+                    row.try_get::<bool, _>("complication_reported")
+                        .unwrap_or(false)
+                )
+            },
         ),
         (
             "nps_score".to_string(),
@@ -1604,13 +1723,15 @@ fn feedback_row_json(row: sqlx::postgres::PgRow, include_internal: bool) -> Valu
     // note (the team's own follow-up, owner decision 2026-09-28) nor who on
     // the staff captured or reviewed it.
     if include_internal {
-        object.insert(
-            "internal_note".to_string(),
-            json!(
-                row.try_get::<Option<String>, _>("internal_note")
-                    .unwrap_or_default()
-            ),
-        );
+        if !redact_clinical {
+            object.insert(
+                "internal_note".to_string(),
+                json!(
+                    row.try_get::<Option<String>, _>("internal_note")
+                        .unwrap_or_default()
+                ),
+            );
+        }
         object.insert(
             "review_note".to_string(),
             json!(

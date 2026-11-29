@@ -2031,6 +2031,18 @@ async fn convert_appointment_request(
     .into_response()
 }
 
+fn explicit_patient_view_denials(
+    view_rule_scope: &super::patients::PatientViewRuleScope,
+) -> (Vec<Uuid>, bool, Vec<Uuid>) {
+    let denied_record_ids = view_rule_scope
+        .record_rule_ids()
+        .filter(|id| view_rule_scope.decision(*id) == Some(false))
+        .collect();
+    let deny_all_patients = view_rule_scope.all_decision() == Some(false);
+    let allowed_record_ids = view_rule_scope.allowed_record_ids().collect();
+    (denied_record_ids, deny_all_patients, allowed_record_ids)
+}
+
 async fn list_appointments(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -2070,6 +2082,13 @@ async fn list_appointments(
     let (calendar_window, row_cap) = appointment_list_window(date_from, date_to);
     let search_pattern = format!("%{}%", query.search.unwrap_or_default());
     let scope = access::AppointmentScope::for_role(auth.role);
+    let view_rule_scope = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+        Ok(scope) => scope,
+        Err(resp) => return resp,
+    };
+    let (denied_record_ids, deny_all_patients, allowed_record_ids) =
+        explicit_patient_view_denials(&view_rule_scope);
+    let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
         r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
@@ -2116,45 +2135,55 @@ async fn list_appointments(
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            WHERE ($1::text = '%%'
                   OR de_normalize(concat_ws(' ',
-                       a.title, a.location, a.category,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.title END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.location END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN a.category END,
                        p.first_name, p.last_name, p.patient_id,
                        p.email, p.phone_primary, p.phone_secondary,
                        p.insurance_number, p.insurance_provider,
-                       pr.name, d.name, u.name, owner.name
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN pr.name END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN d.name END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN u.name END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN owner.name END
                      )) LIKE de_normalize($1)
                   OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
                       AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($1, '\D', '', 'g') || '%')
            )
              AND ($2::text IS NULL OR a.appointment_type = $2)
-             AND ($3::text IS NULL OR a.care_path_kind = $3)
+             AND ($3::text IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.care_path_kind = $3))
              AND ($4::text IS NULL OR a.status = $4)
              AND ($5::uuid IS NULL OR a.patient_id = $5)
-             AND ($6::uuid IS NULL OR a.provider_id = $6)
-             AND ($7::uuid IS NULL OR a.doctor_id = $7)
-             AND ($8::uuid IS NULL OR a.owner_user_id = $8)
-             AND ($9::uuid IS NULL OR a.interpreter_id = $9)
+             AND ($6::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
+             AND ($7::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
+             AND ($8::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
+             AND ($9::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.interpreter_id = $9))
              AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
              AND ($11::date IS NULL OR a.date <= $11)
              AND (
                 $12::uuid IS NULL
-                OR EXISTS (
-                    WITH RECURSIVE selected_taxonomy AS (
-                        SELECT n.id
-                        FROM provider_taxonomy_nodes n
-                        WHERE n.id = $12
-                        UNION ALL
-                        SELECT child.id
-                        FROM provider_taxonomy_nodes child
-                        JOIN selected_taxonomy parent
-                          ON child.parent_id = parent.id
+                OR (
+                    NOT ($24::boolean AND a.appointment_type = 'medical')
+                    AND EXISTS (
+                        WITH RECURSIVE selected_taxonomy AS (
+                            SELECT n.id
+                            FROM provider_taxonomy_nodes n
+                            WHERE n.id = $12
+                            UNION ALL
+                            SELECT child.id
+                            FROM provider_taxonomy_nodes child
+                            JOIN selected_taxonomy parent
+                              ON child.parent_id = parent.id
+                        )
+                        SELECT 1
+                        FROM provider_taxonomy_assignments pta_filter
+                        JOIN selected_taxonomy st
+                          ON st.id = pta_filter.taxonomy_node_id
+                        WHERE pta_filter.provider_id = a.provider_id
                     )
-                    SELECT 1
-                    FROM provider_taxonomy_assignments pta_filter
-                    JOIN selected_taxonomy st
-                      ON st.id = pta_filter.taxonomy_node_id
-                    WHERE pta_filter.provider_id = a.provider_id
                 )
              )
+             AND NOT (a.patient_id = ANY($21::uuid[]))
+             AND (NOT $22::boolean OR a.patient_id = ANY($23::uuid[]))
              AND (
                 $13::boolean
                 OR ($14::boolean AND a.interpreter_id = $16)
@@ -2214,6 +2243,10 @@ async fn list_appointments(
     .bind(row_cap)
     .bind(scope.via_patient_assignment)
     .bind(scope.interpreter_team)
+    .bind(&denied_record_ids)
+    .bind(deny_all_patients)
+    .bind(&allowed_record_ids)
+    .bind(mask_medical_slots)
     .fetch_all(&state.db)
     .await
     {
@@ -2282,6 +2315,13 @@ async fn list_attention_items(
     let today = berlin_today();
     let preparation_window_end = today + chrono::Days::new(2);
     let scope = access::AppointmentScope::for_role(auth.role);
+    let view_rule_scope = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+        Ok(scope) => scope,
+        Err(resp) => return resp,
+    };
+    let (denied_record_ids, deny_all_patients, allowed_record_ids) =
+        explicit_patient_view_denials(&view_rule_scope);
+    let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
         r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
@@ -2423,44 +2463,54 @@ async fn list_attention_items(
              )
              AND ($1::text = '%%'
                   OR de_normalize(concat_ws(' ',
-                       a.title, a.location, a.category,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN a.title END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN a.location END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN a.category END,
                        p.first_name, p.last_name, p.patient_id,
                        p.email, p.phone_primary, p.phone_secondary,
                        p.insurance_number, p.insurance_provider,
-                       pr.name, d.name, u.name, owner.name
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN pr.name END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN d.name END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN u.name END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN owner.name END
                      )) LIKE de_normalize($1)
                   OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
                       AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($1, '\D', '', 'g') || '%'))
              AND ($2::text IS NULL OR a.appointment_type = $2)
-             AND ($3::text IS NULL OR a.care_path_kind = $3)
+             AND ($3::text IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.care_path_kind = $3))
              AND ($4::text IS NULL OR a.status = $4)
              AND ($5::uuid IS NULL OR a.patient_id = $5)
-             AND ($6::uuid IS NULL OR a.provider_id = $6)
-             AND ($7::uuid IS NULL OR a.doctor_id = $7)
-             AND ($8::uuid IS NULL OR a.owner_user_id = $8)
-             AND ($9::uuid IS NULL OR a.interpreter_id = $9)
+             AND ($6::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
+             AND ($7::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
+             AND ($8::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
+             AND ($9::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.interpreter_id = $9))
              AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
              AND ($11::date IS NULL OR a.date <= $11)
              AND (
                 $12::uuid IS NULL
-                OR EXISTS (
-                    WITH RECURSIVE selected_taxonomy AS (
-                        SELECT n.id
-                        FROM provider_taxonomy_nodes n
-                        WHERE n.id = $12
-                        UNION ALL
-                        SELECT child.id
-                        FROM provider_taxonomy_nodes child
-                        JOIN selected_taxonomy parent
-                          ON child.parent_id = parent.id
+                OR (
+                    NOT ($26::boolean AND a.appointment_type = 'medical')
+                    AND EXISTS (
+                        WITH RECURSIVE selected_taxonomy AS (
+                            SELECT n.id
+                            FROM provider_taxonomy_nodes n
+                            WHERE n.id = $12
+                            UNION ALL
+                            SELECT child.id
+                            FROM provider_taxonomy_nodes child
+                            JOIN selected_taxonomy parent
+                              ON child.parent_id = parent.id
+                        )
+                        SELECT 1
+                        FROM provider_taxonomy_assignments pta_filter
+                        JOIN selected_taxonomy st
+                          ON st.id = pta_filter.taxonomy_node_id
+                        WHERE pta_filter.provider_id = a.provider_id
                     )
-                    SELECT 1
-                    FROM provider_taxonomy_assignments pta_filter
-                    JOIN selected_taxonomy st
-                      ON st.id = pta_filter.taxonomy_node_id
-                    WHERE pta_filter.provider_id = a.provider_id
                 )
              )
+             AND NOT (a.patient_id = ANY($23::uuid[]))
+             AND (NOT $24::boolean OR a.patient_id = ANY($25::uuid[]))
              AND (
                 $13::boolean
                 OR ($14::boolean AND a.interpreter_id = $16)
@@ -2519,6 +2569,10 @@ async fn list_attention_items(
     .bind(row_cap)
     .bind(scope.via_patient_assignment)
     .bind(scope.interpreter_team)
+    .bind(&denied_record_ids)
+    .bind(deny_all_patients)
+    .bind(&allowed_record_ids)
+    .bind(mask_medical_slots)
     .fetch_all(&state.db)
     .await
     {
@@ -3724,7 +3778,19 @@ async fn ensure_no_billed_reports_before_cancel_in_tx(
            FROM interpreter_reports report
            JOIN appointments a ON a.id = report.appointment_id
            LEFT JOIN users interpreter ON interpreter.id = report.interpreter_id
-           LEFT JOIN order_leistungen line ON line.source_interpreter_report_id = report.id
+           LEFT JOIN order_leistungen line
+                  ON line.source_interpreter_report_id = report.id
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM interpreter_report_invoiced_line_consumptions c
+                     WHERE c.report_id = report.id
+                       AND c.order_leistung_id = line.id
+                 )
+                 AND NOT (
+                     line.status = 'invoiced'
+                     AND line.delivered_at IS NULL
+                     AND line.approved_at IS NULL
+                 )
            LEFT JOIN orders o ON o.id = COALESCE(line.order_id, a.order_id)
            WHERE report.appointment_id = ANY($1)
              AND report.approval_status = 'approved'
@@ -3813,7 +3879,10 @@ async fn reverse_billed_reports_in_tx(
                   report.appointment_id,
                   report.hours::text AS hours,
                   line.id AS order_leistung_id,
-                  line.status AS order_leistung_status
+                  line.status AS order_leistung_status,
+                  (line.status = 'invoiced'
+                   AND line.delivered_at IS NULL
+                   AND line.approved_at IS NULL) AS is_prepaid_pool_line
            FROM interpreter_reports report
            LEFT JOIN order_leistungen line ON line.source_interpreter_report_id = report.id
            WHERE report.appointment_id = ANY($1)
@@ -3842,48 +3911,69 @@ async fn reverse_billed_reports_in_tx(
         let line_id: Option<Uuid> = report.try_get("order_leistung_id").unwrap_or_default();
         let line_status: Option<String> =
             report.try_get("order_leistung_status").unwrap_or_default();
-        if let Err(error) = sqlx::query(
-            "DELETE FROM interpreter_report_invoiced_line_consumptions WHERE report_id = $1",
+        let is_prepaid_pool_line: bool = report
+            .try_get::<Option<bool>, _>("is_prepaid_pool_line")
+            .unwrap_or_default()
+            .unwrap_or(false);
+        let consumed_pool_line_ids: std::collections::HashSet<Uuid> = match sqlx::query_scalar::<
+            _,
+            Uuid,
+        >(
+            "DELETE FROM interpreter_report_invoiced_line_consumptions WHERE report_id = $1 RETURNING order_leistung_id",
         )
         .bind(report_id)
-        .execute(&mut **tx)
+        .fetch_all(&mut **tx)
         .await
         {
-            tracing::error!(%error, %report_id, "clear invoiced line consumptions on report reversal");
-            discard_all(reversals).await;
-            return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
-        }
+            Ok(ids) => ids.into_iter().collect(),
+            Err(error) => {
+                tracing::error!(%error, %report_id, "clear invoiced line consumptions on report reversal");
+                discard_all(reversals).await;
+                return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"));
+            }
+        };
         let mut reversed_line = None;
         let mut credit_notes = Vec::new();
         if let Some(line_id) = line_id
             && line_status.as_deref() != Some("cancelled")
         {
-            let shared_with_other_reports = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM interpreter_report_invoiced_line_consumptions WHERE order_leistung_id = $1)",
-            )
-            .bind(line_id)
-            .fetch_one(&mut **tx)
-            .await
-            .unwrap_or(false);
-            if shared_with_other_reports {
-                // Keep the shared pre-invoiced pool line intact for the other
-                // approved reports consuming it; hand off its representative
-                // report link to another remaining consumer (or NULL).
-                let replacement_report: Option<Uuid> = sqlx::query_scalar(
-                    r#"SELECT c.report_id
-                       FROM interpreter_report_invoiced_line_consumptions c
-                       WHERE c.order_leistung_id = $1
-                         AND NOT EXISTS (
-                             SELECT 1 FROM order_leistungen ol
-                             WHERE ol.source_interpreter_report_id = c.report_id
-                         )
-                       ORDER BY c.created_at, c.id
-                       LIMIT 1"#,
+            let is_pool_line = is_prepaid_pool_line || consumed_pool_line_ids.contains(&line_id);
+            let shared_with_other_reports = if is_pool_line {
+                false
+            } else {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM interpreter_report_invoiced_line_consumptions WHERE order_leistung_id = $1)",
                 )
                 .bind(line_id)
-                .fetch_optional(&mut **tx)
+                .fetch_one(&mut **tx)
                 .await
-                .unwrap_or_default();
+                .unwrap_or(false)
+            };
+            if is_pool_line || shared_with_other_reports {
+                // Never reverse a shared/pre-invoiced interpreter pool line when
+                // reversing one visit's report (`billing_reversed_at = now()`
+                // already removes its hours from `order_prepaid_interpreter_hours`).
+                // Only detach `source_interpreter_report_id` (or hand it off to
+                // another consumer on non-pool shared lines).
+                let replacement_report: Option<Uuid> = if is_prepaid_pool_line {
+                    None
+                } else {
+                    sqlx::query_scalar(
+                        r#"SELECT c.report_id
+                           FROM interpreter_report_invoiced_line_consumptions c
+                           WHERE c.order_leistung_id = $1
+                             AND NOT EXISTS (
+                                 SELECT 1 FROM order_leistungen ol
+                                 WHERE ol.source_interpreter_report_id = c.report_id
+                             )
+                           ORDER BY c.created_at, c.id
+                           LIMIT 1"#,
+                    )
+                    .bind(line_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .unwrap_or_default()
+                };
                 if let Err(error) = sqlx::query(
                     "UPDATE order_leistungen SET source_interpreter_report_id = $2 WHERE id = $1",
                 )
@@ -6838,9 +6928,21 @@ async fn update_appointment(
         if interpreter_changed && target.interpreter_id.is_some() {
             match sqlx::query_scalar::<_, bool>(
                 r#"SELECT EXISTS(
-                       SELECT 1 FROM interpreter_reports
-                       WHERE appointment_id = $1
-                         AND approval_status = 'approved'
+                       SELECT 1 FROM interpreter_reports r
+                       WHERE r.appointment_id = $1
+                         AND r.approval_status = 'approved'
+                         AND r.billing_reversed_at IS NULL
+                         AND (
+                             EXISTS (
+                                 SELECT 1 FROM order_leistungen ol
+                                 WHERE ol.source_interpreter_report_id = r.id
+                                   AND ol.status <> 'cancelled'
+                             )
+                             OR EXISTS (
+                                 SELECT 1 FROM interpreter_report_invoiced_line_consumptions c
+                                 WHERE c.report_id = r.id
+                             )
+                         )
                    )"#,
             )
             .bind(target.id)
@@ -8232,9 +8334,21 @@ async fn assign_interpreter(
     if previous_interpreter_id.is_some_and(|prev| prev != body.interpreter_id) {
         match sqlx::query_scalar::<_, bool>(
             r#"SELECT EXISTS(
-                   SELECT 1 FROM interpreter_reports
-                   WHERE appointment_id = $1
-                     AND approval_status = 'approved'
+                   SELECT 1 FROM interpreter_reports r
+                   WHERE r.appointment_id = $1
+                     AND r.approval_status = 'approved'
+                     AND r.billing_reversed_at IS NULL
+                     AND (
+                         EXISTS (
+                             SELECT 1 FROM order_leistungen ol
+                             WHERE ol.source_interpreter_report_id = r.id
+                               AND ol.status <> 'cancelled'
+                         )
+                         OR EXISTS (
+                             SELECT 1 FROM interpreter_report_invoiced_line_consumptions c
+                             WHERE c.report_id = r.id
+                         )
+                     )
                )"#,
         )
         .bind(apt_id)
@@ -11145,6 +11259,12 @@ async fn sync_interpreter_report_billing_candidate(
     order_id: Uuid,
 ) -> Result<InterpreterReportBillingOutcome, sqlx::Error> {
     let mut tx = state.db.begin().await?;
+    // Consistent lock order: orders -> interpreter_reports -> order_leistungen,
+    // serializing concurrent syncs on the same order without SKIP LOCKED races.
+    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let still_approved = sqlx::query_scalar::<_, Uuid>(
         r#"SELECT id FROM interpreter_reports
            WHERE id = $1 AND approval_status = 'approved'
@@ -11189,7 +11309,7 @@ async fn sync_interpreter_report_billing_candidate(
              AND {service}
            ORDER BY ol.created_at, ol.id
            LIMIT 1
-           FOR UPDATE OF ol SKIP LOCKED"#,
+           FOR UPDATE OF ol"#,
         service = order_line_is_catalog_service_sql("$2", "$3", "$4", "$5"),
     )))
     .bind(order_id)
@@ -11235,17 +11355,16 @@ async fn sync_interpreter_report_billing_candidate(
         });
     }
 
-    // Hours already on an issued invoice are billed: approved reports absorb
-    // hours from pre-invoiced interpreter lines up to each line's remaining
-    // unconsumed quantity (tracked in
-    // `interpreter_report_invoiced_line_consumptions`), and only hours beyond
-    // the remaining pool get a new approved line. This avoids both repeated
-    // subtraction (when report.hours > invoiced_hours) and premature 1:1 lockup
-    // (when report.hours < invoiced_hours across multiple reports).
+    // Hours already on an issued invoice before delivery are a shared prepaid
+    // pool: approved reports absorb hours from pre-invoiced interpreter lines
+    // (`delivered_at IS NULL AND approved_at IS NULL`, never manually delivered
+    // past lines) up to each line's remaining unconsumed quantity tracked in
+    // `interpreter_report_invoiced_line_consumptions` without stamping
+    // `source_interpreter_report_id` onto the shared pool line. Only hours
+    // beyond the remaining pool get a new approved line.
     let invoiced_lines = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT ol.id,
                   ol.quantity,
-                  ol.source_interpreter_report_id,
                   COALESCE((
                       SELECT SUM(c.consumed_hours)
                       FROM interpreter_report_invoiced_line_consumptions c
@@ -11255,6 +11374,8 @@ async fn sync_interpreter_report_billing_candidate(
            LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
            WHERE ol.order_id = $1
              AND ol.status = 'invoiced'
+             AND ol.delivered_at IS NULL
+             AND ol.approved_at IS NULL
              AND ol.source_medical_appointment_id IS NULL
              AND (
                  ol.source_interpreter_report_id IS NULL
@@ -11266,7 +11387,7 @@ async fn sync_interpreter_report_billing_candidate(
              )
              AND {service}
            ORDER BY ol.created_at, ol.id
-           FOR UPDATE OF ol SKIP LOCKED"#,
+           FOR UPDATE OF ol"#,
         service = order_line_is_catalog_service_sql("$2", "$3", "$4", "$5"),
     )))
     .bind(order_id)
@@ -11277,7 +11398,7 @@ async fn sync_interpreter_report_billing_candidate(
     .fetch_all(&mut *tx)
     .await?;
     let mut remaining_hours = candidate.hours;
-    let mut first_consumed: Option<(Uuid, rust_decimal::Decimal, bool)> = None;
+    let mut first_consumed: Option<(Uuid, rust_decimal::Decimal)> = None;
     for line in &invoiced_lines {
         if remaining_hours <= rust_decimal::Decimal::ZERO {
             break;
@@ -11314,25 +11435,13 @@ async fn sync_interpreter_report_billing_candidate(
         .execute(&mut *tx)
         .await?;
         if first_consumed.is_none() {
-            let existing_report: Option<Uuid> = line.try_get("source_interpreter_report_id")?;
-            first_consumed = Some((leistung_id, quantity, existing_report.is_none()));
+            first_consumed = Some((leistung_id, quantity));
         }
         remaining_hours -= take;
     }
     if remaining_hours <= rust_decimal::Decimal::ZERO
-        && let Some((first_id, first_qty, was_unlinked)) = first_consumed
+        && let Some((first_id, first_qty)) = first_consumed
     {
-        if was_unlinked {
-            sqlx::query(
-                r#"UPDATE order_leistungen
-                   SET source_interpreter_report_id = $2
-                   WHERE id = $1 AND source_interpreter_report_id IS NULL"#,
-            )
-            .bind(first_id)
-            .bind(candidate.report_id)
-            .execute(&mut *tx)
-            .await?;
-        }
         tx.commit().await?;
         return Ok(InterpreterReportBillingOutcome::ConsumedPlanned {
             leistung_id: first_id,
@@ -11345,11 +11454,7 @@ async fn sync_interpreter_report_billing_candidate(
     // ahead, reports of two and three hours — the second report added three
     // billable hours on top of the eight). Only reported hours beyond those
     // on the order's lines get a new line. Reports of one order are weighed
-    // one after another.
-    sqlx::query("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
-        .bind(order_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    // one after another (serialized by the order lock at the start of `tx`).
     let beyond = interpreter_hours_beyond_order_lines(
         &mut tx,
         order_id,
@@ -11672,9 +11777,10 @@ async fn deliver_appointment_reminder(
     let claimed = sqlx::query(
         r#"UPDATE reminders r
            SET sent_at = now()
-           FROM appointments a
+           FROM appointments a, users recipient
            WHERE r.id = $1
              AND a.id = r.appointment_id
+             AND recipient.id = r.user_id
              AND NOT r.is_completed
              AND r.sent_at IS NULL
              AND r.remind_at <= now()
@@ -11685,12 +11791,22 @@ async fn deliver_appointment_reminder(
                          'reminder_title', r.title,
                          'description', r.description,
                          'remind_at', r.remind_at,
-                         'appointment_title', a.title,
+                         'appointment_title',
+                             CASE
+                                 WHEN recipient.role = 'concierge' AND a.appointment_type = 'medical'
+                                 THEN 'Blocked medical slot'
+                                 ELSE a.title
+                             END,
                          'appointment_date', a.date,
                          'time_start', left(a.time_start::text, 5),
                          'time_end', left(a.time_end::text, 5),
                          'end_date', a.end_date,
-                         'location', a.location
+                         'location',
+                             CASE
+                                 WHEN recipient.role = 'concierge' AND a.appointment_type = 'medical'
+                                 THEN NULL
+                                 ELSE a.location
+                             END
                      )::text AS body"#,
     )
     .bind(reminder_id)

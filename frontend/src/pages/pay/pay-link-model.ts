@@ -186,12 +186,15 @@ export function payLinkMessage(info: PayLinkInfo, lang: PayLang): string | null 
   return null;
 }
 
-/** Localized message when starting a Mollie checkout fails (e.g. 409 conflict). */
+/** Localized message when starting a Mollie checkout fails (e.g. 404 or 409 conflict). */
 export function payLinkStartErrorMessage(error: unknown, lang: PayLang): string {
   const text = PAY_TEXT[lang];
-  if (error instanceof PayLinkError && error.status === 409) {
-    if (error.code === "mollie_payment_in_progress") return text.paymentInProgress;
-    if (error.code === "mollie_nothing_due" || error.code === "invoice_not_payable") return text.nothingDue;
+  if (error instanceof PayLinkError) {
+    if (error.status === 404) return text.notFound;
+    if (error.status === 409) {
+      if (error.code === "mollie_payment_in_progress") return text.paymentInProgress;
+      if (error.code === "mollie_nothing_due" || error.code === "invoice_not_payable") return text.nothingDue;
+    }
   }
   return text.failed;
 }

@@ -3,6 +3,11 @@ map $http_upgrade $connection_upgrade {
   '' close;
 }
 
+map $http_x_forwarded_proto $forwarded_proto {
+  default $http_x_forwarded_proto;
+  '' $scheme;
+}
+
 server {
   listen 8080;
   server_name _;
@@ -25,7 +30,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
     add_header Referrer-Policy no-referrer always;
   }
 
@@ -38,7 +43,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
   }
 
   # Machine translation may OCR a scanned PDF and runs on CPU.
@@ -50,7 +55,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
   }
 
   # Multi-page invoice OCR runs on CPU and may take up to 190s in the parser.
@@ -63,7 +68,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
   }
 
   # Invoice document upload may validate structured XML through the parser.
@@ -76,7 +81,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
   }
 
   location /api/ {
@@ -89,7 +94,7 @@ server {
     proxy_set_header Forwarded "";
     proxy_set_header X-Real-IP $http_x_real_ip;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
   }

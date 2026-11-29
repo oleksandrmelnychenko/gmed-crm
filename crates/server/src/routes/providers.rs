@@ -424,14 +424,14 @@ struct UpsertProviderTemplateRequest {
 }
 
 #[derive(Default)]
-struct ProviderRuleScope {
+pub(super) struct ProviderRuleScope {
     record_rule_ids: HashSet<Uuid>,
     record_allow_ids: HashSet<Uuid>,
     has_all_rule: bool,
     has_all_allow: bool,
 }
 
-async fn load_provider_rule_scope(
+pub(super) async fn load_provider_rule_scope(
     state: &AppState,
     auth: &AuthUser,
     capability: AccessCapability,
@@ -591,7 +591,7 @@ pub(crate) async fn ensure_provider_access(
     Ok(())
 }
 
-async fn can_access_provider_with_scope(
+pub(super) async fn can_access_provider_with_scope(
     state: &AppState,
     auth: &AuthUser,
     provider_id: Uuid,
@@ -1337,25 +1337,39 @@ async fn list_providers(
               )
 	              AND (
 	                 $18::uuid IS NULL
-                 OR EXISTS (
-                    SELECT 1
-                    FROM appointments a
-                    WHERE a.provider_id = p.id
-                      AND a.patient_id = $18
+                 OR (
+                    NOT $26::bool
+                    AND EXISTS (
+                        SELECT 1
+                        FROM appointments a
+                        WHERE a.provider_id = p.id
+                          AND a.patient_id = $18
+                          AND (NOT $22::bool OR (a.appointment_type <> 'medical' AND p.provider_type = 'non_medical'))
+                          AND (NOT $27::bool OR a.interpreter_id = $28 OR a.owner_user_id = $28)
+                    )
                  )
-                 OR EXISTS (
-                    SELECT 1
-                    FROM order_leistungen ol
-                    JOIN orders o ON o.id = ol.order_id
-                    WHERE ol.provider_id = p.id
-                      AND o.patient_id = $18
+                 OR (
+                    NOT $27::bool
+                    AND (NOT $22::bool OR p.provider_type = 'non_medical')
+                    AND EXISTS (
+                        SELECT 1
+                        FROM order_leistungen ol
+                        JOIN orders o ON o.id = ol.order_id
+                        WHERE ol.provider_id = p.id
+                          AND o.patient_id = $18
+                    )
                  )
-                 OR EXISTS (
-                    SELECT 1
-                    FROM concierge_services cs
-                    WHERE cs.provider_id = p.id
-                      AND cs.patient_id = $18
-	                 )
+                 OR (
+                    NOT $26::bool
+                    AND NOT $27::bool
+                    AND (NOT $22::bool OR p.provider_type = 'non_medical')
+                    AND EXISTS (
+                        SELECT 1
+                        FROM concierge_services cs
+                        WHERE cs.provider_id = p.id
+                          AND cs.patient_id = $18
+                    )
+                 )
 	              )
 	              AND (
 	                 cardinality($21::text[]) = 0
@@ -1465,6 +1479,9 @@ async fn list_providers(
     .bind(&concierge_medical_provider_ids)
     .bind(concierge_has_all_view_allow)
     .bind(query.archived.unwrap_or(false))
+    .bind(auth.role == Role::Billing)
+    .bind(auth.role == Role::Interpreter)
+    .bind(auth.user_id)
     .fetch_all(&state.db)
     .await
     {

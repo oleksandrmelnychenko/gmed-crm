@@ -544,6 +544,7 @@ pub(super) async fn create_request(
             .iter()
             .map(|row| crate::routes::lead_payer::SigningDocument {
                 template: template_of(row),
+                art: row.get("art"),
                 lead_id: row.get("lead_id"),
                 order_id: row.get("order_id"),
             })

@@ -421,6 +421,11 @@ function parseRetryAfterMs(header: string | null) {
   return null;
 }
 
+function isRateLimitRetryableMethod(init: RequestInit) {
+  const method = requestMethod(init);
+  return method === "GET" || method === "HEAD";
+}
+
 async function fetchWithRateLimitRetry(
   url: string,
   init: RequestInit,
@@ -428,7 +433,11 @@ async function fetchWithRateLimitRetry(
   attempt = 0,
 ): Promise<Response> {
   const res = await fetchWithApiTimeout(url, init, timeoutMs);
-  if (res.status !== 429 || attempt >= RATE_LIMIT_MAX_RETRIES) {
+  if (
+    res.status !== 429 ||
+    !isRateLimitRetryableMethod(init) ||
+    attempt >= RATE_LIMIT_MAX_RETRIES
+  ) {
     return res;
   }
   const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
@@ -642,7 +651,7 @@ async function readApiJsonResponse<T>(res: Response): Promise<T> {
     if (res.status === 429) {
       throw new ApiRequestError(
         message || uiText("api_rate_limited"),
-        { status: res.status, code: "rate_limited", body },
+        { status: res.status, code: body?.error || "rate_limited", body },
       );
     }
     throw new ApiRequestError(message, {
@@ -847,7 +856,7 @@ export async function apiFetchFile(path: string, init: ApiFileFetchInit = {}) {
     if (res.status === 429) {
       throw new ApiRequestError(
         message || uiText("api_rate_limited"),
-        { status: res.status, code: "rate_limited", body },
+        { status: res.status, code: body?.error || "rate_limited", body },
       );
     }
     throw new ApiRequestError(message, {

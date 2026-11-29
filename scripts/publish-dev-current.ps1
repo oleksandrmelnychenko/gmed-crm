@@ -333,8 +333,9 @@ function Publish-LocalImages {
   $buildEnv = Join-Path $WorkRoot "build.env"
   @(
     "GMED_JWT_SECRET=build-only-placeholder-not-a-secret-000000",
-    "GMED_MESSAGE_ENCRYPTION_KEYS=v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "GMED_MESSAGE_ENCRYPTION_KEYS=v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
     "GMED_INVOICE_PARSER_API_KEY=build-only-placeholder",
+    "GMED_MT_API_KEY=build-only-placeholder",
     "CADDY_HOSTNAME=console-dev.gmed-health.com",
     "ACME_EMAIL=build@example.invalid",
     "VITE_BUILD_NUMBER=$BuildNumber",

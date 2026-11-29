@@ -46,13 +46,11 @@ scrape_configs:
     static_configs:
       - targets: ['grafana:3000']
 
-  # node_exporter on the monitoring host itself. `network_mode: host`
-  # in compose means the exporter sits on the host's port 9100, so
-  # from inside the prometheus container we reach it via the docker
-  # bridge gateway.
+  # node_exporter on the monitoring host itself, reachable over the private
+  # compose network (no published host port).
   - job_name: 'node-monitoring'
     static_configs:
-      - targets: ['host.docker.internal:9100']
+      - targets: ['node-exporter:9100']
         labels:
           instance: gmed-monitoring
 

@@ -4714,10 +4714,10 @@ async fn get_order(
             "provider_taxonomy_node_code": l.try_get::<Option<String>, _>("provider_taxonomy_node_code").unwrap_or_default(),
             "provider_taxonomy_node_name_de": l.try_get::<Option<String>, _>("provider_taxonomy_node_name_de").unwrap_or_default(),
             "provider_taxonomy_node_name_ru": l.try_get::<Option<String>, _>("provider_taxonomy_node_name_ru").unwrap_or_default(),
-            "doctor_id": can_view_medical
+            "doctor_id": (can_view_medical || can_view_line_billing)
                 .then(|| l.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default())
                 .flatten(),
-            "doctor_name": can_view_medical
+            "doctor_name": (can_view_medical || can_view_line_billing)
                 .then(|| l.try_get::<Option<String>, _>("doctor_name").unwrap_or_default())
                 .flatten(),
             "source_interpreter_report_id": l.try_get::<Option<Uuid>, _>("source_interpreter_report_id").unwrap_or_default(),
@@ -10667,6 +10667,13 @@ async fn create_external_invoice(
                 );
             }
             if let Err(error) = transaction.commit().await {
+                if let Some(response) =
+                    crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                        &error,
+                    )
+                {
+                    return response;
+                }
                 tracing::error!(error = %error, order_id = %order_id, external_invoice_id = %id, "commit external invoice create");
                 return err(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -11113,6 +11120,13 @@ async fn update_external_invoice(
             );
         }
         if let Err(error) = transaction.commit().await {
+            if let Some(response) =
+                crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                    &error,
+                )
+            {
+                return response;
+            }
             tracing::error!(error = %error, external_invoice_id = %external_invoice_id, "commit external invoice update");
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,

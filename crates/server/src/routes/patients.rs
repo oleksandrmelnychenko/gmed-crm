@@ -2774,34 +2774,68 @@ async fn list_patients(
                       AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($2, '\D', '', 'g') || '%'))
              AND (
                 $3::uuid IS NULL
-                OR EXISTS (
-                    SELECT 1
-                    FROM appointments a
-                    WHERE a.patient_id = p.id
-                      AND a.provider_id = $3
+                OR (
+                    NOT $13::bool
+                    AND EXISTS (
+                        SELECT 1
+                        FROM appointments a
+                        WHERE a.patient_id = p.id
+                          AND a.provider_id = $3
+                          AND (NOT $14::bool OR a.appointment_type <> 'medical')
+                          AND (NOT $15::bool OR a.interpreter_id = $16 OR a.owner_user_id = $16)
+                    )
                 )
-                OR EXISTS (
-                    SELECT 1
-                    FROM order_leistungen ol
-                    JOIN orders o ON o.id = ol.order_id
-                    WHERE o.patient_id = p.id
-                      AND ol.provider_id = $3
+                OR (
+                    NOT $15::bool
+                    AND EXISTS (
+                        SELECT 1
+                        FROM order_leistungen ol
+                        JOIN orders o ON o.id = ol.order_id
+                        WHERE o.patient_id = p.id
+                          AND ol.provider_id = $3
+                          AND (
+                              NOT $14::bool
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM providers pr
+                                  WHERE pr.id = ol.provider_id
+                                    AND pr.provider_type = 'non_medical'
+                              )
+                          )
+                    )
                 )
              )
              AND (
                 $4::uuid IS NULL
-                OR EXISTS (
-                    SELECT 1
-                    FROM appointments a
-                    WHERE a.patient_id = p.id
-                      AND a.doctor_id = $4
+                OR (
+                    NOT $13::bool
+                    AND EXISTS (
+                        SELECT 1
+                        FROM appointments a
+                        WHERE a.patient_id = p.id
+                          AND a.doctor_id = $4
+                          AND (NOT $14::bool OR a.appointment_type <> 'medical')
+                          AND (NOT $15::bool OR a.interpreter_id = $16 OR a.owner_user_id = $16)
+                    )
                 )
-                OR EXISTS (
-                    SELECT 1
-                    FROM order_leistungen ol
-                    JOIN orders o ON o.id = ol.order_id
-                    WHERE o.patient_id = p.id
-                      AND ol.doctor_id = $4
+                OR (
+                    NOT $15::bool
+                    AND EXISTS (
+                        SELECT 1
+                        FROM order_leistungen ol
+                        JOIN orders o ON o.id = ol.order_id
+                        WHERE o.patient_id = p.id
+                          AND ol.doctor_id = $4
+                          AND (
+                              NOT $14::bool
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM providers pr
+                                  WHERE pr.id = ol.provider_id
+                                    AND pr.provider_type = 'non_medical'
+                              )
+                          )
+                    )
                 )
              )
              AND (
@@ -2834,6 +2868,10 @@ async fn list_patients(
         .bind(&record_rule_ids)
         .bind(all_view_decision)
         .bind(search.trim())
+        .bind(auth.role == Role::Billing)
+        .bind(auth.role == Role::Concierge)
+        .bind(auth.role == Role::Interpreter)
+        .bind(auth.user_id)
         .fetch_all(&state.db)
         .await;
 

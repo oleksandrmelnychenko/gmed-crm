@@ -301,6 +301,31 @@ pub(crate) fn cash_account_insufficient_balance(available: Decimal) -> axum::res
         .into_response()
 }
 
+/// Maps the deferred DB cash-balance constraint trigger (`23514`) raised on
+/// `transaction.commit()` to a structured 422 response instead of HTTP 500.
+pub(crate) fn cash_account_insufficient_balance_response(
+    error: &sqlx::Error,
+) -> Option<axum::response::Response> {
+    if let sqlx::Error::Database(db) = error
+        && db.code().as_deref() == Some("23514")
+        && db
+            .message()
+            .contains("Cash account balance cannot become negative")
+    {
+        return Some(
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "error": CASH_ACCOUNT_INSUFFICIENT_BALANCE,
+                    "message": "Cash account balance cannot become negative",
+                })),
+            )
+                .into_response(),
+        );
+    }
+    None
+}
+
 fn account_row_payload(row: &sqlx::postgres::PgRow) -> Value {
     let opening_balance = row
         .try_get::<Decimal, _>("opening_balance")
@@ -957,6 +982,9 @@ async fn update_company_financial_account(
         );
     }
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, account_id = %account_id, "commit company financial account update");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1242,6 +1270,9 @@ async fn create_company_financial_account_adjustment(
         );
     }
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, account_id = %account_id, "commit company account adjustment");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1473,6 +1504,9 @@ async fn reverse_company_financial_account_adjustment(
         );
     }
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, reversal_id = %reversal_id, "commit company account adjustment reversal");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1702,6 +1736,9 @@ async fn assign_accounting_entry_financial_account(
         );
     }
     if let Err(error) = transaction.commit().await {
+        if let Some(response) = cash_account_insufficient_balance_response(&error) {
+            return response;
+        }
         tracing::error!(error = %error, entry_id = %entry_id, "commit accounting entry financial account assignment");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
+use gmed_domain::access::resource_access::AccessCapability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -88,6 +90,25 @@ async fn list_provider_people(
     let provider_id = query.provider_id;
     let provider_taxonomy_node_id = query.provider_taxonomy_node_id.or(query.taxonomy_node_id);
     let patient_id = query.patient_id;
+    if let Some(pid) = patient_id {
+        match super::providers::can_access_linked_patient(&state, &auth, pid).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return err(
+                    StatusCode::FORBIDDEN,
+                    "Patient-linked provider filtering requires patient access",
+                );
+            }
+            Err(resp) => return resp,
+        }
+    }
+    let provider_view_scope =
+        match super::providers::load_provider_rule_scope(&state, &auth, AccessCapability::View)
+            .await
+        {
+            Ok(scope) => scope,
+            Err(resp) => return resp,
+        };
     let search_term = normalize_optional(query.search).unwrap_or_default();
     let fachbereich_terms = normalize_filter_terms([query.fachbereich]);
     let specialization_terms =
@@ -109,6 +130,7 @@ async fn list_provider_people(
         match load_doctor_people(
             &state,
             &auth,
+            &provider_view_scope,
             active_only,
             provider_id,
             provider_taxonomy_node_id,
@@ -137,6 +159,8 @@ async fn list_provider_people(
     {
         match load_staff_people(
             &state,
+            &auth,
+            &provider_view_scope,
             active_only,
             provider_id,
             provider_taxonomy_node_id,
@@ -166,6 +190,7 @@ async fn list_provider_people(
 async fn load_doctor_people(
     state: &AppState,
     auth: &AuthUser,
+    provider_view_scope: &super::providers::ProviderRuleScope,
     active_only: bool,
     provider_id: Option<Uuid>,
     provider_taxonomy_node_id: Option<Uuid>,
@@ -179,6 +204,9 @@ async fn load_doctor_people(
     gender: Option<&str>,
     insurance_provider_terms: &[String],
 ) -> Result<Vec<Value>, axum::response::Response> {
+    let can_view_medical = auth.can(Capability::PatientsMedicalView);
+    let is_billing = auth.role == Role::Billing;
+    let is_concierge = auth.role == Role::Concierge;
     let rows = sqlx::query(
         r#"SELECT d.id, l.provider_id, d.shared_identity_id, d.name, d.first_name, d.last_name, d.display_name,
                   d.title, d.role_code, d.role_label, to_jsonb(d)->>'subrole' AS subrole,
@@ -333,12 +361,16 @@ async fn load_doctor_people(
              AND ($9::text IS NULL OR d.gender = $9)
              AND (
                  $10::uuid IS NULL
-                 OR EXISTS (
-                     SELECT 1
-                     FROM appointments a
-                     WHERE a.doctor_id = d.id
-                       AND a.provider_id = p.id
-                       AND a.patient_id = $10
+                 OR (
+                     NOT $14::bool
+                     AND EXISTS (
+                         SELECT 1
+                         FROM appointments a
+                         WHERE a.doctor_id = d.id
+                           AND a.provider_id = p.id
+                           AND a.patient_id = $10
+                           AND (NOT $15::bool OR a.appointment_type <> 'medical')
+                     )
                  )
                  OR EXISTS (
                      SELECT 1
@@ -348,38 +380,43 @@ async fn load_doctor_people(
                        AND ol.provider_id = p.id
                        AND o.patient_id = $10
                  )
-                 OR EXISTS (
-                     SELECT 1
-                     FROM patient_diagnoses pd
-                     WHERE (pd.doctor_id = d.id OR pd.treating_doctor_id = d.id)
-                       AND pd.patient_id = $10
-                 )
-                 OR EXISTS (
-                     SELECT 1
-                     FROM patient_medications pm
-                     WHERE pm.doctor_id = d.id
-                       AND pm.provider_id = p.id
-                       AND pm.patient_id = $10
-                 )
-                 OR EXISTS (
-                     SELECT 1
-                     FROM patient_examinations pe
-                     WHERE pe.doctor_id = d.id
-                       AND pe.provider_id = p.id
-                       AND pe.patient_id = $10
-                 )
-                 OR EXISTS (
-                     SELECT 1
-                     FROM patient_procedures pp
-                     WHERE pp.doctor_id = d.id
-                       AND pp.provider_id = p.id
-                       AND pp.patient_id = $10
-                 )
-                 OR EXISTS (
-                     SELECT 1
-                     FROM patient_recommendations pr
-                     WHERE pr.source_doctor_id = d.id
-                       AND pr.patient_id = $10
+                 OR (
+                     $13::bool
+                     AND (
+                         EXISTS (
+                             SELECT 1
+                             FROM patient_diagnoses pd
+                             WHERE (pd.doctor_id = d.id OR pd.treating_doctor_id = d.id)
+                               AND pd.patient_id = $10
+                         )
+                         OR EXISTS (
+                             SELECT 1
+                             FROM patient_medications pm
+                             WHERE pm.doctor_id = d.id
+                               AND pm.provider_id = p.id
+                               AND pm.patient_id = $10
+                         )
+                         OR EXISTS (
+                             SELECT 1
+                             FROM patient_examinations pe
+                             WHERE pe.doctor_id = d.id
+                               AND pe.provider_id = p.id
+                               AND pe.patient_id = $10
+                         )
+                         OR EXISTS (
+                             SELECT 1
+                             FROM patient_procedures pp
+                             WHERE pp.doctor_id = d.id
+                               AND pp.provider_id = p.id
+                               AND pp.patient_id = $10
+                         )
+                         OR EXISTS (
+                             SELECT 1
+                             FROM patient_recommendations pr
+                             WHERE pr.source_doctor_id = d.id
+                               AND pr.patient_id = $10
+                         )
+                     )
                  )
              )
 	             AND (
@@ -430,6 +467,9 @@ async fn load_doctor_people(
     .bind(patient_id)
     .bind(provider_taxonomy_node_id)
     .bind(insurance_provider_terms)
+    .bind(can_view_medical)
+    .bind(is_billing)
+    .bind(is_concierge)
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -439,6 +479,38 @@ async fn load_doctor_people(
             "Failed to list provider people",
         )
     })?;
+
+    let rows = if auth.role != Role::Ceo {
+        let mut visible = Vec::with_capacity(rows.len());
+        let mut access_by_provider: HashMap<Uuid, bool> = HashMap::new();
+        for row in rows {
+            let row_provider_id = row.try_get::<Uuid, _>("provider_id").unwrap_or_default();
+            let row_provider_type = row
+                .try_get::<String, _>("provider_type")
+                .unwrap_or_default();
+            let allowed = if let Some(&cached) = access_by_provider.get(&row_provider_id) {
+                cached
+            } else {
+                let decision = super::providers::can_access_provider_with_scope(
+                    state,
+                    auth,
+                    row_provider_id,
+                    &row_provider_type,
+                    AccessCapability::View,
+                    provider_view_scope,
+                )
+                .await?;
+                access_by_provider.insert(row_provider_id, decision);
+                decision
+            };
+            if allowed {
+                visible.push(row);
+            }
+        }
+        visible
+    } else {
+        rows
+    };
 
     let doctor_keys: Vec<(Uuid, Uuid)> = rows
         .iter()
@@ -620,6 +692,7 @@ async fn load_doctor_linked_patients_map(
                   ON pd.doctor_id = r.doctor_id
                   OR pd.treating_doctor_id = r.doctor_id
                 WHERE $8::boolean = false
+                  AND $9::boolean = true
                 GROUP BY r.provider_id, r.doctor_id, pd.patient_id
 
                 UNION ALL
@@ -636,6 +709,7 @@ async fn load_doctor_linked_patients_map(
                   ON pm.provider_id = r.provider_id
                  AND pm.doctor_id = r.doctor_id
                 WHERE $8::boolean = false
+                  AND $9::boolean = true
                 GROUP BY r.provider_id, r.doctor_id, pm.patient_id
 
                 UNION ALL
@@ -652,6 +726,7 @@ async fn load_doctor_linked_patients_map(
                   ON pe.provider_id = r.provider_id
                  AND pe.doctor_id = r.doctor_id
                 WHERE $8::boolean = false
+                  AND $9::boolean = true
                 GROUP BY r.provider_id, r.doctor_id, pe.patient_id
 
                 UNION ALL
@@ -668,6 +743,7 @@ async fn load_doctor_linked_patients_map(
                   ON pp.provider_id = r.provider_id
                  AND pp.doctor_id = r.doctor_id
                 WHERE $8::boolean = false
+                  AND $9::boolean = true
                 GROUP BY r.provider_id, r.doctor_id, pp.patient_id
 
                 UNION ALL
@@ -686,6 +762,7 @@ async fn load_doctor_linked_patients_map(
                   ON pdl.provider_id = r.provider_id
                  AND pdl.doctor_id = pr.source_doctor_id
                 WHERE $8::boolean = false
+                  AND $9::boolean = true
                 GROUP BY r.provider_id, r.doctor_id, pr.patient_id
             ),
             linked AS (
@@ -753,6 +830,7 @@ async fn load_doctor_linked_patients_map(
     .bind(&scope.record_rule_ids)
     .bind(scope.all_decision)
     .bind(scope.finance_only)
+    .bind(auth.can(Capability::PatientsMedicalView))
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -829,6 +907,8 @@ async fn load_doctor_linked_patients_map(
 #[allow(clippy::too_many_arguments)]
 async fn load_staff_people(
     state: &AppState,
+    auth: &AuthUser,
+    provider_view_scope: &super::providers::ProviderRuleScope,
     active_only: bool,
     provider_id: Option<Uuid>,
     provider_taxonomy_node_id: Option<Uuid>,
@@ -951,6 +1031,38 @@ async fn load_staff_people(
             "Failed to list provider people",
         )
     })?;
+
+    let rows = if auth.role != Role::Ceo {
+        let mut visible = Vec::with_capacity(rows.len());
+        let mut access_by_provider: HashMap<Uuid, bool> = HashMap::new();
+        for row in rows {
+            let row_provider_id = row.try_get::<Uuid, _>("provider_id").unwrap_or_default();
+            let row_provider_type = row
+                .try_get::<String, _>("provider_type")
+                .unwrap_or_default();
+            let allowed = if let Some(&cached) = access_by_provider.get(&row_provider_id) {
+                cached
+            } else {
+                let decision = super::providers::can_access_provider_with_scope(
+                    state,
+                    auth,
+                    row_provider_id,
+                    &row_provider_type,
+                    AccessCapability::View,
+                    provider_view_scope,
+                )
+                .await?;
+                access_by_provider.insert(row_provider_id, decision);
+                decision
+            };
+            if allowed {
+                visible.push(row);
+            }
+        }
+        visible
+    } else {
+        rows
+    };
 
     Ok(rows
         .into_iter()

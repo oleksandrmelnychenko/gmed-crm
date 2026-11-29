@@ -55,7 +55,7 @@ fn active_booking_sql(patient: &str, interpreter: &str, days: &str, today: &str)
                  AND booking.interpreter_id = {interpreter}
                  AND booking.status <> 'cancelled'
                  AND booking.interpreter_response IS DISTINCT FROM 'declined'
-                 AND booking.date + {days}::int > {today}::date
+                 AND COALESCE(booking.end_date, booking.date) + {days}::int > {today}::date
            )"#
     )
 }
@@ -228,7 +228,7 @@ async fn end_links_without_booking(
              AND link.revoked_at IS NULL
              AND NOT {}
            RETURNING link.patient_id, link.user_id,
-                     (SELECT max(booking.date)
+                     (SELECT max(COALESCE(booking.end_date, booking.date))
                       FROM appointments booking
                       WHERE booking.patient_id = link.patient_id
                         AND booking.interpreter_id = link.user_id

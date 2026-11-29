@@ -243,6 +243,7 @@ DO $$
 DECLARE
   table_list text;
   table_count integer;
+  trig record;
 BEGIN
   SELECT
     string_agg(format('%I.%I', schemaname, tablename), ', ' ORDER BY tablename),
@@ -270,7 +271,46 @@ BEGIN
     ]);
 
   IF table_list IS NOT NULL THEN
+    -- Temporarily lift GoBD TRUNCATE triggers inside this atomic transaction
+    -- for an approved initial-bootstrap / clean-DB sanitize; they are
+    -- immediately re-enabled below (and automatically restored on rollback).
+    FOR trig IN
+      SELECT t.tgname, n.nspname, c.relname
+      FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND NOT t.tgisinternal
+        AND t.tgname IN (
+          'audit_log_no_truncate',
+          'personnel_documents_no_truncate',
+          'accounting_entries_no_truncate',
+          'invoices_no_truncate',
+          'invoice_documents_no_truncate'
+        )
+    LOOP
+      EXECUTE format('ALTER TABLE %I.%I DISABLE TRIGGER %I', trig.nspname, trig.relname, trig.tgname);
+    END LOOP;
+
     EXECUTE 'TRUNCATE TABLE ' || table_list || ' RESTART IDENTITY';
+
+    FOR trig IN
+      SELECT t.tgname, n.nspname, c.relname
+      FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND NOT t.tgisinternal
+        AND t.tgname IN (
+          'audit_log_no_truncate',
+          'personnel_documents_no_truncate',
+          'accounting_entries_no_truncate',
+          'invoices_no_truncate',
+          'invoice_documents_no_truncate'
+        )
+    LOOP
+      EXECUTE format('ALTER TABLE %I.%I ENABLE TRIGGER %I', trig.nspname, trig.relname, trig.tgname);
+    END LOOP;
   END IF;
 
   RAISE NOTICE 'Sanitized % data tables', COALESCE(table_count, 0);

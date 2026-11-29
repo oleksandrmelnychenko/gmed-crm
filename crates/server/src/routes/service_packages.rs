@@ -2508,20 +2508,29 @@ async fn notify_patient_of_subscription(
     title: &str,
     body: &str,
 ) {
+    let today = crate::app_time::today();
     let (title_texts, body_texts) = subscription_notice_texts(kind, title, body);
     let insert_sql = format!(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT pa.user_id, $3,
                   {title_sql},
                   {body_sql},
-                  'service_package', $2,
+                  'service_package', $2, $1,
                   jsonb_build_object(
                       'package_name', (SELECT name FROM service_packages WHERE id = $2)
                   )
            FROM patient_assignments pa
+           JOIN patients p ON p.id = pa.patient_id
            JOIN users u ON u.id = pa.user_id
            WHERE pa.patient_id = $1
              AND pa.revoked_at IS NULL
+             AND p.is_active = true
+             AND p.lifecycle_status = 'active'
+             AND NOT (
+                 pa.source = 'lead_guardian'
+                 AND p.birth_date IS NOT NULL
+                 AND p.birth_date <= ($6::date - INTERVAL '18 years')::date
+             )
              AND u.is_active = true
              AND u.role = 'patient'
            RETURNING id, user_id"#,
@@ -2534,6 +2543,7 @@ async fn notify_patient_of_subscription(
         .bind(kind)
         .bind(title_texts.to_json())
         .bind(body_texts.to_json())
+        .bind(today)
         .fetch_all(&state.db)
         .await;
     let rows = match rows {

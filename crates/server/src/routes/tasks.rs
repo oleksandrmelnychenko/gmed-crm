@@ -534,12 +534,18 @@ async fn resolve_task_context(
         let Some(row) = row else {
             return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "Order not found"));
         };
-        let derived_patient_id: Uuid = row.try_get("patient_id").map_err(|_| {
+        let derived_patient_id: Option<Uuid> = row.try_get("patient_id").map_err(|_| {
             err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to validate order",
             )
         })?;
+        let Some(derived_patient_id) = derived_patient_id else {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Order has no linked patient",
+            ));
+        };
         if let Some(patient_id) = patient_id
             && patient_id != derived_patient_id
         {

@@ -2366,6 +2366,7 @@ pub(crate) async fn check_contract_agency_signature(
 /// One document of an electronic signature request.
 pub(crate) struct SigningDocument {
     pub template: Option<String>,
+    pub art: String,
     pub lead_id: Option<Uuid>,
     pub order_id: Option<Uuid>,
 }
@@ -2389,7 +2390,7 @@ pub(crate) async fn check_signature_request(
             matches!(
                 document.template.as_deref(),
                 Some("framework_contract" | "single_order")
-            )
+            ) || matches!(document.art.as_str(), "framework_contract" | "single_order")
         })
         .collect();
     if countersigned.is_empty() {

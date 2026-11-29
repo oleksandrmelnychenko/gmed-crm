@@ -125,10 +125,13 @@ export function chatMessageDateKey(iso: string) {
 }
 
 export function isSameChatMessageGroup(
-  previous: { from_user: string; created_at: string } | undefined,
-  current: { from_user: string; created_at: string } | undefined,
+  previous: { from_user: string; created_at: string; patient_id?: string | null } | undefined,
+  current: { from_user: string; created_at: string; patient_id?: string | null } | undefined,
 ) {
   if (!previous || !current || previous.from_user !== current.from_user) {
+    return false;
+  }
+  if ((previous.patient_id ?? null) !== (current.patient_id ?? null)) {
     return false;
   }
   if (chatMessageDateKey(previous.created_at) !== chatMessageDateKey(current.created_at)) {

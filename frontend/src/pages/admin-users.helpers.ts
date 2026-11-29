@@ -90,11 +90,16 @@ export const ADMIN_USER_ROLE_KEYS = [
 
 export type AdminUserRoleKey = (typeof ADMIN_USER_ROLE_KEYS)[number];
 
+function isCeoManagedRole(role: string | null | undefined): boolean {
+  return role === "ceo" || role === "ceo_assistant";
+}
+
 /**
  * Roles the signed-in administrator may assign. Only `users.manage_ceo`
- * (the CEO) may hand out the `ceo` role; the technical admin sees every
- * other staff role. The `patient` role is never offered: portal accounts come
- * only from the patient portal activation (server: `reject_patient_role`).
+ * (the CEO) may hand out the `ceo` and `ceo_assistant` roles; the technical
+ * admin sees every other staff role. The `patient` role is never offered:
+ * portal accounts come only from the patient portal activation (server:
+ * `reject_patient_role`).
  * A portal account (patient or lead) keeps its role: it never becomes a staff
  * account and a staff account never becomes a portal account (server:
  * `portal_role_change_forbidden`, QA E-30).
@@ -105,7 +110,7 @@ export function getAssignableAdminUserRoles(
 ): AdminUserRoleKey[] {
   if (currentRole === "patient") return ["patient"];
   return ADMIN_USER_ROLE_KEYS.filter(
-    (role) => (canManageCeo || role !== "ceo") && role !== "patient",
+    (role) => (canManageCeo || !isCeoManagedRole(role)) && role !== "patient",
   );
 }
 
@@ -177,9 +182,10 @@ export function isAdminUserLoginPaused(
  */
 /**
  * Whether the signed-in administrator may act on an account of `targetRole`:
- * an existing CEO account is changed only with `users.manage_ceo`. The same
- * rule covers the security actions of the settings page (sign-out, pending
- * login approval) — the server answers 403 otherwise.
+ * existing CEO and CEO Assistant accounts are changed only with
+ * `users.manage_ceo`. The same rule covers the security actions of the
+ * settings page (sign-out, pending login approval) — the server answers 403
+ * otherwise.
  */
 export function canManageAdminAccount(
   targetRole: string,
@@ -189,7 +195,7 @@ export function canManageAdminAccount(
   // Portal accounts of patients and leads are managed in the lead or patient
   // record; the technical admin does not touch them (QA E-05).
   if (targetRole === "patient") return canManagePortalAccounts;
-  return canManageCeo || targetRole !== "ceo";
+  return canManageCeo || !isCeoManagedRole(targetRole);
 }
 
 export function getAdminUserActions(
@@ -209,8 +215,8 @@ export function getAdminUserActions(
     isLoginPaused,
     canEdit: canManage,
     // Any hold is lifted by the same unlock: the account-wide lock and the
-    // pause of one address.
-    canUnlock: canManage && (isLocked || isLoginPaused),
+    // pause of one address, never on one's own account.
+    canUnlock: canManage && (isLocked || isLoginPaused) && user.id !== context.currentUserId,
     canRevokeSessions: canManage && (user.active_sessions ?? 0) > 0,
     canResetTotp: canManage && user.totp_enrolled === true,
     canDeactivate: canManage && user.is_active && user.id !== context.currentUserId,
@@ -258,7 +264,7 @@ export function describeAdminUserError(
   ) {
     return messages.users_portal_role_change_forbidden;
   }
-  if (details.status === 403 && targetRole === "ceo") {
+  if (details.status === 403 && isCeoManagedRole(targetRole)) {
     return messages.users_ceo_managed_by_ceo_only;
   }
   const message =

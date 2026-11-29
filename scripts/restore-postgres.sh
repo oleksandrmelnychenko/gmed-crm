@@ -85,11 +85,28 @@ fi
 
 # Confirm the object exists and can be decrypted (streaming header/TOC check
 # only, never staging a plaintext dump on disk) before any destructive action.
+# Note: pg_restore -l exits as soon as it finishes reading the custom-format
+# TOC header, which sends SIGPIPE (141) to upstream age/rclone on large dumps;
+# capture the TOC first and verify pg_restore succeeded with non-empty output.
 echo "[$(date -u +%FT%TZ)] verifying backup readability via streaming TOC inspection"
-rclone cat "$REMOTE_NAME:$BACKUP_S3_BUCKET/$BACKUP_KEY" \
-  | age -d -i "$BACKUP_AGE_KEY" \
-  | docker exec -i "$POSTGRES_CONTAINER" pg_restore -l \
-  | head -n 20
+set +e
+toc_output="$(
+  rclone cat "$REMOTE_NAME:$BACKUP_S3_BUCKET/$BACKUP_KEY" \
+    | age -d -i "$BACKUP_AGE_KEY" \
+    | docker exec -i "$POSTGRES_CONTAINER" pg_restore -l
+)"
+pipe_rcs=("${PIPESTATUS[@]}")
+set -e
+rclone_rc="${pipe_rcs[0]:-1}"
+age_rc="${pipe_rcs[1]:-1}"
+restore_list_rc="${pipe_rcs[2]:-1}"
+if [[ "$restore_list_rc" -ne 0 ]] || [[ -z "$toc_output" ]] \
+   || { [[ "$rclone_rc" -ne 0 ]] && [[ "$rclone_rc" -ne 141 ]]; } \
+   || { [[ "$age_rc" -ne 0 ]] && [[ "$age_rc" -ne 141 ]]; }; then
+  echo "ERROR: backup TOC verification failed (rclone=$rclone_rc age=$age_rc pg_restore=$restore_list_rc)" >&2
+  exit 1
+fi
+printf '%s\n' "$toc_output" | head -n 20
 
 # Confirm: this is destructive. The script halts here unless the
 # operator passes `--yes-destroy-current-db` as the second arg.
@@ -106,9 +123,18 @@ EOF
   exit 0
 fi
 
+# Stop active DB clients so dropdb/pg_restore run cleanly without competing
+# connections or half-open transactions during recovery.
+echo "[$(date -u +%FT%TZ)] stopping DB client containers before drop/restore"
+for client_container in gmed-backend gmed-clinical-document-parser gmed-postgres-exporter; do
+  if docker ps -q --filter "name=^/${client_container}$" | grep -q .; then
+    docker stop "$client_container" >/dev/null
+  fi
+done
+
 echo "[$(date -u +%FT%TZ)] dropping and recreating database '$POSTGRES_DB'"
 PGPASSWORD="$POSTGRES_PASSWORD" docker exec -e PGPASSWORD "$POSTGRES_CONTAINER" \
-  dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB"
+  dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB"
 PGPASSWORD="$POSTGRES_PASSWORD" docker exec -e PGPASSWORD "$POSTGRES_CONTAINER" \
   createdb -U "$POSTGRES_USER" "$POSTGRES_DB"
 
@@ -120,5 +146,6 @@ rclone cat "$REMOTE_NAME:$BACKUP_S3_BUCKET/$BACKUP_KEY" \
         --no-owner --no-privileges --exit-on-error
 
 echo "[$(date -u +%FT%TZ)] restore complete. Don't forget to:"
+echo "  - restart stopped services (e.g. via deploy-prod.sh or docker compose up -d)"
 echo "  - shred -u /etc/gmed/backup-age.key (it should not live on a running server)"
 echo "  - verify app health: curl https://\$CADDY_HOSTNAME/health"

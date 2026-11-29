@@ -579,6 +579,13 @@ pub(crate) async fn create_credit_transfer(
         legs.applied_advances,
     );
     if let Err(error) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &error,
+            )
+        {
+            return response;
+        }
         tracing::error!(%error, %invoice_id, "commit credit transfer");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
@@ -691,6 +698,13 @@ pub(crate) async fn reverse_credit_transfer(
     };
     let payload = reversed;
     if let Err(error) = transaction.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &error,
+            )
+        {
+            return response;
+        }
         tracing::error!(%error, %transfer_id, "commit credit transfer reversal");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }

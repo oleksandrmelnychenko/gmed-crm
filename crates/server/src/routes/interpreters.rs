@@ -1230,10 +1230,12 @@ async fn load_interpreter_operations_payload(
                 (SELECT COUNT(*)
                    FROM tasks t
                   WHERE t.assigned_to = $1
+                    AND t.deleted_at IS NULL
                     AND t.status IN ('open', 'in_progress')) AS active_tasks,
                 (SELECT COUNT(*)
                    FROM tasks t
                   WHERE t.assigned_to = $1
+                    AND t.deleted_at IS NULL
                     AND t.status IN ('open', 'in_progress')
                     AND t.due_date IS NOT NULL
                     AND t.due_date < now()) AS overdue_tasks,
@@ -1345,6 +1347,7 @@ async fn load_interpreter_operations_payload(
            LEFT JOIN patients p ON p.id = t.patient_id
            LEFT JOIN orders o ON o.id = t.order_id
            WHERE t.assigned_to = $1
+             AND t.deleted_at IS NULL
              AND t.status IN ('open', 'in_progress')
              AND ($2::uuid IS NULL OR EXISTS (
                  SELECT 1 FROM patient_assignments scoped_assignment

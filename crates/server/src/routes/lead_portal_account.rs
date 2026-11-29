@@ -1184,12 +1184,18 @@ pub(crate) async fn share_released_documents_in_tx(
            )
            SELECT d.id, u.id, $2, 'patient_portal', false
            FROM documents d
+           JOIN patients p ON p.id = d.patient_id
            JOIN patient_assignments pa ON pa.patient_id = d.patient_id AND pa.revoked_at IS NULL
            JOIN users u ON u.id = pa.user_id AND u.role = 'patient' AND u.is_active
            WHERE d.patient_id = $1
              AND d.visibility = 'patient_visible'
              AND d.status = 'active'
              AND d.file_deleted_at IS NULL
+             AND NOT (
+                 pa.source = 'lead_guardian'
+                 AND p.birth_date IS NOT NULL
+                 AND p.birth_date <= ($4::date - INTERVAL '18 years')::date
+             )
              AND NOT EXISTS (SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id)
              AND NOT EXISTS (
                  SELECT 1 FROM document_shares existing
@@ -1201,7 +1207,17 @@ pub(crate) async fn share_released_documents_in_tx(
                      SELECT 1 FROM document_shares released
                      WHERE released.document_id = d.id
                        AND released.channel = 'patient_portal'
-                       AND released.revoked_at IS NULL
+                       AND (
+                           released.revoked_at IS NULL
+                           OR EXISTS (
+                               SELECT 1 FROM patient_assignments ended
+                               WHERE ended.patient_id = d.patient_id
+                                 AND ended.user_id = released.shared_with_user_id
+                                 AND ended.source = 'lead_guardian'
+                                 AND ended.revoked_reason = 'patient_came_of_age'
+                                 AND released.revoked_at = ended.revoked_at
+                           )
+                       )
                  )
                  OR (
                      (d.signed_at IS NOT NULL
@@ -1218,6 +1234,7 @@ pub(crate) async fn share_released_documents_in_tx(
     .bind(patient_id)
     .bind(shared_by)
     .bind(&SHARED_WITHOUT_RELEASE[..])
+    .bind(crate::app_time::today())
     .fetch_all(&mut **tx)
     .await?;
     if !shares.is_empty() {

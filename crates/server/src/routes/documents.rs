@@ -2725,25 +2725,33 @@ async fn mark_document_signed(
         _ => chrono::Utc::now(),
     };
 
-    let document = match sqlx::query(
-        r#"SELECT patient_id, lead_id, order_id, generated_template_id, art, status,
-                  generated_bindings,
-                  file_deleted_at IS NOT NULL AS file_deleted,
-                  signed_at IS NOT NULL AS already_signed
-           FROM documents
-           WHERE id = $1"#,
-    )
-    .bind(document_id)
-    .fetch_optional(&state.db)
-    .await
-    {
+    let document = match fetch_document_row(&state, document_id, auth.user_id).await {
         Ok(Some(row)) => row,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Document not found"),
-        Err(e) => {
-            tracing::error!(error = %e, "load document for mark-signed");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-        }
+        Err(resp) => return resp,
     };
+    let assignment_set = match load_assignment_set(&state, &auth).await {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
+    let baseline_view = can_view_document_row(&auth, &document, &assignment_set);
+    for capability in [AccessCapability::View, AccessCapability::Edit] {
+        let allowed = match document_row_capability_allowed(
+            &state,
+            &auth,
+            &document,
+            capability,
+            baseline_view,
+        )
+        .await
+        {
+            Ok(allowed) => allowed,
+            Err(response) => return response,
+        };
+        if !allowed {
+            return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+        }
+    }
     let patient_id: Option<Uuid> = document.try_get("patient_id").ok().flatten();
     let lead_id: Option<Uuid> = document.try_get("lead_id").ok().flatten();
     let generated_template_id = document
@@ -2752,7 +2760,23 @@ async fn mark_document_signed(
         .flatten();
     let document_art = document.try_get::<String, _>("art").unwrap_or_default();
     let document_status = document.try_get::<String, _>("status").unwrap_or_default();
-    let file_deleted = document.try_get::<bool, _>("file_deleted").unwrap_or(false);
+    let file_deleted = document
+        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("file_deleted_at")
+        .ok()
+        .flatten()
+        .is_some();
+    if let Some(patient_id) = patient_id {
+        match super::patients::has_patient_edit_access(&state, &auth, patient_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return err(
+                    StatusCode::FORBIDDEN,
+                    "Patient manager is not assigned to this patient.",
+                );
+            }
+            Err(resp) => return resp,
+        }
+    }
     if file_deleted {
         return err(
             StatusCode::GONE,
@@ -2764,29 +2788,6 @@ async fn mark_document_signed(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Archived documents cannot be marked as signed evidence",
         );
-    }
-    if let Some(patient_id) = patient_id
-        && access::requires_patient_assignment(auth.role)
-    {
-        let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, patient_id = %patient_id, document_id = %document_id, "validate document signature patient assignment");
-                err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to validate document access",
-                )
-            });
-        match assigned {
-            Ok(true) => {}
-            Ok(false) => {
-                return err(
-                    StatusCode::FORBIDDEN,
-                    "Patient manager is not assigned to this patient.",
-                );
-            }
-            Err(resp) => return resp,
-        }
     }
 
     let mut satisfies_compliance =
@@ -2910,8 +2911,10 @@ async fn mark_document_signed(
     // Owner decision 2026-10-11: a generated consent, confidentiality release
     // or framework contract is signed only with proof (scan or QES).
     let already_signed = document
-        .try_get::<bool, _>("already_signed")
-        .unwrap_or(false);
+        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signed_at")
+        .ok()
+        .flatten()
+        .is_some();
     if super::contracts::mark_signed_needs_proof(
         kind,
         generated_template_id.as_deref(),
@@ -15773,11 +15776,7 @@ async fn require_generated_document_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if !access::requires_patient_assignment(auth.role) {
-        return Ok(());
-    }
-    let assignment_set = load_assignment_set(state, auth).await?;
-    if assignment_set.contains(&patient_id) {
+    if super::patients::has_patient_edit_access(state, auth, patient_id).await? {
         Ok(())
     } else {
         Err(err(
@@ -17514,26 +17513,40 @@ async fn release_new_version_like_predecessor(
             Err(error) => Err(error),
         }
     } else {
+        let today = crate::app_time::today();
         sqlx::query_scalar(
-            r#"WITH released AS (
-                   UPDATE documents SET visibility = 'patient_visible' WHERE id = $2
+            r#"WITH eligible AS (
+                   SELECT DISTINCT ON (ds.shared_with_user_id)
+                          ds.shared_with_user_id, ds.shared_by, ds.requires_confirmation
+                   FROM document_shares ds
+                   JOIN patient_assignments pa
+                     ON pa.patient_id = $3
+                    AND pa.user_id = ds.shared_with_user_id
+                    AND pa.revoked_at IS NULL
+                   JOIN patients p ON p.id = pa.patient_id
+                   WHERE ds.document_id = $1
+                     AND ds.channel = 'patient_portal'
+                     AND ds.revoked_at IS NULL
+                     AND ds.shared_with_user_id IS NOT NULL
+                     AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                              AND p.birth_date <= ($4::date - INTERVAL '18 years')::date)
+                   ORDER BY ds.shared_with_user_id, ds.shared_at DESC
+               ), released AS (
+                   UPDATE documents
+                   SET visibility = 'patient_visible'
+                   WHERE id = $2 AND EXISTS (SELECT 1 FROM eligible)
                )
                INSERT INTO document_shares (
                    document_id, shared_with_user_id, shared_by, channel, requires_confirmation
                )
-               SELECT DISTINCT ON (ds.shared_with_user_id)
-                      $2, ds.shared_with_user_id, ds.shared_by, 'patient_portal',
-                      ds.requires_confirmation
-               FROM document_shares ds
-               WHERE ds.document_id = $1
-                 AND ds.channel = 'patient_portal'
-                 AND ds.revoked_at IS NULL
-                 AND ds.shared_with_user_id IS NOT NULL
-               ORDER BY ds.shared_with_user_id, ds.shared_at DESC
+               SELECT $2, shared_with_user_id, shared_by, 'patient_portal', requires_confirmation
+               FROM eligible
                RETURNING shared_with_user_id"#,
         )
         .bind(earlier)
         .bind(document_id)
+        .bind(patient_id)
+        .bind(today)
         .fetch_all(&state.db)
         .await
     };
@@ -17547,8 +17560,8 @@ async fn release_new_version_like_predecessor(
     let auto_name = input.auto_name.trim();
     for recipient_id in &recipients {
         if let Ok(notification_id) = sqlx::query_scalar::<_, Uuid>(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-               VALUES ($1, 'document_release', $2, $3, 'document', $4, $5)
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params, patient_id)
+               VALUES ($1, 'document_release', $2, $3, 'document', $4, $5, $6)
                RETURNING id"#,
         )
         .bind(recipient_id)
@@ -17556,6 +17569,7 @@ async fn release_new_version_like_predecessor(
         .bind("A new document is available in your patient portal.")
         .bind(document_id)
         .bind(json!({ "document_name": auto_name }))
+        .bind(patient_id)
         .fetch_one(&state.db)
         .await
         {
@@ -18495,30 +18509,28 @@ async fn generate_document(
                 "Provider templates require a patient context",
             );
         }
-        if access::requires_patient_assignment(auth.role) {
-            let (resolved_patient_id, _, _, _) = match validate_document_context(
-                &state,
-                body.patient_id,
-                None,
-                body.order_id,
-                body.appointment_id,
-            )
-            .await
-            {
-                Ok(value) => value,
-                Err(resp) => return resp,
-            };
-            let Some(resolved_patient_id) = resolved_patient_id else {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Generated documents must be linked to a patient",
-                );
-            };
-            if let Err(resp) =
-                require_generated_document_patient_access(&state, &auth, resolved_patient_id).await
-            {
-                return resp;
-            }
+        let (resolved_patient_id, _, _, _) = match validate_document_context(
+            &state,
+            body.patient_id,
+            None,
+            body.order_id,
+            body.appointment_id,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+        let Some(resolved_patient_id) = resolved_patient_id else {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Generated documents must be linked to a patient",
+            );
+        };
+        if let Err(resp) =
+            require_generated_document_patient_access(&state, &auth, resolved_patient_id).await
+        {
+            return resp;
         }
         let template = match load_provider_document_template(&state, provider_template_id).await {
             Ok(Some(value)) => value,
@@ -37136,6 +37148,22 @@ async fn render_document_translation_pdf(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Document not found"),
         Err(resp) => return resp,
     };
+    let source_patient_id = source_row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    let translated_patient_id = translated_row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    for locked_patient in [source_patient_id, translated_patient_id]
+        .into_iter()
+        .flatten()
+    {
+        if let Err(resp) =
+            super::patients::ensure_patient_processing_not_restricted(&state, locked_patient).await
+        {
+            return resp;
+        }
+    }
     if edited_text.is_none()
         && translated_row
             .try_get::<Option<String>, _>("mime_type")
@@ -37206,6 +37234,14 @@ async fn render_document_translation_pdf(
     let patient_id = translated_row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
+    let lead_id = translated_row
+        .try_get::<Option<Uuid>, _>("lead_id")
+        .unwrap_or_default()
+        .or_else(|| {
+            source_row
+                .try_get::<Option<Uuid>, _>("lead_id")
+                .unwrap_or_default()
+        });
     let is_medical = translated_row
         .try_get::<bool, _>("is_medical")
         .unwrap_or(false);
@@ -37224,7 +37260,7 @@ async fn render_document_translation_pdf(
         document_id: None,
         document_number: None,
         patient_id,
-        lead_id: None,
+        lead_id,
         order_id: translated_row
             .try_get::<Option<Uuid>, _>("order_id")
             .unwrap_or_default(),
@@ -37327,6 +37363,7 @@ async fn render_document_translation_pdf(
             "translation_id": translation_id,
             "source_document_id": source_document_id,
             "patient_id": patient_id,
+            "lead_id": lead_id,
             "category": "translation",
         }),
     )
@@ -37432,6 +37469,9 @@ async fn create_translated_document_from_translation(
     let patient_id = source_document_row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
+    let lead_id = source_document_row
+        .try_get::<Option<Uuid>, _>("lead_id")
+        .unwrap_or_default();
     let order_id = source_document_row
         .try_get::<Option<Uuid>, _>("order_id")
         .unwrap_or_default();
@@ -37486,7 +37526,7 @@ async fn create_translated_document_from_translation(
         document_id: None,
         document_number: None,
         patient_id,
-        lead_id: None,
+        lead_id,
         order_id,
         appointment_id,
         auto_name: auto_name.as_str(),
@@ -37548,6 +37588,7 @@ async fn create_translated_document_from_translation(
             "translation_id": translation_id,
             "source_document_id": source_document_id,
             "patient_id": patient_id,
+            "lead_id": lead_id,
             "category": "translation",
         }),
     )
@@ -37659,6 +37700,9 @@ async fn create_translated_document_from_request(
     let patient_id = source_document_row
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
+    let lead_id = source_document_row
+        .try_get::<Option<Uuid>, _>("lead_id")
+        .unwrap_or_default();
     let order_id = source_document_row
         .try_get::<Option<Uuid>, _>("order_id")
         .unwrap_or_default();
@@ -37684,7 +37728,7 @@ async fn create_translated_document_from_request(
         document_id: None,
         document_number: None,
         patient_id,
-        lead_id: None,
+        lead_id,
         order_id,
         appointment_id,
         auto_name: auto_name.as_str(),
@@ -37759,6 +37803,7 @@ async fn create_translated_document_from_request(
             "request_id": request_id,
             "source_document_id": source_document_id,
             "patient_id": patient_id,
+            "lead_id": lead_id,
             "category": "translation",
         }),
     )
@@ -39149,7 +39194,6 @@ async fn upload_document_with_mode(
     }
 
     if let Some(document_patient_id) = patient_id
-        && access::requires_patient_assignment(auth.role)
         && let Err(resp) =
             require_generated_document_patient_access(&state, &auth, document_patient_id).await
     {
@@ -39691,7 +39735,7 @@ async fn update_document(
     let current_appointment_id: Option<Uuid> =
         current.try_get("appointment_id").unwrap_or_default();
 
-    let (patient_id, _lead_id, order_id, appointment_id) = match validate_document_context(
+    let (patient_id, resolved_lead_id, order_id, appointment_id) = match validate_document_context(
         &state,
         body.patient_id.or(current_patient_id),
         current_lead_id,
@@ -39758,10 +39802,8 @@ async fn update_document(
             .try_get::<String, _>("auto_name")
             .unwrap_or_default()
     });
-    let art = body
-        .art
-        .clone()
-        .unwrap_or_else(|| current.try_get::<String, _>("art").unwrap_or_default());
+    let current_art = current.try_get::<String, _>("art").unwrap_or_default();
+    let art = body.art.clone().unwrap_or_else(|| current_art.clone());
     let current_category = current
         .try_get::<Option<String>, _>("category")
         .unwrap_or_default();
@@ -39785,10 +39827,11 @@ async fn update_document(
     } else {
         art
     };
+    let current_status = current.try_get::<String, _>("status").unwrap_or_default();
     let status = body
         .status
         .clone()
-        .unwrap_or_else(|| current.try_get::<String, _>("status").unwrap_or_default());
+        .unwrap_or_else(|| current_status.clone());
     let visibility = body.visibility.clone().unwrap_or_else(|| {
         current
             .try_get::<String, _>("visibility")
@@ -39807,10 +39850,31 @@ async fn update_document(
         .unwrap_or_default();
     let is_manual_intake = matches!(current_ursprung.as_deref(), Some("manual_intake"));
     let ursprung = if is_manual_intake {
-        current_ursprung
+        current_ursprung.clone()
     } else {
-        body.ursprung.clone().or(current_ursprung)
+        body.ursprung.clone().or_else(|| current_ursprung.clone())
     };
+    let current_signed_at: Option<chrono::DateTime<chrono::Utc>> =
+        current.try_get("signed_at").unwrap_or_default();
+    let is_signed_evidence = current_signed_at.is_some()
+        || matches!(
+            current_ursprung.as_deref(),
+            Some("electronic_signature" | "electronic_signature_package")
+        );
+    if is_signed_evidence
+        && (patient_id != current_patient_id
+            || resolved_lead_id != current_lead_id
+            || order_id != current_order_id
+            || appointment_id != current_appointment_id
+            || art.trim() != current_art.trim()
+            || status != current_status
+            || ursprung.as_deref().map(str::trim) != current_ursprung.as_deref().map(str::trim))
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "Signed documents cannot change patient, lead, order, appointment, type, status, or origin",
+        );
+    }
     let notes = body.notes.clone().or_else(|| {
         current
             .try_get::<Option<String>, _>("notes")
@@ -40973,17 +41037,22 @@ async fn release_document_to_patient_portal_as(
     }
     let auto_name = row.try_get::<String, _>("auto_name").unwrap_or_default();
     let channel = "patient_portal".to_string();
+    let today = crate::app_time::today();
     let recipients = match sqlx::query(
         r#"SELECT DISTINCT u.id
            FROM users u
            JOIN patient_assignments pa ON pa.user_id = u.id
+           JOIN patients p ON p.id = pa.patient_id
            WHERE pa.patient_id = $1
              AND pa.revoked_at IS NULL
              AND u.is_active = true
              AND u.role = 'patient'
+             AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                      AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
            ORDER BY u.id"#,
     )
     .bind(patient_id)
+    .bind(today)
     .fetch_all(&state.db)
     .await
     {
@@ -41026,15 +41095,19 @@ async fn release_document_to_patient_portal_as(
            FROM document_shares ds
            JOIN users u ON u.id = ds.shared_with_user_id
            JOIN patient_assignments pa ON pa.user_id = u.id
+           JOIN patients p ON p.id = pa.patient_id
            WHERE ds.document_id = $1
              AND pa.patient_id = $2
              AND pa.revoked_at IS NULL
              AND u.is_active = true
              AND u.role = 'patient'
-             AND ds.revoked_at IS NULL"#,
+             AND ds.revoked_at IS NULL
+             AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                      AND p.birth_date <= ($3::date - INTERVAL '18 years')::date)"#,
     )
     .bind(id)
     .bind(patient_id)
+    .bind(today)
     .fetch_all(&state.db)
     .await
     {
@@ -41089,8 +41162,8 @@ async fn release_document_to_patient_portal_as(
         created_share_ids.push(share_id);
 
         if let Ok(notification_id) = sqlx::query_scalar::<_, Uuid>(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-               VALUES ($1, 'document_release', $2, $3, 'document', $4, $5)
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params, patient_id)
+               VALUES ($1, 'document_release', $2, $3, 'document', $4, $5, $6)
                RETURNING id"#,
         )
         .bind(recipient_id)
@@ -41098,6 +41171,7 @@ async fn release_document_to_patient_portal_as(
         .bind("A new document is available in your patient portal.")
         .bind(id)
         .bind(json!({ "document_name": auto_name }))
+        .bind(patient_id)
         .fetch_one(&state.db)
         .await
         {
@@ -41516,6 +41590,7 @@ pub(crate) async fn move_portal_release_to_version<'e>(
     from_document: Uuid,
     to_document: Uuid,
 ) -> Result<u64, sqlx::Error> {
+    let today = crate::app_time::today();
     sqlx::query(
         r#"WITH ended AS (
                UPDATE document_shares ds
@@ -41526,20 +41601,35 @@ pub(crate) async fn move_portal_release_to_version<'e>(
                  AND ds.channel = 'patient_portal'
                  AND ds.revoked_at IS NULL
                  AND d.visibility = 'patient_visible'
-               RETURNING ds.shared_with_user_id, ds.shared_by, ds.requires_confirmation
+               RETURNING ds.shared_with_user_id, ds.shared_by, ds.requires_confirmation, d.patient_id
+           ), eligible AS (
+               SELECT e.shared_with_user_id, e.shared_by, e.requires_confirmation
+               FROM ended e
+               WHERE e.patient_id IS NULL
+                  OR EXISTS (
+                      SELECT 1
+                      FROM patient_assignments pa
+                      JOIN patients p ON p.id = pa.patient_id
+                      WHERE pa.patient_id = e.patient_id
+                        AND pa.user_id = e.shared_with_user_id
+                        AND pa.revoked_at IS NULL
+                        AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                                 AND p.birth_date <= ($3::date - INTERVAL '18 years')::date)
+                  )
            ), released AS (
                UPDATE documents
                SET visibility = 'patient_visible'
-               WHERE id = $2 AND EXISTS (SELECT 1 FROM ended)
+               WHERE id = $2 AND EXISTS (SELECT 1 FROM eligible)
            )
            INSERT INTO document_shares (
                document_id, shared_with_user_id, shared_by, channel, requires_confirmation
            )
            SELECT $2, shared_with_user_id, shared_by, 'patient_portal', requires_confirmation
-           FROM ended"#,
+           FROM eligible"#,
     )
     .bind(from_document)
     .bind(to_document)
+    .bind(today)
     .execute(executor)
     .await
     .map(|result| result.rows_affected())
@@ -41685,14 +41775,25 @@ async fn revoke_document_from_patient_portal(
         "Документ більше не доступний у вашому порталі.",
         "A document is no longer available in your portal.",
     );
+    let today = crate::app_time::today();
     let revoked_notice_sql = format!(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params, patient_id)
            SELECT u.id, 'document_release_revoked',
                   {title_sql},
                   {body_sql},
-                  'document', $1, $3
+                  'document', $1, $3, $6
            FROM users u
            WHERE u.id = ANY($2) AND u.is_active = true AND u.role = 'patient'
+             AND EXISTS (
+                 SELECT 1
+                 FROM patient_assignments pa
+                 JOIN patients p ON p.id = pa.patient_id
+                 WHERE pa.patient_id = $6
+                   AND pa.user_id = u.id
+                   AND pa.revoked_at IS NULL
+                   AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                            AND p.birth_date <= ($7::date - INTERVAL '18 years')::date)
+             )
            RETURNING id, user_id"#,
         title_sql = crate::patient_notice_language::text_sql("$4", "u", "$6::uuid"),
         body_sql = crate::patient_notice_language::text_sql("$5", "u", "$6::uuid"),
@@ -41706,6 +41807,7 @@ async fn revoke_document_from_patient_portal(
         .bind(revoked_title.to_json())
         .bind(revoked_body.to_json())
         .bind(patient_id)
+        .bind(today)
         .fetch_all(&state.db)
         .await
     {
@@ -42183,9 +42285,10 @@ async fn confirm_document_share(
     Path((id, share_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
     let share = match sqlx::query(
-        r#"SELECT shared_with_user_id
-           FROM document_shares
-           WHERE id = $1 AND document_id = $2 AND revoked_at IS NULL"#,
+        r#"SELECT ds.shared_with_user_id, d.patient_id
+           FROM document_shares ds
+           JOIN documents d ON d.id = ds.document_id
+           WHERE ds.id = $1 AND ds.document_id = $2 AND ds.revoked_at IS NULL"#,
     )
     .bind(share_id)
     .bind(id)
@@ -42202,10 +42305,50 @@ async fn confirm_document_share(
 
     let shared_with_user_id: Option<Uuid> =
         share.try_get("shared_with_user_id").unwrap_or_default();
+    let share_patient_id: Option<Uuid> = share.try_get("patient_id").unwrap_or_default();
     let is_recipient = shared_with_user_id == Some(auth.user_id);
     let can_confirm = is_recipient || matches!(auth.role, Role::Ceo | Role::PatientManager);
     if !can_confirm {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+    if auth.role == Role::Patient {
+        let Some(doc_patient_id) = share_patient_id else {
+            return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+        };
+        if auth
+            .selected_patient_id
+            .is_some_and(|selected| selected != doc_patient_id)
+        {
+            return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+        }
+        let today = crate::app_time::today();
+        match sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM patient_assignments pa
+                   JOIN patients p ON p.id = pa.patient_id
+                   WHERE pa.patient_id = $1
+                     AND pa.user_id = $2
+                     AND pa.revoked_at IS NULL
+                     AND p.lifecycle_status = 'active'
+                     AND p.is_active = true
+                     AND NOT (pa.source = 'lead_guardian' AND p.birth_date IS NOT NULL
+                              AND p.birth_date <= ($3::date - INTERVAL '18 years')::date)
+               )"#,
+        )
+        .bind(doc_patient_id)
+        .bind(auth.user_id)
+        .bind(today)
+        .fetch_one(&state.db)
+        .await
+        {
+            Ok(true) => {}
+            Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+            Err(e) => {
+                tracing::error!(error = %e, document_id = %id, share_id = %share_id, "verify patient access for share confirmation");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to confirm share");
+            }
+        }
     }
     // Confirming on someone else's behalf needs access to the document itself
     // (a patient manager only for own patients).

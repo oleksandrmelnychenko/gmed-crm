@@ -378,7 +378,8 @@ fn signer_policy_for_parts(
     if matches!(
         generated_template_id,
         Some("framework_contract" | "single_order")
-    ) {
+    ) || matches!(art, "framework_contract" | "single_order")
+    {
         return SignerPolicy::BothParties;
     }
     if generated_template_id == Some("cost_coverage_declaration")
@@ -861,8 +862,8 @@ async fn create(
     Ok((StatusCode::ACCEPTED, Json(json!({"id":request_id}))))
 }
 
-/// A request is visible to whoever may open any document it covers; mutating
-/// it needs edit rights on at least one of them.
+/// A request is visible only to whoever may open every document it covers;
+/// mutating it needs edit rights on every document in the bundle.
 async fn authorized_request(
     state: &AppState,
     auth: &AuthUser,
@@ -876,16 +877,13 @@ async fn authorized_request(
         .map_err(db_error)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "signature_not_found"))?;
     let entries = bundle_entries(&state.db, &row).await.map_err(db_error)?;
-    let mut denied = None;
-    for entry in entries {
-        match signature_document_access(state, auth, entry.document_id, write).await {
-            Ok(_) => return Ok(row),
-            Err(response) => {
-                denied.get_or_insert(response);
-            }
-        }
+    if entries.is_empty() {
+        return Err(error(StatusCode::FORBIDDEN, "signature_forbidden"));
     }
-    Err(denied.unwrap_or_else(|| error(StatusCode::FORBIDDEN, "signature_forbidden")))
+    for entry in entries {
+        signature_document_access(state, auth, entry.document_id, write).await?;
+    }
+    Ok(row)
 }
 
 /// A newer choice invalidates still-open invitations. Clearing the lease

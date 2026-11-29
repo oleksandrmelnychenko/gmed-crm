@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::access;
 use crate::auth::middleware::{
     AuthUser, authenticate_websocket, release_workspace_allows_path,
-    release_workspace_allows_realtime_event, revalidate_auth_user,
+    release_workspace_allows_realtime_event, revalidate_auth_user, websocket_policy_allows,
 };
 use crate::realtime::RealtimeEvent;
 use crate::state::AppState;
@@ -52,11 +52,24 @@ async fn events_ws(
     }
     let client_ip =
         crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()));
+    let client_ip_str = client_ip.map(|ip| ip.to_canonical().to_string());
+    if crate::routes::auth::blocked_by_ip_whitelist(&state, client_ip_str.as_deref()).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "ip_blocked",
+                "message": "Access denied from this IP address"
+            })),
+        )
+            .into_response();
+    }
     let last_seq = query.last_seq.unwrap_or_default().max(0);
 
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_events_ws(socket, state, last_seq, client_ip))
+        .on_upgrade(move |socket| {
+            handle_events_ws(socket, state, last_seq, client_ip, client_ip_str)
+        })
         .into_response()
 }
 
@@ -65,6 +78,7 @@ async fn handle_events_ws(
     state: AppState,
     last_seq: i64,
     client_ip: Option<std::net::IpAddr>,
+    client_ip_str: Option<String>,
 ) {
     let Some(mut connection_permit) = state
         .websocket_connections
@@ -77,7 +91,9 @@ async fn handle_events_ws(
         Ok(auth) => auth,
         Err(_) => return,
     };
-    if !release_workspace_allows_path(auth.role, "/events/ws") {
+    if !release_workspace_allows_path(auth.role, "/events/ws")
+        || !websocket_policy_allows(&state, auth.role, client_ip_str.as_deref()).await
+    {
         return;
     }
     if !connection_permit.try_bind_user(auth.user_id) {
@@ -115,7 +131,15 @@ async fn handle_events_ws(
         return;
     }
 
-    if !replay_events_after(&mut socket, &state, &mut auth, &mut cursor_seq).await {
+    if !replay_events_after(
+        &mut socket,
+        &state,
+        &mut auth,
+        &mut cursor_seq,
+        client_ip_str.as_deref(),
+    )
+    .await
+    {
         return;
     }
 
@@ -132,7 +156,10 @@ async fn handle_events_ws(
             }
             _ = authorization_check.tick() => {
                 match revalidate_auth_user(&state, &auth).await {
-                    Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => {
+                    Ok(current)
+                        if release_workspace_allows_path(current.role, "/events/ws")
+                            && websocket_policy_allows(&state, current.role, client_ip_str.as_deref()).await =>
+                    {
                         auth = current;
                         if last_pong.elapsed() >= PONG_TIMEOUT
                             || !send_before_expiry(
@@ -154,13 +181,28 @@ async fn handle_events_ws(
             Ok(event) => event,
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 auth = match revalidate_auth_user(&state, &auth).await {
-                    Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => {
+                    Ok(current)
+                        if release_workspace_allows_path(current.role, "/events/ws")
+                            && websocket_policy_allows(
+                                &state,
+                                current.role,
+                                client_ip_str.as_deref(),
+                            )
+                            .await =>
+                    {
                         current
                     }
-                    Err(_) => break,
                     _ => break,
                 };
-                if !replay_events_after(&mut socket, &state, &mut auth, &mut cursor_seq).await {
+                if !replay_events_after(
+                    &mut socket,
+                    &state,
+                    &mut auth,
+                    &mut cursor_seq,
+                    client_ip_str.as_deref(),
+                )
+                .await
+                {
                     break;
                 }
                 continue;
@@ -194,13 +236,19 @@ async fn handle_events_ws(
         }
 
         auth = match revalidate_auth_user(&state, &auth).await {
-            Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => current,
+            Ok(current)
+                if release_workspace_allows_path(current.role, "/events/ws")
+                    && websocket_policy_allows(&state, current.role, client_ip_str.as_deref())
+                        .await =>
+            {
+                current
+            }
             _ => break,
         };
 
         match can_receive_event(&state, &auth, &event).await {
             Ok(true) => {
-                if !send_event(&mut socket, &event, auth.access_token_expires_at).await {
+                if !send_event(&mut socket, auth.role, &event, auth.access_token_expires_at).await {
                     break;
                 }
             }
@@ -223,12 +271,18 @@ async fn replay_events_after(
     state: &AppState,
     auth: &mut AuthUser,
     cursor_seq: &mut i64,
+    client_ip_str: Option<&str>,
 ) -> bool {
     let mut scanned = 0usize;
 
     loop {
         *auth = match revalidate_auth_user(state, auth).await {
-            Ok(current) if release_workspace_allows_path(current.role, "/events/ws") => current,
+            Ok(current)
+                if release_workspace_allows_path(current.role, "/events/ws")
+                    && websocket_policy_allows(state, current.role, client_ip_str).await =>
+            {
+                current
+            }
             _ => {
                 record_replay_events(scanned);
                 return false;
@@ -271,7 +325,7 @@ async fn replay_events_after(
 
             match can_receive_event(state, auth, &event).await {
                 Ok(true) => {
-                    if !send_event(socket, &event, auth.access_token_expires_at).await {
+                    if !send_event(socket, auth.role, &event, auth.access_token_expires_at).await {
                         record_replay_events(scanned);
                         return false;
                     }
@@ -301,12 +355,32 @@ fn record_replay_events(scanned: usize) {
         .record(scanned as f64);
 }
 
+fn project_event_for_role(
+    event: &RealtimeEvent,
+    role: Role,
+) -> std::borrow::Cow<'_, RealtimeEvent> {
+    if event.entity_type == "feedback"
+        && crate::routes::feedback::feedback_role_redacts_clinical(role)
+    {
+        let mut cloned = event.clone();
+        if let Some(map) = cloned.payload.as_object_mut() {
+            map.remove("appointment_id");
+            map.remove("provider_id");
+            map.remove("doctor_id");
+        }
+        return std::borrow::Cow::Owned(cloned);
+    }
+    std::borrow::Cow::Borrowed(event)
+}
+
 async fn send_event(
     socket: &mut WebSocket,
+    role: Role,
     event: &RealtimeEvent,
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> bool {
-    let Ok(payload) = serde_json::to_string(event) else {
+    let projected = project_event_for_role(event, role);
+    let Ok(payload) = serde_json::to_string(projected.as_ref()) else {
         return true;
     };
     send_text_before_expiry(socket, payload, expires_at).await
@@ -476,10 +550,10 @@ async fn can_receive_event(
                 Ok(false)
             }
         }
+        "feedback" => can_receive_feedback_event(state, auth, event).await,
         "document"
         | "invoice"
         | "privacy_request"
-        | "feedback"
         | "workflow_checklist_item"
         | "appointment_checklist"
         | "reminder" => {
@@ -569,6 +643,10 @@ enum PortalEventRule {
     AddressedOwnPatient,
     /// A released appointment of the own patient.
     Appointment,
+    /// A portal-visible recommendation of the own patient.
+    Recommendation,
+    /// A portal-visible service package of the own patient.
+    ServicePackage,
     /// An invoice `/me/invoices` shows with its amounts.
     Invoice,
     /// A document `/me/documents` shows.
@@ -582,15 +660,12 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
     let event_type = event.event_type.as_str();
     match event.entity_type.as_str() {
         // Of the patient events the portal shows recommendations and service
-        // packages, and `patient.updated` carries no payload; clinical,
-        // assignment, balance and consent events are the staff's.
-        "patient"
-            if event_type == "patient.updated"
-                || event_type.starts_with("recommendation.")
-                || event_type.starts_with("service_package.") =>
-        {
-            PortalEventRule::OwnPatient
-        }
+        // packages (when marked `portal_visible = true`), and `patient.updated`
+        // carries no payload; clinical, assignment, balance and consent events
+        // are the staff's.
+        "patient" if event_type == "patient.updated" => PortalEventRule::OwnPatient,
+        "patient" if event_type.starts_with("recommendation.") => PortalEventRule::Recommendation,
+        "patient" if event_type.starts_with("service_package.") => PortalEventRule::ServicePackage,
         "appointment" => PortalEventRule::Appointment,
         "appointment_request" | "privacy_request" | "feedback" => PortalEventRule::OwnPatient,
         // The portal's service list; expenses, partner contacts, keys and
@@ -661,6 +736,90 @@ async fn can_receive_portal_event(
         }
         PortalEventRule::Appointment => {
             can_receive_appointment_event(state, auth, event.entity_id).await
+        }
+        PortalEventRule::Recommendation => {
+            let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
+                return Ok(false);
+            };
+            let event_patient_id = event
+                .patient_id
+                .or_else(|| (event.entity_type == "patient").then_some(event.entity_id));
+            if event_patient_id != Some(patient_id) {
+                return Ok(false);
+            }
+            let Some(recommendation_id) = payload_uuid(event, "recommendation_id") else {
+                return Ok(false);
+            };
+            sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(
+                       SELECT 1
+                       FROM patient_recommendations
+                       WHERE id = $1
+                         AND patient_id = $2
+                         AND portal_visible = true
+                   )"#,
+            )
+            .bind(recommendation_id)
+            .bind(patient_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, recommendation_id = %recommendation_id, "check realtime portal recommendation visibility");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate event access")
+            })
+        }
+        PortalEventRule::ServicePackage => {
+            let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
+                return Ok(false);
+            };
+            let event_patient_id = event
+                .patient_id
+                .or_else(|| (event.entity_type == "patient").then_some(event.entity_id));
+            if event_patient_id != Some(patient_id) {
+                return Ok(false);
+            }
+            if let Some(psp_id) = payload_uuid(event, "patient_service_package_id") {
+                sqlx::query_scalar::<_, bool>(
+                    r#"SELECT EXISTS(
+                           SELECT 1
+                           FROM patient_service_packages
+                           WHERE id = $1
+                             AND patient_id = $2
+                             AND portal_visible = true
+                       )"#,
+                )
+                .bind(psp_id)
+                .bind(patient_id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(|error| {
+                    tracing::error!(error = %error, patient_service_package_id = %psp_id, "check realtime portal service package visibility");
+                    err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate event access")
+                })
+            } else if let Some(order_id) = payload_uuid(event, "order_id") {
+                let package_id = payload_uuid(event, "package_id");
+                sqlx::query_scalar::<_, bool>(
+                    r#"SELECT EXISTS(
+                           SELECT 1
+                           FROM patient_service_packages
+                           WHERE order_id = $1
+                             AND patient_id = $2
+                             AND ($3::uuid IS NULL OR package_id = $3)
+                             AND portal_visible = true
+                       )"#,
+                )
+                .bind(order_id)
+                .bind(patient_id)
+                .bind(package_id)
+                .fetch_one(&state.db)
+                .await
+                .map_err(|error| {
+                    tracing::error!(error = %error, order_id = %order_id, "check realtime portal order service package visibility");
+                    err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate event access")
+                })
+            } else {
+                Ok(false)
+            }
         }
         PortalEventRule::Invoice => {
             let Some(patient_id) = super::me::resolve_linked_patient_id(state, auth).await? else {
@@ -754,6 +913,45 @@ async fn can_receive_patient_event(
     }
 }
 
+async fn can_receive_feedback_event(
+    state: &AppState,
+    auth: &AuthUser,
+    event: &RealtimeEvent,
+) -> Result<bool, axum::response::Response> {
+    if auth.role == Role::Ceo {
+        return Ok(true);
+    }
+    let row = sqlx::query(
+        r#"SELECT patient_id, interpreter_score, concierge_score
+           FROM patient_feedback_forms
+           WHERE id = $1"#,
+    )
+    .bind(event.entity_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, feedback_id = %event.entity_id, "check realtime feedback access");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate event access",
+        )
+    })?;
+
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    if !crate::routes::feedback::role_can_see_feedback_row(auth, &row) {
+        return Ok(false);
+    }
+    let patient_id: Uuid = row.try_get("patient_id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate event access",
+        )
+    })?;
+    can_receive_patient_event(state, auth, patient_id).await
+}
+
 async fn can_receive_task_event(
     state: &AppState,
     auth: &AuthUser,
@@ -764,7 +962,8 @@ async fn can_receive_task_event(
     // manager and the interpreter team lead see the tasks of their patients.
     // Executors (concierge, interpreter), billing and sales hear only about
     // their own tasks (owner decision 2026-09-28), still honoring explicit
-    // patient DENY rules.
+    // patient DENY rules. Recommendation-derived tasks stay restricted to
+    // CEO, CEO Assistant, and Patient Manager.
     if auth.role == Role::Ceo {
         return Ok(true);
     }
@@ -773,6 +972,33 @@ async fn can_receive_task_event(
             Some(patient_id) => can_receive_patient_event(state, auth, patient_id).await,
             None => Ok(true),
         };
+    }
+    let may_see_recommendation_tasks = matches!(
+        auth.role,
+        Role::Ceo | Role::CeoAssistant | Role::PatientManager
+    );
+    if !may_see_recommendation_tasks {
+        let non_recommendation = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM tasks
+                   WHERE id = $1
+                     AND source_recommendation_id IS NULL
+               )"#,
+        )
+        .bind(event.entity_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|error| {
+            tracing::error!(error = %error, task_id = %event.entity_id, "check realtime task clinical scope");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate event access",
+            )
+        })?;
+        if !non_recommendation {
+            return Ok(false);
+        }
     }
     if let Some(patient_id) = event.patient_id
         && matches!(auth.role, Role::PatientManager | Role::TeamleadInterpreter)
@@ -786,10 +1012,12 @@ async fn can_receive_task_event(
                FROM tasks
                WHERE id = $1
                  AND (assigned_to = $2 OR assigned_by = $2)
+                 AND ($3 OR source_recommendation_id IS NULL)
            )"#,
     )
     .bind(event.entity_id)
     .bind(auth.user_id)
+    .bind(may_see_recommendation_tasks)
     .fetch_one(&state.db)
     .await
     .map_err(|error| {
@@ -817,8 +1045,9 @@ async fn can_receive_task_event(
 /// check through the `patients.view` event gate).
 fn appointment_event_role_decision(role: Role) -> Option<bool> {
     match role {
-        Role::Ceo | Role::CeoAssistant => Some(true),
-        Role::Patient
+        Role::Ceo => Some(true),
+        Role::CeoAssistant
+        | Role::Patient
         | Role::PatientManager
         | Role::TeamleadInterpreter
         | Role::Interpreter
@@ -867,6 +1096,12 @@ async fn can_receive_appointment_event(
             return Ok(false);
         }
         return can_receive_patient_event(state, auth, patient_id).await;
+    }
+
+    if crate::routes::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, false)
+        .await?
+    {
+        return Ok(false);
     }
 
     // Same row scope as the appointment API: an interpreter hears only about
@@ -1068,6 +1303,7 @@ mod tests {
         }
         assert_eq!(appointment_event_role_decision(Role::Billing), Some(false));
         assert_eq!(appointment_event_role_decision(Role::Ceo), Some(true));
+        assert_eq!(appointment_event_role_decision(Role::CeoAssistant), None);
         assert_eq!(appointment_event_role_decision(Role::Concierge), None);
         assert_eq!(appointment_event_role_decision(Role::Patient), None);
     }
@@ -1152,12 +1388,12 @@ mod tests {
             (
                 "recommendation.created",
                 "patient",
-                PortalEventRule::OwnPatient,
+                PortalEventRule::Recommendation,
             ),
             (
                 "service_package.assigned",
                 "patient",
-                PortalEventRule::OwnPatient,
+                PortalEventRule::ServicePackage,
             ),
             (
                 "concierge_service.updated",

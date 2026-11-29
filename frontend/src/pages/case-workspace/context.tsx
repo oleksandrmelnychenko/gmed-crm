@@ -362,10 +362,7 @@ function useCaseWorkspaceProviderContent({
     sectionError,
   } = workspaceState;
 
-  const bootstrapRef = useRef(false);
   useEffect(() => {
-    if (bootstrapRef.current) return;
-    bootstrapRef.current = true;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -379,17 +376,41 @@ function useCaseWorkspaceProviderContent({
     return () => controller.abort();
   }, []);
 
+  const lastCaseIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!caseId) {
-      dispatchWorkspaceState({ loading: false });
+      lastCaseIdRef.current = null;
+      dispatchWorkspaceState({
+        detail: null,
+        clinicalDiagnoses: [],
+        clinicalExaminations: [],
+        clinicalNarratives: [],
+        error: "",
+        sectionError: "",
+        loading: false,
+      });
       return;
     }
+    const caseChanged = lastCaseIdRef.current !== caseId;
+    lastCaseIdRef.current = caseId;
     const controller = new AbortController();
     const { signal } = controller;
-    dispatchWorkspaceState({
-      loading: true,
-      error: "",
-    });
+    dispatchWorkspaceState(
+      caseChanged
+        ? {
+            detail: null,
+            clinicalDiagnoses: [],
+            clinicalExaminations: [],
+            clinicalNarratives: [],
+            loading: true,
+            error: "",
+            sectionError: "",
+          }
+        : {
+            loading: true,
+            error: "",
+          },
+    );
     publishCaseSubject(caseId, "unknown");
 
     apiFetch<CaseWorkspaceDetail>(`/cases/${caseId}`, { signal })

@@ -8,17 +8,20 @@
 //! machine-made and keeps the original one click away.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
+    net::SocketAddr,
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
-    extract::{Extension, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Extension, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
 };
+use gmed_domain::role::Role;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
@@ -32,14 +35,29 @@ use crate::{
 const MAX_TEXTS: usize = 60;
 /// A longer text is a document, not a label: it is left untranslated here.
 const MAX_TEXT_CHARS: usize = 2000;
+/// Total character budget per request to bound CPU inference work.
+const MAX_TOTAL_CHARS_STAFF: usize = 24_000;
+const MAX_TOTAL_CHARS_PORTAL: usize = 12_000;
+/// Sliding-window rate limits for `POST /translations/texts`.
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_STAFF_USER_PER_MIN: usize = 30;
+const RATE_LIMIT_STAFF_IP_PER_MIN: usize = 60;
+const RATE_LIMIT_PORTAL_USER_PER_MIN: usize = 12;
+const RATE_LIMIT_PORTAL_IP_PER_MIN: usize = 20;
+const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
 const TARGET_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
 /// Translations kept in memory, so a screen opened again answers at once.
 const CACHE_LIMIT: usize = 4000;
 
 type Cache = Mutex<HashMap<(String, String), Option<String>>>;
+type RateLimitBuckets = Mutex<HashMap<String, VecDeque<Instant>>>;
 static CACHE: OnceLock<Cache> = OnceLock::new();
-/// CPU inference: screens are translated one after another.
-static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+static RATE_LIMITS: OnceLock<RateLimitBuckets> = OnceLock::new();
+/// CPU inference slots kept separate so portal screen translations cannot
+/// starve staff document (`treatment_plan` PDF) or staff screen translations.
+static DOCUMENT_SLOTS: OnceLock<Semaphore> = OnceLock::new();
+static SCREEN_STAFF_SLOTS: OnceLock<Semaphore> = OnceLock::new();
+static SCREEN_PORTAL_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/translations/texts", post(translate_texts))
@@ -53,6 +71,30 @@ struct TranslateTextsRequest {
 
 fn error(status: StatusCode, code: &str) -> Response {
     (status, Json(json!({ "error": code, "message": code }))).into_response()
+}
+
+fn check_rate_limit(key: &str, max_requests: usize, now: Instant) -> bool {
+    let Ok(mut buckets) = RATE_LIMITS.get_or_init(Default::default).lock() else {
+        return true;
+    };
+    if buckets.len() >= RATE_LIMIT_MAX_BUCKETS {
+        buckets.retain(|_, entries| {
+            entries.retain(|ts| now.duration_since(*ts) < RATE_LIMIT_WINDOW);
+            !entries.is_empty()
+        });
+    }
+    let entries = buckets.entry(key.to_string()).or_default();
+    while entries
+        .front()
+        .is_some_and(|ts| now.duration_since(*ts) >= RATE_LIMIT_WINDOW)
+    {
+        entries.pop_front();
+    }
+    if entries.len() >= max_requests {
+        return false;
+    }
+    entries.push_back(now);
+    true
 }
 
 /// The distinct texts worth sending, trimmed, in their first order.
@@ -112,7 +154,7 @@ pub(crate) async fn translate_short_text(
     if let Some(known) = cached(&key) {
         return known;
     }
-    let _permit = SLOTS
+    let _permit = DOCUMENT_SLOTS
         .get_or_init(|| Semaphore::new(1))
         .acquire()
         .await
@@ -144,15 +186,61 @@ pub(crate) async fn translate_short_text(
 /// text already is in the target language or could not be translated.
 async fn translate_texts(
     State(state): State<AppState>,
-    Extension(_auth): Extension<AuthUser>,
+    Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(body): Json<TranslateTextsRequest>,
 ) -> Response {
+    let is_portal = auth.role == Role::Patient;
+    let now = Instant::now();
+    let user_limit = if is_portal {
+        RATE_LIMIT_PORTAL_USER_PER_MIN
+    } else {
+        RATE_LIMIT_STAFF_USER_PER_MIN
+    };
+    if !check_rate_limit(&format!("user:{}", auth.user_id), user_limit, now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded");
+    }
+    let client_ip =
+        crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()));
+    if let Some(ip) = client_ip {
+        let ip_limit = if is_portal {
+            RATE_LIMIT_PORTAL_IP_PER_MIN
+        } else {
+            RATE_LIMIT_STAFF_IP_PER_MIN
+        };
+        if !check_rate_limit(
+            &format!(
+                "ip:{}:{}",
+                if is_portal { "portal" } else { "staff" },
+                ip.to_canonical()
+            ),
+            ip_limit,
+            now,
+        ) {
+            return error(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded");
+        }
+    }
+
     let target = body.target_language.trim().to_ascii_lowercase();
     if !TARGET_LANGUAGES.contains(&target.as_str()) {
         return error(StatusCode::UNPROCESSABLE_ENTITY, "unsupported_language");
     }
     if body.texts.len() > MAX_TEXTS {
         return error(StatusCode::UNPROCESSABLE_ENTITY, "too_many_texts");
+    }
+    let char_budget = if is_portal {
+        MAX_TOTAL_CHARS_PORTAL
+    } else {
+        MAX_TOTAL_CHARS_STAFF
+    };
+    let raw_total_chars: usize = body
+        .texts
+        .iter()
+        .map(|text| text.trim().chars().count())
+        .sum();
+    if raw_total_chars > char_budget {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "text_budget_exceeded");
     }
     if !state
         .machine_translation
@@ -166,7 +254,12 @@ async fn translate_texts(
     }
 
     let texts = distinct_texts(&body.texts);
-    let Ok(_permit) = SLOTS.get_or_init(|| Semaphore::new(1)).acquire().await else {
+    let slot_pool = if is_portal {
+        &SCREEN_PORTAL_SLOTS
+    } else {
+        &SCREEN_STAFF_SLOTS
+    };
+    let Ok(_permit) = slot_pool.get_or_init(|| Semaphore::new(1)).acquire().await else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "machine_translation_unavailable",

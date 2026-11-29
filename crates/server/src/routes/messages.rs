@@ -21,6 +21,7 @@ use crate::access::has_active_patient_assignment;
 use crate::audit;
 use crate::auth::middleware::{
     AuthUser, authenticate_websocket, release_workspace_allows_path, revalidate_auth_user,
+    websocket_policy_allows,
 };
 use crate::file_scan::{FileScanOutcome, scan_upload_bytes};
 use crate::file_sniff::validate_upload_magic_bytes;
@@ -103,9 +104,20 @@ async fn messages_ws(
     }
     let client_ip =
         crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()));
+    let client_ip_str = client_ip.map(|ip| ip.to_canonical().to_string());
+    if crate::routes::auth::blocked_by_ip_whitelist(&state, client_ip_str.as_deref()).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "ip_blocked",
+                "message": "Access denied from this IP address"
+            })),
+        )
+            .into_response();
+    }
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_messages_ws(socket, state, client_ip))
+        .on_upgrade(move |socket| handle_messages_ws(socket, state, client_ip, client_ip_str))
         .into_response()
 }
 
@@ -122,6 +134,7 @@ async fn handle_messages_ws(
     mut socket: WebSocket,
     state: AppState,
     client_ip: Option<std::net::IpAddr>,
+    client_ip_str: Option<String>,
 ) {
     let Some(mut connection_permit) = state
         .websocket_connections
@@ -135,6 +148,7 @@ async fn handle_messages_ws(
         Err(_) => return,
     };
     if !release_workspace_allows_path(auth.role, "/messages/ws")
+        || !websocket_policy_allows(&state, auth.role, client_ip_str.as_deref()).await
         || ensure_chat_workspace_role(&auth).is_err()
         || is_lead_only_ws_user(&state, &auth).await
         // The chat stays open while a subscription is paused.
@@ -186,6 +200,7 @@ async fn handle_messages_ws(
                 match revalidate_auth_user(&state, &auth).await {
                     Ok(current)
                         if release_workspace_allows_path(current.role, "/messages/ws")
+                            && websocket_policy_allows(&state, current.role, client_ip_str.as_deref()).await
                             && ensure_chat_workspace_role(&current).is_ok() => {
                         auth = current;
                         if is_lead_only_ws_user(&state, &auth).await
@@ -223,6 +238,8 @@ async fn handle_messages_ws(
         auth = match revalidate_auth_user(&state, &auth).await {
             Ok(current)
                 if release_workspace_allows_path(current.role, "/messages/ws")
+                    && websocket_policy_allows(&state, current.role, client_ip_str.as_deref())
+                        .await
                     && ensure_chat_workspace_role(&current).is_ok() =>
             {
                 current
@@ -292,6 +309,7 @@ async fn create_message_notification(
     from_user: Uuid,
     to_user: Uuid,
     is_attachment: bool,
+    patient_id: Option<Uuid>,
 ) {
     let known_sender = sqlx::query_scalar::<_, Option<String>>(
         "SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = $1",
@@ -321,9 +339,9 @@ async fn create_message_notification(
 
     match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO user_notifications (
-               user_id, kind, title, body, entity_type, entity_id, source_message_id, params
+               user_id, kind, title, body, entity_type, entity_id, source_message_id, patient_id, params
            )
-           VALUES ($1, $2, $3, $4, 'message_peer', $5, $6, $7)
+           VALUES ($1, $2, $3, $4, 'message_peer', $5, $6, $7, $8)
            RETURNING id"#,
     )
     .bind(to_user)
@@ -332,6 +350,7 @@ async fn create_message_notification(
     .bind(body)
     .bind(from_user)
     .bind(source_message_id)
+    .bind(patient_id)
     // Only the sender's name: the UI words the notice in its language.
     .bind(json!({ "sender_name": known_sender }))
     .fetch_one(&state.db)
@@ -904,7 +923,31 @@ async fn list_allowed_peers(
         rows.retain(|row| row.try_get::<Uuid, _>("id").ok() == Some(peer_id));
     }
 
-    Json(rows_to_peer_json(rows)).into_response()
+    let mut peers = rows_to_peer_json(rows);
+    if auth.role != Role::Patient {
+        for peer in &mut peers {
+            if peer.get("role").and_then(Value::as_str) == Some("patient")
+                && let Some(pid) = peer
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| Uuid::parse_str(raw).ok())
+            {
+                let shared = match load_shared_active_patients_for_staff_and_portal(
+                    &state, &auth, pid,
+                )
+                .await
+                {
+                    Ok(items) => items,
+                    Err(resp) => return resp,
+                };
+                if let Some(obj) = peer.as_object_mut() {
+                    obj.insert("shared_patients".to_string(), shared_patients_json(&shared));
+                }
+            }
+        }
+    }
+
+    Json(peers).into_response()
 }
 
 #[allow(clippy::result_large_err)]
@@ -1256,7 +1299,7 @@ async fn list_conversations(
                 } else {
                     last_message
                 };
-                data.push(serde_json::json!({
+                let mut item = serde_json::json!({
                     "user_id": peer_id,
                     "name": r.try_get::<String, _>("name").unwrap_or_default(),
                     // A patient gets the name and role of the team, no staff address.
@@ -1273,7 +1316,24 @@ async fn list_conversations(
                     "last_read_at": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_read_at").ok().flatten().map(|value| value.to_rfc3339()),
                     "is_mine": r.try_get::<bool, _>("is_mine").unwrap_or(false),
                     "unread": r.try_get::<i64, _>("unread").unwrap_or(0),
-                }));
+                });
+                if auth.role != Role::Patient && peer_role == Role::Patient {
+                    let shared = match load_shared_active_patients_for_staff_and_portal(
+                        &state, &auth, peer_id,
+                    )
+                    .await
+                    {
+                        Ok(items) => items,
+                        Err(resp) => return resp,
+                    };
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert(
+                            "shared_patients".to_string(),
+                            shared_patients_json(&shared),
+                        );
+                    }
+                }
+                data.push(item);
             }
             Json(data).into_response()
         }
@@ -1321,7 +1381,7 @@ async fn get_conversation(
     purge_expired_messages_batch(&state, Some(auth.user_id)).await;
 
     match sqlx::query(
-        r#"SELECT id, from_user, to_user, message, message_ciphertext, message_nonce, encryption_key_id,
+        r#"SELECT id, from_user, to_user, patient_id, message, message_ciphertext, message_nonce, encryption_key_id,
                   e2e_algorithm, e2e_ciphertext, e2e_nonce, e2e_salt,
                   sender_key_fingerprint, recipient_key_fingerprint,
                   is_read, read_at, created_at, expires_at, client_message_id,
@@ -1404,6 +1464,7 @@ async fn get_conversation(
                         "id": r.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
                         "from_user": r.try_get::<Uuid, _>("from_user").unwrap_or_else(|_| Uuid::nil()),
                         "to_user": r.try_get::<Uuid, _>("to_user").unwrap_or_else(|_| Uuid::nil()),
+                        "patient_id": r.try_get::<Option<Uuid>, _>("patient_id").ok().flatten(),
                         "message": message_text,
                         "is_e2e": is_e2e,
                         "e2e_algorithm": r.try_get::<Option<String>, _>("e2e_algorithm").unwrap_or_default(),
@@ -1459,6 +1520,8 @@ async fn get_conversation(
 #[derive(Deserialize)]
 struct SendReq {
     message: Option<String>,
+    #[serde(default)]
+    patient_id: Option<Uuid>,
     client_message_id: Option<Uuid>,
     expires_in_seconds: Option<i64>,
     e2e_algorithm: Option<String>,
@@ -1523,6 +1586,7 @@ async fn send_message(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(user_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(body): Json<SendReq>,
 ) -> axum::response::Response {
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
@@ -1534,10 +1598,18 @@ async fn send_message(
             "End-to-end chat encryption has been retired",
         );
     }
-    let chat_patient_id = match ensure_message_peer_write_access(&state, &auth, user_id).await {
-        Ok(pid) => pid,
-        Err(resp) => return resp,
+    let explicit_patient_id = match body.patient_id {
+        Some(id) => Some(id),
+        None => match parse_header_patient_id(&headers) {
+            Ok(id) => id,
+            Err(resp) => return resp,
+        },
     };
+    let chat_patient_id =
+        match ensure_message_peer_write_access(&state, &auth, user_id, explicit_patient_id).await {
+            Ok(pid) => pid,
+            Err(resp) => return resp,
+        };
 
     let trimmed_message = body
         .message
@@ -1648,13 +1720,15 @@ async fn send_message(
             "e2e" => "false"
         )
         .increment(1);
-        create_message_notification(&state, id, auth.user_id, user_id, false).await;
+        create_message_notification(&state, id, auth.user_id, user_id, false, chat_patient_id)
+            .await;
         publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
         publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
     }
     Json(serde_json::json!({
         "ok": true,
         "id": id,
+        "patient_id": chat_patient_id,
         "created_at": created_at.to_rfc3339(),
         "expires_at": expires_at.map(|value| value.to_rfc3339()),
         "client_message_id": client_message_id,
@@ -2509,11 +2583,12 @@ async fn convert_attachment_from_e2e(
 }
 
 /// Upload a file attachment (multipart/form-data).
-/// Fields: `file` (required), `message` (optional text).
+/// Fields: `file` (required), `message` (optional text), `patient_id` (optional UUID).
 async fn upload_file(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
     Path(user_id): Path<Uuid>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> axum::response::Response {
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
@@ -2527,6 +2602,7 @@ async fn upload_file(
     let mut has_any_e2e_upload_field = false;
     let mut client_message_id: Option<Uuid> = None;
     let mut expires_in_seconds: Option<i64> = None;
+    let mut requested_patient_id: Option<Uuid> = None;
 
     while let Some(field) = match multipart.next_field().await {
         Ok(field) => field,
@@ -2557,6 +2633,19 @@ async fn upload_file(
                     let trimmed = text.trim().to_string();
                     if !trimmed.is_empty() {
                         message_text = Some(trimmed);
+                    }
+                }
+            }
+            "patient_id" => {
+                if let Ok(text) = field.text().await {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        match Uuid::parse_str(trimmed) {
+                            Ok(id) => requested_patient_id = Some(id),
+                            Err(_) => {
+                                return err(StatusCode::BAD_REQUEST, "Invalid patient selection");
+                            }
+                        }
                     }
                 }
             }
@@ -2603,10 +2692,18 @@ async fn upload_file(
         );
     }
 
-    let chat_patient_id = match ensure_message_peer_write_access(&state, &auth, user_id).await {
-        Ok(pid) => pid,
-        Err(resp) => return resp,
+    let explicit_patient_id = match requested_patient_id {
+        Some(id) => Some(id),
+        None => match parse_header_patient_id(&headers) {
+            Ok(id) => id,
+            Err(resp) => return resp,
+        },
     };
+    let chat_patient_id =
+        match ensure_message_peer_write_access(&state, &auth, user_id, explicit_patient_id).await {
+            Ok(pid) => pid,
+            Err(resp) => return resp,
+        };
 
     let data = match file_data {
         Some(d) if !d.is_empty() => d,
@@ -2643,7 +2740,7 @@ async fn upload_file(
 
     if let Some(client_id) = client_message_id {
         match sqlx::query(
-            r#"SELECT id, created_at, expires_at,
+            r#"SELECT id, patient_id, created_at, expires_at,
                       attachment_key, attachment_filename, attachment_mime, attachment_size,
                       attachment_e2e_algorithm
                  FROM direct_messages
@@ -2662,6 +2759,7 @@ async fn upload_file(
                 return Json(json!({
                     "ok": true,
                     "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
+                    "patient_id": row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten(),
                     "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|value| value.to_rfc3339()).unwrap_or_default(),
                     "expires_at": row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at").ok().flatten().map(|value| value.to_rfc3339()),
                     "client_message_id": client_id,
@@ -2899,11 +2997,11 @@ async fn upload_file(
     )
     .increment(1);
 
-    create_message_notification(&state, id, auth.user_id, user_id, true).await;
+    create_message_notification(&state, id, auth.user_id, user_id, true, chat_patient_id).await;
     publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
     publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
     Json(serde_json::json!({
-        "ok": true, "id": id, "created_at": created_at.to_rfc3339(),
+        "ok": true, "id": id, "patient_id": chat_patient_id, "created_at": created_at.to_rfc3339(),
         "expires_at": expires_at.map(|value| value.to_rfc3339()),
         "client_message_id": client_message_id,
         "duplicate": false,
@@ -3152,16 +3250,28 @@ async fn mark_conversation_read(
         }
     };
     let notifications_marked_read = match sqlx::query(
-        "UPDATE user_notifications
-         SET is_read = true
-         WHERE user_id = $1
-           AND entity_type = 'message_peer'
-           AND entity_id = $2
-           AND kind IN ('direct_message', 'direct_message_attachment')
-           AND NOT is_read",
+        r#"UPDATE user_notifications n
+           SET is_read = true
+           WHERE n.user_id = $1
+             AND n.entity_type = 'message_peer'
+             AND n.entity_id = $2
+             AND n.kind IN ('direct_message', 'direct_message_attachment')
+             AND NOT n.is_read
+             AND (
+                 $3::uuid IS NULL
+                 OR COALESCE(
+                     n.patient_id,
+                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                 ) IS NULL
+                 OR COALESCE(
+                     n.patient_id,
+                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                 ) = $3
+             )"#,
     )
     .bind(auth.user_id)
     .bind(user_id)
+    .bind(patient_scope)
     .execute(&mut *tx)
     .await
     {
@@ -3251,14 +3361,26 @@ async fn mark_all_conversations_read(
         }
     };
     let notifications_marked_read = match sqlx::query(
-        r#"UPDATE user_notifications
+        r#"UPDATE user_notifications n
            SET is_read = true
-           WHERE user_id = $1
-             AND entity_type = 'message_peer'
-             AND kind IN ('direct_message', 'direct_message_attachment')
-             AND NOT is_read"#,
+           WHERE n.user_id = $1
+             AND n.entity_type = 'message_peer'
+             AND n.kind IN ('direct_message', 'direct_message_attachment')
+             AND NOT n.is_read
+             AND (
+                 $2::uuid IS NULL
+                 OR COALESCE(
+                     n.patient_id,
+                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                 ) IS NULL
+                 OR COALESCE(
+                     n.patient_id,
+                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                 ) = $2
+             )"#,
     )
     .bind(auth.user_id)
+    .bind(patient_scope)
     .execute(&mut *tx)
     .await
     {
@@ -3531,14 +3653,55 @@ async fn has_explicit_patient_deny(
     })
 }
 
-async fn resolve_shared_active_patient_for_staff_and_portal(
+#[allow(clippy::result_large_err)]
+fn parse_header_patient_id(headers: &HeaderMap) -> Result<Option<Uuid>, axum::response::Response> {
+    let Some(value) = headers.get("x-patient-id") else {
+        return Ok(None);
+    };
+    let raw = value
+        .to_str()
+        .map(str::trim)
+        .map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid patient selection"))?;
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    Uuid::parse_str(raw)
+        .map(Some)
+        .map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid patient selection"))
+}
+
+struct SharedChatPatient {
+    id: Uuid,
+    name: String,
+    patient_id: Option<String>,
+}
+
+fn shared_patients_json(patients: &[SharedChatPatient]) -> Value {
+    Value::Array(
+        patients
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "patient_id": p.patient_id,
+                })
+            })
+            .collect(),
+    )
+}
+
+async fn load_shared_active_patients_for_staff_and_portal(
     state: &AppState,
     staff_auth: &AuthUser,
     patient_user_id: Uuid,
-) -> Result<Option<Uuid>, axum::response::Response> {
+) -> Result<Vec<SharedChatPatient>, axum::response::Response> {
     let today = crate::app_time::today();
-    let candidate_patients: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT DISTINCT guardian.patient_id
+    let rows = sqlx::query(
+        r#"SELECT DISTINCT
+                  p.id,
+                  BTRIM(concat_ws(' ', p.first_name, p.last_name)) AS name,
+                  p.patient_id AS patient_code
            FROM patient_assignments guardian
            JOIN patient_assignments staff
              ON staff.patient_id = guardian.patient_id
@@ -3555,7 +3718,7 @@ async fn resolve_shared_active_patient_for_staff_and_portal(
                  AND p.birth_date IS NOT NULL
                  AND (p.birth_date + INTERVAL '18 years')::date <= $3
              )
-           ORDER BY guardian.patient_id"#,
+           ORDER BY p.id"#,
     )
     .bind(patient_user_id)
     .bind(staff_auth.user_id)
@@ -3570,19 +3733,61 @@ async fn resolve_shared_active_patient_for_staff_and_portal(
         )
     })?;
 
-    // Prefer the caller's selected patient when explicitly specified and accessible.
-    if let Some(selected) = staff_auth.selected_patient_id
-        && candidate_patients.contains(&selected)
-        && super::patients::has_patient_access(state, staff_auth, selected).await?
-    {
-        return Ok(Some(selected));
-    }
-    for patient_id in candidate_patients {
-        if super::patients::has_patient_access(state, staff_auth, patient_id).await? {
-            return Ok(Some(patient_id));
+    let mut accessible = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil());
+        if id.is_nil() {
+            continue;
+        }
+        if super::patients::has_patient_access(state, staff_auth, id).await? {
+            accessible.push(SharedChatPatient {
+                id,
+                name: row.try_get::<String, _>("name").unwrap_or_default(),
+                patient_id: row
+                    .try_get::<Option<String>, _>("patient_code")
+                    .ok()
+                    .flatten(),
+            });
         }
     }
-    Ok(None)
+    Ok(accessible)
+}
+
+async fn resolve_shared_active_patient_for_staff_and_portal(
+    state: &AppState,
+    staff_auth: &AuthUser,
+    patient_user_id: Uuid,
+    explicit_patient_id: Option<Uuid>,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    let shared =
+        load_shared_active_patients_for_staff_and_portal(state, staff_auth, patient_user_id)
+            .await?;
+    if shared.is_empty() {
+        return Ok(None);
+    }
+
+    if let Some(requested) = explicit_patient_id.or(staff_auth.selected_patient_id) {
+        if shared.iter().any(|patient| patient.id == requested) {
+            return Ok(Some(requested));
+        }
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "You cannot exchange messages for this patient",
+        ));
+    }
+
+    if shared.len() == 1 {
+        return Ok(Some(shared[0].id));
+    }
+
+    Err((
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "error": "patient_context_required",
+            "message": "Select which patient this message belongs to"
+        })),
+    )
+        .into_response())
 }
 
 async fn can_message_known_peer(
@@ -3628,9 +3833,9 @@ async fn can_message_known_peer(
             return Ok(false);
         }
         return Ok(
-            resolve_shared_active_patient_for_staff_and_portal(state, auth, peer_id)
+            !load_shared_active_patients_for_staff_and_portal(state, auth, peer_id)
                 .await?
-                .is_some(),
+                .is_empty(),
         );
     }
 
@@ -3663,6 +3868,7 @@ async fn ensure_message_peer_write_access(
     state: &AppState,
     auth: &AuthUser,
     peer_id: Uuid,
+    explicit_patient_id: Option<Uuid>,
 ) -> Result<Option<Uuid>, axum::response::Response> {
     let Some((_, peer_role)) = load_active_peer(state, peer_id).await? else {
         return Err(err(StatusCode::NOT_FOUND, "Chat peer not found"));
@@ -3676,7 +3882,13 @@ async fn ensure_message_peer_write_access(
     let patient_id = if auth.role == Role::Patient {
         Some(resolve_self_patient_id(state, auth).await?)
     } else if peer_role == Role::Patient {
-        resolve_shared_active_patient_for_staff_and_portal(state, auth, peer_id).await?
+        resolve_shared_active_patient_for_staff_and_portal(
+            state,
+            auth,
+            peer_id,
+            explicit_patient_id,
+        )
+        .await?
     } else {
         None
     };

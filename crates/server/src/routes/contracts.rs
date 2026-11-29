@@ -740,11 +740,15 @@ fn normalized_quote_line_signatures(
     signatures
 }
 
-fn stored_quote_line_signatures(value: &Value) -> Option<Vec<String>> {
+fn stored_quote_line_signatures(value: &Value) -> Option<(Vec<String>, bool)> {
     let items = value.as_array()?;
     let mut signatures = Vec::with_capacity(items.len());
+    let mut has_tax_profile = false;
     for item in items {
         let item = item.as_object()?;
+        if item.contains_key("tax_profile_id") {
+            has_tax_profile = true;
+        }
         let tax_profile_id = item
             .get("tax_profile_id")
             .and_then(Value::as_str)
@@ -760,14 +764,14 @@ fn stored_quote_line_signatures(value: &Value) -> Option<Vec<String>> {
         ));
     }
     signatures.sort();
-    Some(signatures)
+    Some((signatures, has_tax_profile))
 }
 
 fn quote_lines_match_persisted(value: &Value, persisted: &[QuoteLineItem]) -> bool {
-    let Some(stored) = stored_quote_line_signatures(value) else {
+    let Some((stored, has_tax_profile)) = stored_quote_line_signatures(value) else {
         return false;
     };
-    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted, true)
+    !stored.is_empty() && stored == normalized_quote_line_signatures(persisted, has_tax_profile)
 }
 
 /// The quote lines with what invoices bill of them and what a final invoice
@@ -7065,5 +7069,14 @@ mod tests {
             !quote_lines_match_persisted(&stored_a, &items_b),
             "changing between 0% tax profiles must mark the quote line as changed"
         );
+
+        // Legacy / seeded stored JSON without the `tax_profile_id` key still
+        // matches persisted order lines that carry a tax profile.
+        let mut legacy = stored_a.clone();
+        legacy.as_array_mut().unwrap().iter_mut().for_each(|item| {
+            item.as_object_mut().unwrap().remove("tax_profile_id");
+        });
+        assert!(quote_lines_match_persisted(&legacy, &items_a));
+        assert!(quote_lines_match_persisted(&legacy, &items_b));
     }
 }

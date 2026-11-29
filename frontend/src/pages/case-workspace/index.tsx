@@ -188,6 +188,7 @@ function CaseWorkspaceContent() {
   }
 
   useEffect(() => {
+    setPatient(null);
     if (!activePatientId) return;
     const controller = new AbortController();
     const { signal } = controller;

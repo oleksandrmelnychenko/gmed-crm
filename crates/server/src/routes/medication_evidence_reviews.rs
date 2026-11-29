@@ -105,6 +105,15 @@ async fn create_ai_analysis(
     if let Some(response) = authorize(&state, &auth, patient_id).await {
         return response;
     }
+    if let Err(response) = crate::routes::patients::ensure_patient_processing_allows(
+        &state,
+        patient_id,
+        "medication AI analysis",
+    )
+    .await
+    {
+        return response;
+    }
     let capability = state.medication_ai.capability();
     audit_context.set_entity("patient", patient_id);
     audit_context.set_action("create_medication_ai_analysis");
@@ -190,6 +199,15 @@ async fn retry_ai_analysis(
     if let Some(response) = authorize(&state, &auth, patient_id).await {
         return response;
     }
+    if let Err(response) = crate::routes::patients::ensure_patient_processing_allows(
+        &state,
+        patient_id,
+        "medication AI analysis retry",
+    )
+    .await
+    {
+        return response;
+    }
     audit_context.set_entity("patient", patient_id);
     audit_context.set_action("retry_medication_ai_analysis");
     audit_context.set_context(json!({"review_id": review_id}));
@@ -240,6 +258,15 @@ async fn create(
     Json(request): Json<CreateReviewRequest>,
 ) -> axum::response::Response {
     if let Some(response) = authorize(&state, &auth, patient_id).await {
+        return response;
+    }
+    if let Err(response) = crate::routes::patients::ensure_patient_processing_allows(
+        &state,
+        patient_id,
+        "medication evidence review",
+    )
+    .await
+    {
         return response;
     }
     audit_context.set_entity("patient", patient_id);

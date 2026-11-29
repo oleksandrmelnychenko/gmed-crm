@@ -3262,24 +3262,6 @@ pub(crate) async fn update_my_representation(
                 json!({ "field": "custody" }),
             );
         }
-        // Prevent a co-parent (including rep1) from unilaterally stripping an
-        // active co-parent's guardian access by switching off joint custody (CAB-08).
-        if kind == AccessKind::Guardian
-            && next.custody() != before
-            && next.custody() != CUSTODY_JOINT
-            && representation.representatives.iter().any(|person| {
-                person.slot == Some(SLOT_REP2)
-                    && person.has_login()
-                    && !person.login_user_ids.contains(&auth.user_id)
-            })
-        {
-            return intake::coded(
-                StatusCode::CONFLICT,
-                "custody_other_parent_active",
-                "Another parent with active access is linked; GMED changes custody on proof",
-                json!({ "field": "custody" }),
-            );
-        }
         if next.custody() != before && next.custody() != CUSTODY_JOINT {
             removed.extend(
                 representation

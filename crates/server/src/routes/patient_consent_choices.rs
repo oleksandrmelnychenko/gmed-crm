@@ -82,13 +82,21 @@ fn not_found() -> Response {
 /// Who may read (`write = false`) or change the consent choices of a
 /// patient: CEO; Patient Manager with an active assignment; CEO Assistant
 /// reads. Everyone else — interpreters, Sales, Billing, Concierge, IT Admin —
-/// is refused, as for the patient's consent documents.
+/// is refused, as for the patient's consent documents. Explicit
+/// `staff_user_access_rules` DENY / ALLOW rules on the patient are enforced
+/// here (`patients::has_patient_access` + explicit `Patient::Edit`), while
+/// DSGVO Art. 18 processing restrictions are checked in `save_change` so
+/// Art. 7(3) withdrawals stay possible on restricted patients.
 async fn require_staff_access(
     state: &AppState,
     auth: &AuthUser,
     patient_id: Uuid,
     write: bool,
 ) -> Result<(), Response> {
+    use gmed_domain::access::resource_access::{
+        AccessCapability, ResourceAccessDecision, ResourceAccessRequest, ResourceType,
+    };
+
     let allowed: &[Role] = if write {
         &[Role::Ceo, Role::PatientManager]
     } else {
@@ -97,13 +105,42 @@ async fn require_staff_access(
     if !allowed.contains(&auth.role) {
         return Err(forbidden());
     }
-    if auth.role == Role::PatientManager {
-        let assigned =
-            crate::access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-                .await
-                .map_err(|error| failed(error, "check assignment"))?;
-        if !assigned {
-            return Err(forbidden());
+    if !crate::routes::patients::has_patient_access(state, auth, patient_id).await? {
+        return Err(forbidden());
+    }
+    if write && auth.role != Role::Ceo {
+        let decision = crate::access::resolve_explicit_resource_access(
+            &state.db,
+            auth.user_id,
+            auth.role,
+            ResourceAccessRequest {
+                resource_type: ResourceType::Patient,
+                resource_id: patient_id,
+                capability: AccessCapability::Edit,
+                is_medical: false,
+            },
+        )
+        .await
+        .map_err(|error| failed(error, "check patient edit access"))?;
+        match decision {
+            ResourceAccessDecision::Allow(_) => {}
+            ResourceAccessDecision::DenySystemBoundary | ResourceAccessDecision::Deny(_) => {
+                return Err(forbidden());
+            }
+            ResourceAccessDecision::NoExplicitRule => {
+                if crate::access::requires_patient_assignment(auth.role) {
+                    let assigned = crate::access::has_active_patient_assignment(
+                        &state.db,
+                        patient_id,
+                        auth.user_id,
+                    )
+                    .await
+                    .map_err(|error| failed(error, "check assignment"))?;
+                    if !assigned {
+                        return Err(forbidden());
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -326,7 +363,10 @@ async fn get_staff_state(
     .await
     {
         Ok(mut body) => {
-            body["can_edit"] = json!(matches!(auth.role, Role::Ceo | Role::PatientManager));
+            let can_edit = require_staff_access(&state, &auth, patient_id, true)
+                .await
+                .is_ok();
+            body["can_edit"] = json!(can_edit);
             Json(body).into_response()
         }
         Err(error) => failed(error, "load consent choices"),
@@ -616,6 +656,16 @@ async fn save_change(
     }
     let withdraws_only = loaded.requested.is_some()
         && patient::only_withdraws(&choices, &recipients, &before_choices, &before_recipients);
+    // Art. 18 / Art. 17 DSGVO: adding new consents or trusted recipients is
+    // blocked while the patient record is processing-restricted or anonymised;
+    // pure withdrawals under Art. 7(3) DSGVO remain allowed.
+    if !withdraws_only
+        && let Err(response) =
+            crate::routes::patients::ensure_patient_processing_not_restricted(state, patient_id)
+                .await
+    {
+        return response;
+    }
     // Adding a person or a scope needs the explicit consent to the named
     // persons; a removal keeps the earlier decision for the rest.
     if choices.named_recipients && !withdraws_only && !body.consent_given {

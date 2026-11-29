@@ -3313,9 +3313,7 @@ async fn can_access_case_subject(
     patient_id: Option<Uuid>,
     lead_id: Option<Uuid>,
 ) -> Result<bool, axum::response::Response> {
-    // The CEO Assistant reads every case, read-only (owner decision
-    // 2026-10-11, QA final-C S3-C5): only the read routes admit the role.
-    if auth.role.has_full_access() || auth.role == Role::CeoAssistant {
+    if auth.role.has_full_access() {
         return Ok(true);
     }
 
@@ -3352,13 +3350,18 @@ async fn can_access_case_subject(
     };
 
     // A patient-bound case always needs current patient access (assignment and
-    // explicit per-user rules): being the case manager does not outlive a
-    // revoked assignment. The manager shortcut stays for lead-bound cases only.
+    // explicit per-user rules, including for CEO Assistant): being the case
+    // manager does not outlive a revoked assignment or explicit DENY rule.
     if let Some(patient_id) = patient_id {
         return crate::routes::patients::has_patient_access(state, auth, patient_id).await;
     }
 
     if lead_id.is_some() {
+        // The CEO Assistant reads lead-only cases read-only (only the read
+        // routes admit the role).
+        if auth.role == Role::CeoAssistant {
+            return Ok(true);
+        }
         let manager_id = match manager_id {
             Some(value) => value,
             None => sqlx::query_scalar::<_, Uuid>("SELECT manager_id FROM cases WHERE id = $1")

@@ -125,14 +125,15 @@ function user(overrides: Partial<AdminUserActionTarget> = {}): AdminUserActionTa
 }
 
 describe("admin users page model", () => {
-  it("offers the ceo role only to holders of users.manage_ceo", () => {
+  it("offers the ceo and ceo_assistant roles only to holders of users.manage_ceo", () => {
     expect(getAssignableAdminUserRoles(true)).toEqual(
       ADMIN_USER_ROLE_KEYS.filter((role) => role !== "patient"),
     );
     const itAdminRoles = getAssignableAdminUserRoles(false);
     expect(itAdminRoles).not.toContain("ceo");
+    expect(itAdminRoles).not.toContain("ceo_assistant");
     expect(itAdminRoles).toEqual(
-      ADMIN_USER_ROLE_KEYS.filter((role) => role !== "ceo" && role !== "patient"),
+      ADMIN_USER_ROLE_KEYS.filter((role) => role !== "ceo" && role !== "ceo_assistant" && role !== "patient"),
     );
   });
 
@@ -175,35 +176,39 @@ describe("admin users page model", () => {
     ).toBe("No portal to staff");
   });
 
-  it("keeps CEO rows read-only for the technical admin", () => {
-    const ceoRow = user({ role: "ceo", locked_until: "2999-01-01T00:00:00Z", active_sessions: 2, totp_enrolled: true });
-    const forItAdmin = getAdminUserActions(ceoRow, { canManageCeo: false, currentUserId: "it-admin" });
-    expect(forItAdmin).toMatchObject({
-      canManage: false,
-      canEdit: false,
-      canUnlock: false,
-      canRevokeSessions: false,
-      canResetTotp: false,
-      canDeactivate: false,
-      canActivate: false,
-      isLocked: true,
-    });
-    const forCeo = getAdminUserActions(ceoRow, { canManageCeo: true, currentUserId: "other-ceo" });
-    expect(forCeo).toMatchObject({
-      canManage: true,
-      canEdit: true,
-      canUnlock: true,
-      canRevokeSessions: true,
-      canResetTotp: true,
-      canDeactivate: true,
-      canActivate: false,
-    });
+  it("keeps CEO and CEO Assistant rows read-only for the technical admin", () => {
+    for (const role of ["ceo", "ceo_assistant"] as const) {
+      const protectedRow = user({ role, locked_until: "2999-01-01T00:00:00Z", active_sessions: 2, totp_enrolled: true });
+      const forItAdmin = getAdminUserActions(protectedRow, { canManageCeo: false, currentUserId: "it-admin" });
+      expect(forItAdmin, role).toMatchObject({
+        canManage: false,
+        canEdit: false,
+        canUnlock: false,
+        canRevokeSessions: false,
+        canResetTotp: false,
+        canDeactivate: false,
+        canActivate: false,
+        isLocked: true,
+      });
+      const forCeo = getAdminUserActions(protectedRow, { canManageCeo: true, currentUserId: "other-ceo" });
+      expect(forCeo, role).toMatchObject({
+        canManage: true,
+        canEdit: true,
+        canUnlock: true,
+        canRevokeSessions: true,
+        canResetTotp: true,
+        canDeactivate: true,
+        canActivate: false,
+      });
+    }
   });
 
-  it("leaves the CEO's sessions and pending logins to the CEO on the settings page", () => {
+  it("leaves the CEO's and CEO Assistant's sessions and pending logins to the CEO on the settings page", () => {
     expect(canManageAdminAccount("ceo", false)).toBe(false);
     expect(canManageAdminAccount("ceo", true)).toBe(true);
-    for (const role of ADMIN_USER_ROLE_KEYS.filter((key) => key !== "ceo" && key !== "patient")) {
+    expect(canManageAdminAccount("ceo_assistant", false)).toBe(false);
+    expect(canManageAdminAccount("ceo_assistant", true)).toBe(true);
+    for (const role of ADMIN_USER_ROLE_KEYS.filter((key) => key !== "ceo" && key !== "ceo_assistant" && key !== "patient")) {
       expect(canManageAdminAccount(role, false), role).toBe(true);
     }
   });
@@ -254,9 +259,13 @@ describe("admin users page model", () => {
     expect(over).toMatchObject({ isLoginPaused: false, canUnlock: false });
   });
 
-  it("never offers self-deactivation and offers activation for inactive rows", () => {
-    const self = getAdminUserActions(user({ id: "me" }), { canManageCeo: true, currentUserId: "me" });
+  it("never offers self-deactivation or self-unlock and offers activation for inactive rows", () => {
+    const self = getAdminUserActions(
+      user({ id: "me", locked_until: "2999-01-01T00:00:00Z", login_paused_until: "2999-01-01T00:00:00Z" }),
+      { canManageCeo: true, currentUserId: "me" },
+    );
     expect(self.canDeactivate).toBe(false);
+    expect(self.canUnlock).toBe(false);
     const inactive = getAdminUserActions(user({ is_active: false }), { canManageCeo: false, currentUserId: "me" });
     expect(inactive.canDeactivate).toBe(false);
     expect(inactive.canActivate).toBe(true);
@@ -268,6 +277,9 @@ describe("admin users page model", () => {
     ).toBe("Last CEO is protected");
     expect(
       describeAdminUserError({ status: 403, message: "Forbidden" }, guardMessages, "ceo"),
+    ).toBe("Only the CEO manages CEO accounts");
+    expect(
+      describeAdminUserError({ status: 403, message: "Forbidden" }, guardMessages, "ceo_assistant"),
     ).toBe("Only the CEO manages CEO accounts");
     expect(
       describeAdminUserError({ status: 403, message: "Forbidden" }, guardMessages, "billing"),

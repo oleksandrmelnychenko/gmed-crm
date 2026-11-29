@@ -18,6 +18,7 @@ export type SentMessageReceipt = {
   created_at: string;
   expires_at?: string | null;
   client_message_id?: string | null;
+  patient_id?: string | null;
   duplicate?: boolean;
 };
 
@@ -40,6 +41,9 @@ function parseSentMessageReceipt(value: unknown): SentMessageReceipt {
     (value.client_message_id !== undefined &&
       value.client_message_id !== null &&
       typeof value.client_message_id !== "string") ||
+    (value.patient_id !== undefined &&
+      value.patient_id !== null &&
+      typeof value.patient_id !== "string") ||
     (value.duplicate !== undefined && typeof value.duplicate !== "boolean")
   ) {
     throw new Error("Invalid message delivery receipt");

@@ -79,11 +79,15 @@ export type PasswordChangeErrorKey =
   | "account_password_error_invalid_current"
   | "account_password_error_reused"
   | "account_password_error_policy"
+  | "account_password_error_too_many_attempts"
   | "account_password_error_generic";
 
 /** Maps the `PUT /me/password` failure to a translation key. */
 export function mapPasswordChangeError(error: unknown): PasswordChangeErrorKey {
   if (error instanceof ApiRequestError) {
+    if (error.status === 429 || error.code === "too_many_attempts" || error.code === "rate_limited") {
+      return "account_password_error_too_many_attempts";
+    }
     if (error.code === "invalid_current_password") return "account_password_error_invalid_current";
     if (error.code === "password_policy") {
       return /used recently/i.test(error.message)

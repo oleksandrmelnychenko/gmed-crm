@@ -430,6 +430,26 @@ pub(crate) async fn resolve_review(
         }
     };
     authorized_request(&state, &auth, id, true).await?;
+    if next_status == "completed" {
+        if let Some(block) = crate::sanctions::gate::check_signature_review_accept(&state, id)
+            .await
+            .map_err(db_error)?
+        {
+            return Err(block.response());
+        }
+        let may_start = auth.role != gmed_domain::role::Role::CeoAssistant;
+        if let Some(response) = crate::risk::gate::check_signature_review_accept(
+            &state,
+            id,
+            Some(auth.user_id),
+            may_start,
+        )
+        .await
+        .map_err(db_error)?
+        {
+            return Err(response);
+        }
+    }
 
     let mut tx = state.db.begin().await.map_err(db_error)?;
     let updated = sqlx::query(

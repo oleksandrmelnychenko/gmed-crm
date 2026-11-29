@@ -168,7 +168,6 @@ services:
     container_name: gmed-node-exporter
     restart: unless-stopped
     pid: host
-    network_mode: host   # so it reports the HOST's network/IP, not the container's
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
@@ -181,7 +180,7 @@ services:
       - '--path.sysfs=/host/sys'
       - '--path.rootfs=/rootfs'
       - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
-      - '--web.listen-address=${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9100'
+      - '--web.listen-address=:9100'
 
 volumes:
   prometheus_data:

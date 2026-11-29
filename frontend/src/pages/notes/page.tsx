@@ -33,6 +33,7 @@ type NoteAttachment = {
   file_name: string;
   mime_type: string;
   file_size: number;
+  uploaded_by?: string;
   uploaded_by_name: string;
   created_at: string;
 };
@@ -103,6 +104,7 @@ export const NOTES_COPY = {
     errorConflict: "Die Notiz wurde inzwischen von jemand anderem geändert. Bitte neu laden.",
     errorReadOnly: "Ihre Rolle kann Notizen nur lesen.",
     archiveAuthorOnly: "Archivieren können nur die Person, die die Notiz angelegt hat, und der CEO.",
+    attachmentDeleteForbidden: "Anhänge können nur die hochladende Person, die Autor:in der Notiz oder der CEO entfernen.",
     viewActive: "Aktuell",
     viewArchive: "Archiv",
     restore: "Wiederherstellen",
@@ -148,6 +150,7 @@ export const NOTES_COPY = {
     errorConflict: "Заметку тем временем изменил другой сотрудник. Обновите страницу.",
     errorReadOnly: "Ваша роль может только просматривать заметки.",
     archiveAuthorOnly: "Архивировать заметку может только её автор или CEO.",
+    attachmentDeleteForbidden: "Удалять вложения может только загрузивший файл сотрудник, автор заметки или CEO.",
     viewActive: "Текущие",
     viewArchive: "Архив",
     restore: "Восстановить",
@@ -224,6 +227,8 @@ export function noteErrorMessage(error: unknown, labels: NotesCopy): string {
       return labels.errorReadOnly;
     case "note_archive_author_only":
       return labels.archiveAuthorOnly;
+    case "note_attachment_delete_forbidden":
+      return labels.attachmentDeleteForbidden;
     case "Note not found":
     case "Attachment not found":
       return labels.errorNotFound;
@@ -254,6 +259,8 @@ export function InternalNotesPage() {
   const { lang, t } = useLang();
   const { user } = useAuth();
   const labels = NOTES_COPY[lang];
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
   const roleName = useCallback(
     (role: string) => {
       const label = (t as unknown as Record<string, unknown>)[`role_${role}`];
@@ -310,11 +317,11 @@ export function InternalNotesPage() {
         return rows[0]?.id ?? null;
       });
     } catch (loadError) {
-      setError(noteErrorMessage(loadError, labels));
+      setError(noteErrorMessage(loadError, labelsRef.current));
     } finally {
       setLoading(false);
     }
-  }, [labels, view]);
+  }, [view]);
 
   useEffect(() => {
     void loadNotes();
@@ -340,12 +347,12 @@ export function InternalNotesPage() {
         setDraftVisibility(note.visibility ?? "staff");
       })
       .catch((loadError) => {
-        if (!cancelled) setError(noteErrorMessage(loadError, labels));
+        if (!cancelled) setError(noteErrorMessage(loadError, labelsRef.current));
       });
     return () => {
       cancelled = true;
     };
-  }, [labels, selectedId, view]);
+  }, [selectedId, view]);
 
   const visibleNotes = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
@@ -684,7 +691,7 @@ export function InternalNotesPage() {
                           <p className="text-xs text-muted-foreground">{formatSize(attachment.file_size)} · {attachment.uploaded_by_name}</p>
                         </div>
                         <Button type="button" size="icon-sm" variant="ghost" title={attachment.file_name} onClick={() => void downloadApiFile(`/internal-notes/${activeNote.id}/attachments/${attachment.id}/download`, attachment.file_name)}><Download /></Button>
-                        {readOnly ? null : <Button type="button" size="icon-sm" variant="ghost" title={labels.deleteFile} disabled={uploading} onClick={() => void deleteAttachment(attachment)}><Trash2 /></Button>}
+                        {!readOnly && (canManage || (Boolean(user?.id) && attachment.uploaded_by === user?.id)) ? <Button type="button" size="icon-sm" variant="ghost" title={labels.deleteFile} disabled={uploading} onClick={() => void deleteAttachment(attachment)}><Trash2 /></Button> : null}
                       </div>
                     ))}
                     {activeNote.attachments.length === 0 ? <p className="px-3 py-5 text-center text-sm text-muted-foreground">{labels.allowedFiles}</p> : null}

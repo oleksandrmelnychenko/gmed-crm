@@ -94,8 +94,16 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const activeContextRef = useRef<{ open: boolean; documentId: string | null }>({ open, documentId });
+  activeContextRef.current = { open, documentId };
+  const translateSeqRef = useRef(0);
+  const saveSeqRef = useRef(0);
 
   useEffect(() => {
+    translateSeqRef.current += 1;
+    saveSeqRef.current += 1;
+    setBusy(null);
+    setTranslations([]);
     if (!open || !documentId) return;
     let active = true;
     setError("");
@@ -143,6 +151,8 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
       });
     return () => {
       active = false;
+      translateSeqRef.current += 1;
+      saveSeqRef.current += 1;
       if (previewUrlRef.current) {
         revokeDocumentPreviewObjectUrl(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -168,19 +178,26 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         : "";
 
   async function handleTranslate() {
-    if (!documentId) return;
+    if (!documentId || busy !== null) return;
     if (sourceLanguage && sourceLanguage === targetLanguage) {
       setError(tx("Исходный и целевой языки должны отличаться.", "Ausgangs- und Zielsprache müssen sich unterscheiden."));
       return;
     }
+    const requestDocumentId = documentId;
+    const seq = ++translateSeqRef.current;
+    const isCurrent = () =>
+      translateSeqRef.current === seq &&
+      activeContextRef.current.open &&
+      activeContextRef.current.documentId === requestDocumentId;
     setBusy("translate");
     setError("");
     setNotice("");
     try {
-      const result = await previewDocumentTranslation(documentId, {
+      const result = await previewDocumentTranslation(requestDocumentId, {
         source_language: sourceLanguage || null,
         target_language: targetLanguage,
       });
+      if (!isCurrent()) return;
       setSourceText(result.source_text);
       setTranslatedText(result.translated_text);
       setDraftProvider("local");
@@ -195,18 +212,25 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         ),
       );
     } catch (nextError) {
+      if (!isCurrent()) return;
       setError(
         nextError instanceof Error
           ? nextError.message
           : tx("Не удалось получить перевод.", "Die Übersetzung konnte nicht erstellt werden."),
       );
     } finally {
-      setBusy(null);
+      if (isCurrent()) setBusy(null);
     }
   }
 
   async function handleSave() {
-    if (!documentId || !translatedText.trim()) return;
+    if (busy !== null || !documentId || !translatedText.trim()) return;
+    const requestDocumentId = documentId;
+    const seq = ++saveSeqRef.current;
+    const isCurrent = () =>
+      saveSeqRef.current === seq &&
+      activeContextRef.current.open &&
+      activeContextRef.current.documentId === requestDocumentId;
     setBusy("save");
     setError("");
     setNotice("");
@@ -215,18 +239,20 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
         await renderDocumentTranslationPdf(editing.translatedDocumentId, {
           translated_text: translatedText.trim(),
         });
+        if (!isCurrent()) return;
         setSavedText(translatedText.trim());
         onSaved?.();
         onOpenChange(false);
         return;
       }
-      const saved = await createDocumentTranslation(documentId, {
+      const saved = await createDocumentTranslation(requestDocumentId, {
         source_language: sourceLanguage || null,
         target_language: targetLanguage,
         source_text: sourceText.trim() || null,
         translated_text: translatedText.trim(),
         provider: draftProvider,
       });
+      if (!isCurrent()) return;
       setTranslations((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setSavedText(translatedText.trim());
       onSaved?.(saved);
@@ -234,13 +260,14 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
       // dialog closes right away.
       onOpenChange(false);
     } catch (nextError) {
+      if (!isCurrent()) return;
       setError(
         nextError instanceof Error
           ? nextError.message
           : tx("Не удалось сохранить перевод.", "Die Übersetzung konnte nicht gespeichert werden."),
       );
     } finally {
-      setBusy(null);
+      if (isCurrent()) setBusy(null);
     }
   }
 
