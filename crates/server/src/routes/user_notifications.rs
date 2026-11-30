@@ -39,6 +39,14 @@ async fn effective_notification_patient_filter(
         let Some(pid) = crate::routes::me::resolve_linked_patient_id(state, auth).await? else {
             return Ok((true, Vec::new()));
         };
+        // A cabinet staff closed shows none of the patient's notifications
+        // (owner decision 2026-11-30).
+        if crate::routes::patient_portal_closure::gate_for(state, pid)
+            .await?
+            .is_closed()
+        {
+            return Ok((true, Vec::new()));
+        }
         return Ok((true, vec![pid]));
     }
     let today = crate::app_time::today();
@@ -54,6 +62,10 @@ async fn effective_notification_patient_filter(
                  pa.source = 'lead_guardian'
                  AND p.birth_date IS NOT NULL
                  AND p.birth_date <= ($2::date - INTERVAL '18 years')::date
+             )
+             AND NOT EXISTS (
+                 SELECT 1 FROM patient_portal_closures closure
+                 WHERE closure.patient_id = pa.patient_id
              )"#,
     )
     .bind(auth.user_id)

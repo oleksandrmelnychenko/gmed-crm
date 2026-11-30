@@ -74,6 +74,7 @@ pub mod patient_financials;
 pub mod patient_next_actions;
 pub mod patient_payer_summary;
 pub mod patient_portal_access;
+pub mod patient_portal_closure;
 pub mod patient_recommendations;
 pub mod patients;
 pub mod personnel;
@@ -141,6 +142,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(lead_contact_email_check::router())
         .merge(lead_portal_plan_requests::router())
         .merge(patient_portal_access::router())
+        .merge(patient_portal_closure::router())
         .merge(lead_payer::router())
         .merge(lead_parent_billing_role::router())
         .merge(lead_payer_link::router())

@@ -775,6 +775,17 @@ async fn can_receive_portal_event(
     auth: &AuthUser,
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
+    // A cabinet staff closed (owner decision 2026-11-30) hears only of the
+    // patient's own privacy requests and feedback and of announcements; the
+    // pages of kept items show their state on the next load.
+    if !matches!(event.entity_type.as_str(), "privacy_request" | "feedback")
+        && !event.event_type.starts_with("announcement")
+        && super::patient_portal_closure::gate_for_request(state, auth)
+            .await?
+            .is_closed()
+    {
+        return Ok(false);
+    }
     let addressed = event.target_user_ids.contains(&auth.user_id);
     let own_patient = async {
         let patient_id = event

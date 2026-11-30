@@ -784,6 +784,7 @@ async fn list_my_appointments(
              AND a.appointment_type <> 'internal'
              -- Only the plan released to the patient (owner decision 2026-11-02).
              AND a.portal_released_at IS NOT NULL
+             AND portal_item_visible(a.patient_id, 'appointment', a.id::text)
            ORDER BY CASE WHEN COALESCE(a.end_date, a.date) >= current_date THEN 0 ELSE 1 END,
                     CASE WHEN COALESCE(a.end_date, a.date) >= current_date THEN a.date END ASC,
                     CASE WHEN COALESCE(a.end_date, a.date) < current_date THEN a.date END DESC,
@@ -848,6 +849,8 @@ async fn list_my_appointment_requests(
            LEFT JOIN appointments converted ON converted.id = par.converted_appointment_id
            WHERE par.patient_id = $1
              AND par.requested_by = $2
+             -- A closed cabinet keeps a request only with its kept visit.
+             AND portal_item_visible(par.patient_id, 'appointment', par.converted_appointment_id::text)
            ORDER BY par.requested_at DESC"#,
     )
     .bind(patient_id)

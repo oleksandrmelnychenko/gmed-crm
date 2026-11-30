@@ -63,6 +63,7 @@ async fn list_my_translation_requests(
            WHERE dtr.patient_id = $1
              AND dtr.requested_by = $2
              AND dtr.request_source = 'patient_portal'
+             AND portal_item_visible(dtr.patient_id, 'document', dtr.document_id::text)
              AND (
                 -- Open requests stay visible to the patient who made them even
                 -- if the original document was un-shared meanwhile; the file

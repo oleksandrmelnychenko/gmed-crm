@@ -946,7 +946,8 @@ async fn list_my_recommendations(
     };
 
     match sqlx::query(sqlx::AssertSqlSafe::<&str>(&recommendation_select_sql(
-        "WHERE pr.patient_id = $1 AND pr.portal_visible = true",
+        "WHERE pr.patient_id = $1 AND pr.portal_visible = true \
+         AND portal_item_visible(pr.patient_id, 'recommendation', pr.id::text)",
     )))
     .bind(patient_id)
     .fetch_all(&state.db)

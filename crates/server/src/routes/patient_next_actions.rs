@@ -57,6 +57,32 @@ async fn list_my_next_actions(
         Err(resp) => return resp,
     }
 
+    // A closed cabinet (owner decision 2026-11-30) asks only about kept
+    // items; a tariff's question follows its order (filtered above).
+    let gate = match crate::routes::patient_portal_closure::gate_for(&state, patient_id).await {
+        Ok(gate) => gate,
+        Err(resp) => return resp,
+    };
+    if gate.is_closed() {
+        items.retain(|item| {
+            let entity_type = item
+                .get("entity_type")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let entity_id = item
+                .get("entity_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match entity_type {
+                "recommendation" | "appointment" | "document" | "invoice" => {
+                    gate.allows(entity_type, entity_id)
+                }
+                "service_package" => true,
+                _ => false,
+            }
+        });
+    }
+
     Json(json!({
         "items": items,
         "total": items.len(),
@@ -417,6 +443,7 @@ async fn load_package_actions(
              -- A package hidden from the portal asks the patient for nothing
              -- (QA 2026-10-31): `/me/subscriptions` does not list it either.
              AND psp.portal_visible = true
+             AND portal_item_visible(psp.patient_id, 'order', psp.order_id::text)
            GROUP BY psp.id, psp.package_id, sp.name, spi.id, spi.description,
                     spi.included_quantity, spi.requires_patient_approval
            HAVING COALESCE(bool_or(spc.approval_status = 'pending'), false)

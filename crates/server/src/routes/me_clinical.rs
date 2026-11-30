@@ -39,6 +39,27 @@ async fn get_my_clinical(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    // A closed cabinet (owner decision 2026-11-30) keeps only the sections
+    // staff left visible.
+    let gate = match super::patient_portal_closure::gate_for(&state, patient_id).await {
+        Ok(gate) => gate,
+        Err(resp) => return resp,
+    };
+    match portal_clinical_view(&state, patient_id).await {
+        Ok(mut view) => {
+            super::patient_portal_closure::apply_clinical_gate(&mut view, &gate);
+            Json(view).into_response()
+        }
+        Err(resp) => resp,
+    }
+}
+
+/// The medical record as the portal shows it (`GET /me/clinical`); the
+/// closing dialog of the patient card lists its non-empty sections.
+pub(crate) async fn portal_clinical_view(
+    state: &AppState,
+    patient_id: uuid::Uuid,
+) -> Result<Value, Response> {
     let today = chrono::Utc::now()
         .with_timezone(&chrono_tz::Europe::Berlin)
         .format("%Y-%m-%d")
@@ -66,10 +87,10 @@ async fn get_my_clinical(
         }
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my vital measurements");
-            return err(
+            return Err(err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load the medical record",
-            );
+            ));
         }
     };
     // The head of the record: the patient's own master data and the doctors
@@ -185,13 +206,13 @@ async fn get_my_clinical(
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my record head");
-            return err(
+            return Err(err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load the medical record",
-            );
+            ));
         }
     };
-    match super::patients::load_clinical_report_data(&state, patient_id, &today).await {
+    match super::patients::load_clinical_report_data(state, patient_id, &today).await {
         Ok(Some(data)) => {
             let mut view = patient_clinical_view(&data, &today);
             view["vitals_history"] = json!(vitals);
@@ -199,15 +220,18 @@ async fn get_my_clinical(
             view["doctors"] = json!(doctors);
             view["medication_list"] = json!(medication_list);
             view["lab_results"] = json!(lab_results);
-            Json(view).into_response()
+            Ok(view)
         }
-        Ok(None) => err(StatusCode::NOT_FOUND, "Linked patient record not found"),
+        Ok(None) => Err(err(
+            StatusCode::NOT_FOUND,
+            "Linked patient record not found",
+        )),
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my clinical record");
-            err(
+            Err(err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load the medical record",
-            )
+            ))
         }
     }
 }

@@ -122,6 +122,12 @@ fn build_app_inner(app_state: state::AppState) -> Router {
     // for staff only; innermost, a lead-only patient login reaches only its
     // request page and account (lead cabinet, owner decision 2026-10-03).
     let protected_routes = routes::protected_router()
+        // A cabinet staff closed (owner decision 2026-11-30) answers the
+        // portal paths of single items and new actions itself.
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            routes::patient_portal_closure::middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             app_state.clone(),
             routes::portal_subscription::middleware,

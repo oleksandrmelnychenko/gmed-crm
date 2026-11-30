@@ -254,6 +254,19 @@ async fn handle_messages_ws(
         {
             break;
         }
+        // A cabinet staff closed hears only of the kept conversations.
+        if auth.role == Role::Patient {
+            let peer = event
+                .get("peer_id")
+                .and_then(Value::as_str)
+                .and_then(|value| value.parse::<Uuid>().ok());
+            match super::patient_portal_closure::gate_for_request(&state, &auth).await {
+                Ok(gate) if !gate.is_closed() => {}
+                Ok(gate) if peer.is_some_and(|peer| gate.allows_id("chat", peer)) => {}
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
         if !send_before_expiry(
             &mut socket,
             WsMessage::Text(event.to_string().into()),
@@ -1249,6 +1262,8 @@ async fn list_conversations(
             FROM direct_messages
             WHERE (from_user = $1 OR to_user = $1)
               AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
+              -- A closed cabinet lists only the kept conversations.
+              AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', (CASE WHEN from_user = $1 THEN to_user ELSE from_user END)::text))
               AND deleted_at IS NULL
               AND redacted_at IS NULL
               AND (expires_at IS NULL OR expires_at > now())
@@ -3481,6 +3496,7 @@ async fn mark_all_conversations_read(
                read_at = COALESCE(read_at, now())
            WHERE to_user = $1
              AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
+             AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', from_user::text))
              AND NOT is_read
              AND deleted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())"#,
@@ -3501,6 +3517,7 @@ async fn mark_all_conversations_read(
            SET is_read = true
            WHERE n.user_id = $1
              AND n.entity_type = 'message_peer'
+             AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', n.entity_id::text))
              AND n.kind IN ('direct_message', 'direct_message_attachment')
              AND NOT n.is_read
              AND (
@@ -3999,7 +4016,11 @@ async fn can_message_known_peer(
         {
             return Ok(false);
         }
-        return Ok(true);
+        // A cabinet staff closed keeps only the conversations they left
+        // visible (owner decision 2026-11-30): no history, sending, files or
+        // unread counts with anybody else.
+        let gate = super::patient_portal_closure::gate_for(state, patient_id).await?;
+        return Ok(gate.allows_id("chat", peer_id));
     }
     if peer_role == Role::Patient {
         if !can_have_patient_chat(auth.role) {
@@ -4144,6 +4165,8 @@ async fn load_allowed_peer_rows(
                     'concierge'
                  )
                  AND ($3::text = '%%' OR u.name ILIKE $3)
+                 -- A closed cabinet offers only the kept conversations.
+                 AND portal_item_visible($1, 'chat', u.id::text)
                ORDER BY role_sort, u.name"#,
         )
         .bind(patient_id)

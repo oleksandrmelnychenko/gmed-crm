@@ -9429,6 +9429,7 @@ async fn list_my_followup_milestones(
            WHERE patient_id = $1
              AND status <> 'cancelled'
              AND phase IN ('closure', 'followup')
+             AND portal_item_visible(patient_id, 'order', id::text)
            ORDER BY updated_at DESC
            LIMIT 50"#,
     )

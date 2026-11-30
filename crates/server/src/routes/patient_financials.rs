@@ -428,6 +428,7 @@ async fn load_patient_settlement_ledger(
                         $5::boolean = false
                         OR (
                             invoice.portal_visible = true
+                            AND portal_item_visible(invoice.patient_id, 'invoice', invoice.id::text)
                             AND invoice.hide_amounts_from_patient = false
                             AND invoice.released_at IS NOT NULL
                         )
@@ -481,6 +482,9 @@ async fn load_patient_settlement_ledger(
                           AND package.package_id = $4
                           AND package.order_id = adjustment.order_id
                  ))
+                 -- A cabinet staff closed shows no account corrections.
+                 AND ($5::boolean = false
+                      OR portal_item_visible(adjustment.patient_id, 'balance_adjustment', adjustment.id::text))
            ), journal_paid AS (
                SELECT payment.invoice_id,
                       COALESCE(SUM(
@@ -1030,6 +1034,7 @@ async fn load_patient_account_statement(
                         $2::boolean = false
                         OR (
                             invoice.portal_visible = true
+                            AND portal_item_visible(invoice.patient_id, 'invoice', invoice.id::text)
                             AND invoice.status <> 'draft'
                         )
                  )
@@ -1195,6 +1200,7 @@ async fn load_patient_account_statement(
                     $6::boolean = false
                     OR (
                         invoice.portal_visible = true
+                        AND portal_item_visible(invoice.patient_id, 'invoice', invoice.id::text)
                         AND invoice.status <> 'draft'
                     )
              )
@@ -1497,6 +1503,7 @@ async fn load_patient_account_statement(
                     $7::boolean = false
                     OR (
                         invoice.portal_visible = true
+                        AND portal_item_visible(invoice.patient_id, 'invoice', invoice.id::text)
                         AND credit.portal_visible = true
                     )
              )

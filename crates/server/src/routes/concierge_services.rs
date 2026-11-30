@@ -627,6 +627,8 @@ async fn list_my_concierge_services(
              -- A service booked for a planned visit shows once the visit
              -- is released to the patient (owner decision 2026-11-02).
              AND (a.id IS NULL OR a.portal_released_at IS NOT NULL)
+             -- A closed cabinet shows the services of a kept order only.
+             AND portal_item_visible(cs.patient_id, 'order', cs.order_id::text)
            ORDER BY COALESCE(cs.starts_at, cs.created_at) DESC, cs.created_at DESC"#,
     )
     .bind(patient_id)

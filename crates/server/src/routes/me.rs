@@ -529,6 +529,7 @@ async fn list_my_document_alerts(
            WHERE d.patient_id = $1
              AND d.visibility = 'patient_visible'
              AND {PORTAL_CURRENT_DOCUMENT_SQL}
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
              AND EXISTS (
                  SELECT 1
                  FROM document_shares ds
@@ -607,6 +608,7 @@ async fn list_my_documents(
            WHERE d.patient_id = $2
              AND d.visibility = 'patient_visible'
              AND {PORTAL_CURRENT_DOCUMENT_SQL}
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
            ORDER BY COALESCE(ds.shared_at, d.updated_at) DESC"#
     )))
     .bind(auth.user_id)
@@ -682,6 +684,7 @@ async fn download_my_document(
              AND d.patient_id = $3
              AND d.visibility = 'patient_visible'
              AND {PORTAL_CURRENT_DOCUMENT_SQL}
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
            ORDER BY ds.shared_at DESC
            LIMIT 1"#
     )))
@@ -797,6 +800,7 @@ async fn confirm_my_document_release(
              AND d.patient_id = $3
              AND d.visibility = 'patient_visible'
              AND {PORTAL_CURRENT_DOCUMENT_SQL}
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
            RETURNING ds.id, ds.confirmed_at"#
     )))
     .bind(id)

@@ -38480,6 +38480,7 @@ async fn list_my_uploaded_documents(
            WHERE d.patient_id = $1
              AND d.uploaded_by = $2
              AND d.ursprung = 'patient_portal'
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
            ORDER BY d.created_at DESC"#,
     )
     .bind(patient_id)
@@ -38548,7 +38549,8 @@ async fn download_my_uploaded_document(
            WHERE id = $1
              AND patient_id = $2
              AND uploaded_by = $3
-             AND ursprung = 'patient_portal'"#,
+             AND ursprung = 'patient_portal'
+             AND portal_item_visible(patient_id, 'document', id::text)"#,
     )
     .bind(id)
     .bind(patient_id)

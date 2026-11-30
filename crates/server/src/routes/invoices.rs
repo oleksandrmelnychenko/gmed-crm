@@ -8649,6 +8649,7 @@ async fn list_my_invoices(
              -- release, never reached the patient.
              AND i.released_at IS NOT NULL
              AND i.portal_visible = true
+             AND portal_item_visible(i.patient_id, 'invoice', i.id::text)
              AND ($3::text IS NULL
                   OR invoice_display_status(i.status, i.total_gross, i.credited_amount) = $3)
            ORDER BY i.issued_at DESC, i.created_at DESC"#,

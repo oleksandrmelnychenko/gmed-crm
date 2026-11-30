@@ -2248,3 +2248,256 @@ async fn me_carries_the_idle_logout_minutes_the_ceo_set() {
         json_request(&app, "POST", path, &ceo, Some(json!({ "value": "120" }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+fn ids_of(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap_or_else(|| panic!("list expected: {list}"))
+        .iter()
+        .map(|item| item["id"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// The portal lists the closure test reads, with the number of entries each.
+async fn portal_counts(app: &axum::Router, bearer: &str) -> Vec<(&'static str, usize, Value)> {
+    let mut seen = Vec::new();
+    for path in [
+        "/api/v1/me/documents",
+        "/api/v1/me/invoices",
+        "/api/v1/me/appointments",
+        "/api/v1/me/recommendations",
+        "/api/v1/me/subscriptions",
+        "/api/v1/messages/conversations",
+        "/api/v1/notifications",
+    ] {
+        let (status, body) = json_request(app, "GET", path, bearer, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let count = body
+            .as_array()
+            .or_else(|| body["items"].as_array())
+            .map(Vec::len)
+            .unwrap_or(0);
+        seen.push((path, count, body));
+    }
+    seen
+}
+
+/// Owner decision 2026-11-30: staff close the patient cabinet. The portal
+/// login then sees none of the patient's documents, invoices, tariffs,
+/// visits, recommendations, conversations or notifications — except the
+/// items staff kept in the closing dialog — and opening lifts the gate. Each
+/// switch writes its audit row in the same transaction.
+#[tokio::test]
+async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_it() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("portal-closure");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let login = seed_user(&pool, &tag, "patient").await;
+    let manager = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
+    let sales = seed_user(&pool, &format!("{tag}-sales"), "sales").await;
+    for user in [login, manager] {
+        seed_patient_assignment(&pool, patient_id, user, admin_id).await;
+    }
+    let patient_bearer = auth_header_for(login, "patient");
+    let manager_bearer = auth_header_for(manager, "patient_manager");
+    let sales_bearer = auth_header_for(sales, "sales");
+
+    let kept_document =
+        seed_shared_document(&pool, patient_id, login, manager, "arztbrief", "medical").await;
+    let hidden_document =
+        seed_shared_document(&pool, patient_id, login, manager, "befund", "medical").await;
+    let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    let invoice_id = seed_invoice(&pool, order_id, patient_id, admin_id, &tag).await;
+    sqlx::query("UPDATE invoices SET portal_visible = true WHERE id = $1")
+        .bind(invoice_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let appointment_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, created_by,
+                portal_released_at
+           ) VALUES ($1, $2, 'medical', 'Kardiologie', CURRENT_DATE + 5, 'planned', $3, now())
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(manager)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let recommendation_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patient_recommendations (patient_id, title, portal_visible)
+           VALUES ($1, 'Control in six months', true) RETURNING id"#,
+    )
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    seed_chat_message(&pool, manager, login, "Hallo").await;
+    sqlx::query(
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, patient_id)
+           VALUES ($1, 'document_shared', 'Neues Dokument', 'Neues Dokument', $2)"#,
+    )
+    .bind(login)
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Open: everything shows.
+    let open = portal_counts(&app, &patient_bearer).await;
+    for (path, count, body) in &open {
+        assert!(*count > 0, "open cabinet shows {path}: {body}");
+    }
+    assert_eq!(open[0].1, 2, "{}", open[0].2);
+
+    // Only the CEO and patient managers switch it.
+    let closure_path = format!("/api/v1/patients/{patient_id}/portal-closure");
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &closure_path,
+        &sales_bearer,
+        Some(json!({ "closed": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The dialog lists what the portal shows now.
+    let (status, closure) = json_request(&app, "GET", &closure_path, &manager_bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{closure}");
+    assert_eq!(closure["closed"], false);
+    let listed: Vec<(String, String)> = closure["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["kind"].as_str().unwrap().to_string(),
+                item["id"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    for expected in [
+        ("document", kept_document.to_string()),
+        ("document", hidden_document.to_string()),
+        ("invoice", invoice_id.to_string()),
+        ("appointment", appointment_id.to_string()),
+        ("recommendation", recommendation_id.to_string()),
+        ("chat", manager.to_string()),
+    ] {
+        assert!(
+            listed.contains(&(expected.0.to_string(), expected.1.clone())),
+            "{expected:?} in {closure}"
+        );
+    }
+    assert!(listed.iter().any(|(kind, _)| kind == "order"), "{closure}");
+
+    // An item the portal does not show cannot be kept.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &closure_path,
+        &manager_bearer,
+        Some(json!({
+            "closed": true,
+            "keep_visible": [{ "kind": "document", "id": Uuid::new_v4().to_string() }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Close, keeping one document and the conversation with the manager.
+    let (status, closure) = json_request(
+        &app,
+        "POST",
+        &closure_path,
+        &manager_bearer,
+        Some(json!({
+            "closed": true,
+            "keep_visible": [
+                { "kind": "document", "id": kept_document.to_string() },
+                { "kind": "chat", "id": manager.to_string() },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{closure}");
+    assert_eq!(closure["closed"], true);
+    assert_eq!(closure["keep_visible"].as_array().unwrap().len(), 2);
+
+    let closed = portal_counts(&app, &patient_bearer).await;
+    assert_eq!(ids_of(&closed[0].2), vec![kept_document.to_string()]);
+    for (path, count, body) in &closed[1..5] {
+        assert_eq!(*count, 0, "closed cabinet hides {path}: {body}");
+    }
+    assert_eq!(closed[5].1, 1, "kept conversation: {}", closed[5].2);
+    assert_eq!(
+        closed[6].1, 0,
+        "notifications of the patient: {}",
+        closed[6].2
+    );
+    let invoice_path = format!("/api/v1/me/invoices/{invoice_id}");
+    let (status, _) = json_request(&app, "GET", &invoice_path, &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/me/recommendations/{recommendation_id}/decision"),
+        &patient_bearer,
+        Some(json!({ "decision": "accepted" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) =
+        json_request(&app, "GET", "/api/v1/me/export", &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "portal_closed");
+    // Sign-in and the account stay.
+    let (status, _) = json_request(&app, "GET", "/api/v1/me", &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The switch is audited in the same transaction, with the kept items.
+    let (closed_rows, kept_in_audit): (i64, Option<i64>) = sqlx::query_as(
+        r#"SELECT count(*), max(jsonb_array_length(context -> 'keep_visible'))::bigint
+           FROM audit_log
+           WHERE entity_type = 'patient' AND entity_id = $1
+             AND action = 'patient_portal_closed' AND user_id = $2"#,
+    )
+    .bind(patient_id)
+    .bind(manager)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((closed_rows, kept_in_audit), (1, Some(2)));
+
+    // Opening lifts the gate and clears the kept items.
+    let (status, closure) = json_request(
+        &app,
+        "POST",
+        &closure_path,
+        &manager_bearer,
+        Some(json!({ "closed": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{closure}");
+    assert_eq!(closure["closed"], false);
+    assert_eq!(closure["keep_visible"], json!([]));
+    let reopened = portal_counts(&app, &patient_bearer).await;
+    for ((path, before, _), (_, after, body)) in open.iter().zip(reopened.iter()) {
+        assert_eq!(before, after, "reopened {path}: {body}");
+    }
+    let (status, _) = json_request(&app, "GET", &invoice_path, &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let opened_rows: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM audit_log
+           WHERE entity_type = 'patient' AND entity_id = $1 AND action = 'patient_portal_opened'"#,
+    )
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(opened_rows, 1);
+}

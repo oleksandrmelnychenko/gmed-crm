@@ -2157,6 +2157,7 @@ async fn list_my_subscriptions(
                      AND invoice.order_id = psp.order_id
                      AND invoice.patient_id = psp.patient_id
                      AND invoice.portal_visible = true
+                     AND portal_item_visible(invoice.patient_id, 'invoice', invoice.id::text)
                      AND invoice.status NOT IN ('draft', 'cancelled')
                      AND UPPER(invoice.currency) = UPPER(sp.currency)
                      AND NOT ({third_party_payer})
@@ -2221,6 +2222,8 @@ async fn list_my_subscriptions(
              AND psp.portal_visible = true
              AND psp.status IN ('active', 'paused', 'completed')
              AND o.status IS DISTINCT FROM 'cancelled'
+             -- A closed cabinet shows the tariffs of a kept order only.
+             AND portal_item_visible(psp.patient_id, 'order', psp.order_id::text)
            GROUP BY psp.id, psp.package_id, psp.order_id, psp.status,
                     psp.starts_on, psp.ends_on, psp.assigned_at, psp.portal_visible,
                     sp.name, sp.description, sp.currency, o.order_number,
