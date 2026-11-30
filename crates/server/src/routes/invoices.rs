@@ -20727,6 +20727,14 @@ mod patient_invoice_redaction_tests {
                 "source_external_invoice_id": "e",
                 "vat_source_explanation": "VAT is a legacy snapshot",
                 "provider_id": "p"
+            }, {
+                "description": "Concierge-Begleitung",
+                "quantity": "2",
+                "unit_price": "240",
+                "discount_percent": "10",
+                "discount_amount": "48.00",
+                "vat_rate": "19",
+                "line_gross": "514.08"
             }]
         });
         redact_patient_invoice_payload(&mut invoice);
@@ -20762,6 +20770,11 @@ mod patient_invoice_redaction_tests {
         ] {
             assert!(line.get(key).is_none(), "{key}");
         }
+        // The line discount reaches the portal, so the patient's line adds up
+        // like the PDF «Rabatt 10 %: −48,00 € netto» (QA E-2 2026-11-30).
+        let discounted = &invoice["line_items"][1];
+        assert_eq!(discounted["discount_percent"], "10");
+        assert_eq!(discounted["discount_amount"], "48.00");
     }
 }
 

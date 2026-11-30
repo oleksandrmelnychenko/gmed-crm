@@ -686,6 +686,7 @@ export interface PatientsPortalTranslations {
   portal_invoices_send_proof: string;
   portal_invoices_qty: string;
   portal_invoices_unit: string;
+  portal_invoices_discount: string;
   portal_invoices_overdue_count: string;
   patient_profile_editor_edit_patient_profile: string;
   patient_profile_editor_cancel: string;
@@ -1666,6 +1667,7 @@ export const patientsPortalRu: PatientsPortalTranslations = {
   portal_invoices_send_proof: "Отправить подтверждение",
   portal_invoices_qty: "Кол-во",
   portal_invoices_unit: "Цена за единицу",
+  portal_invoices_discount: "Скидка",
   portal_invoices_overdue_count: "{count} просрочено",
   patient_profile_editor_edit_patient_profile: "Редактировать профиль пациента",
   patient_profile_editor_cancel: "Отмена",
@@ -2635,6 +2637,7 @@ export const patientsPortalDe: PatientsPortalTranslations = {
   portal_invoices_send_proof: "Nachweis senden",
   portal_invoices_qty: "Menge",
   portal_invoices_unit: "Einheit",
+  portal_invoices_discount: "Rabatt",
   portal_invoices_overdue_count: "{count} überfällig",
   patient_profile_editor_edit_patient_profile: "Patientenprofil bearbeiten",
   patient_profile_editor_cancel: "Abbrechen",

@@ -104,10 +104,47 @@ export type PortalInvoiceLineItem = {
   line_net: string;
   line_vat: string;
   line_gross: string;
+  /** Line discount in percent; the unit price above is the list price. */
+  discount_percent?: string | number | null;
+  /** Net amount of that discount, as printed «Rabatt 10 %: −48,00 € netto». */
+  discount_amount?: string | number | null;
   notes?: string | null;
   /** Remark printed under the position on the invoice. */
   comment?: string | null;
 };
+
+/**
+ * The figures under a portal invoice line: quantity, list unit price, the
+ * discount (as on the PDF, QA E-2 2026-11-30) and the VAT rate, so
+ * quantity × price − discount + VAT gives the line total shown. Only the
+ * figures the line has: an older line may carry just its total (QA D-51).
+ */
+export function portalInvoiceLineFigures(
+  line: Pick<PortalInvoiceLineItem, "quantity" | "unit_price" | "vat_rate" | "discount_percent" | "discount_amount">,
+  labels: { quantity: string; unitPrice: string; discount: string; vat: string },
+  formatCurrency: (value: string) => string,
+): string[] {
+  const present = (value: unknown) => value !== null && value !== undefined && String(value).trim() !== "";
+  const numeric = (value: unknown) => Number(String(value).trim());
+  const decimal = (value: unknown) => {
+    const parsed = numeric(value);
+    return Number.isFinite(parsed) ? String(parsed).replace(".", ",") : String(value).trim();
+  };
+  const discountPercent = present(line.discount_percent) ? numeric(line.discount_percent) : 0;
+  const discountAmount = present(line.discount_amount) ? numeric(line.discount_amount) : 0;
+  const discount =
+    Number.isFinite(discountPercent) && discountPercent > 0
+      ? Number.isFinite(discountAmount) && discountAmount > 0
+        ? `${labels.discount} ${decimal(discountPercent)} %: −${formatCurrency(String(line.discount_amount).trim())}`
+        : `${labels.discount} ${decimal(discountPercent)} %`
+      : null;
+  return [
+    present(line.quantity) ? `${labels.quantity} ${decimal(line.quantity)}` : null,
+    present(line.unit_price) ? `${labels.unitPrice} ${formatCurrency(String(line.unit_price))}` : null,
+    discount,
+    present(line.vat_rate) ? `${labels.vat} ${decimal(line.vat_rate)} %` : null,
+  ].filter((figure): figure is string => figure !== null);
+}
 
 type InvoicePortalVisibility = {
   visible_to_patient: boolean;

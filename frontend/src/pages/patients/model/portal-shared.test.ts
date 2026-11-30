@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 
 import {
   portalInvoiceHasStornoDocument,
+  portalInvoiceLineFigures,
   portalInvoiceNeedsNoPaymentProof,
   feedbackStatusLabel,
   formatPortalAverage,
@@ -169,5 +170,35 @@ describe("portalMollieReturnNotice", () => {
     expect(portalMollieReturnNotice("paid", "ru", "invoice_closed").tone).toBe("error");
     expect(portalMollieReturnNotice("paid", "de", "invoice_closed").text).toContain("Buchhaltung");
     expect(portalMollieReturnNotice("authorized", "de", "authorized_capture_required").tone).toBe("info");
+  });
+});
+
+describe("portal invoice line figures (QA E-2 2026-11-30)", () => {
+  const labels = { quantity: "Кол-во", unitPrice: "Цена за единицу", discount: "Скидка", vat: "НДС" };
+  const euro = (value: string) => `${Number(value).toFixed(2).replace(".", ",")} €`;
+
+  it("shows the line discount like the PDF so quantity × price − discount + VAT adds up", () => {
+    expect(
+      portalInvoiceLineFigures(
+        { quantity: "2", unit_price: "240.00", vat_rate: "19", discount_percent: "10", discount_amount: "48.00" },
+        labels,
+        euro,
+      ),
+    ).toEqual(["Кол-во 2", "Цена за единицу 240,00 €", "Скидка 10 %: −48,00 €", "НДС 19 %"]);
+  });
+
+  it("shows no discount on an undiscounted line and only the figures a line has", () => {
+    expect(
+      portalInvoiceLineFigures({ quantity: "5", unit_price: "95", vat_rate: "19", discount_percent: "0" }, labels, euro),
+    ).toEqual(["Кол-во 5", "Цена за единицу 95,00 €", "НДС 19 %"]);
+    expect(
+      portalInvoiceLineFigures({ quantity: "", unit_price: "", vat_rate: "", discount_percent: null }, labels, euro),
+    ).toEqual([]);
+  });
+
+  it("keeps the percent when an older discounted line has no stored amount", () => {
+    expect(
+      portalInvoiceLineFigures({ quantity: "1", unit_price: "100", vat_rate: "0", discount_percent: 12.5 }, labels, euro),
+    ).toEqual(["Кол-во 1", "Цена за единицу 100,00 €", "Скидка 12,5 %", "НДС 0 %"]);
   });
 });
