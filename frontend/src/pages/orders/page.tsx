@@ -46,7 +46,6 @@ import {
   HeartPulse,
   History,
   Inbox,
-  Link2,
   ListChecks,
   ListOrdered,
   ListPlus,
@@ -3842,30 +3841,6 @@ function useOrdersPageContent() {
   const workflowPatientRequired =
     workflowChecklist?.blocked_reason === "patient_required" ||
     detailRequiresPatient;
-  // The patient and the documents already have buttons in the header.
-  const detailOverviewLinks = orderDetail
-    ? [
-        ...(detailPatientId
-          ? [
-              {
-                label: l("orders_termine"),
-                description: l("orders_termine_dieses_patienten_anzeigen"),
-                href: detailAppointmentsHref,
-              },
-            ]
-          : []),
-        {
-          label: l("orders_vertrage"),
-          description: l("orders_angebote_und_vertrage_dieses_auftrags_offnen"),
-          href: detailContractsHref,
-        },
-        {
-          label: l("orders_rechnungen"),
-          description: l("orders_rechnungen_dieses_auftrags_anzeigen"),
-          href: detailInvoicesHref,
-        },
-      ]
-    : [];
 
   return (
     <div ref={orderWorkspaceTopRef} className={cn("order-workspace space-y-2", isOrderRouteDetail && "min-h-0")}>
@@ -4605,29 +4580,6 @@ function useOrdersPageContent() {
                         </div>
                       </div>
 
-                      <div className="mt-3 border-t border-border/60 pt-3">
-                        <AdminSectionTitle icon={Link2}>
-                          {lang === "de" ? "Zugehörige Bereiche" : "Связанные данные"}
-                        </AdminSectionTitle>
-                        <div className="mt-2 grid overflow-hidden rounded-lg border border-border/50 @min-[32rem]:grid-cols-3">
-                          {detailOverviewLinks.map((link) => (
-                            <StaffLink
-                              key={link.href}
-                              to={link.href}
-                              className="group flex min-w-0 items-center gap-2.5 border-b border-border/50 bg-card px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]:border-b-0 @min-[32rem]:border-r @min-[32rem]:last:border-r-0"
-                            >
-                              <span className="shrink-0 text-muted-foreground group-hover:text-primary">
-                                <ArrowUpRight aria-hidden className="size-3.5" />
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block truncate text-xs font-semibold text-foreground">
-                                  {link.label}
-                                </span>
-                              </span>
-                            </StaffLink>
-                          ))}
-                        </div>
-                      </div>
                     </SectionCard>
 
                     {orderDetail.process_gates ? (

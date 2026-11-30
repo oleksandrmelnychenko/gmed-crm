@@ -1129,25 +1129,23 @@ export function OrderVisitPlanner({
             {tx("занято у врача или переводчика", "Arzt oder Dolmetscher belegt")}
           </span>
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8"
+            size="icon-sm"
             aria-label={tx("Предыдущая неделя", "Vorherige Woche")}
             onClick={() => setStartDay((day) => addDaysToDateKey(day, -GRID_DAY_COUNT))}
           >
             <ChevronLeft className="size-4" />
           </Button>
-          <span className="min-w-[8.5rem] text-center text-xs font-medium tabular-nums" data-testid="order-visit-planner-range">
+          <span className="px-1 text-center text-xs font-medium tabular-nums whitespace-nowrap" data-testid="order-visit-planner-range">
             {gridRangeLabel(days)}
           </span>
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8"
+            size="icon-sm"
             aria-label={tx("Следующая неделя", "Nächste Woche")}
             onClick={() => setStartDay((day) => addDaysToDateKey(day, GRID_DAY_COUNT))}
           >
