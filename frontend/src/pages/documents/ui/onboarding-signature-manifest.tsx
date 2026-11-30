@@ -57,7 +57,8 @@ export function OnboardingSignatureManifest({ manifest, documentId, selectedIds 
             onChange={event => {
               if (!id) return;
               const ids = event.target.checked ? [...new Set([...selectedIds, id])]
-                : id === documentId ? selectedIds : selectedIds.filter(other => other !== id);
+                // A paper-signed main document leaves the package too: the re-sign may go without it.
+                : id === documentId && !item.paper_signed ? selectedIds : selectedIds.filter(other => other !== id);
               const paper = event.target.checked && item.paper_signed ? [...new Set([...paperIds, id])] : paperIds.filter(other => other !== id);
               onSelect?.(ids, paper);
             }} /> : null}
