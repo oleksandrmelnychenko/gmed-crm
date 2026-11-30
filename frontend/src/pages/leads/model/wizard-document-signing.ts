@@ -120,6 +120,19 @@ export function orderClientSignatureState<T extends OrderSignatureDocument>(
   };
 }
 
+/**
+ * The state of a step-4 document row whose documents are signed one by one
+ * (the payer's papers, the enhanced-check sheet): signed once every current
+ * document is; an older version or a document put aside does not count.
+ */
+export function signedDocumentsRowState(
+  documents: readonly Pick<DocumentItem, "signed_at" | "is_latest_version" | "status">[],
+): "signed" | "current" | "missing" {
+  const current = documents.filter((document) => document.is_latest_version && document.status !== "archived");
+  if (current.length === 0) return "missing";
+  return current.every((document) => Boolean(document.signed_at)) ? "signed" : "current";
+}
+
 // A wizard action policy, not a replacement for the signing API's permissions.
 // Use document types, not translated titles or filenames (e.g. privacy notices).
 export function canSignWizardDocument(document: SigningDocument): boolean {

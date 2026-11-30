@@ -374,6 +374,7 @@ import {
   orderClientSignatureState,
   shouldReloadDocumentsAfterGenerationError,
   signatureNeedsProof,
+  signedDocumentsRowState,
   isMedicalUpload,
   isReplaceableFormVersion,
 } from "../model/wizard-document-signing";
@@ -3488,6 +3489,7 @@ function WizardDocumentRows({
   onChanged,
   documentNote,
   signBlockedReason = null,
+  renderPaperSignature,
 }: {
   documents: DocumentItem[];
   complianceKind?: DocumentComplianceKind;
@@ -3506,6 +3508,8 @@ function WizardDocumentRows({
   documentNote?: (document: DocumentItem) => ReactNode;
   /** Why these documents cannot be signed or confirmed now (the button is off, the reason shows at the row). */
   signBlockedReason?: string | null;
+  /** The signature action of a current document, the same one another place of the wizard offers (step 4 signs where the documents are, owner 2026-11-30). */
+  renderPaperSignature?: (document: DocumentItem) => ReactNode;
 }) {
   const signatureJump = useContext(WizardSignatureJumpContext);
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -3566,6 +3570,8 @@ function WizardDocumentRows({
               <Badge variant="outline" className="font-mono text-[11px]">
                 {tx("Версия", "Version")} {document.version_number}
               </Badge>
+            ) : renderPaperSignature ? (
+              renderPaperSignature(document)
             ) : complianceKind && !signed && onSign && signatureNeedsProof(document, complianceKind) ? (
               // Owner decision 2026-10-11: "signed" only with proof — the scan of the
               // signed copy (or a QES through the signature action), never one click.
@@ -9363,6 +9369,73 @@ ${serviceCommentLines.join("\n")}`
     return null;
   };
 
+  // The client's paper signature of the Einzelauftrag and of the KV, and
+  // GMED's confirmation of the order: one action each, offered in the row of
+  // the document in step 4 and where it stood before (owner 2026-11-30).
+  const orderClientSignature = orderClientSignatureState(
+    commercialDocuments.single_order.filter((document) => (
+      Boolean(document.signed_at)
+      || documentMatchesOrderTerms(document.created_at, order?.client_signature?.terms_changed_at)
+    )),
+    signedPatient,
+  );
+  const renderOrderPaperSignature = (document: DocumentItem, size: "xs" | "sm" = "sm") => (
+    <PaperSignatureConfirmButton
+      documentId={document.id}
+      title={wizardDocumentFilename(document)}
+      lang={lang}
+      size={size}
+      label={tx("Подписано на бумаге", "Auf Papier unterschrieben")}
+      disabled={isBusy || Boolean(paperSignatureBlocker(document))}
+      errorText={(error) => wizardSignatureErrorText(error, tx)}
+      errorAction={signatureErrorJump}
+      onDone={() => {
+        setSignedPatient(true);
+        void refreshDocumentsState();
+      }}
+    />
+  );
+  const renderEstimatePaperSignature = (document: DocumentItem, label: string, size: "xs" | "sm" = "sm") => (
+    <PaperSignatureConfirmButton
+      documentId={document.id}
+      title={wizardDocumentFilename(document)}
+      lang={lang}
+      size={size}
+      label={label}
+      disabled={isBusy || !quote || !quoteIsCurrent || Boolean(paperSignatureBlocker(document))}
+      errorText={(error) => wizardSignatureErrorText(error, tx)}
+      errorAction={signatureErrorJump}
+      onDone={() => {
+        if (leadId) {
+          clearApiCache(`/leads/${leadId}`);
+          clearApiCache("/quotes");
+          clearApiCache("/orders");
+        }
+        void refreshDocumentsState();
+        void reload(false, true);
+      }}
+    />
+  );
+  const renderAgencyOrderConfirmation = (withDivider = true) => (
+    <ToggleRow
+      checked={signedAgency}
+      disabled={isBusy || agencyOrderConfirmationBlocked(signedPatient, signedAgency)}
+      onChange={(checked) => {
+        setSignedAgency(checked);
+        void saveFlags({ signed_agency: checked }, { signed_agency: signedAgency });
+      }}
+      label={tx("Агентство подтвердило заказ", "Auftrag von der Agentur bestätigt")}
+      withDivider={withDivider}
+    />
+  );
+  // The payer's papers (Kostenübernahmeerklärung and the documents of the
+  // payer's package) are also signed in step 4, in their own row.
+  const payerSigningDocuments = documents.filter((item) => (
+    !item.file_deleted_at
+    && item.has_stored_file !== false
+    && (PAYER_PACKAGE_TEMPLATE_IDS as readonly string[]).includes(item.generated_template_id ?? "")
+  ));
+
   return (
     <WizardSignatureJumpContext.Provider value={signatureErrorJump}>
     <WizardDocumentRowErrorProvider value={documentRowError}>
@@ -11925,25 +11998,7 @@ ${serviceCommentLines.join("\n")}`
                           ) : null}
                           {estimateStep === "sign" && estimateDocument ? (
                             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="lead-wizard-estimate-paper-signature">
-                              <PaperSignatureConfirmButton
-                                documentId={estimateDocument.id}
-                                title={wizardDocumentFilename(estimateDocument)}
-                                lang={lang}
-                                size="sm"
-                                label={tx("Смета подписана на бумаге", "Kostenvoranschlag auf Papier unterschrieben")}
-                                disabled={isBusy || !quote || !quoteIsCurrent || Boolean(paperSignatureBlocker(estimateDocument))}
-                                errorText={(error) => wizardSignatureErrorText(error, tx)}
-                                errorAction={signatureErrorJump}
-                                onDone={() => {
-                                  if (leadId) {
-                                    clearApiCache(`/leads/${leadId}`);
-                                    clearApiCache("/quotes");
-                                    clearApiCache("/orders");
-                                  }
-                                  void refreshDocumentsState();
-                                  void reload(false, true);
-                                }}
-                              />
+                              {renderEstimatePaperSignature(estimateDocument, tx("Смета подписана на бумаге", "Kostenvoranschlag auf Papier unterschrieben"))}
                             </div>
                           ) : null}
                         </div>
@@ -12464,7 +12519,17 @@ ${serviceCommentLines.join("\n")}`
                               onDownload={(document) => void downloadDocument(document)}
                               onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
                               onChanged={() => { void refreshDocumentsState(); }}
+                              renderPaperSignature={(document) => (
+                                document.id === orderClientSignature.documentToSign?.id && !demoSignatureChecks.includes("order_signed_patient")
+                                  ? renderOrderPaperSignature(document, "xs")
+                                  : null
+                              )}
                             />
+                            {!agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
+                              <div className="px-2.5" data-testid="lead-order-agency-confirmation-docs">
+                                {renderAgencyOrderConfirmation(false)}
+                              </div>
+                            ) : null}
                             {commercialDocuments.single_order.length > 0 && readinessChecks.get("order_document_generated") === false ? (
                               <Banner tone="warning">{tx("Заказ изменён. Создайте актуальную версию документа и подтвердите подписи заново.", "Der Auftrag wurde geändert. Erstellen Sie die aktuelle Dokumentversion und bestätigen Sie die Unterschriften erneut.")}</Banner>
                             ) : null}
@@ -12518,6 +12583,11 @@ ${serviceCommentLines.join("\n")}`
                               onDownload={(document) => void downloadDocument(document)}
                               onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
                               onChanged={() => { void refreshDocumentsState(); }}
+                              renderPaperSignature={(document) => (
+                                estimateStep === "sign" && document.id === estimateDocument?.id
+                                  ? renderEstimatePaperSignature(document, tx("Подписано на бумаге", "Auf Papier unterschrieben"), "xs")
+                                  : null
+                              )}
                             />
                             {isRepeatIntake && commercialDocuments.order_cost_estimate.length > 0 && readinessChecks.get("order_cost_estimate_document_generated") === false ? (
                               <Banner tone="warning">{tx("Смета к заказу устарела. Создайте актуальную версию.", "Der Kostenvoranschlag zum Auftrag ist veraltet. Erstellen Sie eine aktuelle Version.")}</Banner>
@@ -12819,6 +12889,79 @@ ${serviceCommentLines.join("\n")}`
                       });
                     }
 
+                    if (costAssumptionDocuments.length > 0 || payerSigningDocuments.length > 0) {
+                      const payerRowState = signedDocumentsRowState([...costAssumptionDocuments, ...payerSigningDocuments]);
+                      packRows.push({
+                        id: "payer_documents",
+                        testId: "lead-wizard-payer-documents-row",
+                        title: tx("Документы плательщика", "Unterlagen des Zahlers"),
+                        required: false,
+                        state: payerRowState === "signed" ? "signed" : "current",
+                        stateLabel: payerRowState === "signed" ? tx("Подписаны", "Unterzeichnet") : tx("Созданы", "Erstellt"),
+                        documents: [...costAssumptionDocuments, ...payerSigningDocuments],
+                        details: (
+                          <>
+                            <WizardDocumentRows
+                              documents={costAssumptionDocuments}
+                              complianceKind="cost_coverage_declaration"
+                              emptyLabel=""
+                              lang={lang}
+                              busy={busy}
+                              disabled={isBusy}
+                              tx={tx}
+                              onOpen={(document) => void openOrDownloadDocument(document)}
+                              onDownload={(document) => void downloadDocument(document)}
+                              onSign={(document, kind) => void signDocument(document.id, kind)}
+                              onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                              onChanged={() => { void reloadPayer(); void refreshDocumentsState(); }}
+                            />
+                            <WizardDocumentRows
+                              documents={payerSigningDocuments}
+                              complianceKind="other"
+                              emptyLabel=""
+                              lang={lang}
+                              busy={busy}
+                              disabled={isBusy}
+                              tx={tx}
+                              onOpen={(document) => void openOrDownloadDocument(document)}
+                              onDownload={(document) => void downloadDocument(document)}
+                              onSign={canEditPayerLink ? (document, kind) => void signDocument(document.id, kind) : undefined}
+                              onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                              onChanged={() => { void reloadPayer(); void refreshDocumentsState(); }}
+                            />
+                          </>
+                        ),
+                      });
+                    }
+
+                    if (wizardDocuments.enhanced_due_diligence.length > 0) {
+                      packRows.push({
+                        id: "enhanced_due_diligence",
+                        testId: "lead-wizard-enhanced-check-row",
+                        title: enhancedCheckTitle(tx),
+                        required: amlRequired,
+                        state: amlSigned ? "signed" : "current",
+                        stateLabel: amlSigned ? tx("Подписан", "Unterzeichnet") : tx("Создан", "Erstellt"),
+                        documents: wizardDocuments.enhanced_due_diligence,
+                        details: (
+                          <WizardDocumentRows
+                            documents={wizardDocuments.enhanced_due_diligence}
+                            complianceKind="enhanced_due_diligence"
+                            emptyLabel=""
+                            lang={lang}
+                            busy={busy}
+                            disabled={isBusy}
+                            tx={tx}
+                            onOpen={(document) => void openOrDownloadDocument(document)}
+                            onDownload={(document) => void downloadDocument(document)}
+                            onSign={(document, kind) => void signDocument(document.id, kind)}
+                            onDelete={(document) => { setDeleteError(""); setDeleteReason(""); setDeleteDocument(document); }}
+                            onChanged={() => { void refreshDocumentsState(); }}
+                          />
+                        ),
+                      });
+                    }
+
                     packRows.push({
                       id: "privacy_information",
                       title: tx("Информационный лист о защите персональных данных", "Informationsblatt zum Datenschutz"),
@@ -13004,20 +13147,7 @@ ${serviceCommentLines.join("\n")}`
                           </div>
                           {documentToSign && !demoSignatureChecks.includes("order_signed_patient") ? (
                             <span className="inline-flex flex-wrap items-center gap-2">
-                              <PaperSignatureConfirmButton
-                                documentId={documentToSign.id}
-                                title={wizardDocumentFilename(documentToSign)}
-                                lang={lang}
-                                size="sm"
-                                label={tx("Подписано на бумаге", "Auf Papier unterschrieben")}
-                                disabled={isBusy || Boolean(paperSignatureBlocker(documentToSign))}
-                                errorText={(error) => wizardSignatureErrorText(error, tx)}
-                                errorAction={signatureErrorJump}
-                                onDone={() => {
-                                  setSignedPatient(true);
-                                  void refreshDocumentsState();
-                                }}
-                              />
+                              {renderOrderPaperSignature(documentToSign)}
                               {paperSignatureBlocker(documentToSign) ? (
                                 <span className="text-xs text-amber-800 dark:text-amber-300" data-testid="lead-order-paper-signature-blocked">
                                   {paperSignatureBlocker(documentToSign)}
@@ -13040,17 +13170,7 @@ ${serviceCommentLines.join("\n")}`
                               : tx("Ожидает подтверждения", "Bestätigung ausstehend")}
                         </StatusChip>
                       </div>
-                      {demoSignatureChecks.includes("order_signed_agency") ? null : (
-                        <ToggleRow
-                          checked={signedAgency}
-                          disabled={isBusy || agencyOrderConfirmationBlocked(signedPatient, signedAgency)}
-                          onChange={(checked) => {
-                            setSignedAgency(checked);
-                            void saveFlags({ signed_agency: checked }, { signed_agency: signedAgency });
-                          }}
-                          label={tx("Агентство подтвердило заказ", "Auftrag von der Agentur bestätigt")}
-                        />
-                      )}
+                      {demoSignatureChecks.includes("order_signed_agency") ? null : renderAgencyOrderConfirmation()}
                       {agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
                         <div data-testid="lead-order-agency-confirmation-hint" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
                           <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
