@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { HeadingMarker } from "@/components/ui/section-heading";
 import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { cn } from "@/lib/utils";
 import type { DocumentItem } from "@/pages/documents/model/types";
@@ -240,6 +241,7 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
                   />
                   <RowIcon aria-hidden="true" className="size-4 shrink-0" />
                   <span className="min-w-0 break-words">{row.title}</span>
+                  <HeadingMarker />
                 </button>
               </h4>
             ) : (
@@ -247,6 +249,7 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
                 <span aria-hidden="true" className="size-3.5 shrink-0" />
                 <RowIcon aria-hidden="true" className="size-4 shrink-0" />
                 <span className="min-w-0 break-words">{row.title}</span>
+                <HeadingMarker />
               </h4>
             )}
             <StatusChip tone={STATE_TONE[row.state]}>
