@@ -204,14 +204,42 @@ export function WizardDocumentsPackTable({
   );
 }
 
-function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
-  const latest = sortWizardDocumentsNewestFirst(row.documents).find((d) => !wizardDocumentIsArchived(d))
-    ?? sortWizardDocumentsNewestFirst(row.documents)[0]
+function latestPackDocument(documents: DocumentItem[]) {
+  return sortWizardDocumentsNewestFirst(documents).find((d) => !wizardDocumentIsArchived(d))
+    ?? sortWizardDocumentsNewestFirst(documents)[0]
     ?? null;
+}
+
+/** Whether a row is open, and the newest document it was decided for. */
+export type DocumentPackRowExpansion = { expanded: boolean; latestId: string | null };
+
+/**
+ * A row opens by itself when it needs attention or holds documents; a click
+ * decides until a new document arrives, which opens the row with its file and
+ * actions (release QA 2026-11-30: a just-created document showed only the
+ * «Создан» chip until a reload).
+ */
+export function documentPackRowExpansion(
+  previous: DocumentPackRowExpansion | null,
+  row: Pick<DocumentPackRow, "defaultExpanded" | "state" | "documents">,
+): DocumentPackRowExpansion {
+  const latestId = latestPackDocument(row.documents)?.id ?? null;
+  if (!previous) {
+    return { expanded: row.defaultExpanded ?? (row.state === "outdated" || row.documents.length > 0), latestId };
+  }
+  if (previous.latestId === latestId) return previous;
+  return { expanded: latestId ? true : previous.expanded, latestId };
+}
+
+function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
+  const latest = latestPackDocument(row.documents);
   const hasDetails = Boolean(row.details) || row.documents.length > 0;
-  const [expanded, setExpanded] = useState(
-    row.defaultExpanded ?? (row.state === "outdated" || row.documents.length > 0),
-  );
+  const [expansion, setExpansion] = useState(() => documentPackRowExpansion(null, row));
+  const nextExpansion = documentPackRowExpansion(expansion, row);
+  if (nextExpansion !== expansion) setExpansion(nextExpansion);
+  const expanded = nextExpansion.expanded;
+  const setExpanded = (update: (value: boolean) => boolean) =>
+    setExpansion((current) => ({ ...current, expanded: update(current.expanded) }));
   const RowIcon = row.icon ?? DOCUMENT_PACK_ROW_ICONS[row.id] ?? FileText;
 
   return (

@@ -4,6 +4,8 @@ import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import type { DocumentItem } from "@/pages/documents/model/types";
+
 import type { LeadPortalIntake } from "../../data/lead-portal-intake-api";
 import { EMPTY_REPRESENTATIVE_DETAILS } from "../../model/lead-representative-details";
 import { computeLeadNextAction, computeWizardStepStatuses } from "../../model/lead-wizard-next-action";
@@ -12,7 +14,7 @@ import { PendingRepresentativeDetailsForm } from "../lead-representative-details
 import { LeadWizardHeader, LeadWizardNextActionBar, LeadWizardStepNav } from "./lead-wizard-shell";
 import { WizardSigningTracker } from "./step-signing-tracker";
 import { WizardCollapsibleCard } from "./wizard-collapsible-card";
-import { WizardDocumentsPackTable, type DocumentPackRow } from "./wizard-documents-table";
+import { documentPackRowExpansion, WizardDocumentsPackTable, type DocumentPackRow } from "./wizard-documents-table";
 
 const ru = (text: string) => text;
 const de = (_ru: string, text: string) => text;
@@ -165,6 +167,23 @@ describe("Lead Wizard 5-step shell components", () => {
     expect(html).toContain("<h4");
     expect(html).toContain("Анкета пациента");
     expect(html).toContain("Необязательно");
+  });
+
+  it("opens a pack row when its first or a new document arrives, keeps a manual choice otherwise", () => {
+    const document = (id: string, createdAt: string) =>
+      ({ id, created_at: createdAt, is_latest_version: true, status: "active" }) as DocumentItem;
+    const row = (documents: DocumentItem[]) => ({ state: "current" as const, documents });
+    const empty = documentPackRowExpansion(null, { state: "missing", documents: [] });
+    expect(empty.expanded).toBe(false);
+    // Release QA 2026-11-30: the row created its first document but stayed closed.
+    const created = documentPackRowExpansion(empty, row([document("vks-1", "2026-11-30T10:00:00Z")]));
+    expect(created).toEqual({ expanded: true, latestId: "vks-1" });
+    const collapsed = { ...created, expanded: false };
+    expect(documentPackRowExpansion(collapsed, row([document("vks-1", "2026-11-30T10:00:00Z")]))).toBe(collapsed);
+    expect(documentPackRowExpansion(collapsed, row([
+      document("vks-1", "2026-11-30T10:00:00Z"),
+      document("vks-2", "2026-11-30T11:00:00Z"),
+    ])).expanded).toBe(true);
   });
 
   it("renders signing tracker for 2 parties (self-pay) and 3 parties (third-party payer) with minor labels", () => {
