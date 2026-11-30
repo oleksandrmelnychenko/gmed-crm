@@ -772,8 +772,9 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
 /// The open services of a cancelled order (QA 2026-11-30 D-7): the order
 /// cancellation says «Невыполненное будет отменено», so its open concierge
 /// services are cancelled too, whoever entered them. As for a cancelled
-/// appointment (Q4), a service with a partner booking or a billed one is
-/// never cancelled automatically: it is flagged for a decision and its
+/// appointment (Q4), a service with a partner booking, a billed one or one
+/// whose time has already come is never cancelled automatically: it is
+/// flagged for a decision and its
 /// concierge is notified. Returns the cancelled and the kept (flagged)
 /// service ids with the checklist changes and notifications of
 /// [`ClosedAppointmentServices`].
@@ -794,6 +795,9 @@ pub(crate) async fn close_services_of_cancelled_order_in_tx(
                               OR interaction.task_id = concierge_service_canonical_task_id(service.id))
                          AND interaction.outcome IN ('booking_requested', 'booking_confirmed')
                    )) AS has_partner_booking,
+                  -- A service whose time has come may have been rendered
+                  -- without being marked: never waived automatically.
+                  COALESCE(service.starts_at <= now(), false) AS already_started,
                   (SELECT task.assigned_to FROM tasks task
                    WHERE task.id = concierge_service_canonical_task_id(service.id)) AS task_assignee
            FROM concierge_services service
@@ -814,7 +818,8 @@ pub(crate) async fn close_services_of_cancelled_order_in_tx(
         let service_id: Uuid = service.try_get("id")?;
         let billing: String = service.try_get("billing_status")?;
         let has_partner_booking: bool = service.try_get("has_partner_booking")?;
-        if has_partner_booking || is_financially_locked(&billing) {
+        let already_started: bool = service.try_get("already_started")?;
+        if has_partner_booking || already_started || is_financially_locked(&billing) {
             result.decision_notifications.extend(
                 flag_booking_decision_in_tx(tx, &service, actor_id, "order_cancelled").await?,
             );

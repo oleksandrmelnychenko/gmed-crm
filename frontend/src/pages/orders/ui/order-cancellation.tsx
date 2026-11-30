@@ -296,8 +296,8 @@ export function OrderCancellationDialog({
                     {preview.kept_concierge_service_ids.length > 0 ? (
                       <li data-testid="order-cancel-concierge-bookings-kept">
                         {tx(
-                          "Бронирования консьержа без отмены (решает консьерж)",
-                          "Concierge-Buchungen ohne Storno (Entscheidung des Concierge)",
+                          "Консьерж-сервисы на решение консьержа",
+                          "Concierge-Services zur Entscheidung",
                         )}
                         :{" "}
                         {preview.kept_concierge_service_ids.length}

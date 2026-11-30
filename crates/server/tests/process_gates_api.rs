@@ -1671,6 +1671,13 @@ async fn cancelling_an_order_cancels_its_open_concierge_services() {
     let planned = seed(format!("Flughafentransfer {tag}"), "planned").await;
     let booked = seed(format!("Gebuchter Transfer {tag}"), "confirmed").await;
     let done = seed(format!("Erledigter Transfer {tag}"), "completed").await;
+    // Its time has come but nobody marked it: kept for a decision.
+    let past = seed(format!("Gestriger Transfer {tag}"), "planned").await;
+    sqlx::query("UPDATE concierge_services SET starts_at = now() - interval '1 day' WHERE id = $1")
+        .bind(past)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let (status, preview) = json_request(
         &app,
@@ -1688,7 +1695,7 @@ async fn cancelling_an_order_cancels_its_open_concierge_services() {
     );
     assert_eq!(
         preview["kept_concierge_service_ids"],
-        json!([booked.to_string()]),
+        json!([booked.to_string(), past.to_string()]),
         "{preview}"
     );
 
@@ -1716,6 +1723,7 @@ async fn cancelling_an_order_cancels_its_open_concierge_services() {
     assert_eq!(state(planned).await, ("cancelled".to_string(), false));
     assert_eq!(state(booked).await, ("confirmed".to_string(), true));
     assert_eq!(state(done).await, ("completed".to_string(), false));
+    assert_eq!(state(past).await, ("planned".to_string(), true));
 }
 
 #[tokio::test]
