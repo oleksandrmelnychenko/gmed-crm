@@ -1040,6 +1040,45 @@ WHERE l.qualification_status <> 'deleted'
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.triggers) t
               WHERE t ->> 'key' = 'T9' AND (t ->> 'points')::int > 3);
 
+-- [INFO] Open leads whose request counts as «changed after the send» (the
+-- Patientenformular waits for it), with the mark that causes it: field name,
+-- who wrote it and when - no answers, no names. `consent_form` without a kind
+-- is a mark from before 2026-11-29 (the save did not record who saved).
+SELECT 'I08_lead_changed_since_submit_mark' AS check_id, l.id AS lead, l.qualification_status,
+       field.name AS mark, field.entry ->> 'kind' AS kind, field.entry ->> 'sent_with_save' AS sent_with_save,
+       field.entry ->> 'at' AS marked_at, l.portal_submitted_at,
+       (SELECT ra.follow_up_answered_at FROM lead_risk_assessments ra WHERE ra.lead_id = l.id) AS follow_up_answered_at
+FROM leads l,
+     jsonb_each(CASE WHEN jsonb_typeof(l.portal_field_updates) = 'object'
+                     THEN l.portal_field_updates ELSE '{}'::jsonb END) AS field(name, entry)
+WHERE l.portal_submitted_at IS NOT NULL
+  AND l.qualification_status <> 'deleted'
+  AND l.converted_patient_id IS NULL
+  AND field.name <> 'trusted_persons'
+  AND COALESCE(field.entry ->> 'kind', '') <> 'staff'
+  AND NOT COALESCE((field.entry ->> 'sent_with_save')::boolean, false)
+  AND (field.entry ->> 'at')::timestamptz > GREATEST(
+        l.portal_submitted_at,
+        (SELECT ra.follow_up_answered_at FROM lead_risk_assessments ra WHERE ra.lead_id = l.id))
+ORDER BY l.updated_at DESC, field.name
+LIMIT 60;
+
+-- [INFO] The same for files: a lead's own upload or withdrawal after the send.
+SELECT 'I09_lead_changed_since_submit_upload' AS check_id, l.id AS lead, l.qualification_status,
+       pu.kind, pu.access_kind, pu.created_at, pu.withdrawn_at, l.portal_submitted_at
+FROM leads l
+JOIN lead_portal_uploads pu ON pu.lead_id = l.id
+WHERE l.portal_submitted_at IS NOT NULL
+  AND l.qualification_status <> 'deleted'
+  AND l.converted_patient_id IS NULL
+  AND pu.kind NOT IN ('payer_identity', 'payer_funds_proof', 'medical', 'identity', 'representative_identity')
+  AND pu.access_kind <> 'staff'
+  AND GREATEST(pu.created_at, pu.withdrawn_at) > GREATEST(
+        l.portal_submitted_at,
+        (SELECT ra.follow_up_answered_at FROM lead_risk_assessments ra WHERE ra.lead_id = l.id))
+ORDER BY pu.created_at DESC
+LIMIT 60;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
