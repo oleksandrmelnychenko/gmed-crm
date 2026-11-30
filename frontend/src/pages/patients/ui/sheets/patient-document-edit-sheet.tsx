@@ -25,6 +25,7 @@ import {
   fetchDocumentVersions,
   updateDocument,
 } from "@/pages/documents/data/document-api";
+import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 import type {
   CategoryOption,
   DocumentAccessCategory,
@@ -173,34 +174,6 @@ const COPY: Record<"de" | "ru", Copy> = {
     paymentMethod: "Способ оплаты",
   },
 };
-
-const DOCUMENT_TYPES = [
-  "Arztbrief",
-  "Entlassungsbrief",
-  "Befund",
-  "Befundbericht",
-  "Laborbefund",
-  "Radiologischer Befund",
-  "Histologischer Befund",
-  "Pathologischer Befund",
-  "OP-Bericht",
-  "Gutachten",
-  "Verordnung",
-  "Überweisung",
-  "Untersuchungsplan",
-  "Medikationsplan",
-  "Rechnung",
-  "Kostenvoranschlag",
-  "Zahlungsbeleg",
-  "Versicherungsunterlage",
-  "Korrespondenz",
-  "Reisepass",
-  "Vertrag",
-  "Einverständniserklärung",
-  "Terminbestätigung",
-  "Übersetzung",
-  "Sonstiges",
-] as const;
 
 const SPECIALTIES = [
   ["GASTRO", "Gastroenterologie", "Гастроэнтерология"],
@@ -521,16 +494,7 @@ export function PatientDocumentEditSheet({
   );
   // Suggestions for the type: known codes by their label, other types as
   // typed (QA 2026-10-11: no raw codes in the sheet).
-  const artOptions = useMemo(
-    () =>
-      Array.from(new Set([...DOCUMENT_TYPES, ...arts].filter(Boolean)))
-        .sort()
-        .map((art) => ({
-          value: art,
-          label: localizeDocumentCode(art, (key) => uiText(key, lang)),
-        })),
-    [arts, lang],
-  );
+  const artOptions = useMemo(() => documentTypeOptions(arts, lang), [arts, lang]);
   const artLabel = (value: string) =>
     localizeDocumentCode(value, (key) => uiText(key, lang));
   const sourceLabel = (value: string) =>

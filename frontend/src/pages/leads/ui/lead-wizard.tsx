@@ -323,7 +323,8 @@ import {
   tokens,
 } from "@/components/ui-shell";
 import { ReadOnlyScope } from "@/components/read-only-scope";
-import { useLang, type Lang } from "@/lib/i18n";
+import { uiText, useLang, type Lang } from "@/lib/i18n";
+import { localizeDocumentCode } from "@/lib/required-document-labels";
 import { NEW_LEAD_COUNTER_REFRESH_EVENT } from "@/lib/use-nav-counters";
 import type { LeadDetail } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
@@ -371,6 +372,8 @@ import { ConsentChoiceChangedNote, PaperSignatureConfirmButton } from "@/pages/d
 import { currentEstimateDocument, estimateConfirmationStep } from "../model/estimate-confirmation";
 import { agencyCatalogItemName, agencyServiceLineDisplayName, germanDocumentUnitLabel } from "@/lib/agency-service-labels";
 import { DocumentReviewStatus } from "@/pages/documents/ui/document-review-status";
+import { BulkClassifyBar, BulkClassifyDialog } from "@/pages/documents/ui/bulk-classify-dialog";
+import { isUnspecificDocumentArt } from "@/pages/documents/model/document-model";
 import { SignatureDocumentPreview } from "@/pages/documents/ui/signature-document-preview";
 import {
   canSignWizardDocument,
@@ -3513,6 +3516,7 @@ function WizardDocumentRows({
   documentNote,
   signBlockedReason = null,
   renderPaperSignature,
+  selectable = false,
 }: {
   documents: DocumentItem[];
   complianceKind?: DocumentComplianceKind;
@@ -3533,10 +3537,15 @@ function WizardDocumentRows({
   signBlockedReason?: string | null;
   /** The signature action of a current document, the same one another place of the wizard offers (step 4 signs where the documents are, owner 2026-11-30). */
   renderPaperSignature?: (document: DocumentItem) => ReactNode;
+  /** Current documents can be picked and classified together (owner 2026-11-30; CEO and patient manager). */
+  selectable?: boolean;
 }) {
   const signatureJump = useContext(WizardSignatureJumpContext);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [protectedDocumentIds, setProtectedDocumentIds] = useState<Set<string>>(() => new Set());
+  const canClassify = useCan("documents.manage") && selectable;
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [classifyOpen, setClassifyOpen] = useState(false);
   if (documents.length === 0) {
     return emptyLabel ? <p className="text-xs text-muted-foreground">{emptyLabel}</p> : null;
   }
@@ -3548,6 +3557,13 @@ function WizardDocumentRows({
   const latestDocuments = sortedDocuments.filter((document) => document.is_latest_version && !wizardDocumentIsArchived(document));
   const archivedDocuments = sortedDocuments.filter((document) => !document.is_latest_version || wizardDocumentIsArchived(document));
   const archiveHasPutAside = archivedDocuments.some(wizardDocumentIsArchived);
+  const selectedDocuments = canClassify ? latestDocuments.filter((document) => selectedIds.has(document.id)) : [];
+  const toggleSelected = (id: string, checked: boolean) => setSelectedIds((current) => {
+    const next = new Set(current);
+    if (checked) next.add(id);
+    else next.delete(id);
+    return next;
+  });
 
   const renderDocument = (document: DocumentItem, archived: boolean) => {
     const signed = documentSignedFor(document, complianceKind);
@@ -3557,7 +3573,9 @@ function WizardDocumentRows({
       <div key={document.id} className="grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-2.5 py-2 sm:grid-cols-[1rem_minmax(0,1fr)_auto]" data-document-row={document.id} data-document-archived={putAside ? "true" : undefined}>
         {archived
           ? <History aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          : <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+          : canClassify
+            ? <input type="checkbox" aria-label={title} checked={selectedIds.has(document.id)} disabled={disabled} onChange={(event) => toggleSelected(document.id, event.target.checked)} className={cn(checkboxClass, "mt-0.5")} data-document-select={document.id} />
+            : <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
         <div className="min-w-0 flex-1">
           <button
             type="button"
@@ -3570,6 +3588,11 @@ function WizardDocumentRows({
           </button>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <LeadWizardDocumentMetadata document={document} lang={lang} />
+            {canClassify && !archived && !isUnspecificDocumentArt(document.art) ? (
+              <Badge variant="outline" className="text-[11px] font-normal" data-document-type={document.id}>
+                {localizeDocumentCode(document.art, (key) => uiText(key, lang))}
+              </Badge>
+            ) : null}
             {documentNote?.(document)}
             {/* The order changed after this PDF was made (`terms_current`, documents.rs):
                 it cannot be signed or confirmed any more (QA 2026-10-25, F-W3). */}
@@ -3695,6 +3718,29 @@ function WizardDocumentRows({
 
   return (
     <div className="space-y-2">
+      {canClassify && (latestDocuments.length > 1 || selectedDocuments.length > 0) ? (
+        <div className="flex min-h-8 flex-wrap items-center gap-2">
+          {latestDocuments.length > 1 ? (
+            <label className="flex items-center gap-2 px-2.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className={checkboxClass}
+                checked={selectedDocuments.length === latestDocuments.length}
+                disabled={disabled}
+                onChange={(event) => setSelectedIds(event.target.checked ? new Set(latestDocuments.map((document) => document.id)) : new Set())}
+              />
+              {tx("Выбрать все", "Alle auswählen")}
+            </label>
+          ) : null}
+          <BulkClassifyBar
+            className="min-w-0 flex-1"
+            count={selectedDocuments.length}
+            disabled={disabled}
+            onClassify={() => setClassifyOpen(true)}
+            onClear={() => setSelectedIds(new Set())}
+          />
+        </div>
+      ) : null}
       <div className="divide-y divide-border/70 border-y border-border/70">
         {latestDocuments.map((document) => renderDocument(document, false))}
       </div>
@@ -3718,6 +3764,17 @@ function WizardDocumentRows({
             </div>
           ) : null}
         </div>
+      ) : null}
+      {canClassify ? (
+        <BulkClassifyDialog
+          open={classifyOpen}
+          documents={selectedDocuments}
+          onOpenChange={setClassifyOpen}
+          onApplied={(failedIds) => {
+            setSelectedIds(new Set(failedIds));
+            onChanged?.();
+          }}
+        />
       ) : null}
     </div>
   );
@@ -10918,6 +10975,7 @@ ${serviceCommentLines.join("\n")}`
                   {hasMedicalRecords ? (
                     <WizardDocumentRows
                       documents={medicalDocuments}
+                      selectable
                       emptyLabel={tx("Файлы не загружены", "Keine Dateien hochgeladen")}
                       lang={lang}
                       busy={busy}

@@ -84,6 +84,7 @@ import {
 } from "@/pages/documents/model/document-validity";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { DocumentPortalReleaseAction } from "@/pages/documents/ui/document-portal-release-action";
+import { BulkClassifyBar, BulkClassifyDialog } from "@/pages/documents/ui/bulk-classify-dialog";
 import { documentUploadFormReplacing, type DocumentUploadFormState } from "../../model/sheet-forms";
 import { useAuth } from "@/lib/auth";
 import {
@@ -158,6 +159,8 @@ type PatientDocumentsTabProps = {
   statusLabel: StatusLabelFn;
   formatDate: DateFormatter;
 };
+
+const EMPTY_ROW_IDS: string[] = [];
 
 const DOCUMENT_META_LABELS = {
   number: { de: "Nummer", ru: "Номер" },
@@ -311,6 +314,18 @@ export function PatientDocumentsTab({
     null,
   );
   const [editDocumentId, setEditDocumentId] = useState<string | null>(null);
+  // Several documents classified at once (owner 2026-11-30). The table's row
+  // ids, kept per patient; an earlier version's row has an id of its own and
+  // is never classified.
+  const [rowSelection, setRowSelection] = useState<{ patientId: string | undefined; ids: string[] }>(
+    () => ({ patientId, ids: [] }),
+  );
+  const selectedRowIds = rowSelection.patientId === patientId ? rowSelection.ids : EMPTY_ROW_IDS;
+  const setSelectedRowIds = useCallback(
+    (ids: string[]) => setRowSelection({ patientId, ids }),
+    [patientId],
+  );
+  const [bulkClassifyOpen, setBulkClassifyOpen] = useState(false);
   const [documentPreview, setDocumentPreview] =
     useState<PatientDocumentPreview | null>(null);
   const [documentPreviewBusy, setDocumentPreviewBusy] = useState(false);
@@ -397,6 +412,13 @@ export function PatientDocumentsTab({
       order_id: doc.order_id,
       name: documentDisplayName(doc, l),
     });
+  const bulkClassifyDocuments = useMemo(() => {
+    if (!canManageDocuments || selectedRowIds.length === 0) return [];
+    const selected = new Set(selectedRowIds);
+    return documents.filter(
+      (doc) => selected.has(doc.id) && !isPreviousVersionRow(doc) && doc.status !== "archived",
+    );
+  }, [canManageDocuments, documents, selectedRowIds]);
   const anyValidityTracked = useMemo(
     () => documents.some((doc) => Boolean(doc.valid_until)),
     [documents],
@@ -798,6 +820,13 @@ export function PatientDocumentsTab({
         </div>
       ) : null}
 
+      {!tabLoading && canManageDocuments ? (
+        <BulkClassifyBar
+          count={bulkClassifyDocuments.length}
+          onClassify={() => setBulkClassifyOpen(true)}
+          onClear={() => setSelectedRowIds([])}
+        />
+      ) : null}
       {tabLoading ? (
         <TabLoader />
       ) : (
@@ -805,6 +834,9 @@ export function PatientDocumentsTab({
           toolbarClassName="sm:flex-wrap sm:overflow-x-visible"
           rows={pagedDocumentRows}
           columns={documentColumns}
+          selectionEnabled={canManageDocuments}
+          selectedIds={selectedRowIds}
+          onSelectedIdsChange={setSelectedRowIds}
           rowId={(doc) => (isPreviousVersionRow(doc) ? `${doc.previous_version_of}:${doc.id}` : doc.id)}
           defaultDensity="compact"
           expandRow={(doc) =>
@@ -1205,6 +1237,16 @@ export function PatientDocumentsTab({
               if (!open) setEditDocumentId(null);
             }}
             onSaved={onDocumentGenerated}
+          />
+          <BulkClassifyDialog
+            open={bulkClassifyOpen}
+            documents={bulkClassifyDocuments}
+            onOpenChange={setBulkClassifyOpen}
+            onApplied={(failedIds) => {
+              // The failed ones stay selected for another try.
+              setSelectedRowIds(failedIds);
+              onDocumentGenerated();
+            }}
           />
         </>
       ) : null}
