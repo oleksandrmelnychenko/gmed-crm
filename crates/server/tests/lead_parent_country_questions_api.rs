@@ -456,6 +456,16 @@ async fn joint_custody_asks_each_listed_parent_and_sole_custody_keeps_only_the_a
             .iter()
             .all(|key| key.as_str().unwrap().contains(&app.second.to_string()))
     );
+    // The second parent pays: one parent alone only once the first one pays
+    // (owner 2026-11-30, custody_change_payer_role).
+    sqlx::query(
+        "UPDATE lead_payer_declarations SET payer_representative_id = $2 WHERE lead_id = $1",
+    )
+    .bind(app.lead)
+    .bind(app.first)
+    .execute(&app.suite.pool)
+    .await
+    .unwrap();
     let (status, body) = request(
         &app,
         "POST",
