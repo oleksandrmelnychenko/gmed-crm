@@ -13006,7 +13006,6 @@ ${serviceCommentLines.join("\n")}`
                         leadId={leadId}
                         contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
                         orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
-                        disabledReason={signatureEnabled === false ? tx("Электронная подпись отключена — используйте бумажную подпись", "Elektronische Signatur ist deaktiviert – bitte die Unterschrift auf Papier verwenden") : null}
                         outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
                         onDone={() => { void refreshDocumentsState(); }}
                       />

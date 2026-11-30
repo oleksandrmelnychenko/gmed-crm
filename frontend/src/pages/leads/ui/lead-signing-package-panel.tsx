@@ -133,15 +133,12 @@ export function LeadSigningPackageSendButton({
   leadId,
   contractDocument,
   orderDocument,
-  disabledReason = null,
   outdatedDocumentIds = [],
   onDone,
 }: {
   leadId: string;
   contractDocument: DocumentItem | null;
   orderDocument: DocumentItem | null;
-  /** Why the package cannot be sent now (e.g. the electronic signature is off); the button is off. */
-  disabledReason?: string | null;
   outdatedDocumentIds?: readonly string[];
   onDone: () => void;
 }) {
@@ -161,8 +158,6 @@ export function LeadSigningPackageSendButton({
         size="sm"
         className="h-8 rounded-lg text-xs"
         data-testid="lead-wizard-pack-send-signature"
-        disabled={Boolean(disabledReason)}
-        title={disabledReason ?? undefined}
         onClick={() => setOpen(true)}
       >
         <Signature aria-hidden="true" className="size-3.5" />
@@ -192,7 +187,8 @@ export function LeadPackageSignatureMark({ document }: { document: DocumentItem 
   const demo = summary?.test_mode ? "DEMO · " : "";
   const mark = summary?.status === "completed"
     ? { state: "signed", label: `${demo}${tx("Подписан электронно", "Elektronisch unterschrieben")}`, className: "text-emerald-600 dark:text-emerald-400" }
-    : (summary && isSignaturePending(summary.status)) || document.signature_state === "sent"
+    // A declined or failed request is sent again with the package.
+    : (summary ? isSignaturePending(summary.status) : document.signature_state === "sent")
       ? { state: "sent", label: `${demo}${tx("Отправлен на электронную подпись", "Zur elektronischen Signatur gesendet")}`, className: "text-amber-600 dark:text-amber-400" }
       // Signed on paper: the row's paper signature status says so.
       : document.signed_at
