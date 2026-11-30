@@ -279,7 +279,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const completed = state?.requests.some(r => r.status === "completed");
   const outdatedSource = useContext(OutdatedSignatureDocuments).includes(documentId);
   const paperSourceConfirmed = Boolean(state?.paper_resign_available && selection.paperSignedDocumentIds?.includes(documentId));
-  const composing = Boolean(state?.enabled && state.can_send && !pending && !waitingForRequest && (!state.ineligible_reason || paperSourceConfirmed) && (!completed || composeNew));
+  const composing = Boolean(state?.enabled && state.can_send && !pending && !waitingForRequest && (!state.ineligible_reason || paperSourceConfirmed || (composeNew && state.paper_resign_available)) && (!completed || composeNew));
 
   const submittedStatus = submittedRequest?.status;
   const submittedError = submittedRequest?.last_error;
@@ -592,7 +592,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
 
           {!outdatedSource && state.enabled && state.can_send && !pending && !state.ineligible_reason && completed && !composeNew ? <Button type="button" variant="outline" disabled={mutationDisabled} onClick={() => { setComposeNew(true); onComposeNew?.(); }}><Plus className="size-4" />{tx("Новый запрос подписи", "Neue Signaturanfrage")}</Button> : null}
           {!composing && state.onboarding_manifest ? <OnboardingSignatureManifest manifest={state.onboarding_manifest} onPreview={onPreviewRelated ? id => onPreviewRelated(id, "signing") : undefined} /> : null}
-          {!outdatedSource && state.enabled && state.can_send && !pending && state.paper_resign_available && !composing ? <Button type="button" variant="outline" disabled={mutationDisabled} onClick={() => {
+          {!outdatedSource && state.enabled && state.can_send && !pending && state.paper_resign_available && !composing ? <Button type="button" disabled={mutationDisabled} onClick={() => {
             setSelection(current => ({ ...current, paperSignedDocumentIds: [...new Set([...(current.paperSignedDocumentIds ?? []), documentId])] }));
             setComposeNew(true); setConfirmed(false); onComposeNew?.();
           }}>{tx("Электронно подписать бумажную копию", "Papierkopie zusätzlich elektronisch unterschreiben")}</Button> : null}
