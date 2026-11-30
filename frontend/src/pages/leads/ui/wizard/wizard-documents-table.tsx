@@ -1,12 +1,24 @@
 import { useState, type ReactNode } from "react";
 import {
+  Calculator,
   Check,
   ChevronDown,
   CircleAlert,
+  ClipboardList,
   Clock3,
+  FileLock,
   FileText,
+  Handshake,
+  IdCard,
   Info,
   LoaderCircle,
+  Receipt,
+  ShieldCheck,
+  Stethoscope,
+  UserRoundPen,
+  UserSearch,
+  Wallet,
+  type LucideIcon,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -35,6 +47,8 @@ export type DocumentPackRow = {
   /** Optional extra `data-*` attributes applied to the row container (e.g. `data-available`, `data-requirement`). */
   dataAttrs?: Record<string, string | undefined>;
   title: string;
+  /** The row's own icon; by default the one of its document type ({@link DOCUMENT_PACK_ROW_ICONS}). */
+  icon?: LucideIcon;
   required: boolean;
   state: DocumentPackRowState;
   stateLabel: string;
@@ -48,6 +62,21 @@ export type DocumentPackRow = {
   details?: ReactNode;
   /** Expand by default when the row needs immediate attention (outdated, error, or extra inline controls). */
   defaultExpanded?: boolean;
+};
+
+/** One icon per document type of the set, by row id (owner 2026-11-30). */
+const DOCUMENT_PACK_ROW_ICONS: Partial<Record<string, LucideIcon>> = {
+  framework_contract: Handshake,
+  single_order: ClipboardList,
+  order_cost_estimate: Receipt,
+  cost_estimate: Calculator,
+  privacy_consents: ShieldCheck,
+  confidentiality_release: Stethoscope,
+  lead_self_disclosure: UserRoundPen,
+  gwg_identification: IdCard,
+  payer_documents: Wallet,
+  enhanced_due_diligence: UserSearch,
+  privacy_information: FileLock,
 };
 
 const STATE_TONE: Record<DocumentPackRowState, StatusChipTone> = {
@@ -182,6 +211,7 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
   const [expanded, setExpanded] = useState(
     row.defaultExpanded ?? (row.state === "outdated" || row.documents.length > 0),
   );
+  const RowIcon = row.icon ?? DOCUMENT_PACK_ROW_ICONS[row.id] ?? FileText;
 
   return (
     <div
@@ -192,10 +222,12 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
       className="px-3 py-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1 space-y-1">
+        {/* The sub-lines (chips, note) start under the title text: the chevron
+            (3.5) + icon (4) + two gaps (1.5) hang into the left padding. */}
+        <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
           <div className="flex flex-wrap items-center gap-2">
             {hasDetails ? (
-              <h4 className="m-0 min-w-0">
+              <h4 className="m-0 -ml-[2.625rem] min-w-0">
                 <button
                   type="button"
                   className="inline-flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -206,11 +238,16 @@ function DocumentPackItem({ row, tx }: { row: DocumentPackRow; tx: Tx }) {
                     aria-hidden="true"
                     className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-180")}
                   />
+                  <RowIcon aria-hidden="true" className="size-4 shrink-0" />
                   <span className="min-w-0 break-words">{row.title}</span>
                 </button>
               </h4>
             ) : (
-              <h4 className="m-0 text-sm font-medium text-foreground break-words">{row.title}</h4>
+              <h4 className="m-0 -ml-[2.625rem] inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+                <span aria-hidden="true" className="size-3.5 shrink-0" />
+                <RowIcon aria-hidden="true" className="size-4 shrink-0" />
+                <span className="min-w-0 break-words">{row.title}</span>
+              </h4>
             )}
             <StatusChip tone={STATE_TONE[row.state]}>
               <StateIcon state={row.state} />
