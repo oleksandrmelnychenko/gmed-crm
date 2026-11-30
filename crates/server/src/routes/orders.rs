@@ -4465,7 +4465,7 @@ async fn get_order(
 
     match can_access_order_preparation(&state, &auth, order_db_id, patient_id).await {
         Ok(true) => {}
-        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Ok(false) => return order_draft_refusal(&state, &auth, order_db_id).await,
         Err(resp) => return resp,
     }
 
@@ -15810,6 +15810,62 @@ pub(crate) async fn can_access_order_preparation(
         return super::patients::has_patient_edit_access(state, auth, patient).await;
     }
     can_access_order(state, auth, order_id, patient_id).await
+}
+
+/// The code of the 403 for an order that is still a wizard draft.
+const ORDER_DRAFT: &str = "order_draft";
+
+/// The 403 of `GET /orders/{id}` when access is refused. A draft
+/// (`intake_state = 'draft'`) opens only in its wizard (order wizard on the
+/// patient, or the repeat-request lead wizard), so `/orders/{id}` refused it
+/// with a bare "Insufficient permissions" even for the CEO (route crawl
+/// 2026-11-30). A caller who would read the order once confirmed gets the
+/// code with the patient and the lead, so the page can point to the wizard;
+/// everybody else keeps the bare refusal.
+async fn order_draft_refusal(
+    state: &AppState,
+    auth: &AuthUser,
+    order_id: Uuid,
+) -> axum::response::Response {
+    let forbidden = || err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    let draft = match sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+        "SELECT patient_id, source_lead_id FROM orders WHERE id = $1 AND intake_state = 'draft'",
+    )
+    .bind(order_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(draft)) => draft,
+        Ok(None) => return forbidden(),
+        Err(error) => {
+            tracing::error!(%error, %order_id, "load order draft refusal");
+            return forbidden();
+        }
+    };
+    let (patient_id, lead_id) = draft;
+    let reads_order = reads_every_order(auth.role)
+        || match patient_id {
+            Some(patient_id) => {
+                access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
+                    .await
+                    .unwrap_or(false)
+            }
+            None => false,
+        };
+    if !reads_order {
+        return forbidden();
+    }
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": ORDER_DRAFT,
+            "code": ORDER_DRAFT,
+            "message": "Order is a draft",
+            "patient_id": patient_id,
+            "lead_id": lead_id,
+        })),
+    )
+        .into_response()
 }
 
 /// Roles that reach every confirmed order without a patient assignment. The

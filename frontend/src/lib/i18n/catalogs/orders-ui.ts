@@ -44,6 +44,9 @@ export const ordersUiDe = {
   // Order workspace
   "orders_error_no_access": "Kein Zugriff auf diesen Auftrag. Aufträge sehen die Mitarbeitenden, die dem Patienten zugewiesen sind.",
   "orders_error_not_found": "Der Auftrag wurde nicht gefunden.",
+  "orders_error_draft": "Auftragsentwurf — er wird im Auftragsassistenten geöffnet.",
+  "orders_error_draft_open_patient": "Zum Patienten",
+  "orders_error_draft_open_lead": "Zur Anfrage",
   "orders_blocking_confidentiality_release_unsigned": "Die Schweigepflichtsentbindung ist nicht unterschrieben.",
   // Toast after "Abschließen und planen" of an appointment (plural forms).
   "appointments_follow_up_reminders_scheduled_notice_one": "Termin abgeschlossen. {count} Nachsorge-Erinnerung geplant.",
@@ -92,6 +95,9 @@ export const ordersUiRu = {
   "api_providers_service_validity_invalid": "«Действует до» не может быть раньше «Действует с».",
   "orders_error_no_access": "Нет доступа к этому заказу. Заказ видят сотрудники, назначенные пациенту.",
   "orders_error_not_found": "Заказ не найден.",
+  "orders_error_draft": "Черновик заказа — он открывается в мастере заказа.",
+  "orders_error_draft_open_patient": "К пациенту",
+  "orders_error_draft_open_lead": "К обращению",
   "orders_blocking_confidentiality_release_unsigned": "Освобождение от врачебной тайны не подписано.",
   "appointments_follow_up_reminders_scheduled_notice_one": "Приём завершён. Запланировано {count} напоминание по сопровождению.",
   "appointments_follow_up_reminders_scheduled_notice_few": "Приём завершён. Запланировано {count} напоминания по сопровождению.",

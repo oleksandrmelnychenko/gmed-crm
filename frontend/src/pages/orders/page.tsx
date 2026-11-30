@@ -199,7 +199,7 @@ import {
 } from "./model/partner-cost-amounts";
 import { parseOrderStatusBlocker, resolveOrderNextStep } from "./model/order-next-step";
 import { orderNotYetBilledGross } from "./model/order-prepayment";
-import { orderLoadErrorKey } from "./model/order-load-error";
+import { orderDraftTarget, orderLoadErrorKey, type OrderDraftTarget } from "./model/order-load-error";
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import {
   clientSignatureNote,
@@ -1246,6 +1246,8 @@ function useOrdersPageContent() {
   const workspaceLoadedAtRef = useRef(Date.now());
   // «Переводчики по дням» hides itself while the order has no appointment.
   const [interpreterDaysEmpty, setInterpreterDaysEmpty] = useState(false);
+  // A wizard draft opened by URL points to its wizard (route crawl 2026-11-30).
+  const [detailDraftTarget, setDetailDraftTarget] = useState<OrderDraftTarget | null>(null);
   const [expandedLeistungIds, setExpandedLeistungIds] = useState<Record<string, boolean>>({});
   // The catalogue name is edited in German, as documents print it (QA 2026-11-19).
   const [serviceDescriptionFocused, setServiceDescriptionFocused] = useState(false);
@@ -2406,6 +2408,7 @@ function useOrdersPageContent() {
   }, []);
 
   const startOrderDetailLoad = useCallback(() => {
+    setDetailDraftTarget(null);
     dispatchOrdersPageState(current => ({
       detailLoading: current.orderDetail?.id !== current.selectedOrderId,
       detailError: null,
@@ -2437,6 +2440,7 @@ function useOrdersPageContent() {
 
   const failOrderWorkspaceLoad = useCallback((error: unknown) => {
     const translatedKey = orderLoadErrorKey(error);
+    setDetailDraftTarget(orderDraftTarget(error));
     dispatchOrdersPageState(current => ({
       orderDetail: current.orderDetail?.id === current.selectedOrderId ? current.orderDetail : null,
       detailError: translatedKey
@@ -4288,6 +4292,20 @@ function useOrdersPageContent() {
               >
                 <LoaderCircle className="mx-auto mb-3 size-5 animate-spin" />
                 {t.common_loading}
+              </div>
+            ) : detailError && !orderDetail && detailDraftTarget ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-3 text-sm">
+                <span>{detailError}</span>
+                <StaffLink
+                  to={detailDraftTarget.href}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                    "h-7 gap-1 rounded-md px-2.5 text-xs",
+                  )}
+                >
+                  <span>{l(detailDraftTarget.labelKey)}</span>
+                  <ArrowUpRight aria-hidden className="size-3" />
+                </StaffLink>
               </div>
             ) : detailError && !orderDetail ? (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">

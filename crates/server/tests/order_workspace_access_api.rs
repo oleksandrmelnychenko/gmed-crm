@@ -460,3 +460,64 @@ async fn the_orders_list_counts_only_orders_the_reader_reaches() {
         .collect::<Vec<_>>();
     assert_eq!(ids, vec![own_order.to_string()]);
 }
+
+#[tokio::test]
+async fn an_order_wizard_draft_opened_by_url_names_its_wizard_to_order_readers() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id).await;
+    let (status, workspace) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/order-intakes"),
+        &ceo,
+        Some(json!({ "request_id": Uuid::new_v4() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{workspace}");
+    let order_id = workspace["order_id"].as_str().unwrap();
+    let path = format!("/api/v1/orders/{order_id}");
+
+    // Every role that reads the confirmed order learns it is a draft of the
+    // patient's order wizard (route crawl 2026-11-30: a bare 403 for the CEO).
+    let assigned_manager = seed_user(&ctx.pool, "patient_manager").await;
+    assign(&ctx.pool, patient_id, assigned_manager, ctx.admin_id).await;
+    let readers = [
+        ceo.clone(),
+        bearer(seed_user(&ctx.pool, "billing").await, "billing"),
+        bearer(seed_user(&ctx.pool, "ceo_assistant").await, "ceo_assistant"),
+        bearer(assigned_manager, "patient_manager"),
+    ];
+    for reader in &readers {
+        let (status, body) = json_request(&ctx.app, "GET", &path, reader, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], "order_draft", "{body}");
+        assert_eq!(body["patient_id"], json!(patient_id), "{body}");
+        assert_eq!(body["lead_id"], Value::Null, "{body}");
+    }
+
+    // A manager who does not reach the patient keeps the bare refusal.
+    let stranger = bearer(
+        seed_user(&ctx.pool, "patient_manager").await,
+        "patient_manager",
+    );
+    let (status, body) = json_request(&ctx.app, "GET", &path, &stranger, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_ne!(body["error"], "order_draft", "{body}");
+    assert_eq!(body.get("patient_id"), None, "{body}");
+
+    // A confirmed order the reader does not reach is not reported as a draft.
+    let confirmed = seed_order(&ctx.pool, patient_id, ctx.admin_id).await;
+    let (status, body) = json_request(
+        &ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{confirmed}"),
+        &stranger,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_ne!(body["error"], "order_draft", "{body}");
+}
