@@ -7170,11 +7170,12 @@ async fn update_lead(
     let representative_changed = trusted_contacts
         .as_ref()
         .is_some_and(|contacts| *contacts != current_guardians);
-    // A contact marked or added as guardian (Vormund) takes the parents'
-    // places: refused below while a parent who loses it pays or receives the
-    // invoices, as a custody change is (owner 2026-11-30).
-    let billing_before_guardian = if representative_changed {
-        match super::lead_representatives::BillingRolesBefore::load_before_guardian(
+    // A contact marked or added as guardian (Vormund), a parent removed,
+    // relabelled or moved behind the other may take a parent's place: refused
+    // below while that parent pays or receives the invoices, as a custody
+    // change is (owner 2026-11-30).
+    let billing_before_contacts = if representative_changed {
+        match super::lead_representatives::BillingRolesBefore::load_before_contacts(
             &mut tx, lead_id,
         )
         .await
@@ -7412,8 +7413,8 @@ async fn update_lead(
     } else {
         false
     };
-    if let Some(before) = billing_before_guardian.as_ref() {
-        match before.guardian_refusal(&mut tx, lead_id).await {
+    if let Some(before) = billing_before_contacts.as_ref() {
+        match before.contacts_refusal(&mut tx, lead_id).await {
             // Refused before the commit: nothing of the save stays.
             Ok(Some(refusal)) => return refusal,
             Ok(None) => {}

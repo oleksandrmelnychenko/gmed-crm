@@ -4270,6 +4270,134 @@ async fn a_vormund_waits_while_the_parent_who_loses_the_place_pays() {
     );
 }
 
+/// Owner 2026-11-30: a staff contact save that removes the parent who pays
+/// or receives the invoices, calls that parent no parent any more, or moves
+/// that parent behind the other (who then keeps the place alone) waits like
+/// a custody change: 409 `custody_change_payer_role`, nothing stored. Once
+/// the roles moved, the same saves stand.
+#[tokio::test]
+async fn a_paying_parent_keeps_the_place_through_contact_saves() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pool = &app.suite.pool;
+    let pm = app.staff("patient_manager");
+    let (mother, father) = (Uuid::new_v4(), Uuid::new_v4());
+    let lead = minor_lead(
+        &app,
+        json!([
+            { "id": mother, "name": "Maria Becker", "relation": "mother",
+              "email": address("maria.contact-payer") },
+            { "id": father, "name": "Jonas Becker", "relation": "father",
+              "email": address("jonas.contact-payer") }
+        ]),
+    )
+    .await;
+    // «Один родитель»: the mother, first in the form, keeps the place alone,
+    // and pays and receives the invoices.
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &format!("/api/v1/leads/{lead}/representation"),
+        &pm,
+        Some(json!({ "custody": "sole_parent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = set_billing_role(router, &pm, lead, mother, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let stored_contacts = || async move {
+        sqlx::query_scalar::<_, Value>("SELECT trusted_contacts FROM leads WHERE id = $1")
+            .bind(lead)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let save = |contacts: Vec<Value>| {
+        let pm = pm.clone();
+        async move {
+            json_request(
+                router,
+                "POST",
+                &format!("/api/v1/leads/{lead}/update"),
+                &pm,
+                Some(json!({ "trusted_contacts": contacts })),
+            )
+            .await
+        }
+    };
+    let before = stored_contacts().await;
+    let entries = before.as_array().unwrap().clone();
+    let entry = |id: Uuid| {
+        entries
+            .iter()
+            .find(|contact| contact["id"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    let removed = vec![entry(father)];
+    let mut relabelled_mother = entry(mother);
+    relabelled_mother["relation"] = json!("other");
+    let relabelled = vec![relabelled_mother, entry(father)];
+    let reordered = vec![entry(father), entry(mother)];
+    let updates_before = audit_contexts(pool, "update_lead", lead).await.len();
+    for (case, contacts) in [
+        ("removed", removed),
+        ("relabelled", relabelled),
+        ("reordered", reordered.clone()),
+    ] {
+        let (status, body) = save(contacts).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{case}: {body}");
+        assert_eq!(body["code"], "custody_change_payer_role", "{case}: {body}");
+        assert_eq!(body["contact_id"], json!(mother), "{case}: {body}");
+        assert_eq!(body["contact_name"], "Maria Becker", "{case}: {body}");
+        assert_eq!(body["role"], "payer", "{case}: {body}");
+        assert_eq!(stored_contacts().await, before, "{case}: nothing stored");
+    }
+    assert_eq!(
+        audit_contexts(pool, "update_lead", lead).await.len(),
+        updates_before
+    );
+
+    // A third party pays: the mother still receives the invoices.
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &format!("/api/v1/leads/{lead}/payer-declaration"),
+        &pm,
+        Some(json!({
+            "payer_kind": "third_party",
+            "acts_on_own_account": true,
+            "source_of_funds": "business_income",
+            "first_name": "Erika",
+            "last_name": "Zahler",
+            "date_of_birth": "1970-05-01",
+            "street": "Ringstr. 9",
+            "zip": "1010",
+            "city": "Wien",
+            "country": "at",
+            "citizenships": ["AT"],
+            "relationship": "Tante",
+            "email": address("erika.contact-payer"),
+            "payer_informed": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = save(reordered.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["role"], "invoice_recipient", "{body}");
+    assert_eq!(stored_contacts().await, before);
+
+    // The mother holds no role any more: the father takes her place.
+    let (status, body) = set_billing_role(router, &pm, lead, mother, false, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = save(reordered).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let first: Value = stored_contacts().await.as_array().unwrap()[0].clone();
+    assert_eq!(first["id"], json!(father), "the father comes first");
+}
+
 /// QA 2026-11-03, F2: a parent's cabinet tab read while that parent received
 /// the invoices; staff then named the other parent. The tab's next save is
 /// refused, never written onto the other parent's recipient row.

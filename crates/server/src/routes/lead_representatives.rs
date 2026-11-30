@@ -4620,29 +4620,24 @@ impl BillingRolesBefore {
         Ok(Some(Self { placed, roles }))
     }
 
-    /// Before a staff contact save under the custody "guardian" while no
-    /// guardian (Vormund) is on file: a contact marked or added as guardian
-    /// takes the parents' places in the form ([`resolve`]), which waits like
-    /// a custody change while a parent who loses the place pays or receives
-    /// the invoices (owner 2026-11-30). `None` when the save cannot do so.
-    pub(crate) async fn load_before_guardian(
+    /// Before a staff contact save: a contact marked or added as guardian
+    /// (Vormund), a parent removed, relabelled as no parent or moved behind
+    /// the other may take a parent's place in the form ([`resolve`]), which
+    /// waits like a custody change while that parent pays or receives the
+    /// invoices (owner 2026-11-30). `None` for an adult.
+    pub(crate) async fn load_before_contacts(
         conn: &mut PgConnection,
         lead_id: Uuid,
     ) -> Result<Option<Self>, sqlx::Error> {
         let Some(loaded) = load(conn, lead_id).await? else {
             return Ok(None);
         };
-        let before = &loaded.representation;
-        if !before.minor || before.answers.custody() != CUSTODY_GUARDIAN || has_guardian(before) {
-            return Ok(None);
-        }
-        Self::load(conn, lead_id, before).await
+        Self::load(conn, lead_id, &loaded.representation).await
     }
 
-    /// The refusal of the contact save [`Self::load_before_guardian`]
-    /// prepared, read after the save in its transaction: only once a
-    /// guardian represents the child.
-    pub(crate) async fn guardian_refusal(
+    /// The refusal of the contact save [`Self::load_before_contacts`]
+    /// prepared, read after the save in its transaction.
+    pub(crate) async fn contacts_refusal(
         &self,
         conn: &mut PgConnection,
         lead_id: Uuid,
@@ -4651,7 +4646,8 @@ impl BillingRolesBefore {
             .await?
             .unwrap_or_default()
             .representation;
-        Ok(has_guardian(&after).then(|| self.refusal(&after)).flatten())
+        // A lead made of age by the same save has no parents' places.
+        Ok(after.minor.then(|| self.refusal(&after)).flatten())
     }
 
     /// The refusal when a parent who pays or receives the invoices has no
@@ -4691,14 +4687,6 @@ impl BillingRolesBefore {
             }),
         ))
     }
-}
-
-/// A guardian (Vormund) by relation represents the child.
-fn has_guardian(representation: &Representation) -> bool {
-    representation
-        .representatives
-        .iter()
-        .any(|person| crate::routes::leads::is_legal_guardian_relation(person.relation.as_deref()))
 }
 
 /// `POST /leads/{lead_id}/representation` `{ "custody": … }`: staff state who
