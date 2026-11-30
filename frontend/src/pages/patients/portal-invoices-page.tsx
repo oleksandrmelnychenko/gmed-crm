@@ -1699,6 +1699,7 @@ function InvoiceLineCard({ line, currency }: { line: PortalInvoiceLineItem; curr
       quantity: t.portal_invoices_qty,
       unitPrice: t.portal_invoices_unit,
       discount: t.portal_invoices_discount,
+      net: t.portal_invoices_net,
       vat: t.uiText.finance_catalog_vat_label,
     },
     (value) => formatPortalCurrency(value, currency),

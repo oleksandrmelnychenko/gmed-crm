@@ -121,7 +121,7 @@ export type PortalInvoiceLineItem = {
  */
 export function portalInvoiceLineFigures(
   line: Pick<PortalInvoiceLineItem, "quantity" | "unit_price" | "vat_rate" | "discount_percent" | "discount_amount">,
-  labels: { quantity: string; unitPrice: string; discount: string; vat: string },
+  labels: { quantity: string; unitPrice: string; discount: string; net: string; vat: string },
   formatCurrency: (value: string) => string,
 ): string[] {
   const present = (value: unknown) => value !== null && value !== undefined && String(value).trim() !== "";
@@ -135,7 +135,7 @@ export function portalInvoiceLineFigures(
   const discount =
     Number.isFinite(discountPercent) && discountPercent > 0
       ? Number.isFinite(discountAmount) && discountAmount > 0
-        ? `${labels.discount} ${decimal(discountPercent)} %: −${formatCurrency(String(line.discount_amount).trim())}`
+        ? `${labels.discount} ${decimal(discountPercent)} %: −${formatCurrency(String(line.discount_amount).trim())} ${labels.net}`
         : `${labels.discount} ${decimal(discountPercent)} %`
       : null;
   return [

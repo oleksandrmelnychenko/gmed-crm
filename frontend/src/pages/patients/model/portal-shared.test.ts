@@ -174,7 +174,7 @@ describe("portalMollieReturnNotice", () => {
 });
 
 describe("portal invoice line figures (QA E-2 2026-11-30)", () => {
-  const labels = { quantity: "Кол-во", unitPrice: "Цена за единицу", discount: "Скидка", vat: "НДС" };
+  const labels = { quantity: "Кол-во", unitPrice: "Цена за единицу", discount: "Скидка", net: "нетто", vat: "НДС" };
   const euro = (value: string) => `${Number(value).toFixed(2).replace(".", ",")} €`;
 
   it("shows the line discount like the PDF so quantity × price − discount + VAT adds up", () => {
@@ -184,7 +184,7 @@ describe("portal invoice line figures (QA E-2 2026-11-30)", () => {
         labels,
         euro,
       ),
-    ).toEqual(["Кол-во 2", "Цена за единицу 240,00 €", "Скидка 10 %: −48,00 €", "НДС 19 %"]);
+    ).toEqual(["Кол-во 2", "Цена за единицу 240,00 €", "Скидка 10 %: −48,00 € нетто", "НДС 19 %"]);
   });
 
   it("shows no discount on an undiscounted line and only the figures a line has", () => {
