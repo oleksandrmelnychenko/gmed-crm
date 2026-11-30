@@ -998,7 +998,8 @@ test("planning names who set the plan status and warns when visits came later (Q
   await expect(agreement).toContainText("Финализировано");
 
   await expect(page.getByText("2 из 3 назначено / 0 принято")).toBeVisible();
-  await expect(page.getByTestId("order-planning-readiness-reasons")).toContainText("Для готовности планирования ещё нужно:");
+  // The blockers are listed once, in «Сейчас сделать» (owner 2026-11-30).
+  await expect(page.getByTestId("order-planning-readiness-reasons")).toHaveCount(0);
   await expect(page.getByTestId("order-planning-non-medical-hint")).toContainText("В плане немедицинских приёмов: 1");
 });
 

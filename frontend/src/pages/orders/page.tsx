@@ -4538,17 +4538,6 @@ function useOrdersPageContent() {
                               formatDateTimeLabel(orderDetail.created_at),
                             ],
                             [
-                              lang === "de" ? "Unterschriften" : "Подписи",
-                              (lang === "de" ? "Patient: " : "Пациент: ") +
-                                (orderDetail.signed_patient
-                                  ? tx.contracts_signed
-                                  : tx.mfa_pending) +
-                                " · GMED: " +
-                                (orderDetail.signed_agency
-                                  ? tx.contracts_signed
-                                  : tx.mfa_pending),
-                            ],
-                            [
                               lang === "de" ? "Leistungsfortschritt" : "Состояние услуг",
                               l("orders_leistung_metrics_summary", {
                                 count: leistungMetrics.total,
@@ -4631,9 +4620,6 @@ function useOrdersPageContent() {
                               <span className="min-w-0">
                                 <span className="block truncate text-xs font-semibold text-foreground">
                                   {link.label}
-                                </span>
-                                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                                  {link.description}
                                 </span>
                               </span>
                             </StaffLink>

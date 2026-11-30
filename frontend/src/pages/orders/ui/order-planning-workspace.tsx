@@ -27,11 +27,7 @@ import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { updateOrderPlanningPreparation } from "../data/order-api";
-import {
-  orderBlockingReasonAnchor,
-  orderBlockingReasonPlanningStep,
-  PLANNING_ANCHOR_IDS,
-} from "../model/blocking-reasons";
+import { PLANNING_ANCHOR_IDS } from "../model/blocking-reasons";
 import { interpreterPlanningLine } from "../model/interpreter-assignment";
 import { unreleasedPlanCount } from "../model/order-planned-appointments";
 import {
@@ -123,9 +119,7 @@ export function OrderPlanningWorkspace({
   treatmentPlanStatusLabel,
   preparationDocumentStatusLabel,
   interpreterBriefingStatusLabel,
-  localizedBlockingReason,
   onStepChange,
-  onScrollToAnchor,
   onNavigate,
   onReload,
   onInterpreterDaysEmptyChange,
@@ -302,10 +296,6 @@ export function OrderPlanningWorkspace({
           ? tx("Подг. документы не отправлены", "Unterlagen offen")
           : tx("Нужен брифинг", "Briefing offen");
 
-  const showBlockers =
-    (planningReadinessApplicable || orderDetail.phase === "discovery") &&
-    planning.blocking_reasons.length > 0;
-
   const canCreateNonMedicalAppointment = Boolean(
     detailNewAppointmentHref && detailPatientId && !orderStepsLocked,
   );
@@ -315,17 +305,6 @@ export function OrderPlanningWorkspace({
   const conciergeNewServiceHref = conciergeCreateHref
     ? `${conciergeCreateHref}&create=1`
     : "";
-
-  const handlePlanningBlockerClick = (reason: string) => {
-    const step = orderBlockingReasonPlanningStep(reason);
-    const anchor = orderBlockingReasonAnchor(reason);
-    if (step && step !== activeStep) {
-      onStepChange(step);
-    }
-    if (anchor) {
-      onScrollToAnchor(anchor);
-    }
-  };
 
   return (
     <section
@@ -495,47 +474,7 @@ export function OrderPlanningWorkspace({
       {scopeError ? <Banner tone="error">{scopeError}</Banner> : null}
       {planningError ? <Banner tone="error">{planningError}</Banner> : null}
 
-      {/* Clickable Planning Blockers */}
-      {showBlockers ? (
-        <div
-          data-testid="order-planning-readiness-reasons"
-          className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs leading-5 text-amber-900"
-        >
-          <div className="font-semibold text-foreground">
-            {tx(
-              "Для готовности планирования ещё нужно:",
-              "Für die Planungsfreigabe fehlt noch:",
-            )}
-          </div>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {planning.blocking_reasons.map((reason) => {
-              const hasTarget = Boolean(
-                orderBlockingReasonPlanningStep(reason) ||
-                  orderBlockingReasonAnchor(reason),
-              );
-              return hasTarget ? (
-                <button
-                  key={reason}
-                  type="button"
-                  data-testid="order-planning-blocker"
-                  onClick={() => handlePlanningBlockerClick(reason)}
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-left text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
-                >
-                  <span>{localizedBlockingReason(reason)}</span>
-                  <ArrowRight aria-hidden className="size-3 shrink-0" />
-                </button>
-              ) : (
-                <span
-                  key={reason}
-                  className="inline-flex items-center rounded-full border border-amber-200 bg-white/80 px-2.5 py-0.5 text-xs text-amber-900"
-                >
-                  {localizedBlockingReason(reason)}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      {/* The blockers are listed once, in «Сейчас сделать» above (owner 2026-11-30). */}
 
       {/* 3 Numbered Sub-Step Tabs */}
       <div

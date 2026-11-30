@@ -391,10 +391,7 @@ export function OrderReadinessGatesCard({
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
                 <span>
-                  {tx("Изменить покрытие пакетом", "Paketdeckung bearbeiten")} ·{" "}
-                  <span className="text-muted-foreground">
-                    {packageCoverageLabel(gates.package_coverage_status)}
-                  </span>
+                  {tx("Изменить покрытие пакетом", "Paketdeckung bearbeiten")}
                 </span>
               </summary>
               <div className="space-y-2.5 border-t border-border/60 p-3">
