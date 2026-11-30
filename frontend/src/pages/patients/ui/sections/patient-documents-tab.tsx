@@ -412,13 +412,6 @@ export function PatientDocumentsTab({
       order_id: doc.order_id,
       name: documentDisplayName(doc, l),
     });
-  const bulkClassifyDocuments = useMemo(() => {
-    if (!canManageDocuments || selectedRowIds.length === 0) return [];
-    const selected = new Set(selectedRowIds);
-    return documents.filter(
-      (doc) => selected.has(doc.id) && !isPreviousVersionRow(doc) && doc.status !== "archived",
-    );
-  }, [canManageDocuments, documents, selectedRowIds]);
   const anyValidityTracked = useMemo(
     () => documents.some((doc) => Boolean(doc.valid_until)),
     [documents],
@@ -443,6 +436,17 @@ export function PatientDocumentsTab({
   const pagedDocumentRows = useMemo(
     () => withTranslationChildren(documentPagination.pagedRows, documentTree.childrenByParent),
     [documentPagination.pagedRows, documentTree.childrenByParent],
+  );
+  // Only the documents on the page as filtered now are selected and
+  // classified (like the documents list's page selection).
+  const bulkClassifyDocuments = useMemo(() => {
+    if (!canManageDocuments || selectedRowIds.length === 0) return [];
+    const selected = new Set(selectedRowIds);
+    return pagedDocumentRows.filter((doc) => selected.has(doc.id) && !isPreviousVersionRow(doc));
+  }, [canManageDocuments, pagedDocumentRows, selectedRowIds]);
+  const pageSelectedRowIds = useMemo(
+    () => bulkClassifyDocuments.map((doc) => doc.id),
+    [bulkClassifyDocuments],
   );
   const generatePatient = useMemo<DocumentPatientOption | undefined>(
     () =>
@@ -835,7 +839,7 @@ export function PatientDocumentsTab({
           rows={pagedDocumentRows}
           columns={documentColumns}
           selectionEnabled={canManageDocuments}
-          selectedIds={selectedRowIds}
+          selectedIds={pageSelectedRowIds}
           onSelectedIdsChange={setSelectedRowIds}
           rowId={(doc) => (isPreviousVersionRow(doc) ? `${doc.previous_version_of}:${doc.id}` : doc.id)}
           defaultDensity="compact"
