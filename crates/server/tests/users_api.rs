@@ -1166,6 +1166,28 @@ async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
+    // A password reset (the takeover path) works and is told to the CEO.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{assistant_id}/reset-password"),
+        &bearer,
+        json!({ "new_password": "An0ther!Passw0rd" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["password_reset_required"], true);
+    let reset_notices: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications
+         WHERE user_id = $1 AND kind = 'security_account_change' AND entity_id = $2",
+    )
+    .bind(admin_id)
+    .bind(assistant_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(reset_notices >= 1, "{reset_notices}");
+
     // The CEO role stays with the CEO: no assistant becomes a CEO.
     let (status, body) = json_request(
         &app,
