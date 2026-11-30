@@ -95,9 +95,9 @@ function sameAmount(left: unknown, right: number): boolean {
 }
 
 /**
- * The contract budget as header figures: «По договору», «Запланировано»
- * (left out when it equals the order sum shown beside it) and «Остаток» or
- * «Превышение». A rest of 0 is the plan matching the contract: neutral.
+ * The contract budget as header figures: «По договору» and «Запланировано»
+ * (each left out when it equals the order sum shown beside it) and «Остаток»
+ * or «Превышение». A rest of 0 is the plan matching the contract: neutral.
  */
 function orderBudgetFigures(
   budget: OrderBudget | null,
@@ -122,9 +122,11 @@ function orderBudgetFigures(
     };
   }
   const money = (value: number) => formatMoneyLabel(value, state.currency);
-  const items: Array<{ key: string; label: string; value: string; tone: FigureTone }> = [
-    { key: "contract", label: de ? "Laut Vertrag" : "По договору", value: money(state.contract), tone: "default" },
-  ];
+  const items: Array<{ key: string; label: string; value: string; tone: FigureTone }> = [];
+  // Each amount once: a contract or plan equal to the order sum beside it is not repeated.
+  if (!sameAmount(orderTotal, state.contract)) {
+    items.push({ key: "contract", label: de ? "Laut Vertrag" : "По договору", value: money(state.contract), tone: "default" });
+  }
   if (!sameAmount(orderTotal, state.current)) {
     items.push({ key: "planned", label: de ? "Geplant" : "Запланировано", value: money(state.current), tone: "default" });
   }
