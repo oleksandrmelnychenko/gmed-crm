@@ -4409,15 +4409,25 @@ async fn update_my_payer(
         Some(mut previous) => {
             previous["hash"] = json!(payer_hash);
             markers.insert(PAYER_MARKER.to_string(), previous);
-            markers.insert(
-                STATEMENTS_MARKER.to_string(),
-                json!({
-                    "at": now,
-                    "by": auth.user_id,
-                    "kind": kind.as_str(),
-                    "hash": value_marker(lead_id, STATEMENTS_MARKER, Some(&format!("own_account|{now}"))),
-                }),
-            );
+            let mut statements_marker = json!({
+                "at": now,
+                "by": auth.user_id,
+                "kind": kind.as_str(),
+                "hash": value_marker(lead_id, STATEMENTS_MARKER, Some(&format!("own_account|{now}"))),
+            });
+            if let Err(error) = add_field_times(
+                &mut tx,
+                lead_id,
+                STATEMENTS_MARKER,
+                &mut statements_marker,
+                &["acts_on_own_account"],
+                now,
+            )
+            .await
+            {
+                return internal(error, "load statements marker");
+            }
+            markers.insert(STATEMENTS_MARKER.to_string(), statements_marker);
         }
         None => {
             markers.insert(
@@ -4521,6 +4531,31 @@ fn only_own_interest_changed(
 }
 
 /// The stored change marker `key` of a lead, if any.
+/// Keeps the time of each field a save changed in the section's marker
+/// (`fields`, owner 2026-11-30, A-17), so staff see which field the client
+/// changed without sending, not only the group. The fields of the previous
+/// marker keep their times while the same side (client or staff) writes.
+async fn add_field_times(
+    conn: &mut sqlx::PgConnection,
+    lead_id: Uuid,
+    key: &str,
+    marker: &mut Value,
+    fields: &[&str],
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let staff = |marker: &Value| marker.get("kind").and_then(Value::as_str) == Some("staff");
+    let mut times = previous_marker(conn, lead_id, key)
+        .await?
+        .filter(|previous| staff(previous) == staff(marker))
+        .and_then(|previous| previous.get("fields").and_then(Value::as_object).cloned())
+        .unwrap_or_default();
+    for field in fields {
+        times.insert((*field).to_string(), json!(now));
+    }
+    marker["fields"] = Value::Object(times);
+    Ok(())
+}
+
 async fn previous_marker(
     conn: &mut sqlx::PgConnection,
     lead_id: Uuid,
@@ -5175,18 +5210,29 @@ async fn update_my_enhanced_details(
         Ok(now) => now,
         Err(error) => return internal(error, "read portal update time"),
     };
-    let marker = json!({
-        ENHANCED_DETAILS_MARKER: {
-            "at": now,
-            "by": auth.user_id,
-            "kind": kind.as_str(),
-            "hash": value_marker(
-                lead_id,
-                ENHANCED_DETAILS_MARKER,
-                Some(&enhanced_marker_value(declaration.as_ref(), &statements)),
-            ),
-        }
+    let mut enhanced_marker = json!({
+        "at": now,
+        "by": auth.user_id,
+        "kind": kind.as_str(),
+        "hash": value_marker(
+            lead_id,
+            ENHANCED_DETAILS_MARKER,
+            Some(&enhanced_marker_value(declaration.as_ref(), &statements)),
+        ),
     });
+    if let Err(error) = add_field_times(
+        &mut tx,
+        lead_id,
+        ENHANCED_DETAILS_MARKER,
+        &mut enhanced_marker,
+        &changed,
+        now,
+    )
+    .await
+    {
+        return internal(error, "load enhanced details marker");
+    }
+    let marker = json!({ ENHANCED_DETAILS_MARKER: enhanced_marker });
     if let Err(error) = sqlx::query(
         r#"UPDATE leads
            SET portal_field_updates = portal_field_updates || $2::jsonb, updated_at = now()
@@ -5388,12 +5434,25 @@ async fn update_my_identification(
                 || (*field == "payment_background" && organisation_pays)
         });
     if !base_changed.is_empty() {
-        marker[IDENTIFICATION_MARKER] = json!({
+        let mut base_marker = json!({
             "at": now,
             "by": auth.user_id,
             "kind": kind.as_str(),
             "hash": value_marker(lead_id, IDENTIFICATION_MARKER, Some(&next.marker_value())),
         });
+        if let Err(error) = add_field_times(
+            &mut tx,
+            lead_id,
+            IDENTIFICATION_MARKER,
+            &mut base_marker,
+            &base_changed,
+            now,
+        )
+        .await
+        {
+            return internal(error, "load identification marker");
+        }
+        marker[IDENTIFICATION_MARKER] = base_marker;
     }
     if statements_changed.contains(&"request_reason") {
         marker["request_reason"] = json!({ "at": now, "by": auth.user_id, "kind": kind.as_str() });
@@ -5409,7 +5468,7 @@ async fn update_my_identification(
         )
         .collect();
     if !follow_up_keys.is_empty() {
-        marker[STATEMENTS_MARKER] = json!({
+        let mut statements_marker = json!({
             "at": now,
             "by": auth.user_id,
             "kind": kind.as_str(),
@@ -5419,6 +5478,19 @@ async fn update_my_identification(
                 Some(&format!("{}|{}", follow_up_keys.join(","), now)),
             ),
         });
+        if let Err(error) = add_field_times(
+            &mut tx,
+            lead_id,
+            STATEMENTS_MARKER,
+            &mut statements_marker,
+            &follow_up_keys,
+            now,
+        )
+        .await
+        {
+            return internal(error, "load statements marker");
+        }
+        marker[STATEMENTS_MARKER] = statements_marker;
     }
     let changed: Vec<&str> = changed.into_iter().chain(statements_changed).collect();
     if let Err(error) = sqlx::query(
@@ -9111,16 +9183,18 @@ async fn get_lead_portal_intake(
             Err(error) => Err(error),
         }
     } else {
-        Ok(Vec::new())
+        Ok((Vec::new(), Map::new()))
     };
-    let unsent_changes = match unsent_changes {
-        Ok(keys) => keys,
+    let (unsent_changes, unsent_fields) = match unsent_changes {
+        Ok(unsent) => unsent,
         Err(error) => return internal(error, "load unsent changes"),
     };
     Json(json!({
         "lead_id": lead_id,
         "fill_mode": fill_mode,
         "unsent_changes": unsent_changes,
+        // Per part, the fields the client changed without sending (A-17).
+        "unsent_fields": unsent_fields,
         "patient_fields": patient_field_markers(lead_id, &data, &updates),
         "patient_payer": payer_marker,
         "payer_organisation": payer_organisation,

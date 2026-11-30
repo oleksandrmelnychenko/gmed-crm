@@ -405,12 +405,16 @@ pub async fn follow_up_json(
 /// more" cleared. Staff's own entries, a paying parent's route sent with its
 /// save, the trusted persons and a value staff changed since (`current`:
 /// whether the marker's `hash` still matches the value) are none.
+///
+/// With them, per part, the fields changed after the last send where the
+/// marker keeps their times (`fields`, since 2026-11-30): staff see the mark
+/// next to each such field.
 pub async fn unsent_client_changes(
     conn: &mut PgConnection,
     lead_id: Uuid,
     updates: &Value,
     current: impl Fn(&str, &str) -> bool,
-) -> Result<Vec<String>, sqlx::Error> {
+) -> Result<(Vec<String>, Map<String, Value>), sqlx::Error> {
     let sent_at: Option<DateTime<Utc>> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
         r#"SELECT GREATEST(
                       l.portal_submitted_at,
@@ -426,9 +430,9 @@ pub async fn unsent_client_changes(
     .await?
     .flatten();
     let (Some(sent_at), Some(markers)) = (sent_at, updates.as_object()) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Map::new()));
     };
-    Ok(markers
+    let unsent: Vec<(&String, &Value)> = markers
         .iter()
         .filter(|(key, marker)| {
             key.as_str() != "trusted_persons"
@@ -440,8 +444,26 @@ pub async fn unsent_client_changes(
                     .and_then(Value::as_str)
                     .is_none_or(|hash| current(key, hash))
         })
-        .map(|(key, _)| key.clone())
-        .collect())
+        .collect();
+    let fields = unsent
+        .iter()
+        .filter_map(|(key, marker)| {
+            let changed: Vec<&String> = marker
+                .get("fields")?
+                .as_object()?
+                .iter()
+                .filter(|(_, at)| {
+                    intake::marker_time(Some(&json!({ "at": at }))).is_some_and(|at| at > sent_at)
+                })
+                .map(|(field, _)| field)
+                .collect();
+            (!changed.is_empty()).then(|| ((*key).clone(), json!(changed)))
+        })
+        .collect();
+    Ok((
+        unsent.into_iter().map(|(key, _)| key.clone()).collect(),
+        fields,
+    ))
 }
 
 /// The cabinet blocks that still miss something (for `follow-up/submit`).

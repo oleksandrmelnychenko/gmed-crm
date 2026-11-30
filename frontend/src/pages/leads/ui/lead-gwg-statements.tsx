@@ -73,6 +73,7 @@ import {
   enhancedFundsProofMissing,
   gwgStatementsTitle,
   unsentClientChange,
+  unsentClientField,
   type BillingStatement,
   type GwgPayerStatement,
   type RepresentationStatements,
@@ -100,14 +101,42 @@ const STATEMENT_CARD = "@container/statement min-w-0 space-y-3 rounded-xl border
 const STATEMENT_SECTION = "space-y-2.5 border-t border-border/50 pt-3";
 
 /** The parts of the client's form saved but not sent (`unsent_changes`), with the wizard's language. */
-const UnsentChangesContext = createContext<{ keys: readonly string[]; tx: Tx } | null>(null);
+const UnsentChangesContext = createContext<{
+  keys: readonly string[];
+  /** Per part, the fields changed without sending (`unsent_fields`). */
+  fields: Readonly<Record<string, readonly string[]>>;
+  tx: Tx;
+} | null>(null);
 
-/** «изменено клиентом, не отправлено» next to a group the client changed without sending (owner 2026-11-30, A-17). */
+/**
+ * «изменено клиентом, не отправлено» next to a group the client changed
+ * without sending, when the changed fields of that part are not known
+ * (owner 2026-11-30, A-17); otherwise each field carries it.
+ */
 function UnsentChangeMark({ section }: { section: ClientFormSection }) {
   const unsent = useContext(UnsentChangesContext);
-  if (!unsent || !unsentClientChange(unsent.keys, section)) return null;
+  if (!unsent || !unsentClientChange(unsent.keys, section, unsent.fields)) return null;
   return (
     <StatusChip tone="warning" className="whitespace-normal" data-testid="lead-gwg-unsent-change">
+      {unsent.tx("изменено клиентом, не отправлено", "vom Kunden geändert, nicht gesendet")}
+    </StatusChip>
+  );
+}
+
+/** The server's field keys behind each legal answer with its details. */
+const LEGAL_ANSWER_FIELDS: Record<string, readonly string[]> = {
+  pep_self: ["pep_self", "pep_self_details"],
+  pep_related: ["pep_related", "pep_related_details"],
+  high_risk_country: ["high_risk_country", "high_risk_country_code"],
+  sanctions_links: ["sanctions_links", "sanctions_links_details"],
+};
+
+/** The same mark next to one field the client changed without sending (A-17). */
+function UnsentFieldMark({ fields }: { fields?: readonly string[] }) {
+  const unsent = useContext(UnsentChangesContext);
+  if (!fields || !unsent || !unsentClientField(unsent.fields, fields)) return null;
+  return (
+    <StatusChip tone="warning" className="ml-1.5 whitespace-normal align-middle" data-testid="lead-gwg-unsent-field">
       {unsent.tx("изменено клиентом, не отправлено", "vom Kunden geändert, nicht gesendet")}
     </StatusChip>
   );
@@ -198,6 +227,7 @@ function Statement({
   warning = false,
   sentence = false,
   hideLabel = false,
+  fields,
   children,
 }: {
   label: string;
@@ -206,6 +236,8 @@ function Statement({
   warning?: boolean;
   sentence?: boolean;
   hideLabel?: boolean;
+  /** The server's field keys behind this statement, for the unsent mark (A-17). */
+  fields?: readonly string[];
   children?: ReactNode;
 }) {
   const empty = children === null || children === undefined || children === "";
@@ -220,6 +252,7 @@ function Statement({
         )}
       >
         {label}
+        <UnsentFieldMark fields={fields} />
       </dt>
       <dd
         className={cn(
@@ -707,39 +740,39 @@ function LeadGwgFollowUpAnswers({
     <div className={cards ? "contents" : "space-y-3"} data-testid="lead-gwg-follow-up-answers">
       {stay ? (
         <StatementGroup icon={House} card={cards} edit="follow_up" title={tx("Проживание и гражданства (доп. сведения)", "Aufenthalt und Staatsangehörigkeiten (ergänzend)")} columns={STATEMENT_COLUMNS}>
-          <Statement label={tx("Проживает там с", "Wohnhaft dort seit")} testId="lead-gwg-residence-since">{identification.residence_since}</Statement>
-          <Statement label={tx("Другие места проживания", "Weitere Wohnsitze")}>{identification.other_residences}</Statement>
-          <Statement label={tx("Прежние гражданства", "Frühere Staatsangehörigkeiten")}>
+          <Statement label={tx("Проживает там с", "Wohnhaft dort seit")} testId="lead-gwg-residence-since" fields={["residence_since"]}>{identification.residence_since}</Statement>
+          <Statement label={tx("Другие места проживания", "Weitere Wohnsitze")} fields={["other_residences"]}>{identification.other_residences}</Statement>
+          <Statement label={tx("Прежние гражданства", "Frühere Staatsangehörigkeiten")} fields={["former_citizenships"]}>
             {(identification.former_citizenships ?? []).map((code) => country(code)).join(", ")}
           </Statement>
-          <Statement label={tx("Причина пребывания", "Aufenthaltsgrund")} className={cards ? "col-span-full" : "sm:col-span-2"}>
+          <Statement label={tx("Причина пребывания", "Aufenthaltsgrund")} className={cards ? "col-span-full" : "sm:col-span-2"} fields={["stay_reason", "stay_reason_details"]}>
             {[stayReasonLabel(identification.stay_reason, tx), identification.stay_reason_details].filter(Boolean).join(" — ")}
           </Statement>
         </StatementGroup>
       ) : null}
       {identification.relationship_since ? (
         <StatementGroup icon={Waypoints} card={cards} edit="follow_up" title={tx("Отношение к плательщику (доп. сведения)", "Beziehung zum Zahler (ergänzend)")} columns={STATEMENT_COLUMNS}>
-          <Statement label={tx("Знакомы с", "Bekannt seit")} testId="lead-gwg-relationship-since">{identification.relationship_since}</Statement>
+          <Statement label={tx("Знакомы с", "Bekannt seit")} testId="lead-gwg-relationship-since" fields={["relationship_since"]}>{identification.relationship_since}</Statement>
         </StatementGroup>
       ) : null}
       {pep ? (
         <StatementGroup icon={Flag} card={cards} edit="follow_up" title={tx("PEP: подробности", "PEP: Einzelheiten")} columns={STATEMENT_COLUMNS}>
-          <Statement label={tx("Должность", "Amt / Funktion")} testId="lead-gwg-pep-office">{identification.pep_office}</Statement>
-          <Statement label={tx("Страна", "Land")}>{country(identification.pep_country)}</Statement>
-          <Statement label={tx("Период", "Zeitraum")}>{identification.pep_period}</Statement>
-          <Statement label={tx("Кем приходится PEP", "Beziehung zur PEP")}>{identification.pep_relationship}</Statement>
-          <Statement label={tx("Происхождение состояния", "Herkunft des Vermögens")} className={cards ? "col-span-full" : "sm:col-span-2"}>
+          <Statement label={tx("Должность", "Amt / Funktion")} testId="lead-gwg-pep-office" fields={["pep_office"]}>{identification.pep_office}</Statement>
+          <Statement label={tx("Страна", "Land")} fields={["pep_country"]}>{country(identification.pep_country)}</Statement>
+          <Statement label={tx("Период", "Zeitraum")} fields={["pep_period"]}>{identification.pep_period}</Statement>
+          <Statement label={tx("Кем приходится PEP", "Beziehung zur PEP")} fields={["pep_relationship"]}>{identification.pep_relationship}</Statement>
+          <Statement label={tx("Происхождение состояния", "Herkunft des Vermögens")} className={cards ? "col-span-full" : "sm:col-span-2"} fields={["pep_wealth_origin"]}>
             {identification.pep_wealth_origin ? <span className="whitespace-pre-line">{identification.pep_wealth_origin}</span> : null}
           </Statement>
         </StatementGroup>
       ) : null}
       {sanctions ? (
         <StatementGroup icon={Unlink} card={cards} edit="follow_up" title={tx("Связи с санкционными лицами: подробности", "Sanktionsbezug: Einzelheiten")} columns={STATEMENT_COLUMNS}>
-          <Statement label={tx("Лицо или организация", "Person oder Organisation")} testId="lead-gwg-sanctions-link-name">
+          <Statement label={tx("Лицо или организация", "Person oder Organisation")} testId="lead-gwg-sanctions-link-name" fields={["sanctions_link_name"]}>
             {identification.sanctions_link_name}
           </Statement>
-          <Statement label={tx("Вид связи", "Art der Verbindung")}>{sanctionsLinkKindLabel(identification.sanctions_link_kind, tx)}</Statement>
-          <Statement label={tx("С какого времени и в каком объёме", "Seit wann, in welchem Umfang")}>
+          <Statement label={tx("Вид связи", "Art der Verbindung")} fields={["sanctions_link_kind"]}>{sanctionsLinkKindLabel(identification.sanctions_link_kind, tx)}</Statement>
+          <Statement label={tx("С какого времени и в каком объёме", "Seit wann, in welchem Umfang")} fields={["sanctions_link_since_extent"]}>
             {identification.sanctions_link_since_extent}
           </Statement>
         </StatementGroup>
@@ -787,25 +820,26 @@ function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPort
       <dl className={cn("grid gap-x-5 gap-y-2.5", card ? "grid-cols-1" : STATEMENT_COLUMNS)}>
         {ownFunds ? (
           <>
-            <Statement label={tx("Источник средств (пациент платит сам)", "Herkunft der Mittel (Selbstzahler)")} testId="lead-gwg-self-funds-sources">
+            <Statement label={tx("Источник средств (пациент платит сам)", "Herkunft der Mittel (Selbstzahler)")} testId="lead-gwg-self-funds-sources" fields={["funds_source"]}>
               {statedFundsSourcesLabel(answers.funds_sources, tx)}
             </Statement>
-            <Statement label={tx("Описание", "Beschreibung")} className={card ? "col-span-full" : "sm:col-span-2"} testId="lead-gwg-self-funds-description">
+            <Statement label={tx("Описание", "Beschreibung")} className={card ? "col-span-full" : "sm:col-span-2"} testId="lead-gwg-self-funds-description" fields={["funds_description"]}>
               {answers.funds_description ? <span className="whitespace-pre-line">{answers.funds_description}</span> : null}
             </Statement>
           </>
         ) : null}
         {details.asks.occupation || answers.occupation ? (
-          <Statement label={tx("Профессия", "Beruf")} testId="lead-gwg-enhanced-occupation">{answers.occupation}</Statement>
+          <Statement label={tx("Профессия", "Beruf")} testId="lead-gwg-enhanced-occupation" fields={["occupation"]}>{answers.occupation}</Statement>
         ) : null}
         {details.asks.sector || answers.sector ? (
-          <Statement label={tx("Отрасль", "Branche")} testId="lead-gwg-enhanced-sector">{answers.sector}</Statement>
+          <Statement label={tx("Отрасль", "Branche")} testId="lead-gwg-enhanced-sector" fields={["sector"]}>{answers.sector}</Statement>
         ) : null}
         {payerFunds ? (
           <Statement
             label={tx("Средства плательщика — со слов пациента", "Mittel des Zahlers – laut Patient/in")}
             className="col-span-full"
             testId="lead-gwg-enhanced-payer-funds"
+            fields={["payer_funds_source", "payer_funds_description"]}
           >
             {answers.payer_funds_source || answers.payer_funds_description ? (
               <>
@@ -1026,7 +1060,7 @@ export function LeadGwgStatements({
   onMoveDocument?: (document: LeadIdentityDocument, target: UploadMoveTarget) => void;
 }) {
   const body = (
-    <UnsentChangesContext.Provider value={{ keys: props.intake?.unsent_changes ?? [], tx: props.tx }}>
+    <UnsentChangesContext.Provider value={{ keys: props.intake?.unsent_changes ?? [], fields: props.intake?.unsent_fields ?? {}, tx: props.tx }}>
       <LeadGwgStatementsBody {...props} />
     </UnsentChangesContext.Provider>
   );
@@ -1151,19 +1185,20 @@ function LeadGwgStatementsBody({
         <div className="min-w-0 space-y-3">
         {/* With the birth data (block K) the follow-up step; the salutation and the channels are step 1's. */}
         <StatementGroup icon={Contact} card edit={birthRows.length > 0 ? "birth" : "person"} title={tx("Личность", "Person")} columns={STATEMENT_COLUMNS}>
-          <Statement label={tx("Обращение", "Anrede")}>{salutationLabel(identification.salutation, tx)}</Statement>
+          <Statement label={tx("Обращение", "Anrede")} fields={["salutation"]}>{salutationLabel(identification.salutation, tx)}</Statement>
           {birthRows.map((item) => (
-            <Statement key={item.key} label={item.label} testId={`lead-gwg-${item.key}`}>{item.value}</Statement>
+            <Statement key={item.key} label={item.label} testId={`lead-gwg-${item.key}`} fields={[item.key]}>{item.value}</Statement>
           ))}
           {habitualResidence ? (
             <Statement
               label={tx("Страна обычного пребывания (если другая)", "Gewöhnlicher Aufenthalt (falls abweichend)")}
               testId="lead-gwg-habitual-residence"
+              fields={["habitual_residence_country"]}
             >
               {habitualResidence}
             </Statement>
           ) : null}
-          <Statement label={tx("Каналы связи", "Kontaktwege")}>
+          <Statement label={tx("Каналы связи", "Kontaktwege")} fields={["contact_channels"]}>
             {contactChannelsLabel(identification.contact_channels, tx)}
           </Statement>
         </StatementGroup>
@@ -1183,14 +1218,14 @@ function LeadGwgStatementsBody({
             </StatusChip>
           ) : null}
         >
-          <Statement label={tx("Вид документа", "Art des Dokuments")}>
+          <Statement label={tx("Вид документа", "Art des Dokuments")} fields={["id_document_type"]}>
             {idDocumentTypeLabel(identification.id_document_type, tx)}
           </Statement>
-          <Statement label={tx("Номер", "Nummer")}>{identification.id_document_number}</Statement>
-          <Statement label={tx("Кем выдан", "Ausstellende Behörde")}>{identification.id_issuing_authority}</Statement>
-          <Statement label={tx("Страна выдачи", "Ausstellungsland")}>{country(identification.id_issuing_country)}</Statement>
-          <Statement label={tx("Дата выдачи", "Ausgestellt am")}>{formatAppDate(identification.id_issued_on)}</Statement>
-          <Statement label={tx("Действителен до", "Gültig bis")} warning={validity !== "valid"} testId="lead-gwg-id-valid-until">
+          <Statement label={tx("Номер", "Nummer")} fields={["id_document_number"]}>{identification.id_document_number}</Statement>
+          <Statement label={tx("Кем выдан", "Ausstellende Behörde")} fields={["id_issuing_authority"]}>{identification.id_issuing_authority}</Statement>
+          <Statement label={tx("Страна выдачи", "Ausstellungsland")} fields={["id_issuing_country"]}>{country(identification.id_issuing_country)}</Statement>
+          <Statement label={tx("Дата выдачи", "Ausgestellt am")} fields={["id_issued_on"]}>{formatAppDate(identification.id_issued_on)}</Statement>
+          <Statement label={tx("Действителен до", "Gültig bis")} warning={validity !== "valid"} testId="lead-gwg-id-valid-until" fields={["id_valid_until"]}>
             {validity === "missing"
               ? tx("не указано", "nicht angegeben")
               : validity === "expired"
@@ -1217,6 +1252,7 @@ function LeadGwgStatementsBody({
                 label={tx("В собственных экономических интересах", "Im eigenen wirtschaftlichen Interesse")}
                 warning={ownAccount.answer === false}
                 testId="lead-gwg-own-account"
+                fields={["acts_on_own_account"]}
               >
                 {answerLabel(ownAccount.answer, tx)}
               </Statement>
@@ -1231,6 +1267,7 @@ function LeadGwgStatementsBody({
                 label={tx("Почему платит третье лицо", "Hintergrund der Zahlung durch Dritte")}
                 className="col-span-full"
                 testId="lead-gwg-payment-background"
+                fields={["payment_background"]}
               >
                 {paymentBackground}
               </Statement>
@@ -1258,6 +1295,7 @@ function LeadGwgStatementsBody({
               sentence
               warning={item.answer === true}
               testId={`lead-gwg-answer-${item.key}`}
+              fields={LEGAL_ANSWER_FIELDS[item.key] ?? [item.key]}
             >
               <span className={item.answer === true ? "font-semibold" : undefined}>{answerLabel(item.answer, tx)}</span>
               {item.details ? <span className="mt-0.5 block whitespace-pre-line">{item.details}</span> : null}

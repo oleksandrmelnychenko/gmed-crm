@@ -2431,6 +2431,49 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(unsent().await, json!(["enhanced_details"]));
+    // Field by field (owner 2026-11-30, A-17): the mark goes next to the
+    // profession, and next to the sector once that changes too.
+    let unsent_fields = || {
+        let app = &app;
+        async move {
+            let (status, intake) = request(
+                app,
+                "GET",
+                &format!("/leads/{lead_id}/portal-intake"),
+                &app.ceo(),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{intake}");
+            intake["unsent_fields"].clone()
+        }
+    };
+    assert_eq!(
+        unsent_fields().await,
+        json!({ "enhanced_details": ["occupation"] })
+    );
+    let (status, saved) = request(
+        &app,
+        "POST",
+        &format!("{path}/enhanced-details"),
+        &patient,
+        Some(json!({ "sector": "Maschinenbau" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        unsent_fields().await,
+        json!({ "enhanced_details": ["occupation", "sector"] })
+    );
+    // Sent with the follow-up: no field is marked any more.
+    sqlx::query(
+        "UPDATE lead_risk_assessments SET follow_up_answered_at = clock_timestamp() WHERE lead_id = $1",
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    assert_eq!(unsent_fields().await, json!({}));
 }
 
 /// No tipping-off (QA 2026-10-30): a held lead's own login gets the same

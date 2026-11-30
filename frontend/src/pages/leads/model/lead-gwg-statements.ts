@@ -55,8 +55,27 @@ const UNSENT_KEYS_BY_SECTION: Partial<Record<ClientFormSection, readonly string[
  * closed that answer stands and is printed, so staff see it marked (owner
  * 2026-11-30, A-17).
  */
-export function unsentClientChange(unsent: readonly string[] | undefined, section: ClientFormSection): boolean {
-  return (UNSENT_KEYS_BY_SECTION[section] ?? []).some((key) => unsent?.includes(key) === true);
+export function unsentClientChange(
+  unsent: readonly string[] | undefined,
+  section: ClientFormSection,
+  fields?: Readonly<Record<string, readonly string[]>>,
+): boolean {
+  // A part whose changed fields are known is marked at each field instead.
+  return (UNSENT_KEYS_BY_SECTION[section] ?? []).some(
+    (key) => unsent?.includes(key) === true && !(fields?.[key]?.length),
+  );
+}
+
+/**
+ * Whether the client changed one of `keys` (field keys of the server's
+ * markers) after the last send and never sent it (`unsent_fields`, A-17
+ * field level): the mark goes next to that field.
+ */
+export function unsentClientField(
+  fields: Readonly<Record<string, readonly string[]>> | undefined,
+  keys: readonly string[],
+): boolean {
+  return Object.values(fields ?? {}).some((changed) => changed.some((field) => keys.includes(field)));
 }
 
 /** A recipient's relationship to the patient: the kind, in words for "other". */

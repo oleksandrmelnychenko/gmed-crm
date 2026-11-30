@@ -325,6 +325,12 @@ export type LeadPortalIntake = {
    * last send and never sent (owner 2026-11-30, A-17); empty from an older server.
    */
   unsent_changes?: string[];
+  /**
+   * Per part (marker key), the fields the client changed after the last send
+   * and never sent (A-17, field level); a part without an entry is known as a
+   * whole only.
+   */
+  unsent_fields?: Record<string, string[]>;
   /** "Who pays" as the patient stated it in the cabinet, while unchanged by staff. */
   patient_payer: PatientFieldMarker | null;
   progress: { filled: number; total: number; documents: number; submitted_at: string | null };
@@ -449,6 +455,16 @@ export async function fetchLeadPortalIntake(leadId: string): Promise<LeadPortalI
   return normalizeLeadPortalIntake(value);
 }
 
+/** `unsent_fields`: per marker key the field keys (A-17); anything else is dropped. */
+function normalizeUnsentFields(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
+      .map(([key, fields]) => [key, fields.filter((field): field is string => typeof field === "string")]),
+  );
+}
+
 export function normalizeLeadPortalIntake(value: unknown): LeadPortalIntake | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Partial<LeadPortalIntake>;
@@ -461,6 +477,7 @@ export function normalizeLeadPortalIntake(value: unknown): LeadPortalIntake | nu
     unsent_changes: Array.isArray(raw.unsent_changes)
       ? raw.unsent_changes.filter((key): key is string => typeof key === "string")
       : [],
+    unsent_fields: normalizeUnsentFields(raw.unsent_fields),
     patient_payer: raw.patient_payer && typeof raw.patient_payer === "object" ? raw.patient_payer : null,
     payer_organisation: raw.identification_hidden ? null : normalizePayerOrganisation(raw.payer_organisation),
     consent_form: raw.identification_hidden ? null : normalizeLeadPortalConsentForm(raw.consent_form),

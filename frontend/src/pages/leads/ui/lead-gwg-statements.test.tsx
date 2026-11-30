@@ -1063,6 +1063,20 @@ describe("LeadGwgStatements: answers the client saved but did not send (owner 20
       .toContain("vom Kunden geändert, nicht gesendet");
   });
 
+  it("marks each field the client changed without sending, not the group, when the fields are known", () => {
+    const html = render(portalState({
+      identification: followUp,
+      unsent_changes: ["statements"],
+      unsent_fields: { statements: ["pep_office"] },
+    }));
+    expect(html).not.toContain('data-testid="lead-gwg-unsent-change"');
+    expect(html.match(/data-testid="lead-gwg-unsent-field"/g)).toHaveLength(1);
+    // The mark sits in the caption of «Должность», not elsewhere.
+    const office = html.slice(html.indexOf('data-testid="lead-gwg-pep-office"'));
+    expect(office.slice(0, office.indexOf("</dt>"))).toContain('data-testid="lead-gwg-unsent-field"');
+    expect(office.slice(0, office.indexOf("</dt>"))).toContain("изменено клиентом, не отправлено");
+  });
+
   it("marks nothing when everything was sent or the server sends no list", () => {
     expect(render(portalState({ identification: followUp, unsent_changes: [] }))).not.toContain("lead-gwg-unsent-change");
     expect(render(portalState({ identification: followUp }))).not.toContain("lead-gwg-unsent-change");
