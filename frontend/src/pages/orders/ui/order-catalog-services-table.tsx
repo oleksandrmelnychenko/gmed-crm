@@ -44,6 +44,14 @@ export function taxProfileLabel(
   return `${profile.name} · ${String(Number(profile.vat_rate)).replace(".", ",")} %`;
 }
 
+/** The profile's name without its rate, for a cell that shows the rate beside it. */
+function taxProfileShortLabel(
+  profile: Pick<PositionTaxProfile, "name" | "vat_rate"> & { profile_key?: string | null },
+  lang = "ru",
+) {
+  return taxProfileLabel(profile, lang).replace(/\s*·?\s*\d+(?:[.,]\d+)?\s*%$/, "");
+}
+
 export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lang, tx, disabled, describe, selectedPriceId: resolvePriceId, onQuantityChange, onPriceChange, onDiscountChange, onTaxProfileChange, taxProfiles = [], onDelete, totals, lineLocked }: {
   lines: ServiceLine[]; catalogById: ReadonlyMap<string, AgencyServiceItem>; effectiveOn?: string; lang: Lang; tx: Tx; disabled: boolean;
   describe: (line: ServiceLine) => string;
@@ -295,23 +303,23 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
         const current = taxProfiles.find((profile) => profile.id === line.taxProfileId);
         if (onTaxProfileChange && choices.length && !disabled && !locked(line)) {
           return (
-            <span className="flex flex-col items-end gap-0.5">
+            <span className="flex items-center justify-end gap-1.5">
               {rate}
               <NativeComboboxSelect
                 aria-label={`${tx("Налоговый профиль", "Steuerprofil")}: ${line.description}`}
                 value={line.taxProfileId ?? ""}
                 onChange={(event) => onTaxProfileChange(line, choices.find((profile) => profile.id === event.target.value) ?? null)}
-                className="h-6 max-w-44 rounded-md px-1.5 text-[11px]"
+                className="h-6 min-w-0 max-w-36 rounded-md px-1.5 text-[11px]"
               >
                 <option value="">{tx("По каталогу", "Standard des Katalogs")}</option>
-                {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileLabel(profile, lang)}</option>)}
+                {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileShortLabel(profile, lang)}</option>)}
               </NativeComboboxSelect>
             </span>
           );
         }
-        const name = current ? taxProfileLabel(current, lang) : line.taxProfileName;
+        const name = current ? taxProfileShortLabel(current, lang) : line.taxProfileName;
         return (
-          <span className="flex flex-col items-end gap-0.5">
+          <span className="flex items-center justify-end gap-1.5">
             {rate}
             {name ? <Badge variant="outline" className="h-auto max-w-44 truncate px-1.5 py-0 text-[10px] font-normal" title={name}>{name}</Badge> : null}
           </span>
