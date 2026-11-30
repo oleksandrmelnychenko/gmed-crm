@@ -787,6 +787,135 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
     );
 }
 
+/// QA 2026-11-30 D-6: «Подтверждён» means the clinic confirmed this slot. A
+/// confirmed visit moved to another day or time is planned again; an edit
+/// that keeps the slot keeps the confirmation.
+#[tokio::test]
+async fn a_moved_confirmed_visit_is_planned_again() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (status, created) = create(
+        &fx,
+        visit_body(
+            &fx,
+            fx.patient,
+            fx.doctor_b,
+            day(20),
+            None,
+            "09:00",
+            "10:00",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let confirm = || async {
+        sqlx::query("UPDATE appointments SET status = 'confirmed' WHERE id = $1")
+            .bind(id)
+            .execute(&fx.pool)
+            .await
+            .unwrap();
+    };
+    let stored_status = || async {
+        sqlx::query_scalar::<_, String>("SELECT status FROM appointments WHERE id = $1")
+            .bind(id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    };
+    let update = |date: NaiveDate, start: &str, end: &str, title: &str| {
+        let body = json!({
+            "provider_id": fx.provider_id,
+            "doctor_id": fx.doctor_b,
+            "title": title,
+            "date": date.to_string(),
+            "time_start": start,
+            "time_end": end,
+        });
+        let app = fx.app.clone();
+        let pm = fx.pm.clone();
+        async move {
+            json_request(
+                &app,
+                "POST",
+                &format!("/api/v1/appointments/{id}/update"),
+                &pm,
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    confirm().await;
+    let (status, body) = update(day(20), "09:00", "10:00", "Kontrolle").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_status().await, "confirmed");
+
+    let (status, body) = update(day(21), "09:00", "10:00", "Kontrolle").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_status().await, "planned");
+
+    confirm().await;
+    let (status, body) = update(day(21), "11:00", "12:00", "Kontrolle").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_status().await, "planned");
+
+    // The concierge moving a confirmed non-medical visit: the same rule.
+    let concierge = seed_user(&fx.pool, "span-concierge", "concierge").await;
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(fx.patient)
+    .bind(concierge)
+    .bind(fx.admin_id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let tour_provider: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, address_country)
+           VALUES ('Stadtführung Synthetic', 'non_medical', 'Berlin', 'Germany')
+           RETURNING id"#,
+    )
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let tour: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (patient_id, provider_id, appointment_type, title, date,
+                                     time_start, time_end, status, created_by)
+           VALUES ($1, $2, 'non_medical', 'Stadtführung', $3, '15:00', '17:00', 'confirmed', $4)
+           RETURNING id"#,
+    )
+    .bind(fx.patient)
+    .bind(tour_provider)
+    .bind(day(22))
+    .bind(fx.admin_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{tour}/update"),
+        &bearer(concierge, "concierge"),
+        Some(json!({
+            "provider_id": tour_provider,
+            "title": "Stadtführung",
+            "date": day(23).to_string(),
+            "time_start": "15:00",
+            "time_end": "17:00",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tour_status: String = sqlx::query_scalar("SELECT status FROM appointments WHERE id = $1")
+        .bind(tour)
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(tour_status, "planned");
+}
+
 #[tokio::test]
 async fn a_visit_over_several_days_does_not_recur() {
     let Some(fx) = fixture().await else {

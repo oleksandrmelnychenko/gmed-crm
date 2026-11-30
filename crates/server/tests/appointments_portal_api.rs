@@ -748,6 +748,37 @@ async fn approved_request_can_be_converted_and_patient_sees_schedule() {
     assert_eq!(items[0]["doctor_name"], format!("Doctor {tag}"));
     assert_eq!(items[0]["status"], "planned");
 
+    // A visit still ahead never names its doctor, not even through a title
+    // the planning grid made from the doctor's name (QA 2026-11-30 D-1).
+    sqlx::query(
+        "UPDATE appointments SET title = $2, date = current_date + 7, end_date = NULL WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&appointment_id).unwrap())
+    .bind(format!("Doctor {tag}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/me/appointments",
+        &patient_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body[0]["doctor_name"], Value::Null, "{body}");
+    assert_eq!(body[0]["title"], format!("Clinic {tag}"), "{body}");
+    assert!(
+        !body.to_string().contains(&format!("Doctor {tag}")),
+        "{body}"
+    );
+    sqlx::query("UPDATE appointments SET title = 'Scheduled cardiology consultation', date = '2026-05-22' WHERE id = $1")
+        .bind(Uuid::parse_str(&appointment_id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let (status, body) = json_request(
         &app,
         "GET",

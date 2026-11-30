@@ -808,7 +808,9 @@ export function newDraft(
     date,
     start,
     duration: clampDraftDuration(start, targetDuration),
-    title: estimateItem?.visitTitle?.trim() || (doctor.doctorName ?? doctor.providerName),
+    // Never the doctor's name: the patient's portal shows the title of a
+    // visit still ahead, and names the doctor only once it took place.
+    title: estimateItem?.visitTitle?.trim() || doctor.specialty?.trim() || doctor.providerName,
     interpreterNeeded: false,
     interpreterId: "",
     patientPlanText: "",

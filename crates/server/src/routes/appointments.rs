@@ -558,6 +558,44 @@ fn patient_visit_took_place(
     status == "completed" || date.is_some_and(|day| day < today)
 }
 
+/// The title of a visit still ahead as the patient reads it: a title that
+/// names the doctor (older visits from the planning grid were titled after
+/// the doctor) loses the name, and an empty rest becomes the clinic's name.
+fn patient_visit_title(
+    title: &str,
+    doctor_name: Option<&str>,
+    provider_name: Option<&str>,
+    took_place: bool,
+) -> String {
+    let doctor = doctor_name.map(str::trim).unwrap_or_default();
+    if took_place || doctor.is_empty() {
+        return title.to_string();
+    }
+    let rest = if title.trim().to_lowercase() == doctor.to_lowercase() {
+        String::new()
+    } else if title.contains(doctor) {
+        title.replace(doctor, " ")
+    } else {
+        return title.to_string();
+    };
+    let rest = rest
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | ',' | '·' | '/' | '(' | ')')
+        })
+        .to_string();
+    if !rest.is_empty() {
+        return rest;
+    }
+    provider_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Termin")
+        .to_string()
+}
+
 fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
     let took_place = patient_visit_took_place(
         &row.try_get::<String, _>("status").unwrap_or_default(),
@@ -573,9 +611,20 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
             }),
         crate::app_time::today(),
     );
+    let doctor_name = row
+        .try_get::<Option<String>, _>("doctor_name")
+        .unwrap_or_default();
+    let provider_name = row
+        .try_get::<Option<String>, _>("provider_name")
+        .unwrap_or_default();
     serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
-        "title": row.try_get::<String, _>("title").unwrap_or_default(),
+        "title": patient_visit_title(
+            &row.try_get::<String, _>("title").unwrap_or_default(),
+            doctor_name.as_deref(),
+            provider_name.as_deref(),
+            took_place,
+        ),
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
@@ -7528,6 +7577,13 @@ async fn update_appointment(
                    order_id = $22,
                    followup_milestone = $23,
                    end_date = $24,
+                   -- «Подтверждён» means the clinic confirmed this slot: a
+                   -- visit moved to another day, time, clinic or doctor is
+                   -- planned again (owner rule, QA 2026-11-30 D-6).
+                   status = CASE
+                       WHEN $25 AND status = 'confirmed' THEN 'planned'
+                       ELSE status
+                   END,
                    -- Out of an order (or internal) there is no plan to
                    -- release: an unreleased visit becomes visible as any other.
                    portal_released_at = CASE
@@ -7562,6 +7618,14 @@ async fn update_appointment(
         .bind(order_id)
         .bind(&followup_milestone)
         .bind(end_date)
+        .bind(
+            target.date != target_date
+                || target.end_date != end_date
+                || target.time_start != time_start
+                || target.time_end != time_end
+                || target.provider_id != body.provider_id
+                || target.doctor_id != body.doctor_id,
+        )
         .execute(&mut *tx)
         .await
         {
@@ -8198,6 +8262,15 @@ async fn update_appointment(
             "previous_appointment_type": current_type,
             "previous_care_path_kind": current_care_path_kind,
             "previous_checklist_phase": current_checklist_phase,
+            "previous_status": current_status,
+            // A moved confirmed visit is planned again (QA 2026-11-30 D-6).
+            "confirmation_reset": current_status == "confirmed"
+                && (current_date != date
+                    || current_end_date != end_date
+                    || current_time_start != time_start
+                    || current_time_end != time_end
+                    || current_provider_id != body.provider_id
+                    || current_doctor_id != body.doctor_id),
             "provider_id": body.provider_id,
             "doctor_id": body.doctor_id,
             "owner_user_id": owner_user_id,
@@ -15726,6 +15799,33 @@ mod tests {
         assert!(!patient_visit_took_place("planned", day(28), today));
         assert!(!patient_visit_took_place("confirmed", day(29), today));
         assert!(!patient_visit_took_place("planned", None, today));
+    }
+
+    #[test]
+    fn a_future_visit_title_does_not_name_the_doctor() {
+        let doctor = Some("Johannes Keller");
+        let clinic = Some("Charité");
+        assert_eq!(
+            patient_visit_title("Johannes Keller", doctor, clinic, false),
+            "Charité"
+        );
+        assert_eq!(
+            patient_visit_title("Kardiologie – Johannes Keller", doctor, clinic, false),
+            "Kardiologie"
+        );
+        assert_eq!(
+            patient_visit_title("johannes keller ", doctor, None, false),
+            "Termin"
+        );
+        assert_eq!(
+            patient_visit_title("Kardiologie", doctor, clinic, false),
+            "Kardiologie"
+        );
+        // A visit that took place names its doctor anyway.
+        assert_eq!(
+            patient_visit_title("Johannes Keller", doctor, clinic, true),
+            "Johannes Keller"
+        );
     }
 
     #[test]

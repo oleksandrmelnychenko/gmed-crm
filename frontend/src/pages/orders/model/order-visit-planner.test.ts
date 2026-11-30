@@ -150,12 +150,15 @@ describe("order visit planner grid", () => {
     expect(timeToMinutes(null)).toBeNull();
   });
 
-  it("a new draft lasts an hour, shortened to end by 20:00, titled after the doctor", () => {
+  it("a new draft lasts an hour, shortened to end by 20:00, never titled after the doctor", () => {
+    // The portal shows a future visit's title but not its doctor: the title
+    // is the specialty, else the clinic.
     expect(newDraft("a", mueller, "2026-11-16", 9 * 60)).toMatchObject({
       duration: 60,
-      title: "Dr. Müller",
+      title: "Charité",
       interpreterNeeded: false,
     });
+    expect(newDraft("k", { ...mueller, specialty: "Kardiologie" }, "2026-11-16", 540).title).toBe("Kardiologie");
     expect(newDraft("b", mri, "2026-11-16", 19 * 60 + 30).duration).toBe(30);
     expect(newDraft("c", mri, "2026-11-16", 8 * 60).title).toBe("Radiologie Mitte");
   });
@@ -333,7 +336,7 @@ describe("a visit that ends on a later day", () => {
     });
     // Unchanged apart from the explicit null.
     expect(payload.items[1]).toEqual({
-      provider_id: "p2", doctor_id: "d2", title: "Dr. Schmidt", date: "2026-12-01", time_start: "09:00",
+      provider_id: "p2", doctor_id: "d2", title: "Helios", date: "2026-12-01", time_start: "09:00",
       end_date: null, time_end: "10:30", interpreter_needed: null, interpreter_id: null,
       patient_plan_text: null, patient_preparation_note: null, location: "Helios",
     });
