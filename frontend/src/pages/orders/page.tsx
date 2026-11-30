@@ -303,6 +303,7 @@ import {
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
   supplierInvoiceServiceRequired,
+  supplierInvoiceServiceRequiredText,
   useOrderLabels,
 } from "./model/order-model";
 import type {
@@ -3614,7 +3615,7 @@ function useOrdersPageContent() {
       setDetailError(
         message.includes("allocations of this supplier invoice before cancelling")
           ? l("orders_external_invoice_cancel_allocations_first")
-          : message || l("orders_error_update_external_invoice"),
+          : supplierInvoiceServiceRequiredText(error, lang) ?? (message || l("orders_error_update_external_invoice")),
       );
     } finally {
       externalInvoiceStatusInFlightRef.current = false;
@@ -3633,9 +3634,9 @@ function useOrdersPageContent() {
       triggerReload();
     } catch (error) {
       setDetailError(
-        error instanceof Error
+        supplierInvoiceServiceRequiredText(error, lang) ?? (error instanceof Error
           ? error.message
-          : l("orders_error_update_external_invoice"),
+          : l("orders_error_update_external_invoice")),
       );
     } finally {
       setExternalInvoiceUpdatingId(null);
@@ -3655,7 +3656,7 @@ function useOrdersPageContent() {
         : { clear_order_leistung: true });
       triggerReload();
     } catch (error) {
-      setDetailError(error instanceof Error ? error.message : String(error));
+      setDetailError(supplierInvoiceServiceRequiredText(error, lang) ?? (error instanceof Error ? error.message : String(error)));
     } finally {
       setExternalInvoiceUpdatingId(null);
     }
@@ -6686,9 +6687,16 @@ function useOrdersPageContent() {
                                       disabled={invoiceUpdating}
                                       aria-label={lang === "de" ? "Zugeordnete Leistung" : "Связанная услуга"}
                                     >
-                                      <option value="">
-                                        {lang === "de" ? "Keine Leistung zugeordnet" : "Услуга не привязана"}
-                                      </option>
+                                      {/* An order with pass-through lines keeps the service (owner 2026-11-30). */}
+                                      {supplierInvoiceServiceRequired(orderDetail.leistungen) ? (
+                                        <option value="" disabled>
+                                          {lang === "de" ? "Leistung wählen" : "Выберите услугу"}
+                                        </option>
+                                      ) : (
+                                        <option value="">
+                                          {lang === "de" ? "Keine Leistung zugeordnet" : "Услуга не привязана"}
+                                        </option>
+                                      )}
                                       {supplierInvoiceServiceOptions(orderDetail.leistungen, invoice.order_leistung_id).map((leistung) => (
                                         <option key={leistung.id} value={leistung.id}>
                                           {normalizeLeistungDescription(leistung.description)}

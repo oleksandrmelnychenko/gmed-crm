@@ -20,6 +20,7 @@ import {
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
   supplierInvoiceServiceRequired,
+  supplierInvoiceServiceRequiredText,
   sumLeistungTotals,
   withCostPassthrough,
   withTaxProfile,
@@ -292,6 +293,17 @@ describe("supplier invoice service options", () => {
       line("cancelled", { is_cost_passthrough: true, status: "cancelled" }),
     ])).toBe(false);
     expect(supplierInvoiceServiceRequired([line("passthrough", { is_cost_passthrough: true, status: "delivered" })])).toBe(true);
+  });
+
+  it("says to choose the service when a change would leave the invoice unlinked (owner 2026-11-30)", () => {
+    const refused = new ApiRequestError("Choose the order service this supplier invoice belongs to", {
+      status: 422,
+      code: "external_invoice_service_required",
+    });
+    expect(supplierInvoiceServiceRequiredText(refused, "ru")).toBe("Выберите услугу заказа, которую оплачивает этот счёт.");
+    expect(supplierInvoiceServiceRequiredText(refused, "de")).toBe("Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt.");
+    expect(supplierInvoiceServiceRequiredText(new ApiRequestError("other", { status: 422, code: "invalid" }), "ru")).toBeNull();
+    expect(supplierInvoiceServiceRequiredText(new Error("plain"), "ru")).toBeNull();
   });
 });
 

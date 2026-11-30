@@ -11053,6 +11053,42 @@ async fn update_external_invoice(
     } else {
         body.order_leistung_id.or(current_order_leistung_id)
     };
+    // An order with pass-through lines: the supplier invoice keeps naming the
+    // service it pays, the link is neither removed nor skipped by a later
+    // change (owner 2026-11-30); a cancellation needs none.
+    if effective_order_leistung_id.is_none() && effective_status != "cancelled" {
+        match sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM order_leistungen
+                   WHERE order_id = $1 AND is_cost_passthrough AND status <> 'cancelled'
+               )"#,
+        )
+        .bind(order_id)
+        .fetch_one(&state.db)
+        .await
+        {
+            Ok(false) => {}
+            Ok(true) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({
+                        "error": EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                        "code": EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                        "field": "order_leistung_id",
+                        "message": "Choose the order service this supplier invoice belongs to",
+                    })),
+                )
+                    .into_response();
+            }
+            Err(error) => {
+                tracing::error!(error = %error, order_id = %order_id, "load pass-through lines for external invoice update");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update external invoice",
+                );
+            }
+        }
+    }
     let order_currency = match sqlx::query_scalar::<_, String>(
         "SELECT UPPER(currency) FROM orders WHERE id = $1",
     )

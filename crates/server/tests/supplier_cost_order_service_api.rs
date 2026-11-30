@@ -1002,3 +1002,126 @@ async fn supplier_invoice_of_an_order_with_pass_through_lines_names_its_service(
             .unwrap();
     assert_eq!(linked, Some(laboratory));
 }
+
+/// Owner 2026-11-30: on an order with pass-through lines «Услуга заказа»
+/// cannot be removed or skipped later either. Clearing the link is refused,
+/// and an invoice filed unlinked before the rule takes no other change until
+/// it names a service; cancelling it needs none. Without a pass-through line
+/// that is not cancelled the link may be cleared.
+#[tokio::test]
+async fn supplier_invoice_update_keeps_the_order_service_of_a_pass_through_order() {
+    let Some(fx) = fixture("pass-through-service-kept").await else {
+        return;
+    };
+    let clinic_id = seed_provider(&fx.pool, &format!("Klinik {}", fx.tag), true).await;
+    let laboratory = seed_service(
+        &fx.pool,
+        fx.order_id,
+        fx.patient_id,
+        "Laboruntersuchung Klinik",
+        euros(100),
+        true,
+        "planned",
+    )
+    .await;
+    let create = |number: &str| {
+        let body = json!({
+            "provider_id": clinic_id,
+            "order_leistung_id": laboratory,
+            "external_invoice_number": format!("{number}-{}", fx.tag),
+            "invoice_date": gmed_server::app_time::today().to_string(),
+            "amount_net": 100.0,
+            "amount_vat": 0.0,
+            "amount_gross": 100.0,
+            "currency": "EUR",
+            "status": "received",
+        });
+        let path = format!("/api/v1/orders/{}/external-invoices", fx.order_id);
+        let app = fx.app.clone();
+        let billing = fx.billing.clone();
+        async move {
+            let (status, body) = json_request(&app, "POST", &path, &billing, Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            Uuid::parse_str(body["id"].as_str().unwrap()).unwrap()
+        }
+    };
+    let update = |invoice: Uuid, body: Value| {
+        let path = format!(
+            "/api/v1/orders/{}/external-invoices/{invoice}/update",
+            fx.order_id
+        );
+        let app = fx.app.clone();
+        let billing = fx.billing.clone();
+        async move { json_request(&app, "POST", &path, &billing, Some(body)).await }
+    };
+    let linked = |invoice: Uuid| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<Uuid>>(
+                "SELECT order_leistung_id FROM external_invoices WHERE id = $1",
+            )
+            .bind(invoice)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let unlink = |invoice: Uuid| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query("UPDATE external_invoices SET order_leistung_id = NULL WHERE id = $1")
+                .bind(invoice)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+
+    // Clearing the link is refused; the link stays.
+    let invoice = create("LABOR").await;
+    let (status, body) = update(invoice, json!({ "clear_order_leistung": true })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "external_invoice_service_required", "{body}");
+    assert_eq!(body["field"], "order_leistung_id", "{body}");
+    assert_eq!(linked(invoice).await, Some(laboratory));
+
+    // An invoice filed unlinked before the rule: no other change skips it.
+    let legacy = create("ALT").await;
+    unlink(legacy).await;
+    let (status, body) = update(legacy, json!({ "notes": "Korrektur" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "external_invoice_service_required", "{body}");
+    let (status, body) = update(legacy, json!({ "status": "approved" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let status_now: String =
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE id = $1")
+            .bind(legacy)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(status_now, "received");
+    // Naming the service lets the change through.
+    let (status, body) = update(
+        legacy,
+        json!({ "order_leistung_id": laboratory, "notes": "Korrektur" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(linked(legacy).await, Some(laboratory));
+
+    // Cancelling an unlinked invoice needs no service.
+    let withdrawn = create("STORNO").await;
+    unlink(withdrawn).await;
+    let (status, body) = update(withdrawn, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // With the pass-through line cancelled, the link may be cleared.
+    sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
+        .bind(laboratory)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, body) = update(invoice, json!({ "clear_order_leistung": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(linked(invoice).await, None);
+}

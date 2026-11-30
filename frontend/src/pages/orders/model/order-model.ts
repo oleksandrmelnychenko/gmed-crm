@@ -272,6 +272,18 @@ export function supplierInvoiceServiceRequired(leistungen: readonly Leistung[] |
   return (leistungen ?? []).some((line) => line.is_cost_passthrough && line.status !== "cancelled");
 }
 
+/**
+ * The text of a supplier invoice change the server refused because the
+ * order service would be removed or stay missing (owner 2026-11-30);
+ * `null` for any other error.
+ */
+export function supplierInvoiceServiceRequiredText(error: unknown, lang: string): string | null {
+  if (!(error instanceof ApiRequestError) || error.code !== "external_invoice_service_required") return null;
+  return lang === "de"
+    ? "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."
+    : "Выберите услугу заказа, которую оплачивает этот счёт.";
+}
+
 /** A tax profile an order position can carry (`GET /tax-profiles`). */
 export type PositionTaxProfile = {
   id: string;
