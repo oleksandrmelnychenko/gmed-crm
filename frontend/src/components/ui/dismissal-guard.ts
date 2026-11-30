@@ -27,8 +27,17 @@ const AUXILIARY_OVERLAY_SELECTOR = [
 // A list that already closed but is still on screen for its exit animation
 // (`data-closed`) does not count as open: a second Escape right after the one
 // that closed the list closes the dialog.
+//
+// The movable document window (`data-overlay-floating-window`, owner
+// 2026-11-30) stays open while staff work in any dialog: a press in it never
+// dismisses the dialog, but it is no open list for Escape, and the focus left
+// in it does not hold the dialog open on a press outside.
+const FLOATING_WINDOW_EXCLUDED = ":not([data-overlay-floating-window])"
 const OPEN_AUXILIARY_OVERLAY_SELECTOR = AUXILIARY_OVERLAY_SELECTOR.split(", ")
-  .map((selector) => `${selector}:not([data-closed])`)
+  .map((selector) => `${selector}:not([data-closed])${FLOATING_WINDOW_EXCLUDED}`)
+  .join(", ")
+const FOCUSED_AUXILIARY_OVERLAY_SELECTOR = AUXILIARY_OVERLAY_SELECTOR.split(", ")
+  .map((selector) => `${selector}${FLOATING_WINDOW_EXCLUDED}`)
   .join(", ")
 const EXPANDED_CONTROL_SELECTOR = "[aria-expanded='true'][role='combobox'], [aria-expanded='true'][aria-haspopup]"
 const OVERLAY_CONTENT_SELECTOR =
@@ -67,7 +76,7 @@ export function isInternalOverlayInteractionEvent(event: Event | undefined) {
       relatedTarget,
       `${AUXILIARY_OVERLAY_SELECTOR}, ${OVERLAY_CONTENT_SELECTOR}`,
     ) ||
-    isElementInside(activeElement, AUXILIARY_OVERLAY_SELECTOR)
+    isElementInside(activeElement, FOCUSED_AUXILIARY_OVERLAY_SELECTOR)
   )
 }
 

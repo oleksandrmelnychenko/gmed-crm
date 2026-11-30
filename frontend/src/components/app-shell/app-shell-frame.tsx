@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 
 import { CommandPalette } from "@/components/command-palette";
 import { Toaster } from "@/components/ui/toast";
@@ -11,6 +11,7 @@ import { isLeadPortalUser, pageLabelKeyForPath } from "@/lib/staff-route-access"
 import { cn } from "@/lib/utils";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadShellNavLabel, leadShellText } from "@/pages/patient-lead/lead-shell-text";
+import { useDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
 import { useLocation } from "react-router-dom";
 
 import { NavPanel } from "../nav-panel";
@@ -22,6 +23,11 @@ import "./gmed-shell-theme.css";
 import "./staff-portal-theme.css";
 import "../ui/gmed-controls.css";
 import "../ui/form-labels.css";
+
+// The movable document window of the staff app (owner 2026-11-30), loaded once a document is detached.
+const DetachedDocumentHost = lazy(() =>
+  import("@/pages/documents/ui/floating-viewer/detached-document-host").then((module) => ({ default: module.DetachedDocumentHost })),
+);
 
 type AppShellFrameProps = {
   children: ReactNode;
@@ -40,6 +46,8 @@ export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProp
   const leadPortal = leadShell !== null;
   const patientPortal = user?.role === "patient";
   const themeScope = !user ? null : patientPortal ? "patient-portal-theme" : "staff-portal-theme";
+  const detachedDocument = useDetachedDocument();
+  const staffApp = Boolean(user) && !patientPortal && !leadPortal;
   // The browser tab names the page: "GMED · Пациенты" (QA 2026-11-12, B S3-10).
   const { pathname } = useLocation();
   const pageLabel = useMemo(() => {
@@ -127,6 +135,11 @@ export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProp
       </div>
       <CommandPalette />
       <Toaster />
+      {staffApp && detachedDocument ? (
+        <Suspense fallback={null}>
+          <DetachedDocumentHost />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

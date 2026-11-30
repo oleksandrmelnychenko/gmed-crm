@@ -31,6 +31,7 @@ import {
   revokeDocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
 import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
+import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 
 export type LinkedDocumentsSheetProps = {
   open: boolean;
@@ -181,7 +182,21 @@ function LinkedDocumentsSheet({
             <DialogDescription className="truncate">
               {preview?.contentType ?? ""}
             </DialogDescription>
-            {preview ? <div className="pt-2"><DocumentSignatureAction documentId={preview.id} title={preview.title} /></div> : null}
+            {preview ? (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <DocumentSignatureAction documentId={preview.id} title={preview.title} />
+                <DetachDocumentButton
+                  className="size-8 rounded-lg"
+                  documentId={preview.id}
+                  title={preview.title}
+                  list={items.map((item) => ({
+                    id: item.id,
+                    title: item.original_filename ?? localizeDocumentCode(item.auto_name, appointmentText),
+                  }))}
+                  onDetached={closePreview}
+                />
+              </div>
+            ) : null}
           </DialogHeader>
           <div className="min-h-0 flex-1 bg-muted p-3">
             {preview ? (

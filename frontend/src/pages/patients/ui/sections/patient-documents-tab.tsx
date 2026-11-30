@@ -57,6 +57,7 @@ import { PatientDocumentGenerateDialog } from "../sheets/patient-document-genera
 import { PatientDocumentEditSheet } from "../sheets/patient-document-edit-sheet";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
+import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import { DocumentStatusBadges } from "@/pages/documents/ui/document-demo-signature-badge";
 import {
   DocumentTranslationDialog,
@@ -1144,6 +1145,13 @@ export function PatientDocumentsTab({
                 {canRenewOutdated && !previewIsPreviousVersion && !outdatedIds.includes(documentPreview.id) ? (
                   <DocumentPortalReleaseAction key={documentPreview.id} documentId={documentPreview.id} onReleased={onDocumentGenerated} />
                 ) : null}
+                <DetachDocumentButton
+                  className="size-8 rounded-lg"
+                  documentId={documentPreview.id}
+                  title={documentPreview.title}
+                  list={pagedDocumentRows.map((doc) => ({ id: doc.id, title: documentDisplayName(doc, l) }))}
+                  onDetached={closeDocumentPreview}
+                />
                 <Button
                   type="button"
                   size="sm"

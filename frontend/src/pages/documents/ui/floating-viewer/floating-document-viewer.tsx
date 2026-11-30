@@ -1,21 +1,21 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, PictureInPicture2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /**
  * The document preview as a movable window over the whole screen (owner
- * 2026-11-30): staff read a client's photo while they type the diagnosis,
- * also in a dialog opened from the wizard. It lives on the page, above every
- * dialog, and is marked as an auxiliary overlay so a click in it never
- * dismisses the dialog underneath. The header moves it, the corner resizes it.
+ * 2026-11-30): staff keep a document in view while they work in any page or
+ * dialog of the staff app. It lives on the page, above every dialog, and is
+ * marked as an auxiliary overlay so a click in it never dismisses the dialog
+ * underneath; `data-overlay-floating-window` keeps Escape closing those
+ * dialogs while it stays open. The header moves it, the corner resizes it.
  */
 export function FloatingDocumentViewer({
   title,
   page,
   busy,
   onPage,
-  onDock,
   onClose,
   tx,
   children,
@@ -24,7 +24,6 @@ export function FloatingDocumentViewer({
   page: { index: number; total: number } | null;
   busy: boolean;
   onPage: (delta: number) => void;
-  onDock: () => void;
   onClose: () => void;
   tx: (ru: string, de: string) => string;
   children: ReactNode;
@@ -60,11 +59,13 @@ export function FloatingDocumentViewer({
     <div
       ref={panelRef}
       data-overlay-interaction-root=""
+      data-overlay-floating-window=""
+      tabIndex={-1}
       role="dialog"
       aria-modal="false"
       aria-label={title}
       data-testid="lead-document-floating-viewer"
-      className="fixed z-[1000] flex h-[min(70vh,44rem)] min-h-64 w-[min(42rem,calc(100vw-1rem))] min-w-72 resize flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+      className="fixed z-[1000] flex outline-none h-[min(70vh,44rem)] min-h-64 w-[min(42rem,calc(100vw-1rem))] min-w-72 resize flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
       style={position.placed ? { left: position.x, top: position.y } : { right: 16, top: position.y }}
     >
       <div
@@ -86,9 +87,6 @@ export function FloatingDocumentViewer({
             </Button>
           </div>
         ) : null}
-        <Button type="button" variant="ghost" size="icon-sm" title={tx("Закрепить окно", "Fenster andocken")} aria-label={tx("Закрепить окно", "Fenster andocken")} onClick={onDock}>
-          <PictureInPicture2 aria-hidden="true" className="size-3.5" />
-        </Button>
         <Button type="button" variant="ghost" size="icon-sm" title={tx("Закрыть", "Schließen")} aria-label={tx("Закрыть", "Schließen")} onClick={onClose}>
           <X aria-hidden="true" className="size-3.5" />
         </Button>

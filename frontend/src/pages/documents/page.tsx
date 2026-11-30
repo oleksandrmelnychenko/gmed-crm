@@ -298,6 +298,7 @@ import {
   validityFilterOptions,
 } from "./ui/document-validity";
 import { DocumentPreviewSurface } from "./ui/document-preview-surface";
+import { DetachDocumentButton } from "./ui/floating-viewer/detach-document-button";
 import {
   DocumentTranslationDialog,
   type DocumentTranslationEditTarget,
@@ -6611,6 +6612,11 @@ function StaffDocumentsPage({
                     {detail.status !== "archived" ? (
                       <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} />
                     ) : null}
+                    <DetachDocumentButton
+                      className="size-8 rounded-lg"
+                      documentId={detail.id}
+                      title={detail.original_filename ?? localizeDocumentCode(detail.auto_name, l)}
+                    />
                     <Button
                       type="button"
                       variant="outline"
@@ -6775,6 +6781,15 @@ function StaffDocumentsPage({
                   </Button>
                 ) : null}
                 <DocumentSignatureAction documentId={documentPreview.id} title={documentPreview.title} onDone={() => refresh()} />
+                <DetachDocumentButton
+                  className="size-8 rounded-lg"
+                  documentId={documentPreview.id}
+                  title={documentPreview.title}
+                  list={documents
+                    .filter((item) => item.has_stored_file !== false)
+                    .map((item) => ({ id: item.id, title: item.original_filename ?? localizeDocumentCode(item.auto_name, l) }))}
+                  onDetached={() => replaceDocumentPreview(null)}
+                />
                 <Button
                   type="button"
                   variant="default"

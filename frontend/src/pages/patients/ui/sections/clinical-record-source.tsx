@@ -13,6 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
+import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import {
   createDocumentPreviewObjectUrl,
   downloadDocumentFile,
@@ -175,6 +176,12 @@ export function ClinicalRecordSource({
               {item.source_document_id ? (
                 <div className="flex flex-wrap items-center gap-2">
                 <DocumentSignatureAction documentId={item.source_document_id} title={item.source_document_name || tx("Документ", "Dokument")} />
+                <DetachDocumentButton
+                  className="size-8 rounded-lg"
+                  documentId={item.source_document_id}
+                  title={item.source_document_name || tx("Документ", "Dokument")}
+                  onDetached={closePreview}
+                />
                 <Button
                   type="button"
                   size="sm"

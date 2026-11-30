@@ -29,6 +29,7 @@ import type {
 } from "../model/types";
 import { RichMarkupEditor } from "./rich-markup-editor";
 import { DocumentPreviewSurface } from "./document-preview-surface";
+import { DetachDocumentButton } from "./floating-viewer/detach-document-button";
 
 const TARGET_LANGUAGES = ["de", "ru", "uk", "en"] as const;
 const SOURCE_LANGUAGES = ["de", "ru", "uk", "en"] as const;
@@ -288,6 +289,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
               <DialogTitle><SectionHeading icon={Languages}>{editing ? tx("Редактировать перевод", "Übersetzung bearbeiten") : tx("Перевод документа", "Dokument übersetzen")}</SectionHeading></DialogTitle>
               <DialogDescription className="wrap-anywhere">{title}</DialogDescription>
             </div>
+            {documentId ? <DetachDocumentButton className="size-8 rounded-lg" documentId={documentId} title={title} /> : null}
           </div>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:grid lg:overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
