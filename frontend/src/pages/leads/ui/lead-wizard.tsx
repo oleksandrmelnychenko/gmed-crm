@@ -67,6 +67,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   ContactRound,
   Download,
@@ -125,6 +127,8 @@ import {
   Sigma,
   BookOpenText,
 } from "lucide-react";
+import { ZoomableImage } from "./wizard/zoomable-image";
+import { rememberPreviewList, takePreviewList } from "./wizard/document-preview-list";
 
 import { AdminSectionTitle, AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
 import { AdminDialogScaffold, AdminFormSection } from "@/components/admin-dialog-scaffold";
@@ -3558,7 +3562,7 @@ function WizardDocumentRows({
             title={title}
             disabled={disabled}
             className="block max-w-full truncate text-left text-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-            onClick={() => onOpen(document)}
+            onClick={() => { rememberPreviewList(latestDocuments); onOpen(document); }}
           >
             {title}
           </button>
@@ -3670,7 +3674,7 @@ function WizardDocumentRows({
             />
           ) : null}
           {wizardDocumentPreviewKind(document) ? (
-            <Button type="button" variant="ghost" size="icon-sm" title={tx("Просмотреть", "Vorschau")} aria-label={tx("Просмотреть", "Vorschau")} disabled={disabled} onClick={() => onOpen(document)}>
+            <Button type="button" variant="ghost" size="icon-sm" title={tx("Просмотреть", "Vorschau")} aria-label={tx("Просмотреть", "Vorschau")} disabled={disabled} onClick={() => { rememberPreviewList(latestDocuments); onOpen(document); }}>
               {busy === `preview-${document.id}` ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}
             </Button>
           ) : null}
@@ -4060,6 +4064,8 @@ export function LeadWizard({
   /** The lead whose first order the sanctions gate refused: not asked again on a reload. */
   const orderBootstrapRefusedRef = useRef<string | null>(null);
   const [documentPreviewError, setDocumentPreviewError] = useState("");
+  // The documents the preview pages through: the list it was opened from.
+  const [previewList, setPreviewList] = useState<readonly DocumentItem[] | null>(null);
   // The person whose document data a refused signature names: the banner
   // leads straight to that person's document form (DEV 2026-10-22).
   const [documentPreviewJump, setDocumentPreviewJump] = useState<string | null>(null);
@@ -5611,6 +5617,28 @@ export function LeadWizard({
     [documents],
   );
   const previewedDocument = [...currentPatientEvidence, ...documents].find((item) => item.id === documentPreview?.id);
+  const previewPageIndex = documentPreview && previewList ? previewList.findIndex((item) => item.id === documentPreview.id) : -1;
+  const previewPage = previewList && previewPageIndex >= 0 ? { index: previewPageIndex, total: previewList.length } : null;
+  const pagePreview = (delta: number) => {
+    if (!previewList || previewPageIndex < 0 || busy) return;
+    const next = previewList[(previewPageIndex + delta + previewList.length) % previewList.length];
+    void openOrDownloadDocument(next, false, previewList);
+  };
+  const pagePreviewRef = useRef(pagePreview);
+  pagePreviewRef.current = pagePreview;
+  const previewPageable = Boolean(previewPage);
+  useEffect(() => {
+    if (!previewPageable) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      event.preventDefault();
+      pagePreviewRef.current(event.key === "ArrowLeft" ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewPageable]);
   // A version opened from «Архив версий» is read, never signed (the server refuses it).
   const previewCurrentVersion = Boolean(previewedDocument && previewedDocument.is_latest_version !== false && !wizardDocumentIsArchived(previewedDocument));
   const previewComplianceKind = previewedDocument ? wizardDocumentComplianceKind(previewedDocument) : null;
@@ -7420,8 +7448,11 @@ export function LeadWizard({
   async function openOrDownloadDocument(
     document: DocumentItem,
     generatedNow = false,
+    list: readonly DocumentItem[] | null = takePreviewList(),
   ) {
     const previewKind = wizardDocumentPreviewKind(document);
+    const pageable = list?.filter((item) => wizardDocumentPreviewKind(item)) ?? [];
+    setPreviewList(pageable.length > 1 && pageable.some((item) => item.id === document.id) ? pageable : null);
     if (!previewKind) {
       await downloadDocument(document);
       return;
@@ -14358,6 +14389,17 @@ ${serviceCommentLines.join("\n")}`
               </div>
               {documentPreview ? (
                 <div className="flex shrink-0 items-center gap-1">
+                  {previewPage ? (
+                    <div className="mr-2 flex items-center gap-1" data-testid="lead-document-preview-pager">
+                      <Button type="button" variant="outline" size="icon-sm" title={tx("Предыдущий", "Vorheriges")} aria-label={tx("Предыдущий", "Vorheriges")} disabled={isBusy} onClick={() => pagePreview(-1)}>
+                        <ChevronLeft aria-hidden="true" className="size-3.5" />
+                      </Button>
+                      <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">{previewPage.index + 1} / {previewPage.total}</span>
+                      <Button type="button" variant="outline" size="icon-sm" title={tx("Следующий", "Nächstes")} aria-label={tx("Следующий", "Nächstes")} disabled={isBusy} onClick={() => pagePreview(1)}>
+                        <ChevronRight aria-hidden="true" className="size-3.5" />
+                      </Button>
+                    </div>
+                  ) : null}
                   {documentPreview.kind === "pdf" ? (
                     <Button
                       type="button"
@@ -14411,11 +14453,7 @@ ${serviceCommentLines.join("\n")}`
               </div>
             ) : null}
             {documentPreview?.kind === "image" ? (
-              <img
-                src={documentPreview.url}
-                alt={documentPreview.title}
-                className="m-3 mx-auto min-h-0 flex-1 object-contain"
-              />
+              <ZoomableImage key={documentPreview.url} src={documentPreview.url} alt={documentPreview.title} tx={tx} />
             ) : documentPreview?.kind === "pdf" ? (
               <SignatureDocumentPreview
                 documentId={documentPreview.id}
