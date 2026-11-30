@@ -23,6 +23,7 @@ export type ExpensePostValidationError =
   | "order_invalid"
   | "order_locked"
   | "order_service_invalid"
+  | "order_service_required"
   | "order_service_locked"
   | "provider_required"
   | "paid_on_required"
@@ -96,6 +97,11 @@ export function validateExpensePostForm(
   const orderService = eligibleExpenseOrderServices(expense, context, form.orderId)
     .find((candidate) => candidate.id === form.orderLeistungId);
   if (form.orderLeistungId && !orderService) errors.push("order_service_invalid");
+  // An order with pass-through lines: the posted supplier invoice names the
+  // order service it pays (owner 2026-11-30, 422 `external_invoice_service_required`).
+  if (order && !form.orderLeistungId && order.leistungen.some((service) => service.is_cost_passthrough)) {
+    errors.push("order_service_required");
+  }
   if (expense.order_leistung_id && form.orderLeistungId !== expense.order_leistung_id) {
     errors.push("order_service_locked");
   }

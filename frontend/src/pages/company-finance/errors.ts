@@ -459,6 +459,13 @@ export function localizeCompanyFinanceError(
       ? `Eine Kasse kann nicht ins Minus gehen. Verfügbar:${amount || " –"}.`
       : `Касса не может уйти в минус. Доступно:${amount || " –"}.`;
   }
+  // A Concierge receipt posted onto an order with pass-through lines names
+  // the order service it pays (owner 2026-11-30).
+  if (code === "external_invoice_service_required") {
+    return de
+      ? "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."
+      : "Выберите услугу заказа, которую оплачивает этот счёт.";
+  }
   if (code === "account_negative_balance_confirmation_required") {
     const after = companyFinanceErrorBalance(error, "balance_after");
     const amount = after === null ? "" : ` (${formatMoneyAmount(after, resolvedCurrency)})`;

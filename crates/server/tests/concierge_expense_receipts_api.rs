@@ -2299,3 +2299,142 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
         "{error}"
     );
 }
+
+/// Owner 2026-11-30: a Concierge receipt posted onto an order with
+/// pass-through lines names the order service it pays, as
+/// `POST /orders/{id}/external-invoices` requires (422
+/// `external_invoice_service_required`); nothing of the refused posting
+/// stays. A cancelled pass-through line or no order needs no service.
+#[tokio::test]
+async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let pool = &context.pool;
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(pool, "concierge", &format!("transit-post-{tag}")).await;
+    let billing_id = seed_user(pool, "billing", &format!("transit-review-{tag}")).await;
+    let (patient_id, _provider_id, service_id, order_id, order_leistung_id) =
+        seed_financial_fixture(pool, context.admin_id, concierge_id, &tag).await;
+    let pass_through: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency,
+               vat_rate, is_cost_passthrough, status
+           ) VALUES ($1, $2, 'Hotel (Durchlaufposten)', 1, 321, 'EUR', 0, true, 'approved')
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let task_id = linked_task_id(pool, service_id).await;
+    let assignee = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let expense_date = gmed_server::app_time::today() - Duration::days(1);
+    let submit = || async {
+        let mut fields = submission_fields(Uuid::new_v4(), "patient", true, expense_date);
+        fields.push(("document_missing".to_string(), "true".to_string()));
+        let (status, created) = multipart_fields_request(
+            &context.app,
+            &format!("/api/v1/tasks/{task_id}/expenses"),
+            &assignee,
+            &fields,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap()
+    };
+    let post = |expense_id: Uuid, body: Value| {
+        let billing = billing.clone();
+        let app = context.app.clone();
+        async move {
+            json_request(
+                &app,
+                "POST",
+                &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
+                &billing,
+                Some(body),
+            )
+            .await
+        }
+    };
+    let invoices_of = |expense_id: Uuid| async move {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM external_invoices WHERE source_concierge_expense_id = $1",
+        )
+        .bind(expense_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+
+    // The order has a pass-through line: no service named, nothing posted.
+    let expense_id = submit().await;
+    let (status, refused) = post(
+        expense_id,
+        json!({ "request_id": Uuid::new_v4(), "order_id": order_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["code"], "external_invoice_service_required",
+        "{refused}"
+    );
+    assert_eq!(
+        refused["error"], "external_invoice_service_required",
+        "{refused}"
+    );
+    assert_eq!(refused["field"], "order_leistung_id", "{refused}");
+    assert_eq!(invoices_of(expense_id).await, 0);
+    let reviews: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM concierge_expense_review_events WHERE expense_id = $1",
+    )
+    .bind(expense_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(reviews, 0, "the refused posting reviews nothing");
+
+    // With the order service named, the same receipt posts.
+    let (status, posted) = post(
+        expense_id,
+        json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": order_id,
+            "order_leistung_id": order_leistung_id,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    assert_eq!(posted["item"]["status"], "posted", "{posted}");
+    let linked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT order_leistung_id FROM external_invoices WHERE source_concierge_expense_id = $1",
+    )
+    .bind(expense_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(linked, Some(order_leistung_id));
+
+    // Without an order the receipt needs no order service.
+    let expense_id = submit().await;
+    let (status, posted) = post(expense_id, json!({ "request_id": Uuid::new_v4() })).await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    assert_eq!(invoices_of(expense_id).await, 1);
+
+    // A cancelled pass-through line no longer asks for one.
+    sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
+        .bind(pass_through)
+        .execute(pool)
+        .await
+        .unwrap();
+    let expense_id = submit().await;
+    let (status, posted) = post(
+        expense_id,
+        json!({ "request_id": Uuid::new_v4(), "order_id": order_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    assert_eq!(invoices_of(expense_id).await, 1);
+}

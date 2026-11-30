@@ -2715,7 +2715,13 @@ async fn post_expense_for_scope(
     }
     if let Some(order_id) = body.order_id {
         let order = match sqlx::query(
-            r#"SELECT patient_id, UPPER(currency) AS currency, status
+            r#"SELECT patient_id, UPPER(currency) AS currency, status,
+                      EXISTS (
+                          SELECT 1 FROM order_leistungen pass_through
+                          WHERE pass_through.order_id = orders.id
+                            AND pass_through.is_cost_passthrough
+                            AND pass_through.status <> 'cancelled'
+                      ) AS has_pass_through
                FROM orders WHERE id = $1 FOR UPDATE"#,
         )
         .bind(order_id)
@@ -2737,6 +2743,25 @@ async fn post_expense_for_scope(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Order must be active, belong to the same patient, and match the expense currency",
             );
+        }
+        // The supplier invoice of an order with pass-through lines names the
+        // order service it pays, as `POST /orders/{id}/external-invoices`
+        // requires (owner 2026-11-30).
+        if body.order_leistung_id.is_none()
+            && order
+                .try_get::<bool, _>("has_pass_through")
+                .unwrap_or(false)
+        {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "error": crate::routes::orders::EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                    "code": crate::routes::orders::EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                    "field": "order_leistung_id",
+                    "message": "Choose the order service this supplier invoice belongs to",
+                })),
+            )
+                .into_response();
         }
     } else if body.order_leistung_id.is_some() {
         return err(

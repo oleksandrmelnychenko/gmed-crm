@@ -52,6 +52,21 @@ describe("localizeCompanyFinanceError", () => {
     );
   });
 
+  it("asks for the order service a Concierge receipt pays on an order with pass-through lines", () => {
+    const error = apiError(422, {
+      error: "external_invoice_service_required",
+      code: "external_invoice_service_required",
+      field: "order_leistung_id",
+      message: "Choose the order service this supplier invoice belongs to",
+    });
+    expect(localizeCompanyFinanceError(error, "ru", "x")).toBe(
+      "Выберите услугу заказа, которую оплачивает этот счёт.",
+    );
+    expect(localizeCompanyFinanceError(error, "de", "x")).toBe(
+      "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt.",
+    );
+  });
+
   it("translates known server texts and keeps unknown ones", () => {
     expect(
       localizeCompanyFinanceError(new Error("Transfer date cannot be in the future"), "de", "x"),

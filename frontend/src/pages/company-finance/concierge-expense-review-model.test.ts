@@ -262,6 +262,36 @@ describe("Concierge expense finance review model", () => {
     expect(unmappedTransitLines(context, "order-eur", "")).toEqual([]);
   });
 
+  it("requires the order service on an order with pass-through lines (owner 2026-11-30)", () => {
+    const withTransit: CompanyConciergeExpenseContext = {
+      ...context,
+      eligible_orders: [{
+        ...context.eligible_orders[0],
+        leistungen: [
+          ...context.eligible_orders[0].leistungen,
+          { id: "line-transit", name: "Durchlaufposten Transfer", description: null, provider_id: null, is_cost_passthrough: true },
+        ],
+      }],
+    };
+    const form = {
+      orderId: "order-eur",
+      orderLeistungId: "",
+      financialAccountId: "account-1",
+      paidOn: "2026-08-19",
+      paymentMethod: "bank_transfer" as const,
+      paymentReference: "REF-1",
+    };
+    expect(validateExpensePostForm(expense(), withTransit, [account], form, "2026-08-20"))
+      .toContain("order_service_required");
+    expect(validateExpensePostForm(expense(), withTransit, [account], { ...form, orderLeistungId: "line-match" }, "2026-08-20"))
+      .not.toContain("order_service_required");
+    // Without pass-through lines, or without an order, no service is needed.
+    expect(validateExpensePostForm(expense(), context, [account], form, "2026-08-20"))
+      .not.toContain("order_service_required");
+    expect(validateExpensePostForm(expense(), withTransit, [account], { ...form, orderId: "" }, "2026-08-20"))
+      .not.toContain("order_service_required");
+  });
+
   it("names the codes of the posted document in the user's language (C-5)", () => {
     expect(externalInvoiceCodeLabel("status", "paid", "ru")).toBe("Оплачен");
     expect(externalInvoiceCodeLabel("status", "cancelled", "de")).toBe("Storniert");
