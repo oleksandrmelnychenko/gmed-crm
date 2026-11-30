@@ -134,12 +134,15 @@ export function LeadSigningPackageSendButton({
   contractDocument,
   orderDocument,
   outdatedDocumentIds = [],
+  paperCopies = false,
   onDone,
 }: {
   leadId: string;
   contractDocument: DocumentItem | null;
   orderDocument: DocumentItem | null;
   outdatedDocumentIds?: readonly string[];
+  /** Every package document is already signed (on paper): the button re-signs the copies. */
+  paperCopies?: boolean;
   onDone: () => void;
 }) {
   const { lang } = useLang();
@@ -148,7 +151,9 @@ export function LeadSigningPackageSendButton({
   if (!user || !SIGNING_ROLES.includes(user.role)) return null;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const source = leadSigningPackageSource(contractDocument, orderDocument);
-  const label = tx("Отправить на электронную подпись", "Zur elektronischen Signatur senden");
+  const label = paperCopies
+    ? tx("Электронно подписать бумажные копии", "Papierkopien elektronisch unterschreiben")
+    : tx("Отправить на электронную подпись", "Zur elektronischen Signatur senden");
   const title = source?.original_filename || label;
   return (
     <>

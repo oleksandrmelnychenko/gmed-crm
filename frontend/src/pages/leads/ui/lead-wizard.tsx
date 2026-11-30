@@ -13019,12 +13019,13 @@ ${serviceCommentLines.join("\n")}`
                       ),
                     });
 
-                    // Nothing left to sign (e.g. everything signed on paper): no e-sign button.
+                    // Everything signed on paper: the same button re-signs the paper copies electronically.
                     const packageHasUnsigned = documents.some((item) => item.is_latest_version && inLeadIntakeSigningPackage(item)
                       && !wizardDocumentIsArchived(item) && item.terms_current !== false && !item.signed_at);
-                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId && packageHasUnsigned ? (
+                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId ? (
                       <LeadSigningPackageSendButton
                         leadId={leadId}
+                        paperCopies={!packageHasUnsigned}
                         contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
                         orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
                         outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
