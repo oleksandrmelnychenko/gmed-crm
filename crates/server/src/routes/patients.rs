@@ -15002,6 +15002,26 @@ async fn get_patient_clinical(
         .fetch_one(&mut *snapshot)
         .await
         .map_err(|_| load_fail())?;
+    // The free-text CAVE warning of the profile («Предупреждения CAVE»),
+    // shown in the CAVE section of the clinical record (QA F-2 2026-11-30),
+    // under the same role and field rule as in the patient profile.
+    let cave_note_text: Option<String> =
+        sqlx::query_scalar("SELECT clinical_warnings FROM patients WHERE id=$1")
+            .bind(patient_uuid)
+            .fetch_one(&mut *snapshot)
+            .await
+            .map_err(|_| load_fail())?;
+    let cave_note = {
+        let policies = load_patient_field_policies(&state, &auth).await?;
+        let mut fields = Map::new();
+        insert_clinical_warnings_field(
+            &mut fields,
+            &auth,
+            &policies,
+            cave_note_text.filter(|text| !text.trim().is_empty()),
+        );
+        fields.remove("clinical_warnings").unwrap_or(Value::Null)
+    };
 
     let diag_rows = sqlx::query(
         r#"SELECT d.id, d.case_id, d.parent_id, d.kind, d.label, d.icd_code, d.ops_code, d.grade, d.laterality,
@@ -15411,6 +15431,7 @@ async fn get_patient_clinical(
         "procedures": procedures,
         "allergien": allergien,
         "cave": cave,
+        "cave_note": cave_note,
         "verlauf": verlauf,
         "narrative": narrative,
         "impfstatus": impfstatus,

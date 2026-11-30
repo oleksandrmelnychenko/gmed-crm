@@ -3549,6 +3549,67 @@ async fn patient_vitals_round_trip_and_clinical_warnings_flow_through_profile() 
     assert!(latest_title.contains("175 cm"), "{latest_title}");
 }
 
+/// QA F-2 2026-11-30: the profile's «Предупреждения CAVE» text reaches the
+/// clinical record as the CAVE note, not as an allergy or a CAVE table row.
+#[tokio::test]
+async fn profile_cave_warning_reaches_the_clinical_record_as_cave() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("patient-cave-note");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let ceo_id = seed_user(&pool, &format!("{tag}-ceo"), "ceo").await;
+    seed_patient_assignment(&pool, patient_id, ceo_id, admin_id).await;
+    let ceo_bearer = auth_header_for(ceo_id, "ceo");
+
+    let (status, clinical) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/clinical"),
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{clinical}");
+    assert!(clinical["cave_note"].is_null(), "{clinical}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo_bearer,
+        Some(json!({ "clinical_warnings": "Antikoagulation: Marcumar" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, clinical) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/clinical"),
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{clinical}");
+    assert_eq!(clinical["cave_note"], "Antikoagulation: Marcumar");
+    // Not an allergy, and not copied into the CAVE list (saved replace-all).
+    assert_eq!(clinical["allergien"], json!([]));
+    assert_eq!(clinical["cave"], json!([]));
+
+    // Billing reads no clinical record at all.
+    let billing_id = seed_user(&pool, &format!("{tag}-billing"), "billing").await;
+    let (status, _) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/clinical"),
+        &auth_header_for(billing_id, "billing"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn billing_cannot_access_patient_vitals_routes() {
     let Some((app, pool, admin_id)) = test_context().await else {

@@ -7,6 +7,7 @@ import type {
   ClinicalMedication,
   PatientRecommendation,
 } from "@/pages/patients/data/patient-clinical";
+import { caveNoteLines } from "@/pages/patients/data/patient-clinical";
 import type {
   PatientLabResult,
   PatientVitalMeasurement,
@@ -36,6 +37,7 @@ import {
   recommendationToDraft,
 } from "./patient-clinical-tab";
 import {
+  PatientOverviewCard,
   PatientRecommendationOverviewItem,
   deriveDoctors,
   medicationHasEndedForProfile,
@@ -819,5 +821,24 @@ describe("deriveDoctors", () => {
       name: "Philipp Niemeyer",
       title: "Prof. Dr. med. Herr",
     });
+  });
+});
+
+describe("profile CAVE text (QA F-2 2026-11-30)", () => {
+  it("splits the profile text into one CAVE line per row", () => {
+    expect(caveNoteLines("Antikoagulation: Marcumar\n\n  Sturzgefahr  ")).toEqual(["Antikoagulation: Marcumar", "Sturzgefahr"]);
+    expect(caveNoteLines(null)).toEqual([]);
+  });
+
+  it("shows the profile text under CAVE on the overview, not as an allergy", () => {
+    const html = renderToStaticMarkup(
+      <PatientOverviewCard patientId="patient-1" caveNote="Antikoagulation: Marcumar" canViewClinical />,
+    );
+    expect(html).toContain("overview-cave-note");
+    const caveTitle = html.indexOf(">CAVE<");
+    expect(caveTitle).toBeGreaterThan(-1);
+    expect(caveTitle).toBeLessThan(html.indexOf("Antikoagulation: Marcumar"));
+    // The allergy column keeps its own (empty) list.
+    expect(html.indexOf("Аллергии")).toBeLessThan(caveTitle);
   });
 });

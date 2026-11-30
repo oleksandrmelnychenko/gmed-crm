@@ -976,7 +976,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               ) : null}
               <PatientOverviewCard
                 patientId={id ?? ""}
-                allergies={detail.clinical_warnings ?? null}
+                caveNote={detail.clinical_warnings ?? null}
                 canViewClinical={canViewClinical}
                 birthDate={detail.birth_date}
                 gender={detail.gender}

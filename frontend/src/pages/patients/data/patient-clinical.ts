@@ -283,8 +283,18 @@ export type PatientClinicalProfile = {
   narrative: ClinicalNarrative | null;
   allergien: ClinicalWarning[];
   cave: ClinicalWarning[];
+  /** The profile's free-text «Предупреждения CAVE» (QA F-2), read-only here. */
+  cave_note?: string | null;
   impfstatus?: PatientImpfstatus | null;
 };
+
+/** The profile's CAVE text as one item per line (empty lines dropped). */
+export function caveNoteLines(value: string | null | undefined): string[] {
+  return (value ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
 
 /** Empfehlung outcome lifecycle, independent of the existing `status` field. */
 export type RecommendationLifecycleStatus =

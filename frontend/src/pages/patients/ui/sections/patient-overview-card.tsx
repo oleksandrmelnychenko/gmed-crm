@@ -28,6 +28,7 @@ import { specializationLabelForValue } from "@/pages/providers/model/specializat
 
 import { darreichungsformLabel } from "../../data/medication-options";
 import {
+  caveNoteLines,
   fetchPatientClinical,
   fetchPatientRecommendations,
   type ClinicalDiagnosis,
@@ -90,15 +91,6 @@ export function medicationHasEndedForProfile(
 ): boolean {
   const endDate = item.einnahme_bis?.trim().slice(0, 10);
   return Boolean(endDate && endDate < today);
-}
-
-/** Allergies/CAVE free text → one item per line or comma. */
-function splitList(value: string | null): string[] {
-  if (!value) return [];
-  return value
-    .split(/\r?\n|,|;/)
-    .map((part) => part.trim())
-    .filter(Boolean);
 }
 
 /** Notes/descriptions → one sub-bullet per line (commas are kept intact). */
@@ -382,7 +374,7 @@ function DemoItem({ label, value }: { label: string; value: ReactNode }) {
 
 export function PatientOverviewCard({
   patientId,
-  allergies,
+  caveNote,
   canViewClinical,
   version = 0,
   birthDate,
@@ -391,7 +383,8 @@ export function PatientOverviewCard({
   email,
 }: {
   patientId: string;
-  allergies: string | null;
+  /** The profile's «Предупреждения CAVE» text: CAVE, not an allergy (QA F-2). */
+  caveNote: string | null;
   canViewClinical: boolean;
   version?: number;
   birthDate?: string | null;
@@ -433,8 +426,8 @@ export function PatientOverviewCard({
 
   if (!canViewClinical) return null;
 
-  const allergyItems = splitList(allergies);
-  const allergyCount = allergien.length > 0 ? allergien.length : allergyItems.length;
+  const caveNoteItems = caveNoteLines(caveNote);
+  const caveCount = cave.length + caveNoteItems.length;
   // Rebuild the tree from the flat list. A node's identity is cid (falling back
   // to the server id); its parent is parent_cid (falling back to parent_id).
   const nodeKey = (d: ClinicalDiagnosis): string | null => d.cid ?? d.id ?? null;
@@ -694,7 +687,7 @@ export function PatientOverviewCard({
         <div className="min-w-0 space-y-4">
           <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-[0.8fr_1.3fr_1.3fr]">
             <div className="min-w-0">
-              <ColumnTitle icon={Flower2} count={allergyCount || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
+              <ColumnTitle icon={Flower2} count={allergien.length || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
               {allergien.length > 0 ? (
                 <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-orange-700">
                   {allergien.map((item, index) => (
@@ -706,22 +699,19 @@ export function PatientOverviewCard({
                     </li>
                   ))}
                 </ul>
-              ) : allergyItems.length > 0 ? (
-                <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-orange-700">
-                  {allergyItems.map((item, index) => (
-                    <li key={`${item}-${index}`}>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
               ) : (
                 dash
               )}
 
-              {cave.length > 0 ? (
+              {caveCount > 0 ? (
                 <div className="mt-2.5">
-                  <ColumnTitle icon={TriangleAlert} count={cave.length}>CAVE</ColumnTitle>
+                  <ColumnTitle icon={TriangleAlert} count={caveCount}>CAVE</ColumnTitle>
                   <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-rose-700">
+                    {caveNoteItems.map((item, index) => (
+                      <li key={`note-${index}`} data-testid="overview-cave-note">
+                        <span className="whitespace-pre-line">{item}</span>
+                      </li>
+                    ))}
                     {cave.map((item, index) => (
                       <li key={item.id ?? index}>
                         <span>{item.label}</span>

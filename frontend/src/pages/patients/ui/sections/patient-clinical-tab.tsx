@@ -78,6 +78,7 @@ import {
   fetchPatientClinical,
   fetchPatientMedicationEquivalents,
   fetchPatientRecommendations,
+  caveNoteLines,
   savePatientClinicalWarnings,
   savePatientDiagnoses,
   savePatientExaminations,
@@ -895,7 +896,10 @@ function ClinicalSection<T extends { id?: string | null }>({
   headerAction,
   editorClassName,
   editorHasSections = false,
+  lead,
 }: {
+  /** Read-only content shown above the list (the profile's CAVE text). */
+  lead?: ReactNode;
   icon?: LucideIcon;
   title: string;
   count?: ReactNode;
@@ -1027,7 +1031,8 @@ function ClinicalSection<T extends { id?: string | null }>({
       </header>
 
       <div className={cn(listView && list.length > 0 ? "min-w-0" : "space-y-1.5 p-3")}>
-        {list.length === 0 ? (
+        {lead}
+        {list.length === 0 && !lead ? (
           <p className="px-1 py-4 text-center text-xs text-muted-foreground">
             {tx("Пока нет записей", "Noch keine Einträge")}
           </p>
@@ -2618,6 +2623,7 @@ export function PatientClinicalTab({
 
   const [allergien, setAllergien] = useState<ClinicalWarning[]>([]);
   const [cave, setCave] = useState<ClinicalWarning[]>([]);
+  const [caveNote, setCaveNote] = useState<string[]>([]);
   const [diagnoses, setDiagnoses] = useState<ClinicalDiagnosis[]>([]);
   const [medications, setMedications] = useState<ClinicalMedication[]>([]);
   const [medicationImportHistory, setMedicationImportHistory] = useState<MedicationImportHistoryEvent[]>([]);
@@ -2694,6 +2700,7 @@ export function PatientClinicalTab({
         if (!active) return;
         setAllergien(clinical.allergien ?? []);
         setCave(clinical.cave ?? []);
+        setCaveNote(caveNoteLines(clinical.cave_note));
         setDiagnoses(clinical.diagnoses ?? []);
         setMedications(clinical.medications ?? []);
         setExaminations(clinical.examinations ?? []);
@@ -3342,6 +3349,21 @@ export function PatientClinicalTab({
         icon={TriangleAlert}
         title={tx("CAVE", "CAVE")}
         items={cave}
+        count={caveNote.length > 0 ? (
+          <Badge variant="outline" className="rounded-full text-[11px]">{cave.length + caveNote.length}</Badge>
+        ) : undefined}
+        lead={caveNote.length > 0 ? (
+          <div
+            data-testid="clinical-cave-note"
+            className="min-w-0 space-y-1 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 dark:border-rose-500/30 dark:bg-rose-500/10"
+          >
+            {caveNote.map((line, index) => (
+              <p key={`${line}-${index}`} className="min-w-0 max-w-full break-words text-sm font-medium text-rose-950 dark:text-rose-200">
+                {line}
+              </p>
+            ))}
+          </div>
+        ) : undefined}
         blank={() => blankWarning("cave")}
         isValid={(w) => w.label.trim() !== ""}
         canManage={canManage}
