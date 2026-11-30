@@ -338,3 +338,105 @@ async fn blocked_terminated_or_avv_less_interpreters_are_not_assignable() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
+
+/// QA V2 2026-11-30: the patient manager has no `users.view`, so the Curators
+/// picker reads the appointment staff lookups (id, name, role only, no
+/// contact data) and assigns a concierge or an eligible interpreter from them.
+#[tokio::test]
+async fn patient_manager_picks_curators_from_the_staff_lookups() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id).await;
+    let pm_id = seed_user(&ctx.pool, "patient_manager").await;
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient_id)
+    .bind(pm_id)
+    .bind(ctx.admin_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let pm = bearer(pm_id, "patient_manager");
+    let concierge = seed_user(&ctx.pool, "concierge").await;
+    let active = seed_interpreter(&ctx.pool, "active", "internal", None).await;
+    let blocked = seed_interpreter(&ctx.pool, "blocked", "internal", None).await;
+
+    let (status, _) = json_request(
+        &ctx.app,
+        "GET",
+        "/api/v1/users?assignable_only=true&active_only=true",
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, staff) = json_request(
+        &ctx.app,
+        "GET",
+        "/api/v1/appointments/meta/staff",
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staff}");
+    let rows = staff.as_array().unwrap();
+    let concierge_row = rows
+        .iter()
+        .find(|row| row["id"] == concierge.to_string())
+        .expect("the concierge is in the staff lookup");
+    assert_eq!(concierge_row["role"], "concierge");
+    for row in rows {
+        let mut keys = row.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["id", "name", "role"], "{row}");
+    }
+
+    let (status, interpreters) = json_request(
+        &ctx.app,
+        "GET",
+        "/api/v1/appointments/meta/interpreters",
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{interpreters}");
+    let assignable = |id: Uuid| {
+        interpreters
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .map(|item| item["assignable"].clone())
+    };
+    assert_eq!(assignable(active), Some(json!(true)));
+    assert_eq!(assignable(blocked), Some(json!(false)));
+
+    for (target, expected) in [
+        (concierge, StatusCode::OK),
+        (active, StatusCode::OK),
+        (blocked, StatusCode::UNPROCESSABLE_ENTITY),
+        (pm_id, StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = json_request(
+            &ctx.app,
+            "POST",
+            &format!("/api/v1/patients/{patient_id}/assign"),
+            &pm,
+            Some(json!({ "user_id": target })),
+        )
+        .await;
+        assert_eq!(status, expected, "{target}: {body}");
+    }
+    let assigned: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM patient_assignments WHERE patient_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(patient_id)
+    .fetch_all(&ctx.pool)
+    .await
+    .unwrap();
+    assert!(assigned.contains(&concierge));
+    assert!(assigned.contains(&active));
+}

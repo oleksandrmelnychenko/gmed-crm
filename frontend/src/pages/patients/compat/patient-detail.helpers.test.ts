@@ -22,11 +22,14 @@ import {
 import {
   canLoadPatientAssignableStaff,
   canPrintPatientLabel,
+  mergePatientAssignStaffFallback,
   PATIENT_LABEL_FORMAT_OPTIONS,
+  patientAssignStaffFallbackPaths,
   patientLabelPdfPath,
   canViewPatientAssignmentsSurface,
   isPatientDetailTabReadOnly,
 } from "../model/detail-model";
+import { patientPermissions } from "../model/list-model";
 
 describe("canManagePatientProfile", () => {
   it.each([
@@ -726,5 +729,47 @@ describe("patient label menu", () => {
     expect(patientLabelPdfPath("a/b", "compact-90x48")).toBe(
       "/patients/a%2Fb/label.pdf?format=compact-90x48",
     );
+  });
+});
+
+describe("Curators picker source without users.view (QA V2 2026-11-30)", () => {
+  const pathsFor = (role: string) =>
+    patientAssignStaffFallbackPaths(role, patientPermissions(role).canManageAssignments);
+
+  it("gives the patient manager the staff lookups it may call instead of /users", () => {
+    expect(canLoadPatientAssignableStaff("patient_manager")).toBe(false);
+    expect(patientPermissions("patient_manager").canManageAssignments).toBe(true);
+    expect(pathsFor("patient_manager")).toEqual([
+      "/appointments/meta/staff",
+      "/appointments/meta/interpreters",
+    ]);
+  });
+
+  it("keeps the team lead on the interpreter list and the CEO on /users", () => {
+    expect(pathsFor("teamlead_interpreter")).toEqual(["/appointments/meta/interpreters"]);
+    expect(pathsFor("ceo")).toEqual([]);
+    expect(pathsFor("ceo_assistant")).toEqual([]);
+    expect(pathsFor("concierge")).toEqual([]);
+  });
+
+  it("takes interpreters only from the eligibility list and drops refused ones", () => {
+    const merged = mergePatientAssignStaffFallback(
+      [
+        { id: "c1", name: "Concierge", role: "concierge" },
+        { id: "i1", name: "Blocked interpreter", role: "interpreter" },
+        { id: "b1", name: "Billing", role: "billing" },
+      ],
+      [
+        { id: "i1", name: "Blocked interpreter", role: "interpreter", assignable: false },
+        { id: "i2", name: "Interpreter", role: "interpreter", assignable: true },
+        { id: "t1", name: "Team lead", role: "teamlead_interpreter" },
+      ],
+    );
+    expect(merged.map((row) => row.id).sort()).toEqual(["b1", "c1", "i2", "t1"]);
+    expect(merged.find((row) => row.id === "i2")).toEqual({
+      id: "i2",
+      name: "Interpreter",
+      role: "interpreter",
+    });
   });
 });

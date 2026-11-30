@@ -283,6 +283,42 @@ export function canLoadPatientAssignableStaff(actor?: Actor) {
   return hasCapability(actor, "users.view");
 }
 
+const PATIENT_ASSIGN_INTERPRETER_ROLES = new Set(["interpreter", "teamlead_interpreter"]);
+
+/**
+ * Curators picker source for a manager without `users.view` (QA V2
+ * 2026-11-30): the patient manager reads `/appointments/meta/staff` (id, name,
+ * role) and, like the interpreter team lead, the interpreters with their
+ * eligibility from `/appointments/meta/interpreters`.
+ */
+export function patientAssignStaffFallbackPaths(
+  actor: Actor | undefined,
+  canManageAssignments: boolean,
+): string[] {
+  if (!canManageAssignments || canLoadPatientAssignableStaff(actor)) return [];
+  if (actorRole(actor) === "teamlead_interpreter") return ["/appointments/meta/interpreters"];
+  return ["/appointments/meta/staff", "/appointments/meta/interpreters"];
+}
+
+/**
+ * Staff rows for the fallback picker: interpreters only from the eligibility
+ * list (blocked, terminated or AVV-less ones are refused by the server), every
+ * other role from the staff lookup.
+ */
+export function mergePatientAssignStaffFallback(
+  staff: ReadonlyArray<{ id: string; name: string; role: string }>,
+  interpreters: ReadonlyArray<{ id: string; name: string; role: string; assignable?: boolean }>,
+): Array<{ id: string; name: string; role: string }> {
+  const rows = new Map<string, { id: string; name: string; role: string }>();
+  for (const { id, name, role } of staff) {
+    if (!PATIENT_ASSIGN_INTERPRETER_ROLES.has(role)) rows.set(id, { id, name, role });
+  }
+  for (const { id, name, role, assignable } of interpreters) {
+    if (assignable !== false) rows.set(id, { id, name, role });
+  }
+  return [...rows.values()];
+}
+
 /**
  * `/patients/{id}/label`: CEO, patient manager and the CEO assistant, who
  * prints the label read-only (owner decision 2026-10-11).

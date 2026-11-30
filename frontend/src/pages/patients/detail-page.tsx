@@ -72,6 +72,8 @@ import {
   canImportPatientClinicalDocuments,
   canManagePatientProfile,
   canLoadPatientAssignableStaff,
+  mergePatientAssignStaffFallback,
+  patientAssignStaffFallbackPaths,
   canOpenPatientDocumentsWorkspace,
   canPrintPatientLabel as canPrintPatientLabelFor,
   canViewPatientAppointmentsSurface,
@@ -1223,42 +1225,42 @@ function usePatientDetailPageContent() {
     id,
     version,
   });
-  // `teamlead_interpreter` lacks `users.view` so `/users` is skipped; load eligible
-  // interpreters from `/appointments/meta/interpreters` for the Curators picker.
-  const needsInterpreterAssignFallback =
-    canManage && !canLoadAssignableStaff && user?.role === "teamlead_interpreter";
-  const [fallbackInterpreters, setFallbackInterpreters] = useState<StaffOption[]>([]);
+  // Managers without `users.view` (patient manager, interpreter team lead) get
+  // a 403 from `/users`; the Curators picker reads the staff lookups instead.
+  const assignStaffFallbackKey = patientAssignStaffFallbackPaths(user, canManage).join("|");
+  const needsAssignStaffFallback = assignStaffFallbackKey !== "";
+  const [fallbackAssignStaff, setFallbackAssignStaff] = useState<StaffOption[]>([]);
 
   useEffect(() => {
-    if (!needsInterpreterAssignFallback) {
-      setFallbackInterpreters([]);
+    if (!assignStaffFallbackKey) {
+      setFallbackAssignStaff([]);
       return;
     }
     const controller = new AbortController();
-    apiFetch<Array<StaffOption & { assignable?: boolean }>>(
-      "/appointments/meta/interpreters",
-      { signal: controller.signal },
-    )
-      .then((rows) => {
+    const paths = assignStaffFallbackKey.split("|");
+    const load = (path: string) =>
+      paths.includes(path)
+        ? apiFetch<Array<StaffOption & { assignable?: boolean }>>(path, {
+            signal: controller.signal,
+          })
+        : Promise.resolve([] as Array<StaffOption & { assignable?: boolean }>);
+    Promise.all([load("/appointments/meta/staff"), load("/appointments/meta/interpreters")])
+      .then(([staffRows, interpreterRows]) => {
         if (controller.signal.aborted) return;
-        setFallbackInterpreters(
-          rows
-            .filter((item) => item.assignable !== false)
-            .map(({ id: memberId, name, role }) => ({ id: memberId, name, role })),
-        );
+        setFallbackAssignStaff(mergePatientAssignStaffFallback(staffRows, interpreterRows));
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFallbackInterpreters([]);
+        if (!controller.signal.aborted) setFallbackAssignStaff([]);
       });
     return () => controller.abort();
-  }, [needsInterpreterAssignFallback, version]);
+  }, [assignStaffFallbackKey, version]);
 
   const assignableStaff = useMemo(
     () =>
-      (needsInterpreterAssignFallback ? fallbackInterpreters : staff).filter((s) =>
+      (needsAssignStaffFallback ? fallbackAssignStaff : staff).filter((s) =>
         canAssignTarget(user?.role, s.role),
       ),
-    [fallbackInterpreters, needsInterpreterAssignFallback, staff, user?.role],
+    [fallbackAssignStaff, needsAssignStaffFallback, staff, user?.role],
   );
   const {
     appointments,
