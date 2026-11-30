@@ -28,9 +28,9 @@ import type { PlanningDoctor } from "../model/order-planned-appointments";
 import { plannedDayLabel } from "../model/order-planned-appointments";
 import {
   GRID_DAY_COUNT,
-  GRID_END_MINUTES,
   GRID_START_MINUTES,
   GRID_STEP_MINUTES,
+  SAME_DAY_END_MINUTES,
   VISIT_DURATIONS,
   visitDurationLabel,
   DEFAULT_VISIT_MINUTES,
@@ -549,7 +549,7 @@ export function OrderVisitPlanner({
   const moveDraft = (key: string, date: string, start: number) => {
     if (saving || savingRef.current) return;
     userEditedRef.current = true;
-    const maxDuration = Math.max(GRID_STEP_MINUTES, GRID_END_MINUTES - start);
+    const maxDuration = Math.max(1, SAME_DAY_END_MINUTES - start);
     const snapDuration = (duration: number) => {
       if (duration <= maxDuration) return duration;
       const valid = [...VISIT_DURATIONS].reverse().find((value) => value <= maxDuration);
@@ -562,7 +562,7 @@ export function OrderVisitPlanner({
               ...draft,
               date,
               start,
-              // A visit of one day ends by 20:00 (snapped to valid durations); one that runs overnight keeps its length.
+              // A visit of one day ends by 23:59 (snapped to valid durations); one that runs overnight keeps its length.
               duration: isMultiDayDraft(draft) ? draft.duration : snapDuration(draft.duration),
             }
           : draft,
@@ -1067,7 +1067,7 @@ export function OrderVisitPlanner({
                 size="sm"
                 variant={activeDraft.duration === minutes ? "default" : "outline"}
                 aria-pressed={activeDraft.duration === minutes}
-                disabled={activeDraft.start + minutes > GRID_END_MINUTES}
+                disabled={activeDraft.start + minutes > SAME_DAY_END_MINUTES}
                 className="h-7 px-2 text-xs"
                 onClick={() => {
                   setEndTimeError(null);

@@ -121,10 +121,10 @@ function busy(partial: Partial<BusySlot>): BusySlot {
 }
 
 describe("order visit planner grid", () => {
-  it("lays out 07:00–20:00 in half hours over the Monday-to-Sunday week across a month end", () => {
+  it("lays out 07:00–24:00 in half hours over the Monday-to-Sunday week across a month end", () => {
     const slots = gridSlots();
     expect(minutesToTime(slots[0])).toBe("07:00");
-    expect(minutesToTime(slots.at(-1)!)).toBe("19:30");
+    expect(minutesToTime(slots.at(-1)!)).toBe("23:30");
     // Wednesday 02.12.2026: its week starts on Monday 30.11.
     expect(gridDays("2026-12-02")).toEqual([
       "2026-11-30",
@@ -150,7 +150,7 @@ describe("order visit planner grid", () => {
     expect(timeToMinutes(null)).toBeNull();
   });
 
-  it("a new draft lasts an hour, shortened to end by 20:00, never titled after the doctor", () => {
+  it("a new draft lasts an hour, shortened to end the same day, never titled after the doctor", () => {
     // The portal shows a future visit's title but not its doctor: the title
     // is the specialty, else the clinic.
     expect(newDraft("a", mueller, "2026-11-16", 9 * 60)).toMatchObject({
@@ -159,7 +159,10 @@ describe("order visit planner grid", () => {
       interpreterNeeded: false,
     });
     expect(newDraft("k", { ...mueller, specialty: "Kardiologie" }, "2026-11-16", 540).title).toBe("Kardiologie");
-    expect(newDraft("b", mri, "2026-11-16", 19 * 60 + 30).duration).toBe(30);
+    expect(newDraft("b", mri, "2026-11-16", 19 * 60 + 30).duration).toBe(60);
+    // The last row ends at 23:59: a visit there never runs into the next day.
+    expect(newDraft("b", mri, "2026-11-16", 23 * 60 + 30).duration).toBe(29);
+    expect(isMultiDayDraft(newDraft("b", mri, "2026-11-16", 23 * 60 + 30))).toBe(false);
     expect(newDraft("c", mri, "2026-11-16", 8 * 60).title).toBe("Radiologie Mitte");
   });
 });
@@ -413,8 +416,11 @@ describe("a visit that ends on a later day", () => {
     expect([...patientTakenSlotStarts("2026-12-02", [stay])].map(minutesToTime)).toEqual([
       "07:00", "07:30", "08:00", "08:30", "09:00", "09:30",
     ]);
-    // The first day is taken from 20:00 on: nothing inside the visible hours.
-    expect(patientTakenSlotStarts("2026-12-01", [stay]).size).toBe(0);
+    // The first day is taken from 20:00 to the end of the grid at midnight.
+    expect([...patientTakenSlotStarts("2026-12-01", [stay])].map(minutesToTime)).toEqual([
+      "20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "23:30",
+    ]);
+    expect(patientTakenSlotStarts("2026-12-01", [stay]).has(19 * 60 + 30)).toBe(false);
     expect(patientTakenSlotStarts("2026-12-03", [stay]).size).toBe(0);
     expect([...coveredSlotStarts("2026-12-02", [stay], [])].map(minutesToTime).at(-1)).toBe("09:30");
     expect(existingVisitAt("2026-12-02", 9 * 60, 60, [stay])?.id).toBe("v9");
@@ -437,30 +443,40 @@ describe("a visit that ends on a later day", () => {
     expect([...coveredSlotStarts("2026-12-02", [], [operation])].map(minutesToTime)).toEqual([
       "07:00", "07:30", "08:00", "08:30", "09:00", "09:30",
     ]);
-    expect(coveredSlotStarts("2026-12-01", [], [operation]).size).toBe(0);
+    expect([...coveredSlotStarts("2026-12-01", [], [operation])].map(minutesToTime)).toEqual([
+      "20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "23:30",
+    ]);
   });
 
   it("shows on every day it touches, cut to the visible hours, with an edge marker outside them", () => {
     const span = draftSpan(operation);
-    // 20:00–24:00 lies after the last row: a marker at the bottom edge.
-    expect(gridDaySegment(span, "2026-12-01")).toMatchObject({ edge: "bottom", start: 1200, startsHere: true, endsHere: false });
-    expect(edgeMarkerLabel(gridDaySegment(span, "2026-12-01")!, "ru")).toBe("с 20:00");
+    // 20:00 to midnight fills the evening rows down to the grid's end.
+    expect(gridDaySegment(span, "2026-12-01")).toEqual({ start: 1200, end: 1440, edge: null, startsHere: true, endsHere: false });
     expect(gridDaySegment(span, "2026-12-02")).toEqual({ start: 420, end: 600, edge: null, startsHere: false, endsHere: true });
     expect(gridDaySegment(span, "2026-12-03")).toBeNull();
     expect(gridDaySegment(span, "2026-11-30")).toBeNull();
-    // 18:00 to 06:00: the evening shows as a block, the morning as a marker at the top edge.
-    const night = draftSpan({ date: "2026-12-01", start: 18 * 60, duration: 12 * 60 });
-    expect(gridDaySegment(night, "2026-12-01")).toMatchObject({ start: 1080, end: 1200, edge: null });
+    // 22:00 to 06:00: the evening shows as a block, the morning before 07:00 as a marker at the top edge.
+    const night = draftSpan({ date: "2026-12-01", start: 22 * 60, duration: 8 * 60 });
+    expect(gridDaySegment(night, "2026-12-01")).toMatchObject({ start: 1320, end: 1440, edge: null });
     expect(gridDaySegment(night, "2026-12-02")).toMatchObject({ edge: "top", end: 360 });
     expect(edgeMarkerLabel(gridDaySegment(night, "2026-12-02")!, "de")).toBe("bis 06:00");
+    // A visit ending at midnight leaves no marker on the next day.
+    const toMidnight = draftSpan({ date: "2026-12-01", start: 22 * 60, duration: 2 * 60 });
+    expect(gridDaySegment(toMidnight, "2026-12-01")).toMatchObject({ start: 1320, end: 1440, edge: null });
+    expect(gridDaySegment(toMidnight, "2026-12-02")).toBeNull();
+    // The bottom marker's text, for a part after the grid's last row.
+    expect(
+      edgeMarkerLabel({ start: 1200, end: 1440, edge: "bottom", startsHere: true, endsHere: false }, "ru"),
+    ).toBe("с 20:00");
     // A day in between takes the whole column.
     const stay = busy({ date: "2026-12-01", end_date: "2026-12-03", time_start: "12:00", time_end: "09:00" });
-    expect(gridDaySegment(stay, "2026-12-02")).toMatchObject({ start: 420, end: 1200, edge: null, startsHere: false, endsHere: false });
+    expect(gridDaySegment(stay, "2026-12-02")).toMatchObject({ start: 420, end: 1440, edge: null, startsHere: false, endsHere: false });
     // A visit of one day is placed as before; outside the visible hours it is off the grid.
     expect(gridDaySegment(busy({ time_start: "10:00", time_end: "11:00" }), "2026-11-16")).toMatchObject({ start: 600, end: 660, edge: null });
     expect(gridDaySegment(busy({ time_start: "06:00", time_end: "08:00" }), "2026-11-16")).toMatchObject({ start: 420, end: 480 });
-    expect(gridDaySegment(busy({ time_start: "20:30", time_end: "21:00" }), "2026-11-16")).toBeNull();
-    expect(gridDaySegment(busy({ time_start: null, time_end: null }), "2026-11-16")).toMatchObject({ start: 420, end: 1200 });
+    expect(gridDaySegment(busy({ time_start: "20:30", time_end: "21:00" }), "2026-11-16")).toMatchObject({ start: 1230, end: 1260, edge: null });
+    expect(gridDaySegment(busy({ time_start: "05:00", time_end: "06:30" }), "2026-11-16")).toBeNull();
+    expect(gridDaySegment(busy({ time_start: null, time_end: null }), "2026-11-16")).toMatchObject({ start: 420, end: 1440 });
     expect(draftSpanLabel(operation)).toBe("01.12 20:00 – 02.12 10:00");
     expect(draftSpanLabel(sameDay)).toBe("09:00–10:30");
     expect(busySpanLabel(busy({}))).toBe("10:00–11:00");
@@ -475,7 +491,7 @@ describe("a visit that ends on a later day", () => {
     // No end day, or the first day itself: a visit of one day keeps its length, an overnight one gets an hour.
     expect(draftDurationForEnd(visit, "", "")).toEqual({ duration: 60, problem: null });
     expect(draftDurationForEnd(visit, "2026-12-01", "18:00")).toEqual({ duration: 60, problem: null });
-    expect(draftDurationForEnd({ ...operation, start: 19 * 60 + 30 }, "", "")).toEqual({ duration: 30, problem: null });
+    expect(draftDurationForEnd({ ...operation, start: 23 * 60 + 30 }, "", "")).toEqual({ duration: 29, problem: null });
     expect(draftDurationForEnd(visit, "2026-11-30", "10:00")).toEqual({ duration: null, problem: "end_before_start" });
     expect(draftDurationForEnd(visit, "2027-01-30", "10:00")).toEqual({ duration: 60 * 24 * 60, problem: null });
     expect(draftDurationForEnd(visit, "2027-01-31", "10:00")).toEqual({ duration: null, problem: "span_too_long" });
@@ -714,9 +730,9 @@ describe("high-priority estimate queue for the calendar planner", () => {
     expect(morning.title).toBe("Kardiologische Untersuchung");
     expect(morning.duration).toBe(120);
 
-    // Late evening slot clamps cleanly to 20:00 instead of overflowing past the grid.
-    const late = newDraft("d2", mueller, "2026-12-01", 19 * 60, cardio);
-    expect(late.duration).toBe(60);
+    // A late evening slot clamps cleanly to 23:59 instead of running into the next day.
+    const late = newDraft("d2", mueller, "2026-12-01", 23 * 60, cardio);
+    expect(late.duration).toBe(59);
 
     expect(matchDraftEstimateKey(morning, [cardio])).toBe("wt:wt-cardio");
     expect(matchDraftEstimateKey({ ...morning, title: "Sondertermin" }, [cardio])).toBe("");

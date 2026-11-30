@@ -41,15 +41,16 @@ describe("OrderVisitPlanner grid", () => {
     expect(html).not.toContain("01.12 09:00");
   });
 
-  it("draws an overnight visit on both days: an edge marker for the evening, a block for the morning", () => {
+  it("draws an overnight visit on both days: a block down to midnight, a block for the morning", () => {
     // Tuesday 01.12 20:00 to Wednesday 02.12 10:00.
     const html = render([{ ...newDraft("draft-1", mueller, "2026-12-01", 20 * 60), duration: 14 * 60 }]);
     const tuesday = dayColumn(html, "2026-12-01");
     const wednesday = dayColumn(html, "2026-12-02");
-    // 20:00–24:00 lies under the last row: a marker pinned to the bottom edge.
-    expect(tuesday).toContain('data-edge="bottom"');
-    expect(tuesday).toContain("с 20:00");
-    expect(tuesday).toContain("bottom:1px");
+    // 20:00–24:00 fills the last eight rows: a block down to the grid's end, no edge marker.
+    expect(tuesday).toContain('data-testid="order-visit-planner-draft"');
+    expect(tuesday).not.toContain("data-edge");
+    expect(tuesday).toContain("top:729px;height:222px");
+    expect(tuesday).not.toContain("с 20:00");
     // The morning up to 10:00 is a block from the first row: six half hours high.
     expect(wednesday).toContain('data-testid="order-visit-planner-draft-part"');
     expect(wednesday).not.toContain("data-edge");
@@ -66,7 +67,7 @@ describe("OrderVisitPlanner grid", () => {
     expect(html.match(/data-testid="order-visit-planner-draft"/g)).toHaveLength(1);
     expect(dayColumn(html, "2026-12-01")).toContain('data-testid="order-visit-planner-draft"');
     // The day in between takes the whole column.
-    expect(dayColumn(html, "2026-12-02")).toContain("top:1px;height:726px");
+    expect(dayColumn(html, "2026-12-02")).toContain("top:1px;height:950px");
     const thursday = dayColumn(html, "2026-12-03");
     expect(thursday).toContain('data-edge="top"');
     expect(thursday).toContain("bis 06:00");

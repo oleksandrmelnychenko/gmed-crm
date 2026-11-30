@@ -20,11 +20,17 @@ import { multiDaySpanLabel, shortDayLabel } from "./visit-span-label";
 const MINUTES_PER_DAY = 24 * 60;
 
 /**
- * The grid (planning stage 6): 07:00–20:00 in half hours, Europe/Berlin wall
- * clock, one calendar week Monday to Sunday (owner 2026-11-28).
+ * The grid (planning stage 6): 07:00–24:00 in half hours, Europe/Berlin wall
+ * clock, one calendar week Monday to Sunday (owner 2026-11-28; to the end of
+ * the day since 2026-11-30).
  */
 export const GRID_START_MINUTES = 7 * 60;
-export const GRID_END_MINUTES = 20 * 60;
+export const GRID_END_MINUTES = 24 * 60;
+/**
+ * The latest end of a visit of one day: 23:59, since a visit that reaches
+ * 24:00 ends on the next day ({@link isMultiDayDraft}).
+ */
+export const SAME_DAY_END_MINUTES = Math.min(GRID_END_MINUTES, MINUTES_PER_DAY - 1);
 export const GRID_STEP_MINUTES = 30;
 export const GRID_DAY_COUNT = 7;
 export const DEFAULT_VISIT_MINUTES = 60;
@@ -118,9 +124,9 @@ export type GridSegment = {
 
 /**
  * Where a visit shows in a day column: its part of that day cut to
- * 07:00–20:00. A visit of several days whose part lies outside those hours
- * still shows, as an edge marker; a visit of one day outside them is off the
- * grid.
+ * 07:00–24:00. A visit of several days whose part lies outside those hours
+ * (a morning that ends before 07:00) still shows, as an edge marker; a visit
+ * of one day outside them is off the grid.
  */
 export function gridDaySegment(item: AppointmentSpanSource, day: string): GridSegment | null {
   const segment = appointmentDaySegment(item, day);
@@ -132,7 +138,7 @@ export function gridDaySegment(item: AppointmentSpanSource, day: string): GridSe
   return { ...segment, edge: segment.start >= GRID_END_MINUTES ? "bottom" : "top" };
 }
 
-/** «с 20:00» / «до 06:00»: what an edge marker says. */
+/** «до 06:00» (or «с …» at the bottom edge of a shorter grid): what an edge marker says. */
 export function edgeMarkerLabel(segment: GridSegment, lang: string): string {
   const de = lang === "de";
   return segment.edge === "bottom"
@@ -547,8 +553,7 @@ export function estimateDurationMinutes(hours: number | null | undefined): numbe
 
 /** Clamps a suggested single-day visit duration so it fits cleanly within the day. */
 export function clampDraftDuration(start: number, durationMinutes: number): number {
-  const maxSameDay =
-    start < GRID_END_MINUTES ? GRID_END_MINUTES - start : Math.max(1, MINUTES_PER_DAY - 1 - start);
+  const maxSameDay = Math.max(1, SAME_DAY_END_MINUTES - start);
   return Math.max(Math.min(GRID_STEP_MINUTES, maxSameDay), Math.min(durationMinutes, maxSameDay));
 }
 
@@ -793,7 +798,7 @@ export function sortDoctorsForEstimateItem(
     .map(({ doctor, rank }) => ({ doctor, fromEstimate: rank < 3 }));
 }
 
-/** A visit placed at a slot ends by 20:00 at the latest. */
+/** A visit placed at a slot ends the same day (by 23:59) at the latest. */
 export function newDraft(
   key: string,
   doctor: PlanningDoctor,
@@ -836,7 +841,7 @@ export function draftDurationForEnd(
     const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - draft.start);
     const sameDay = Math.min(
       maxSameDay,
-      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - draft.start)),
+      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, SAME_DAY_END_MINUTES -draft.start)),
     );
     return { duration: isMultiDayDraft(draft) ? sameDay : draft.duration, problem: null };
   }
@@ -904,7 +909,7 @@ export function draftForStartChange(
     const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - nextStart);
     const sameDay = Math.min(
       maxSameDay,
-      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, GRID_END_MINUTES - nextStart)),
+      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, SAME_DAY_END_MINUTES -nextStart)),
     );
     return {
       date: nextDate,
