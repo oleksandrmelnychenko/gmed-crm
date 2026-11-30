@@ -7058,6 +7058,19 @@ async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
         .await
         .unwrap();
     assert_eq!(stored, "active");
+    // Active is not released: the patient sees it only after the release.
+    let patient_bearer = auth_header_for(portal_user, "patient");
+    let portal_ids = || async {
+        let (status, body) =
+            json_request(&app, "GET", "/api/v1/me/documents", &patient_bearer, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+    };
+    assert!(!portal_ids().await.contains(&document_id));
     let (status, body) = json_request(
         &app,
         "POST",
@@ -7067,6 +7080,7 @@ async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(portal_ids().await.contains(&document_id));
 
     // A draft staff ask for stays unreleasable.
     let (status, body) = json_request(
