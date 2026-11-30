@@ -4816,24 +4816,19 @@ test.describe("responsive staff workspace", () => {
 
     // Owner decision 2026-10-12 (QA C2-14): the client's signature is no
     // one-click checkbox; it follows the signed order document (scan or QES).
-    // Order signatures live on Step 5 (Unterschrift & Abschluss).
+    // Since 2026-11-30 the order's signatures are recorded in Step 4's document
+    // set; Step 5 (Unterschrift & Abschluss) only shows their state.
     await navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
     await expect(wizard.getByRole("checkbox", { name: "Auftrag vom Kunden unterzeichnet" })).toHaveCount(0);
-    await expect(wizard.getByTestId("lead-order-client-signature")).toContainText(
-      "Rechtswirksame Auftragsunterschrift noch nicht bestätigt",
-    );
-    await expect(wizard.getByTestId("lead-order-client-signature")).toContainText(
-      "Erstellen Sie zuerst den Einzelauftrag",
+    await expect(wizard.getByTestId("lead-release-signatures").locator('[data-signature-step="client"]')).toHaveText(
+      "Unterschrift des Kunden ausstehend",
     );
     const agencyConfirmationToggle = wizard.getByRole("checkbox", {
       name: "Auftrag von der Agentur bestätigt",
     });
     // The agency confirms only after the client signed: the server answers
-    // 409 before (walk-through 2026-10-24), so the box waits with a hint.
-    await expect(agencyConfirmationToggle).toBeDisabled();
-    await expect(wizard.getByTestId("lead-order-agency-confirmation-hint")).toContainText(
-      "Verfügbar nach der Unterschrift des Kunden",
-    );
+    // 409 before (walk-through 2026-10-24), so the box is not offered yet.
+    await expect(agencyConfirmationToggle).toHaveCount(0);
     // Contract validity lives on Step 4B (Vertrag & Dokumente), prepayment on Step 4A (Leistungen & Kalkulation).
     await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
     await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
@@ -4871,9 +4866,11 @@ test.describe("responsive staff workspace", () => {
     await expect.poll(() => commercialBasisRequests).toBe(2);
     expect(commercialBasisPayloads[1]).toEqual({ total_estimated: "14875.00" });
 
-    await navigation.getByRole("tab", { name: /Unterschrift & Abschluss/i }).click();
+    await navigation.getByRole("tab", { name: /Auftrag & Dokumente/i }).click();
+    await wizard.getByTestId("lead-wizard-order-subtab-docs").click();
+    const orderRowToggle = wizard.locator("#lead-wizard-order-document").getByRole("button", { name: "Einzelauftrag", exact: true });
+    if ((await orderRowToggle.getAttribute("aria-expanded")) !== "true") await orderRowToggle.click();
     await expect(agencyConfirmationToggle).toBeEnabled();
-    await expect(wizard.getByTestId("lead-order-agency-confirmation-hint")).toHaveCount(0);
 
     await agencyConfirmationToggle.check();
     // The confirmation shows at once; since 3cffe0f2 the wizard stays busy until it is saved.

@@ -100,7 +100,7 @@ async function mount(page: Page, lead: Json, handlers: Record<string, Handler> =
   return { wizard, calls };
 }
 
-test("the commercial step groups package statuses and opens its withdrawn request", async ({ page }) => {
+test("the release step shows the package status and leads to its document row", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const documents = ["framework_contract", "single_order"].map((template, index) => ({
     id: index === 0 ? "00000000-0000-0000-0000-000000000401" : "00000000-0000-0000-0000-000000000402",
@@ -124,30 +124,20 @@ test("the commercial step groups package statuses and opens its withdrawn reques
     }),
   });
   await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
-  const card = wizard.getByTestId("lead-signing-package");
-  const chips = card.locator("[data-signing-document-statuses] > span");
-  await expect(chips).toHaveText(["Рамочный договор: не подписан", "Заказ: не подписан", "Запрос отозван"]);
-  await expect(card.getByText("Запрос отозван", { exact: true })).toHaveCount(1);
-  const rowCount = () => chips.evaluateAll(items => new Set(items.map(item => Math.round(item.getBoundingClientRect().top))).size);
-  await expect.poll(rowCount).toBe(1);
-  const open = card.getByRole("button", { name: "Открыть запрос: framework_contract.pdf" });
-  await expect(open).toHaveAccessibleDescription("Запрос отозван");
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(rowCount).toBeGreaterThan(1);
-  expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-  await open.click();
-  const signing = page.getByRole("dialog", { name: "Электронная подпись", exact: true });
-  await expect(signing).toBeVisible();
-  await expect(signing.getByText("Запрос отозван", { exact: true }).first()).toBeVisible();
+  // Step 5 only checks: the package is sent and signed in step 4's document set (owner 2026-11-30).
+  const line = wizard.getByTestId("lead-release-signatures");
+  await expect(line.getByTestId("lead-release-package-status")).toHaveText("Электронный пакет: Запрос отозван");
+  await line.getByTestId("lead-release-package-status").click();
+  await expect(wizard.getByRole("tab", { name: /Заказ и документы/ })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe("lead-wizard-framework-document");
 });
 
 test("each commercial blocker of the release list leads to its own field", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const reasons: [string, string, RegExp, string][] = [
     ["Order needs at least one valid service", "Добавьте в заказ хотя бы одну услугу", /Заказ и документы/, "lead-wizard-order-service-select"],
-    ["Customer order signature is missing", "Получите подпись клиента на заказе", /Подписание и завершение/, "lead-wizard-order-signatures"],
-    ["Agency order signature is missing", "Подтвердите заказ со стороны агентства", /Подписание и завершение/, "lead-wizard-order-signatures"],
+    ["Customer order signature is missing", "Получите подпись клиента на заказе", /Заказ и документы/, "lead-wizard-order-document"],
+    ["Agency order signature is missing", "Подтвердите заказ со стороны агентства", /Заказ и документы/, "lead-wizard-order-document"],
     ["Quote is not accepted", "Получите подпись клиента на смете (электронно или скан)", /Заказ и документы/, "lead-wizard-quote"],
   ];
   const lead = adultLead({ requested_specialties: ["cardiology"] });
@@ -302,7 +292,8 @@ test("the request tab and the release checklist follow what each step shows", as
 
   await wizard.getByRole("tab", { name: /Подписание и завершение/ }).click();
   const checklist = wizard.locator("section").filter({ has: page.locator(".wizard-review-list") }).first();
-  await expect(checklist.getByRole("button", { name: /Клиент\s*Выполнено/ })).toBeVisible();
+  // Only what is still open is listed.
+  await expect(checklist.getByRole("button", { name: /Клиент\s*Выполнено/ })).toHaveCount(0);
   await expect(checklist.getByRole("button", { name: /Обращение\s*Не завершено/ })).toBeVisible();
   await checklist.getByRole("button", { name: /Обращение\s*Не завершено/ }).click();
   await expect(wizard.getByRole("tab", { name: /Обращение/ })).toHaveAttribute("aria-selected", "true");

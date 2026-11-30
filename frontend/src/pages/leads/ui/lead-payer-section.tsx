@@ -1663,6 +1663,7 @@ export function LeadPayerSignatureFlow({
   payerPackage,
   signatureDocumentId,
   demoChecks = [],
+  sequenceHidden = false,
 }: {
   leadId: string;
   status: PayerDeclarationStatus | null;
@@ -1676,6 +1677,8 @@ export function LeadPayerSignatureFlow({
   payerPackage?: LeadPayerSignatureFlowPackage | null;
   signatureDocumentId?: string;
   demoChecks?: readonly string[];
+  /** The signing order is shown elsewhere (step 5's signatures line): only the payer's declaration and package stay. */
+  sequenceHidden?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1728,12 +1731,16 @@ export function LeadPayerSignatureFlow({
     }
   }
 
+  if (sequenceHidden && !required && !packagePanelShown && !(payerPackage?.panel && packageController.error) && !error) return null;
+
   return (
     <div id="lead-wizard-payer-signing-flow" tabIndex={-1} className="focus:outline-none">
     <Section
       icon={ListStart}
       className="rounded-xl border border-border bg-card p-3"
-      title={tx("Порядок подписания", "Reihenfolge der Unterschriften")}
+      title={sequenceHidden
+        ? tx("Заявление о принятии расходов", "Kostenübernahmeerklärung")
+        : tx("Порядок подписания", "Reihenfolge der Unterschriften")}
       accessory={required && canGenerate && standaloneKept ? (
         <Button
           type="button"
@@ -1750,7 +1757,7 @@ export function LeadPayerSignatureFlow({
         </Button>
       ) : undefined}
     >
-      {signatureEvidenceShown && summary ? <div className="space-y-2">
+      {sequenceHidden ? null : signatureEvidenceShown && summary ? <div className="space-y-2">
         {completedDemo
           ? <StatusChip tone="success">{tx("DEMO · Тестовый пакет подписан", "DEMO · Testpaket unterzeichnet")}</StatusChip>
           : operationalProgress ? <SignatureProgressChips progress={operationalProgress} testMode={summary.test_mode} lang={tx("ru", "de")} /> : null}
@@ -1818,7 +1825,7 @@ export function LeadPayerSignatureFlow({
           {errorText(packageController.error)}
         </p>
       ) : null}
-      {status && !status.agency_signed_order && agencyBlocking.length > 0 ? (
+      {!sequenceHidden && status && !status.agency_signed_order && agencyBlocking.length > 0 ? (
         <StatusChip tone="warning" className="w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
           <CircleAlert aria-hidden="true" className="mt-0.5" />
           <span className="min-w-0">

@@ -102,7 +102,6 @@ import {
   ScanSearch,
   IdCard,
   Stethoscope,
-  Signature,
   Baby,
   Clock3,
   ListPlus,
@@ -175,7 +174,7 @@ import {
   WizardDocumentsPackTable,
   type DocumentPackRow,
 } from "./wizard/wizard-documents-table";
-import { WizardSigningTracker } from "./wizard/step-signing-tracker";
+import { WizardReleaseSignatures, type ReleaseSignatureItem } from "./wizard/step-release-signatures";
 import { useLeadPayerDeclaration } from "../model/use-lead-payer-declaration";
 import { useLeadPayerLink } from "../model/use-lead-payer-link";
 import { amlPrefillFromLeadAnswers, applyAmlLeadPrefill } from "../model/enhanced-check-prefill";
@@ -395,7 +394,6 @@ import {
   updateOrderCommercialBasis,
 } from "@/pages/orders/data/order-api";
 import {
-  clientSignatureNote,
   documentMatchesOrderTerms,
   signedTermsChangeConfirmText,
   SignedTermsChangeCancelled,
@@ -538,7 +536,7 @@ import {
   withPatientDataPending,
 } from "../model/lead-portal-intake";
 import { LeadPayerPapersHint } from "./lead-payer-papers-hint";
-import { LeadPackageSignatureMark, LeadSigningPackagePanel, LeadSigningPackageSendButton } from "./lead-signing-package-panel";
+import { LeadPackageSignatureMark, LeadSigningPackageSendButton } from "./lead-signing-package-panel";
 import { narrativeForIntakeSave } from "./lead-wizard.clinical-state";
 import {
   WizardDocumentRowError,
@@ -1078,7 +1076,6 @@ const FRAMEWORK_DOCUMENT_ID = "lead-wizard-framework-document";
 const COST_THRESHOLD_ID = "lead-wizard-cost-threshold";
 const ORDER_DOCUMENT_ID = "lead-wizard-order-document";
 const ORDER_COST_ESTIMATE_DOCUMENT_ID = "lead-wizard-order-cost-estimate-document";
-const ORDER_SIGNATURES_ID = "lead-wizard-order-signatures";
 const QUOTE_SECTION_ID = "lead-wizard-quote";
 const COST_ESTIMATE_DOCUMENT_ID = "lead-wizard-cost-estimate-document";
 const COST_ESTIMATE_WORK_TYPES_ID = "lead-wizard-cost-estimate-work-types";
@@ -8783,6 +8780,16 @@ ${serviceCommentLines.join("\n")}`
       void finishIntake("signing_release");
       return;
     }
+    // The signatures are recorded in the rows of step 4's document set (owner 2026-11-30).
+    const signatureRow = reason === "Framework contract is not signed"
+      ? FRAMEWORK_DOCUMENT_ID
+      : reason === "Customer order signature is missing" || reason === "Agency order signature is missing"
+        ? ORDER_DOCUMENT_ID
+        : null;
+    if (signatureRow) {
+      openValidationIssue({ key: reason, step: "order_docs", subtab: "docs", message: "", fieldId: signatureRow });
+      return;
+    }
     openValidationIssue({
       key: reason,
       step: readinessReasonStep(reason),
@@ -8976,6 +8983,7 @@ ${serviceCommentLines.join("\n")}`
   const renderPayerSignatureFlow = (packagePanel: boolean) => leadId ? (
     <LeadPayerSignatureFlow
       leadId={leadId}
+      sequenceHidden
       demoChecks={lead?.readiness.demo_onboarding?.credited_checks}
       signatureDocumentId={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0]?.id
         ?? (inheritedContract ? undefined : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0]?.id)}
@@ -9586,8 +9594,9 @@ ${serviceCommentLines.join("\n")}`
           }}
         />
 
+        {/* No «Сотруднику: …» prose (owner 2026-11-30): the step badges and step 5's list name what is open. */}
         <LeadWizardNextActionBar
-          action={leadNextAction}
+          action={leadNextAction?.actor === "staff" ? null : leadNextAction}
           currentStep={step}
           disabled={loading || isBusy}
           onJump={(targetStep, targetSubtab, targetFieldId) => {
@@ -13056,234 +13065,147 @@ ${serviceCommentLines.join("\n")}`
                 />
               ) : null}
 
-              <WizardSigningTracker
-                isMinor={draftIsMinor}
-                hasThirdPartyPayer={payer.data?.declaration?.payer_kind === "third_party" && payer.data?.status.paying_parent !== true}
-                clientSigned={signedPatient}
-                contractSigned={contract?.status === "signed"}
-                payerSigned={Boolean(payer.data?.status.cost_assumption.signed)}
-                payerRequired={Boolean(payer.data?.status.cost_assumption.required)}
-                agencySigned={signedAgency}
-                riskHeld={riskHeld}
-                demoChecks={demoSignatureChecks}
-                tx={tx}
-              />
-
-              {leadId ? (
-                <div id={WIZARD_ANCHOR_IDS.signingPackage} tabIndex={-1} className="focus:outline-none">
-                  <LeadSigningPackagePanel
-                    demoChecks={lead.readiness.demo_onboarding?.credited_checks}
-                    leadId={leadId}
-                    contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
-                    orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
-                    contractSigned={contract?.status === "signed"}
-                    inheritedContract={inheritedContract}
-                    outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
-                    onDone={() => { void refreshDocumentsState(); }}
-                  />
-                </div>
-              ) : null}
-
-              {renderPayerSignatureFlow(true)}
-
-              <div id={ORDER_SIGNATURES_ID} tabIndex={-1} className="focus:outline-none">
-                <Section icon={Signature} className={WIZARD_DOCUMENT_SECTION_CLASS} title={tx("Подписи заказа", "Auftragsunterschriften")}>
-                  <div className="space-y-3">
-                    {(() => {
-                      const termsChangedAt = order?.client_signature?.terms_changed_at;
-                      const { needsDocument, documentToSign, manualOnly } = orderClientSignatureState(
-                        commercialDocuments.single_order.filter((document) => (
-                          Boolean(document.signed_at)
-                          || documentMatchesOrderTerms(document.created_at, termsChangedAt)
-                        )),
-                        signedPatient,
-                      );
-                      const signedVersionNote = clientSignatureNote(
-                        order?.client_signature,
-                        signedPatient,
-                        order?.total_estimated,
-                      );
-                      return (
-                        <div
-                          data-testid="lead-order-client-signature"
-                          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/60 bg-card p-3"
-                        >
-                          <div className="min-w-0 flex-1 basis-96 space-y-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-medium text-muted-foreground">{tx("Клиент", "Kunde")}</span>
-                              <StatusChip tone={demoSignatureChecks.includes("order_signed_patient") ? "info" : signedPatient ? "success" : "warning"}>
-                                {signedPatient ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-                                {demoSignatureChecks.includes("order_signed_patient")
-                                  ? tx("DEV · Клиент подписал тестовый заказ", "DEV · Kunde hat den Testauftrag unterzeichnet")
-                                  : signedPatient
-                                    ? tx("Клиент подписал заказ", "Auftrag vom Kunden unterzeichnet")
-                                    : tx("Юридическая подпись заказа ещё не подтверждена", "Rechtswirksame Auftragsunterschrift noch nicht bestätigt")}
-                              </StatusChip>
-                            </div>
-                            {needsDocument && !manualOnly && !signedPatient && !demoSignatureChecks.includes("order_signed_patient") ? (
-                              <StatusChip tone="warning" className="wizard-notice w-fit max-w-full items-start rounded-lg px-2.5 py-1.5" data-testid="lead-order-signature-needs-document">
-                                <CircleAlert aria-hidden="true" className="mt-0.5" />
-                                <span className="min-w-0 leading-5">
-                                  {tx("Сначала создайте документ заказа.", "Erstellen Sie zuerst den Einzelauftrag.")}
-                                  <button
-                                    type="button"
-                                    className="ml-2 rounded-sm font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                                    onClick={() => openValidationIssue({ key: "order-document", step: "order_docs", subtab: "docs", message: "", fieldId: ORDER_DOCUMENT_ID })}
-                                  >
-                                    {tx("К документу заказа", "Zum Einzelauftrag")}
-                                  </button>
-                                </span>
-                              </StatusChip>
-                            ) : demoSignatureChecks.includes("order_signed_patient") || manualOnly || signedPatient ? (
-                              <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                                <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                                {demoSignatureChecks.includes("order_signed_patient")
-                                  ? tx("Тестовая подпись зачтена для оформления на DEV.", "Testunterschrift für die Aufnahme auf DEV angerechnet.")
-                                  : manualOnly
-                                    ? tx(
-                                        "Отмечено вручную, подписанный документ заказа отсутствует. Отметка продолжает действовать; загрузите скан подписанного экземпляра.",
-                                        "Manuell markiert, kein unterschriebener Einzelauftrag vorhanden. Die Markierung zählt weiterhin; laden Sie den Scan des unterschriebenen Exemplars hoch.",
-                                      )
-                                    : tx("По подписанному документу заказа.", "Laut unterschriebenem Einzelauftrag.")}
-                              </p>
-                            ) : null}
-                            {signedVersionNote ? (
-                              <p
-                                data-testid="lead-order-signed-version"
-                                className={cn(
-                                  "text-xs",
-                                  signedVersionNote.tone === "warning" ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground",
-                                )}
-                              >
-                                {signedVersionNote.text}
-                              </p>
-                            ) : null}
+              {(() => {
+                // Step 5 is the final check only: every signature and document is
+                // worked on in step 4's «Комплект документов» (owner 2026-11-30).
+                const payerRequired = Boolean(payer.data?.status.cost_assumption.required);
+                const payerSigned = Boolean(payer.data?.status.cost_assumption.signed);
+                const clientDemo = demoSignatureChecks.includes("order_signed_patient");
+                const payerDemo = demoSignatureChecks.includes("cost_assumption_signed");
+                const agencyDemo = demoSignatureChecks.includes("order_signed_agency");
+                const clientDone = signedPatient || clientDemo;
+                const payerDone = !payerRequired || payerSigned || payerDemo;
+                const openDocumentRow = (fieldId: string) => openValidationIssue({ key: `release-${fieldId}`, step: "order_docs", subtab: "docs", message: "", fieldId });
+                const signatureItems: ReleaseSignatureItem[] = [
+                  {
+                    key: "client",
+                    label: signedPatient
+                      ? tx("Клиент подписал заказ", "Kunde hat den Auftrag unterzeichnet")
+                      : clientDemo
+                        ? tx("DEV · Клиент подписал тестовый заказ", "DEV · Kunde hat den Testauftrag unterzeichnet")
+                        : tx("Ожидается подпись клиента", "Unterschrift des Kunden ausstehend"),
+                    state: signedPatient ? "done" : clientDemo ? "demo" : "pending",
+                    onOpen: () => openDocumentRow(ORDER_DOCUMENT_ID),
+                  },
+                  ...(payerRequired ? [{
+                    key: "payer" as const,
+                    label: payerSigned
+                      ? tx("Плательщик подписал заявление о принятии расходов", "Zahler/in hat unterschrieben")
+                      : payerDemo
+                        ? tx("DEV · Тестовая подпись плательщика", "DEV · Testunterschrift der zahlenden Person")
+                        : tx("Ожидается заявление о принятии расходов", "Unterschrift der zahlenden Person ausstehend"),
+                    state: payerSigned ? "done" as const : payerDemo ? "demo" as const : "pending" as const,
+                    onOpen: () => openValidationIssue({ key: "release-payer-signature", step: "signing_release", message: "", fieldId: WIZARD_ANCHOR_IDS.payerSigningFlow }),
+                  }] : []),
+                  {
+                    key: "agency",
+                    label: signedAgency
+                      ? tx("GMED подписал заказ", "GMED hat den Auftrag unterzeichnet")
+                      : agencyDemo
+                        ? tx("DEV · GMED подписал тестовый заказ", "DEV · GMED hat den Testauftrag unterzeichnet")
+                        : clientDone && payerDone
+                          ? tx("GMED: можно подписывать", "GMED: Unterschrift möglich")
+                          : tx("GMED: подпись пока недоступна", "GMED: Unterschrift noch gesperrt"),
+                    state: signedAgency ? "done" : agencyDemo ? "demo" : clientDone && payerDone ? "pending" : "blocked",
+                    onOpen: () => openDocumentRow(ORDER_DOCUMENT_ID),
+                  },
+                ];
+                const contractDocument = inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null;
+                const orderDocument = sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null;
+                const packageSource = (contractDocument && !contractDocument.signed_at ? contractDocument : null)
+                  ?? (orderDocument && !orderDocument.signed_at ? orderDocument : null)
+                  ?? contractDocument
+                  ?? orderDocument;
+                const missingGroups = leadConverted ? [] : STEPS.flatMap((candidate) => {
+                  const reasons = openBlockingReasons.filter((reason) => readinessReasonStep(reason) === candidate.id);
+                  const quoteMissing = candidate.id === "order_docs" && !quoteAndPrepaymentReady
+                    && !lead.readiness.blocking_reasons.some((reason) => ["Quote is not accepted", "Required prepayment is not complete"].includes(reason));
+                  const stepPeriodIssues = periodIssues.filter((issue) => issue.step === candidate.id);
+                  const status = wizardStepStatuses[candidate.id];
+                  const stepOpen = lead.readiness.steps.length > 0 && candidate.id !== "signing_release"
+                    && status.kind !== "done" && status.kind !== "optional";
+                  if (!reasons.length && !quoteMissing && !stepPeriodIssues.length && !stepOpen) return [];
+                  return [{ candidate, status, reasons, quoteMissing, stepPeriodIssues }];
+                });
+                return (
+                  <Section icon={isRepeatIntake ? CircleCheckBig : ClipboardPlus} title={isRepeatIntake ? tx("Завершение обращения", "Anfrage abschließen") : tx("Создание пациента", "Patient anlegen")}>
+                    <div id={WIZARD_ANCHOR_IDS.signingPackage} tabIndex={-1} className="space-y-3 focus:outline-none">
+                      <WizardReleaseSignatures
+                        items={signatureItems}
+                        packageDocumentId={packageSource?.id}
+                        disabled={isBusy}
+                        tx={tx}
+                        onOpenPackage={packageSource ? () => openDocumentRow(packageSource.id === contractDocument?.id ? FRAMEWORK_DOCUMENT_ID : ORDER_DOCUMENT_ID) : undefined}
+                      />
+                      {missingGroups.length > 0 ? (
+                        <div className="space-y-2">
+                          <div className="text-sm font-medium text-foreground">
+                            {tx("Что осталось заполнить", "Was noch fehlt")}{completionBlockerCount > 0 ? `: ${completionBlockerCount}` : ""}
                           </div>
-                          {documentToSign && !demoSignatureChecks.includes("order_signed_patient") ? (
-                            <span className="inline-flex flex-wrap items-center gap-2">
-                              {renderOrderPaperSignature(documentToSign)}
-                              {paperSignatureBlocker(documentToSign) ? (
-                                <span className="text-xs text-amber-800 dark:text-amber-300" data-testid="lead-order-paper-signature-blocked">
-                                  {paperSignatureBlocker(documentToSign)}
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : null}
-                        </div>
-                      );
-                    })()}
-                    <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-medium text-muted-foreground">GMED</span>
-                        <StatusChip tone={demoSignatureChecks.includes("order_signed_agency") ? "info" : signedAgency ? "success" : "neutral"}>
-                          {signedAgency ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
-                          {demoSignatureChecks.includes("order_signed_agency")
-                            ? tx("DEV · GMED подписал тестовый заказ", "DEV · GMED hat den Testauftrag unterzeichnet")
-                            : signedAgency
-                              ? tx("Подтверждено", "Bestätigt")
-                              : tx("Ожидает подтверждения", "Bestätigung ausstehend")}
-                        </StatusChip>
-                      </div>
-                      {demoSignatureChecks.includes("order_signed_agency") ? null : renderAgencyOrderConfirmation()}
-                      {agencyOrderConfirmationBlocked(signedPatient, signedAgency) && !demoSignatureChecks.includes("order_signed_agency") ? (
-                        <div data-testid="lead-order-agency-confirmation-hint" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                          <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                          <span>{tx("Доступно после подписи клиента: сначала подтвердите подпись заказа клиентом (выше).", "Verfügbar nach der Unterschrift des Kunden: zuerst die Auftragsunterschrift des Kunden bestätigen (oben).")}</span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                </Section>
-              </div>
-
-              <Section icon={isRepeatIntake ? CircleCheckBig : ClipboardPlus} title={isRepeatIntake ? tx("Завершение обращения", "Anfrage abschließen") : tx("Создание пациента", "Patient anlegen")}>
-                <div className="wizard-review-list">
-                  {(lead.readiness.steps.length > 0 ? STEPS : []).map((target) => {
-                    const status = wizardStepStatuses[target.id];
-                    const done = status.kind === "done";
-                    return (
-                      <button
-                        key={target.id}
-                        type="button"
-                        className="flex w-full items-center justify-between gap-2 rounded-md border-b border-border/70 px-2 py-2 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                        disabled={isBusy || target.id === step}
-                        onClick={() => navigateToStep(target.id)}
-                      >
-                        <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">{readinessStepLabel(target.id, tx, isRepeatIntake)}</span>
-                        <span className="inline-flex shrink-0 items-center gap-2">
-                          <StateMark
-                            done={done}
-                            label={
-                              done
-                                ? tx("Выполнено", "Erledigt")
-                                : status.kind === "waiting"
-                                  ? status.srLabel
-                                  : status.kind === "optional"
-                                    ? tx("Необязательно, не заполнено", "Optional, nicht ausgefüllt")
-                                    : tx("Не завершено", "Noch offen")
-                            }
-                          />
-                          <ArrowRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </Section>
-              {!leadConverted && (openBlockingReasons.length > 0 || periodIssues.length > 0 || !quoteAndPrepaymentReady) ? (
-                <Banner tone="warning">
-                  <div className="font-medium">{tx("Что осталось заполнить", "Was noch fehlt")}: {completionBlockerCount}</div>
-                  <div data-testid="completion-blockers" className="mt-2 space-y-2">
-                    {STEPS.map((candidate) => {
-                      const reasons = openBlockingReasons.filter((reason) => readinessReasonStep(reason) === candidate.id);
-                      const quoteMissing = candidate.id === "order_docs" && !quoteAndPrepaymentReady
-                        && !lead.readiness.blocking_reasons.some((reason) => ["Quote is not accepted", "Required prepayment is not complete"].includes(reason));
-                      const stepPeriodIssues = periodIssues.filter((issue) => issue.step === candidate.id);
-                      if (!reasons.length && !quoteMissing && !stepPeriodIssues.length) return null;
-                      return (
-                        <div key={candidate.id}>
-                          <button
-                            type="button"
-                            className="text-left text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            disabled={isBusy || candidate.id === step}
-                            onClick={() => navigateToStep(candidate.id)}
-                          >
-                            {readinessStepLabel(candidate.id, tx, isRepeatIntake)}
-                          </button>
-                          <ul className="mt-1 list-disc space-y-1 pl-5 text-xs leading-5">
-                            {reasons.map((reason) => (
-                              <li key={reason}>
+                          <div data-testid="completion-blockers" className="wizard-review-list space-y-2">
+                            {missingGroups.map(({ candidate, status, reasons, quoteMissing, stepPeriodIssues }) => (
+                              <div key={candidate.id}>
                                 <button
                                   type="button"
-                                  className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                  disabled={isBusy}
-                                  onClick={() => openReadinessReason(reason)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+                                  disabled={isBusy || candidate.id === step}
+                                  onClick={() => navigateToStep(candidate.id)}
                                 >
-                                  {readinessReasonText(reason, tx, draftIsMinor, lead.readiness, commercialDocuments.order_cost_estimate.length > 0)}
+                                  <span className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">{readinessStepLabel(candidate.id, tx, isRepeatIntake)}</span>
+                                  <span className="inline-flex shrink-0 items-center gap-2">
+                                    <StateMark
+                                      done={false}
+                                      label={status.kind === "waiting" ? status.srLabel : tx("Не завершено", "Noch offen")}
+                                    />
+                                    {candidate.id === step ? null : <ArrowRight aria-hidden="true" className="size-3.5 text-muted-foreground" />}
+                                  </span>
                                 </button>
-                              </li>
+                                {reasons.length > 0 || stepPeriodIssues.length > 0 || quoteMissing ? (
+                                  <ul className="mt-1 list-disc space-y-1 pl-7 text-xs leading-5">
+                                    {reasons.map((reason) => (
+                                      <li key={reason}>
+                                        <button
+                                          type="button"
+                                          className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                          disabled={isBusy}
+                                          onClick={() => openReadinessReason(reason)}
+                                        >
+                                          {readinessReasonText(reason, tx, draftIsMinor, lead.readiness, commercialDocuments.order_cost_estimate.length > 0)}
+                                        </button>
+                                      </li>
+                                    ))}
+                                    {stepPeriodIssues.map((issue) => (
+                                      <li key={issue.key}>
+                                        <button type="button" className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={isBusy} onClick={() => openValidationIssue(issue)} data-testid={`completion-blocker-${issue.key}`}>
+                                          {issue.message}
+                                        </button>
+                                      </li>
+                                    ))}
+                                    {quoteMissing ? (
+                                      <li>
+                                        <button type="button" className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={isBusy} onClick={() => openReadinessReason("Quote is not accepted")}>
+                                          {quoteStateLabel}
+                                        </button>
+                                      </li>
+                                    ) : null}
+                                  </ul>
+                                ) : null}
+                              </div>
                             ))}
-                            {stepPeriodIssues.map((issue) => (
-                              <li key={issue.key}>
-                                <button type="button" className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={isBusy} onClick={() => openValidationIssue(issue)} data-testid={`completion-blocker-${issue.key}`}>
-                                  {issue.message}
-                                </button>
-                              </li>
-                            ))}
-                            {quoteMissing ? (
-                              <li>
-                                <button type="button" className="block text-left underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={isBusy} onClick={() => openReadinessReason("Quote is not accepted")}>
-                                  {quoteStateLabel}
-                                </button>
-                              </li>
-                            ) : null}
-                          </ul>
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </Banner>
-              ) : null}
+                      ) : leadConverted ? null : (
+                        <StatusChip tone="success" className="w-fit" data-testid="lead-release-ready">
+                          <Check aria-hidden="true" />
+                          {tx("Готово", "Bereit")}
+                        </StatusChip>
+                      )}
+                    </div>
+                  </Section>
+                );
+              })()}
+
+              {renderPayerSignatureFlow(true)}
               {leadConverted ? null : (
                 <label className="flex max-w-5xl items-start gap-2 rounded-lg border border-border bg-card px-3 py-2">
                   <input
