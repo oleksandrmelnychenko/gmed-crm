@@ -43,6 +43,12 @@ pub(crate) struct TermsBefore {
     signed_patient: bool,
     signed_agency: bool,
     signed_terms: Option<Value>,
+    /// What counts as signed when the signature has no recorded version (an
+    /// order signed before the rule): the terms before this change without
+    /// the billing actuals added since the signature — an approved
+    /// interpreter report, a completed visit, an approved amendment never
+    /// were part of what the client signed (QA 2026-11-30 D-5).
+    recorded_terms: Value,
     currency: String,
 }
 
@@ -80,15 +86,92 @@ pub(crate) async fn lock_before(
     .bind(order_id)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.map(|row| TermsBefore {
-        terms: row.try_get("terms").unwrap_or(Value::Null),
-        signed_patient: row.try_get("signed_patient").unwrap_or(false),
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let terms: Value = row.try_get("terms").unwrap_or(Value::Null);
+    let signed_patient = row.try_get("signed_patient").unwrap_or(false);
+    let signed_terms: Option<Value> = row.try_get("client_signed_terms").unwrap_or_default();
+    let recorded_terms = if signed_patient && signed_terms.is_none() {
+        terms_without_actuals(conn, order_id, &terms).await?
+    } else {
+        terms.clone()
+    };
+    Ok(Some(TermsBefore {
+        terms,
+        signed_patient,
         signed_agency: row.try_get("signed_agency").unwrap_or(false),
-        signed_terms: row.try_get("client_signed_terms").unwrap_or_default(),
+        signed_terms,
+        recorded_terms,
         currency: row
             .try_get::<String, _>("currency")
             .unwrap_or_else(|_| "EUR".to_string()),
     }))
+}
+
+/// `terms` without the lines billing actuals added after the order's
+/// signature (an approved interpreter report, a completed visit, an approved
+/// amendment) and their gross in the total. Staff edits of a signed order
+/// pass through [`settle`] and reset the signature, so a line created after
+/// the signature on a still signed order comes from such actuals; without a
+/// signature time only interpreter-report and amendment lines are known to be
+/// actuals.
+async fn terms_without_actuals(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    terms: &Value,
+) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar::<_, Value>(
+        r#"WITH signed AS (
+               SELECT COALESCE(signed_patient_at, signed_at) AS signed_time
+               FROM orders WHERE id = $1
+           ),
+           actual AS (
+               SELECT line.id,
+                      order_line_net(line.quantity, line.unit_price_snapshot, line.discount_percent)
+                      + CASE WHEN line.is_cost_passthrough THEN 0
+                             ELSE ROUND(order_line_net(line.quantity, line.unit_price_snapshot,
+                                                       line.discount_percent)
+                                        * line.vat_rate_snapshot / 100, 2)
+                        END AS gross
+               FROM order_leistungen line
+               CROSS JOIN signed
+               WHERE line.order_id = $1
+                 AND line.status <> 'cancelled'
+                 AND (
+                     ((line.source_interpreter_report_id IS NOT NULL
+                       OR line.source_order_amendment_id IS NOT NULL)
+                      AND (signed.signed_time IS NULL OR line.created_at > signed.signed_time))
+                     OR (line.source_medical_appointment_id IS NOT NULL
+                         AND line.created_at > signed.signed_time)
+                 )
+           )
+           SELECT CASE
+               WHEN NOT EXISTS (SELECT 1 FROM actual) THEN $2::jsonb
+               ELSE $2::jsonb
+                    || jsonb_build_object(
+                        'lines', COALESCE((
+                            SELECT jsonb_agg(item.value ORDER BY item.position)
+                            FROM jsonb_array_elements(COALESCE($2::jsonb -> 'lines', '[]'::jsonb))
+                                 WITH ORDINALITY AS item(value, position)
+                            WHERE NOT EXISTS (
+                                SELECT 1 FROM actual WHERE actual.id::text = item.value ->> 'id'
+                            )
+                        ), '[]'::jsonb))
+                    || CASE
+                        WHEN jsonb_typeof($2::jsonb -> 'total_gross') = 'number'
+                            THEN jsonb_build_object(
+                                'total_gross',
+                                ($2::jsonb ->> 'total_gross')::numeric
+                                    - (SELECT COALESCE(SUM(gross), 0) FROM actual))
+                        ELSE '{}'::jsonb
+                    END
+           END"#,
+    )
+    .bind(order_id)
+    .bind(terms)
+    .fetch_one(conn)
+    .await
 }
 
 fn amount_of(terms: &Value, key: &str) -> Option<Decimal> {
@@ -254,7 +337,10 @@ pub(crate) async fn settle(
     // The edit led back to what the client signed (a line added by actuals was
     // removed): nothing the signature covers changed (QA 2026-10-31, R3-3).
     if before.signed_patient
-        && let Some(signed) = before.signed_terms.as_ref()
+        && let Some(signed) = before
+            .signed_terms
+            .as_ref()
+            .or(Some(&before.recorded_terms))
         && matches_signed_terms(conn, &after, signed)
             .await
             .map_err(TermsError::Database)?
@@ -263,9 +349,10 @@ pub(crate) async fn settle(
     }
     let new_total = total_of(Some(&after));
     // The signed version: recorded at the signature, or (orders signed before
-    // the rule without a record) the terms right before this change.
+    // the rule without a record) the terms right before this change without
+    // the billing actuals added since.
     let signed_total =
-        total_of(before.signed_terms.as_ref()).or_else(|| total_of(Some(&before.terms)));
+        total_of(before.signed_terms.as_ref()).or_else(|| total_of(Some(&before.recorded_terms)));
 
     if before.signed_patient && !confirmed {
         let difference = terms_difference(conn, before, &after)
@@ -306,7 +393,7 @@ pub(crate) async fn settle(
     .bind(order_id)
     .bind(actor)
     .bind(reset)
-    .bind(&before.terms)
+    .bind(&before.recorded_terms)
     .execute(&mut *conn)
     .await
     .map_err(TermsError::Database)?;

@@ -601,6 +601,126 @@ async fn removing_a_line_added_by_actuals_keeps_the_signature() {
     assert!(order_signatures(&pool, order_id).await.0);
 }
 
+/// QA 2026-11-30 D-5: an order signed without a recorded version (signed
+/// before the rule) takes the terms before the change as the signed ones —
+/// but not the lines billing actuals added since the signature: the client
+/// never signed an approved interpreter report or a completed visit.
+#[tokio::test]
+async fn a_legacy_signed_order_never_counts_actuals_as_signed() {
+    let Some((app, pool, admin_id, bearer)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &bearer, patient_id).await;
+    sqlx::query(
+        r#"UPDATE orders
+           SET signed_patient = true, signed_agency = true,
+               signed_at = now() - interval '1 hour', client_signed_terms = NULL
+           WHERE id = $1"#,
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // A completed visit's line, added by actuals after the signature:
+    // 1,5 h × 95 € + 19 % = 169,58 €.
+    let visit: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (patient_id, order_id, appointment_type, title, date,
+                                     status, created_by)
+           VALUES ($1, $2, 'medical', 'Kontrolle', CURRENT_DATE - 1, 'completed', $3)
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let actual: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+               status, delivered_at, source_medical_appointment_id
+           ) VALUES ($1, $2, 'Dolmetscher laut Bericht', 1.5, 95, 'EUR', 19,
+                     'delivered', now(), $3)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(visit)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let transfer = json!({
+        "description": "Flughafentransfer",
+        "quantity": 1.0,
+        "unit_price": 120.0,
+        "vat_rate": 19.0,
+    });
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen"),
+        &bearer,
+        Some(transfer.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["signed_total_label"], "339,15 €", "{refused}");
+
+    let mut confirmed = transfer;
+    confirmed["confirm_signature_reset"] = json!(true);
+    let (status, changed) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen"),
+        &bearer,
+        Some(confirmed),
+    )
+    .await;
+    assert!(status.is_success(), "{changed}");
+    let recorded: Value =
+        sqlx::query_scalar("SELECT client_signed_terms FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        recorded["total_gross"]
+            .to_string()
+            .parse::<rust_decimal::Decimal>()
+            .unwrap(),
+        rust_decimal::Decimal::new(33915, 2),
+        "{recorded}"
+    );
+    assert!(
+        !recorded["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["id"] == json!(actual.to_string())),
+        "{recorded}"
+    );
+    let (status, budget) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/budget"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{budget}");
+    assert_eq!(
+        budget["contract_own_services_gross"]
+            .as_str()
+            .unwrap()
+            .parse::<rust_decimal::Decimal>()
+            .unwrap(),
+        rust_decimal::Decimal::new(33915, 2),
+        "{budget}"
+    );
+}
+
 #[tokio::test]
 async fn the_prepayment_is_measured_against_the_services_and_can_be_adjusted() {
     let Some((app, pool, admin_id, ceo)) = test_context().await else {
