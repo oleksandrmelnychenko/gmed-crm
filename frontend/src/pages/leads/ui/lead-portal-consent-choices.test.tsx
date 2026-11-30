@@ -40,8 +40,8 @@ describe("portal consent facts in the staff wizard", () => {
   it("shows the stored trusted list independently of a consent choice and does not grant permission", () => {
     const intake = state({ trusted_persons: [{ name: "Eva Muster", relation: "friend", contact: "eva@example.com" }] });
     const html = renderToStaticMarkup(<PortalConsentChoiceView intake={intake} tx={tx} />);
-    // The persons are listed once, in «Лица и учреждения»; here only a pointer (owner 2026-10-26).
-    expect(html).toContain("в списке «Лица и учреждения» ниже");
+    // The persons are listed once, in «Лица и учреждения», with no pointer here (owner 2026-11-30).
+    expect(html).not.toContain("portal-trusted-persons-pointer");
     expect(html).not.toContain("Eva Muster");
     expect(html).not.toContain(">Разрешено<");
     const row = renderToStaticMarkup(<ul><CabinetPersonRow person={intake.trusted_persons![0]} tx={tx} lang="ru" /></ul>);
@@ -124,6 +124,12 @@ describe("portal consent facts in the staff wizard", () => {
     expect(html).toContain("Только даты приёмов");
     expect(html).toContain("Praxis Dr. Beispiel");
     expect(html.match(/<li\b/g)).toHaveLength(2);
+    // The same persons as the current list: the version's own list is not repeated (owner 2026-11-30).
+    const same = renderToStaticMarkup(<PortalConsentChoiceView intake={state({
+      consent_form: named,
+      trusted_persons: [{ name: "Muster, Olga", relation: "spouse", contact: null }, { name: "Praxis Dr. Beispiel", relation: "family_doctor", contact: null }],
+    })} tx={tx} />);
+    expect(same).not.toContain("portal-consent-recipients");
   });
 
   it("respects restricted and older payloads and never presets unanswered choices", () => {
@@ -154,8 +160,8 @@ describe("portal consent facts in the staff wizard", () => {
     expect(receiptHtml).toContain("<span>версия 2026-10-14</span>");
     expect(receiptHtml).toMatch(chip("languages", "DE"));
     expect(receiptHtml).toContain("Original consent text. &lt;script&gt;");
-    // The person and the scope stand once, in «Лица и учреждения»; the receipt only points there.
-    expect(receiptHtml).toContain("portal-trusted-persons-pointer");
+    // The person and the scope stand once, in «Лица и учреждения» (owner 2026-11-30: no pointer).
+    expect(receiptHtml).not.toContain("portal-trusted-persons-pointer");
     expect(receiptHtml).not.toContain("Eva Muster");
     expect(personRow(intake.trusted_persons![0])).toMatch(/Объём информации:<\/span><span[^>]*>Только даты приёмов<\/span>/);
     expect(receiptHtml).not.toContain("Anna Muster");

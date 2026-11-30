@@ -5,7 +5,6 @@ import {
   ChevronDown,
   FileText,
   History,
-  Info,
   Languages,
   UserRound,
   UsersRound,
@@ -19,6 +18,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { normalizeScopeCodes, staffScopeSummary } from "@/lib/consent-recipient-scope";
 import type { LeadPortalIntake } from "../data/lead-portal-intake-api";
+import { personNameKey } from "../model/lead-people";
 import { ClientFormEditButton } from "./lead-client-form-dialog";
 import {
   PORTAL_CONSENT_CHANNELS,
@@ -101,6 +101,11 @@ function RecipientCards({ persons, relationLabels, tx, testId }: {
   );
 }
 
+/** The persons' normalized names as one comparable key, order-free. */
+function nameKeys(persons: readonly { name: string }[]): string {
+  return [...new Set(persons.map((person) => personNameKey(person.name)).filter(Boolean))].sort().join("|");
+}
+
 /**
  * The cabinet's choices, read-only here: staff change them only in the client's form,
  * with how the client gave them (owner 2026-10-29), so «Изменить» opens that step.
@@ -138,6 +143,9 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
   // Not answered counts as "no" (owner decision 2026-10-22), unless an older choice named recipients.
   const disclosureDefaultNo = !disclosure && form?.choices?.named_recipients !== true;
   const disclosureDenied = disclosure?.allow_disclosure === false || disclosureDefaultNo;
+  // The form version's own recipients only while they differ from the current list (owner 2026-11-30).
+  const formRecipientsDiffer = (form?.recipients.length ?? 0) > 0
+    && nameKeys(form?.recipients ?? []) !== nameKeys(persons);
   const choice = (key: PortalConsentChoiceKey) => {
     const answer = form?.choices?.[key];
     return (
@@ -174,11 +182,7 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
           </StatusChip></dd>
         </div>}
       </dl>
-      {/* The persons themselves are listed once, in «Лица и учреждения» (owner 2026-10-26). */}
-      {persons.length > 0 ? <StatusChip tone="neutral" className="items-start whitespace-normal" data-testid="portal-trusted-persons-pointer">
-        <Info aria-hidden="true" className="mt-0.5" />
-        <span>{tx("Получатели информации", "Auskunftsberechtigte")} · {persons.length} — {tx("в списке «Лица и учреждения» ниже", "in der Liste „Personen und Einrichtungen“ unten")}</span>
-      </StatusChip> : null}
+      {/* The persons themselves are listed once, in «Лица и учреждения» (owner 2026-10-26, 2026-11-30). */}
       </div>
       {disclosure ? <ConsentDetails title={tx("Кто подтвердил · версия и текст согласия", "Bestätigung · Version und Einwilligungstext")} testId="portal-disclosure-receipt">
         <div className="flex flex-wrap items-center gap-1.5" data-testid="portal-disclosure-audit">
@@ -237,8 +241,8 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
             </dt>
             <dd className="contents">
               <div className="max-w-full">{choice(key)}</div>
-              {key === "named_recipients" && form.recipients.length > 0 ? (
-                <details className="group/recipients min-w-0 basis-full @lg:pl-5.5">
+              {key === "named_recipients" && formRecipientsDiffer ? (
+                <details open className="group/recipients min-w-0 basis-full @lg:pl-5.5">
                   <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md py-1 text-sm font-medium text-foreground hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                     <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-open/recipients:rotate-180" />
                     <span>{tx("Получатели в этой версии формы", "Empfänger in dieser Formularversion")} · {form.recipients.length}</span>

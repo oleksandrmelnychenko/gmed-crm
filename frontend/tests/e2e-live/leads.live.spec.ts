@@ -380,7 +380,9 @@ test.describe("lead live workflows", () => {
     await expect(trustedContacts.getByText("Alex Beispiel", { exact: true })).toBeVisible();
     await expect(trustedContacts.getByText("Maria Beispiel", { exact: true })).toBeVisible();
 
-    await wizard.getByRole("button", { name: "Kontakt hinzufügen" }).click();
+    // One «Person hinzufügen» (owner 2026-11-30); a GMED contact receives no information.
+    await wizard.getByTestId("lead-person-add").click();
+    await page.getByTestId("staff-trusted-person-dialog").getByTestId("person-receives-information").uncheck();
     const contactSheet = page.getByRole("dialog", { name: "Kontakt oder Vertretung hinzufügen" });
     await expect(contactSheet).toBeVisible();
     await contactSheet.getByRole("textbox", { name: "Vor- und Nachname" }).fill("Petra Beispiel");

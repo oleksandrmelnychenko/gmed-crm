@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useState } from "react";
-import { CalendarDays, Flag, Info, Lock, Mail, Pencil, Phone, Trash2, UserRound, UserRoundX, UserRoundPen } from "lucide-react";
+import { CalendarDays, FileText, Flag, Info, Lock, Mail, Pencil, Phone, Trash2, UserRound, UserRoundX, UserRoundPen } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -47,12 +47,22 @@ export function cabinetRelationLabel(relation: string, tx: Tx): string {
   return labels[relation as ConsentRecipientRelation] ?? labels.other;
 }
 
-/** The badge of a person the client named in the cabinet. */
-export function CabinetRecipientBadge({ tx }: { tx: Tx }) {
-  return (
+/** The badge of a person who receives information: in the consent form, or a trusted person the form does not name. */
+export function CabinetRecipientBadge({ tx, inConsentForm = false }: { tx: Tx; inConsentForm?: boolean }) {
+  return inConsentForm ? <ConsentFormBadge tx={tx} /> : (
     <StatusChip tone="info" className="whitespace-normal" data-testid="person-cabinet-badge">
       <Lock aria-hidden="true" />
-      {tx("Получатель информации · выбор клиента", "Auskunftsberechtigt · Wahl des Kunden")}
+      {tx("Получатель информации", "Auskunftsberechtigt")}
+    </StatusChip>
+  );
+}
+
+/** A person the consent form (Anlage 1) names. */
+export function ConsentFormBadge({ tx }: { tx: Tx }) {
+  return (
+    <StatusChip tone="info" className="whitespace-normal" data-testid="person-consent-form-badge">
+      <FileText aria-hidden="true" />
+      {tx("в форме согласия", "in der Einverständniserklärung")}
     </StatusChip>
   );
 }
@@ -247,11 +257,13 @@ export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEdit
 }
 
 /** A person only the client named: staff correct the data or remove the person on request. */
-export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null }: {
+export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null, inConsentForm = false }: {
   person: CabinetPerson;
   tx: Tx;
   lang: string;
   edit?: CabinetPersonEditTarget | null;
+  /** The consent form (Anlage 1) names the person. */
+  inConsentForm?: boolean;
   /** «Записал сотрудник · …» when staff named the person for the client (owner 2026-10-30). */
   recordedBy?: string | null;
 }) {
@@ -262,7 +274,7 @@ export function CabinetPersonRow({ person, tx, lang, edit, recordedBy = null }: 
           <UserRound aria-hidden="true" className="size-4 shrink-0 text-foreground" />
           <span className="min-w-0 break-words text-sm font-semibold text-foreground">{person.name}</span>
           <StatusChip className={PARENT_ROLE_CHIP_CLASS}>{cabinetRelationLabel(person.relation, tx)}</StatusChip>
-          <CabinetRecipientBadge tx={tx} />
+          <CabinetRecipientBadge tx={tx} inConsentForm={inConsentForm} />
         </div>
         <CabinetPersonDetails person={person} tx={tx} lang={lang} />
         <StatusChip tone="neutral" className="mt-2 items-start whitespace-normal">

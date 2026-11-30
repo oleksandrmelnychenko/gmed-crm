@@ -478,8 +478,8 @@ import {
   toggleScopeCode,
   type ConsentRecipientScope,
 } from "@/lib/consent-recipient-scope";
-import { CabinetPersonActions, CabinetPersonDetails, CabinetPersonRow, CabinetRecipientBadge, type CabinetPersonEditTarget } from "./lead-cabinet-person-row";
-import { StaffTrustedPersonDialog, type StaffTrustedPersonTarget } from "./lead-staff-trusted-person-dialog";
+import { CabinetPersonActions, CabinetPersonDetails, CabinetPersonRow, CabinetRecipientBadge, ConsentFormBadge, type CabinetPersonEditTarget } from "./lead-cabinet-person-row";
+import { ReceivesInformationToggle, StaffTrustedPersonDialog, type StaffTrustedPersonTarget } from "./lead-staff-trusted-person-dialog";
 import { actsForLeadRelation, trustedPersonDraftFromContact, trustedPersonDraftFromStored } from "../model/lead-staff-trusted-person";
 import { cabinetPeople, consentFormRecipients, mergeLeadPeople, personNameKey, type CabinetPerson } from "../model/lead-people";
 import { PortalConsentChoiceView } from "./lead-portal-consent-choices";
@@ -3966,6 +3966,8 @@ export function LeadWizard({
   // A trusted person staff add or change (owner 2026-11-18); `fromContact`: the wizard
   // contact it replaces, removed once the person is stored.
   const [staffPersonTarget, setStaffPersonTarget] = useState<(StaffTrustedPersonTarget & { fromContact?: TrustedContactDraft }) | null>(null);
+  /** The contact editor was reached from «Добавить лицо» with «Получает информацию» off (owner 2026-11-30). */
+  const [trustedContactFromPeople, setTrustedContactFromPeople] = useState(false);
   const [trustedContactEditorError, setTrustedContactEditorError] = useState("");
   const [trustedContactRelationError, setTrustedContactRelationError] = useState("");
   // A new minor's custody, stated before the lead exists and sent with its
@@ -6709,6 +6711,7 @@ export function LeadWizard({
     setTrustedContactBirthDateError("");
     setGuardianSearch("");
     setTrustedContactEditorGuardian(guardian);
+    setTrustedContactFromPeople(false);
     setTrustedContactPendingDetails(EMPTY_REPRESENTATIVE_DETAILS);
     setTrustedContactCandidatePrefill(null);
     setTrustedContactBillingRole("");
@@ -12132,7 +12135,8 @@ ${serviceCommentLines.join("\n")}`
                       </div>
                     ) : null}
                     <PortalConsentChoiceView intake={step1Portal.intake} tx={tx} />
-                    <div className="space-y-1 rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
+                    {/* Both consents in the client's form: no read-only pair and no note (owner 2026-11-30). */}
+                    {cabinetConsents.privacy && cabinetConsents.healthcare ? null : <div className="space-y-1 rounded-lg border border-border/70 bg-muted/10 px-3 py-2">
                       {isRepeatIntake && (!privacyConsentGiven || !healthcareConsentGiven) ? (
                         <p data-testid="repeat-consent-note" className="pb-1 text-xs leading-5 text-amber-800">
                           {repeatConsentNote(privacyConsentGiven, healthcareConsentGiven, tx)}
@@ -12146,7 +12150,7 @@ ${serviceCommentLines.join("\n")}`
                           <span className="min-w-0 leading-5">{cabinetConsentsNote(cabinetConsents, tx)}</span>
                         </StatusChip>
                       ) : null}
-                    </div>
+                    </div>}
                     {(() => {
                       const peopleRows = mergeLeadPeople(
                         draft.trustedContacts,
@@ -12177,6 +12181,8 @@ ${serviceCommentLines.join("\n")}`
                         draft.trustedContacts,
                         draftIsMinor,
                       );
+                      const formRecipientKeys = new Set(formRecipients.names.map(personNameKey));
+                      const inConsentForm = (name: string) => formRecipientKeys.has(personNameKey(name));
                       return (
                         <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3" data-testid="lead-people">
                           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -12186,33 +12192,29 @@ ${serviceCommentLines.join("\n")}`
                                   {tx("Лица и учреждения", "Personen und Einrichtungen")}
                                 </AdminSectionTitle>
                                 <CountBadge>{peopleRows.length}</CountBadge>
+                                {formRecipients.names.length > 0 ? (
+                                  <StatusChip tone={formRecipients.source === "cabinet" ? "info" : "neutral"} className="whitespace-normal" data-testid="consent-form-source">
+                                    <FileText aria-hidden="true" />
+                                    <span className="min-w-0">
+                                      {tx("Форма согласия", "Einverständniserklärung")} · {formRecipients.source === "cabinet"
+                                        ? staffRecordedLabel(step1Portal.intake?.consent_form, tx) ?? tx("по выбору клиента в кабинете", "nach Wahl des Kunden im Kundenkabinett")
+                                        : tx("контакты GMED — клиент в кабинете не выбирал", "Kontakte von GMED – keine Wahl im Kundenkabinett")}
+                                    </span>
+                                  </StatusChip>
+                                ) : null}
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              {canAddTrustedPerson ? (
-                                <Button type="button" variant="outline" size="sm" data-testid="lead-trusted-person-add" disabled={isBusy}
-                                  onClick={() => setStaffPersonTarget({ kind: "add", draft: blankRecipient() })}>
-                                  <UserRoundPlus aria-hidden="true" className="size-3.5" />
-                                  {tx("Доверенное лицо", "Vertrauensperson")}
-                                </Button>
-                              ) : null}
-                              <Button type="button" variant="outline" size="sm" onClick={() => openNewTrustedContact()}>
+                              {/* One add for every person (owner 2026-11-30): the dialog's switch says whether the person receives information. */}
+                              <Button type="button" variant="outline" size="sm" data-testid="lead-person-add" disabled={isBusy}
+                                onClick={() => {
+                                  if (canAddTrustedPerson) setStaffPersonTarget({ kind: "add", draft: blankRecipient() });
+                                  else openNewTrustedContact();
+                                }}>
                                 <Plus aria-hidden="true" className="size-3.5" />
-                                {tx("Добавить контакт", "Kontakt hinzufügen")}
+                                {tx("Добавить лицо", "Person hinzufügen")}
                               </Button>
                             </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/30 px-3 py-2.5 text-xs" data-testid="consent-form-recipients">
-                            <FileText aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
-                            <span className="font-mono text-foreground/80">{tx("В форму согласия попадут:", "In die Einverständniserklärung kommen:")}</span>
-                            {formRecipients.names.length > 0
-                              ? formRecipients.names.map((name, index) => <StatusChip key={`${index}:${name}`} tone="neutral" className="whitespace-normal"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{name}</span></StatusChip>)
-                              : <StatusChip>{tx("никто", "niemand")}</StatusChip>}
-                            <StatusChip tone={formRecipients.source === "cabinet" ? "info" : "neutral"} className="whitespace-normal">
-                              {formRecipients.source === "cabinet"
-                                ? staffRecordedLabel(step1Portal.intake?.consent_form, tx) ?? tx("по выбору клиента в кабинете", "nach Wahl des Kunden im Kundenkabinett")
-                                : tx("контакты GMED — клиент в кабинете не выбирал", "Kontakte von GMED – keine Wahl im Kundenkabinett")}
-                            </StatusChip>
                           </div>
                           {peopleRows.length === 0 ? (
                             <EmptyCell>
@@ -12223,7 +12225,7 @@ ${serviceCommentLines.join("\n")}`
                               {peopleRows.map((row) => {
                                 const contact = row.contact;
                                 if (!contact) {
-                                  return row.cabinet ? <CabinetPersonRow key={row.key} person={row.cabinet} tx={tx} lang={lang} edit={cabinetEdit(row.cabinet)} recordedBy={staffRecordedLabel(step1Portal.intake?.disclosure, tx)} /> : null;
+                                  return row.cabinet ? <CabinetPersonRow key={row.key} person={row.cabinet} tx={tx} lang={lang} edit={cabinetEdit(row.cabinet)} recordedBy={staffRecordedLabel(step1Portal.intake?.disclosure, tx)} inConsentForm={inConsentForm(row.cabinet.name)} /> : null;
                                 }
                                 return (
                                   <li key={row.key} className="flex flex-wrap items-start gap-3 rounded-xl border border-border/60 bg-card p-3">
@@ -12239,7 +12241,8 @@ ${serviceCommentLines.join("\n")}`
                                             {tx("Представитель (GwG)", "Vertreter/in (GwG)")}
                                           </StatusChip>
                                         ) : null}
-                                        {row.cabinet ? <CabinetRecipientBadge tx={tx} /> : null}
+                                        {row.cabinet ? <CabinetRecipientBadge tx={tx} inConsentForm={inConsentForm(contact.name)} />
+                                          : inConsentForm(contact.name) ? <ConsentFormBadge tx={tx} /> : null}
                                       </div>
                                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-foreground">
                                         {contact.birthDate ? <StatusChip tone="info"><CalendarDays aria-hidden="true" />{germanDocumentDate(contact.birthDate)}</StatusChip> : null}
@@ -13701,6 +13704,14 @@ ${serviceCommentLines.join("\n")}`
                   />
                 )}
               >
+                {trustedContactFromPeople && !editingTrustedContact && !trustedContactEditorGuardian && leadId ? (
+                  <ReceivesInformationToggle tx={tx} checked={false} onChange={() => {
+                    const typed = trustedContactEditor;
+                    closeTrustedContactEditor();
+                    setTrustedContactFromPeople(false);
+                    setStaffPersonTarget({ kind: "add", draft: { ...blankRecipient(), name: typed.name, phone: typed.phone, birthDate: typed.birthDate } });
+                  }} />
+                ) : null}
                 <AdminFormSection icon={ContactRound} title={tx("Данные представителя", "Angaben zur Person")} className="trusted-contact-person-section">
                 <div className="grid gap-x-3 gap-y-2 sm:grid-cols-2 [&>div]:min-w-0">
                   <Field
@@ -14632,6 +14643,12 @@ ${serviceCommentLines.join("\n")}`
           lang={lang}
           tx={tx}
           onClose={() => setStaffPersonTarget(null)}
+          onAsContact={staffPersonTarget.kind === "add" && !staffPersonTarget.fromContact ? (person) => {
+            setStaffPersonTarget(null);
+            openNewTrustedContact();
+            setTrustedContactFromPeople(true);
+            setTrustedContactEditor({ ...emptyTrustedContact(), name: person.name, phone: person.phone, birthDate: person.birthDate });
+          } : undefined}
           onSaved={() => {
             const replaced = staffPersonTarget.fromContact;
             reloadStep1Portal();
