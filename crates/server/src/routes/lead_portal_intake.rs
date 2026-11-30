@@ -3762,10 +3762,11 @@ async fn list_my_lead_requests(
     .into_response()
 }
 
-/// Whether `user_id` reaches an archived request ([`ARCHIVED_LEAD_SQL`]):
-/// its own, or a child's through a parent's access that was active when it
-/// was archived. The cabinet then says that the request is closed, instead
-/// of "no open request" (QA 2026-11-30, A-18/B-2); it names nothing of it.
+/// Whether `user_id` has an archived request ([`ARCHIVED_LEAD_SQL`]): its
+/// own, or a child's through a parent's access in any state (as
+/// [`is_lead_only_login`] counts it). The cabinet then says that the request
+/// is closed, instead of "no open request" (QA 2026-11-30, A-18/B-2); it
+/// names nothing of it.
 async fn request_archived(db: &gmed_db::DbPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         r#"SELECT EXISTS (
@@ -3775,7 +3776,7 @@ async fn request_archived(db: &gmed_db::DbPool, user_id: Uuid) -> Result<bool, s
                OR EXISTS (
                    SELECT 1 FROM lead_portal_access a
                    JOIN leads l ON l.id = a.lead_id
-                   WHERE a.user_id = $1 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+                   WHERE a.user_id = $1 AND a.kind = 'guardian'
                      AND {ARCHIVED_LEAD_SQL}
                )"#
     )))

@@ -3897,6 +3897,23 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     // Today the father's billing answers stay stored, without effect: he
     // counts as no paying parent and the cabinet asks again (owner question).
     assert_eq!(billing_rows().await, (Some(father), Some(father)));
+    let paying = || async {
+        let (status, body) = json_request(
+            router,
+            "GET",
+            &format!("/api/v1/leads/{lead}/identification-status"),
+            &pm,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["payer"]["same_person_as"].clone()
+    };
+    assert_ne!(
+        paying().await,
+        json!(format!("representative:{father}")),
+        "the father pays no more"
+    );
 
     // Staying with "one parent alone" keeps the named parent.
     let (status, body) = json_request(
@@ -3920,8 +3937,14 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(custody_row().await, Some((Some("joint".into()), None)));
-    // Both parents again: the stored answers name the father as before.
+    // Both parents again: the stored answers name the father as before, and
+    // he counts as the paying parent again.
     assert_eq!(billing_rows().await, (Some(father), Some(father)));
+    assert_eq!(
+        paying().await,
+        json!(format!("representative:{father}")),
+        "the father pays again"
+    );
 }
 
 /// QA 2026-11-03, F2: a parent's cabinet tab read while that parent received
