@@ -1721,6 +1721,8 @@ export const de = {
   // (QA 2026-10-11 B-13).
   documents_visibility_patient_visible: "Zur Patientenfreigabe bereit",
   documents_visibility_patient_released: "Für Patienten freigegeben",
+  documents_visibility_patient_draft: "Für Patienten",
+  documents_release_unavailable_draft: "Ein Entwurf wird nicht im Portal freigegeben.",
   documents_translation_in_progress: "In Bearbeitung",
   documents_translation_completed: "Abgeschlossen",
   documents_translation_cancelled: "Abgebrochen",

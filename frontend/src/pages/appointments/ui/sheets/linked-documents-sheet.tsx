@@ -161,8 +161,8 @@ function LinkedDocumentsSheet({
             visibilityBadge={linkedDocumentVisibilityBadge}
             sensitivityBadge={linkedDocumentSensitivityBadge}
             formatStatusLabel={(value) => formatDocumentStatusLabel(value, t)}
-            formatVisibilityLabel={(value, portalReleased) =>
-              formatVisibilityLabel(value, t, portalReleased)
+            formatVisibilityLabel={(value, portalReleased, status) =>
+              formatVisibilityLabel(value, t, portalReleased, status)
             }
             formatSensitivityLabel={() =>
               appointmentText("appointments_standard")

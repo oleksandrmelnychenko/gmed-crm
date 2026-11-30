@@ -138,7 +138,7 @@ type DocumentsGridProps = {
   visibilityBadge: (value: string) => string;
   sensitivityBadge: (value: string) => string;
   formatStatusLabel: (value: string) => string;
-  formatVisibilityLabel: (value: string, portalReleased?: boolean) => string;
+  formatVisibilityLabel: (value: string, portalReleased?: boolean, status?: string | null) => string;
   formatSensitivityLabel: (value: string) => string;
   formatDateTime: (value?: string | null) => string;
   paginated?: boolean;
@@ -630,7 +630,7 @@ export function DocumentsGrid({
             variant="outline"
             className={cn("shrink-0 rounded-full text-[10px]", visibilityBadge(item.visibility))}
           >
-            {formatVisibilityLabel(item.visibility, item.has_active_portal_release)}
+            {formatVisibilityLabel(item.visibility, item.has_active_portal_release, item.status)}
           </Badge>
           {/* The second badge stays inside the column: a long label
               («Финансовые данные») is cut with "…" and shown whole on

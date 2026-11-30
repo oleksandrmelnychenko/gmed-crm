@@ -34,7 +34,8 @@ export function DocumentPortalReleaseAction({ documentId, onReleased }: { docume
     return () => { cancelled = true; };
   }, [documentId]);
 
-  if (!state || !state.patient_id || state.status === "archived") return null;
+  // A draft is never released (server 422): no release button for it.
+  if (!state || !state.patient_id || state.status === "archived" || state.status === "draft") return null;
   if (state.has_active_portal_release) {
     return (
       <StatusChip tone="success" data-testid="document-in-client-portal">

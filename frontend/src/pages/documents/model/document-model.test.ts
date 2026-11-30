@@ -17,6 +17,7 @@ import {
   formatBusinessDocumentNumber,
   formatVersionDocumentNumber,
   formatDocumentUploadError,
+  formatVisibilityLabel,
   intakeOpenAction,
   intakeReviewNeedsClassification,
   isMedicalDocumentClassification,
@@ -27,6 +28,16 @@ import {
   withDocumentCategory,
 } from "./document-model";
 import type { DocumentItem, DocumentTemplate, GenerateFormState, PatientOption } from "./types";
+import { ru } from "@/lib/i18n/ru";
+
+describe("formatVisibilityLabel", () => {
+  it("never calls a draft «ready for release» (the server refuses to release a draft)", () => {
+    expect(formatVisibilityLabel("patient_visible", ru, false, "active")).toBe("Можно выпустить пациенту");
+    expect(formatVisibilityLabel("patient_visible", ru, false, "draft")).toBe("Для пациента");
+    expect(formatVisibilityLabel("patient_visible", ru, true, "active")).toBe("Выпущен пациенту");
+    expect(formatVisibilityLabel("internal", ru, false, "draft")).toBe(ru.documents_visibility_internal);
+  });
+});
 
 describe("translation assignees and upload refusals (QA 2026-11-12)", () => {
   it("offers a medical document only to roles that may open it", () => {

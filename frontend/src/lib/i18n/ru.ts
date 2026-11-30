@@ -1712,6 +1712,8 @@ export const ru = {
   // (QA 2026-10-11 B-13).
   documents_visibility_patient_visible: "Можно выпустить пациенту",
   documents_visibility_patient_released: "Выпущен пациенту",
+  documents_visibility_patient_draft: "Для пациента",
+  documents_release_unavailable_draft: "Черновик нельзя выпустить в портал.",
   documents_translation_in_progress: "В работе",
   documents_translation_completed: "Завершён",
   documents_translation_cancelled: "Отменён",

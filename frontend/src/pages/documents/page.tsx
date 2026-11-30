@@ -1834,8 +1834,13 @@ function StaffDocumentsPage({
   const selectedDocumentReleasable = Boolean(
     detail?.has_stored_file && detail.status !== "archived",
   );
+  // A draft can be signed but never released to the portal (server 422).
+  const selectedDocumentIsDraft = detail?.status === "draft";
   const canReleaseSelectedDocumentToPortal = Boolean(
-    detail?.patient_id && hasActivePatientPortalUser && selectedDocumentReleasable,
+    detail?.patient_id &&
+      hasActivePatientPortalUser &&
+      selectedDocumentReleasable &&
+      !selectedDocumentIsDraft,
   );
   const portalBlockedByMissingActiveUser = Boolean(
     detail?.patient_id && !hasActivePatientPortalUser,
@@ -4215,8 +4220,8 @@ function StaffDocumentsPage({
             visibilityBadge={visibilityBadge}
             sensitivityBadge={sensitivityBadge}
             formatStatusLabel={(value) => formatDocumentStatusLabel(value, t)}
-            formatVisibilityLabel={(value, portalReleased) =>
-              formatVisibilityLabel(value, t, portalReleased)
+            formatVisibilityLabel={(value, portalReleased, status) =>
+              formatVisibilityLabel(value, t, portalReleased, status)
             }
             formatSensitivityLabel={(value) => formatSensitivityLabel(value, lang)}
             formatDateTime={formatDateTime}
@@ -6859,6 +6864,7 @@ function StaffDocumentsPage({
                             detail.visibility,
                             t,
                             detail.has_active_portal_release,
+                            detail.status,
                           )}
                         </StatusBadge>
                         <StatusBadge tone={documentSensitivityTone(detail.data_sensitivity)}>
@@ -8198,11 +8204,16 @@ function StaffDocumentsPage({
                   {!detail.patient_id ||
                   portalBlockedByMissingActiveUser ||
                   !selectedDocumentReleasable ||
+                  selectedDocumentIsDraft ||
                   !canManage ? (
                     <div className="rounded-lg bg-amber-50/70 px-4 py-3 text-sm text-amber-900/80">
                       {!selectedDocumentReleasable ? (
                         <p className="font-medium text-amber-700">
                           {uiText("documents_release_unavailable_archived", lang)}
+                        </p>
+                      ) : selectedDocumentIsDraft ? (
+                        <p className="font-medium text-amber-700" data-testid="document-release-unavailable-draft">
+                          {t.documents_release_unavailable_draft}
                         </p>
                       ) : null}
                       {!detail.patient_id ? (

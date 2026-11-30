@@ -86,12 +86,15 @@ export function formatDocumentStatusLabel(
  * Label of a document visibility level, shared by every document list.
  * `patient_visible` alone shows nothing in the portal — only an active
  * portal release does — so it reads "ready for release" until a release
- * exists (QA 2026-10-11 B-13).
+ * exists (QA 2026-10-11 B-13). A draft is never released (the server refuses
+ * it), so a draft meant for the patient only reads "for the patient"
+ * (QA 2026-11-30 D-2).
  */
 export function formatVisibilityLabel(
   visibility: string,
   tr: Translations,
   portalReleased = false,
+  status?: string | null,
 ) {
   switch (visibility) {
     case "internal":
@@ -101,8 +104,9 @@ export function formatVisibilityLabel(
     case "released_external":
       return tr.documents_visibility_released_external;
     case "patient_visible":
-      return portalReleased
-        ? tr.documents_visibility_patient_released
+      if (portalReleased) return tr.documents_visibility_patient_released;
+      return status === "draft"
+        ? tr.documents_visibility_patient_draft
         : tr.documents_visibility_patient_visible;
     default:
       return formatUnknownValue(visibility, tr);
