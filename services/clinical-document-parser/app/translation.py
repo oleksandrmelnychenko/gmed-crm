@@ -20,6 +20,65 @@ MAX_TRANSLATION_CHARS = 60_000
 MAX_TRANSLATION_OUTPUT_CHARS = 180_000
 TRANSLATION_TIMEOUT_SECONDS = 120
 
+_TRANSLATION_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONNOUSERSITE",
+        "PYTHONUTF8",
+        "VIRTUAL_ENV",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "PARSER_TRANSLATION_ALLOW_NONPINNED_MODEL",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    }
+)
+
+
+def _sanitized_translation_env() -> dict[str, str]:
+    """Build a minimal non-secret environment for the Argos translation subprocess."""
+
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key in _TRANSLATION_ENV_ALLOWLIST
+    }
+    # CTranslate2 explicitly configures inter_threads=1, intra_threads=2; never
+    # force OMP_THREAD_LIMIT=1 here because it conflicts with intra_threads=2.
+    env.pop("OMP_THREAD_LIMIT", None)
+    env.setdefault("OMP_NUM_THREADS", "2")
+    env.setdefault("OPENBLAS_NUM_THREADS", "1")
+    env.setdefault("MKL_NUM_THREADS", "1")
+    env.setdefault("NUMEXPR_NUM_THREADS", "1")
+    return env
+
 
 def clinical_qualifiers_preserved(source: str, translated: str) -> bool:
     # Conservative omission checks for qualifiers with supported German
@@ -77,13 +136,19 @@ def with_german_translation(draft: ParseDraft) -> ParseDraft:
     # diagnostics. Only the JSON review draft crosses back to the queue worker.
     request = {"text": draft.raw_text, "candidates": {item.id: item.value for item in draft.candidates}}
     try:
+        subprocess_kwargs: dict[str, object] = {}
+        if os.name == "nt":
+            subprocess_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        else:
+            subprocess_kwargs["start_new_session"] = True
         completed = subprocess.run(
             [sys.executable, "-m", "app.translation_runtime", str(MODEL_DIRECTORY.resolve())],
             input=json.dumps(request, ensure_ascii=True),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", timeout=TRANSLATION_TIMEOUT_SECONDS,
             check=True, cwd=Path(__file__).resolve().parent.parent,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            env=_sanitized_translation_env(),
+            **subprocess_kwargs,
         )
         if len(completed.stdout) > MAX_TRANSLATION_OUTPUT_CHARS * 6:
             raise ValueError("Translation output exceeded limit")

@@ -17,7 +17,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{ConnectInfo, Extension, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -46,10 +46,86 @@ const RATE_LIMIT_PORTAL_USER_PER_MIN: usize = 12;
 const RATE_LIMIT_PORTAL_IP_PER_MIN: usize = 20;
 const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
 const TARGET_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
-/// Translations kept in memory, so a screen opened again answers at once.
+/// Short-lived, byte-bounded in-memory cache so repeated screen renders answer
+/// promptly without letting clinical strings linger indefinitely in RAM.
 const CACHE_LIMIT: usize = 4000;
+const CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+const DOCUMENT_SLOT_WAIT: Duration = Duration::from_secs(5);
+const SCREEN_SLOT_WAIT: Duration = Duration::from_secs(10);
+const SCREEN_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 
-type Cache = Mutex<HashMap<(String, String), Option<String>>>;
+#[derive(Clone)]
+struct CacheEntry {
+    value: Option<String>,
+    expires_at: Instant,
+    approx_bytes: usize,
+}
+
+#[derive(Default)]
+struct TranslationCache {
+    entries: HashMap<(String, String), CacheEntry>,
+    total_bytes: usize,
+}
+
+impl TranslationCache {
+    fn purge_expired(&mut self, now: Instant) {
+        let mut removed_bytes = 0_usize;
+        self.entries.retain(|_, entry| {
+            let keep = now < entry.expires_at;
+            if !keep {
+                removed_bytes = removed_bytes.saturating_add(entry.approx_bytes);
+            }
+            keep
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
+    }
+
+    fn get(&mut self, key: &(String, String), now: Instant) -> Option<Option<String>> {
+        let expired = {
+            let entry = self.entries.get(key)?;
+            if now < entry.expires_at {
+                return Some(entry.value.clone());
+            }
+            true
+        };
+        if expired && let Some(removed) = self.entries.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(removed.approx_bytes);
+        }
+        None
+    }
+
+    fn insert(&mut self, key: (String, String), value: Option<String>, now: Instant) {
+        let approx_bytes = key.0.len() + key.1.len() + value.as_ref().map_or(0, String::len) + 64;
+        if approx_bytes > CACHE_MAX_BYTES {
+            return;
+        }
+        if self.entries.len() >= CACHE_LIMIT
+            || self.total_bytes.saturating_add(approx_bytes) > CACHE_MAX_BYTES
+        {
+            self.purge_expired(now);
+        }
+        if self.entries.len() >= CACHE_LIMIT
+            || self.total_bytes.saturating_add(approx_bytes) > CACHE_MAX_BYTES
+        {
+            self.entries.clear();
+            self.total_bytes = 0;
+        }
+        if let Some(previous) = self.entries.insert(
+            key,
+            CacheEntry {
+                value,
+                expires_at: now + CACHE_TTL,
+                approx_bytes,
+            },
+        ) {
+            self.total_bytes = self.total_bytes.saturating_sub(previous.approx_bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(approx_bytes);
+    }
+}
+
+type Cache = Mutex<TranslationCache>;
 type RateLimitBuckets = Mutex<HashMap<String, VecDeque<Instant>>>;
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static RATE_LIMITS: OnceLock<RateLimitBuckets> = OnceLock::new();
@@ -69,8 +145,21 @@ struct TranslateTextsRequest {
     texts: Vec<String>,
 }
 
+fn no_store_headers() -> [(header::HeaderName, &'static str); 3] {
+    [
+        (header::CACHE_CONTROL, "private, no-store"),
+        (header::PRAGMA, "no-cache"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ]
+}
+
 fn error(status: StatusCode, code: &str) -> Response {
-    (status, Json(json!({ "error": code, "message": code }))).into_response()
+    (
+        status,
+        no_store_headers(),
+        Json(json!({ "error": code, "message": code })),
+    )
+        .into_response()
 }
 
 fn check_rate_limit(key: &str, max_requests: usize, now: Instant) -> bool {
@@ -117,15 +206,12 @@ fn cached(key: &(String, String)) -> Option<Option<String>> {
         .get_or_init(Default::default)
         .lock()
         .ok()
-        .and_then(|cache| cache.get(key).cloned())
+        .and_then(|mut cache| cache.get(key, Instant::now()))
 }
 
 fn remember(key: (String, String), value: Option<String>) {
     if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, value);
+        cache.insert(key, value, Instant::now());
     }
 }
 
@@ -154,11 +240,13 @@ pub(crate) async fn translate_short_text(
     if let Some(known) = cached(&key) {
         return known;
     }
-    let _permit = DOCUMENT_SLOTS
-        .get_or_init(|| Semaphore::new(1))
-        .acquire()
-        .await
-        .ok()?;
+    let _permit = tokio::time::timeout(
+        DOCUMENT_SLOT_WAIT,
+        DOCUMENT_SLOTS.get_or_init(|| Semaphore::new(1)).acquire(),
+    )
+    .await
+    .ok()?
+    .ok()?;
     match state
         .machine_translation
         .translate(text, None, &target)
@@ -259,45 +347,75 @@ async fn translate_texts(
     } else {
         &SCREEN_STAFF_SLOTS
     };
-    let Ok(_permit) = slot_pool.get_or_init(|| Semaphore::new(1)).acquire().await else {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "machine_translation_unavailable",
-        );
+    let _permit = match tokio::time::timeout(
+        SCREEN_SLOT_WAIT,
+        slot_pool.get_or_init(|| Semaphore::new(1)).acquire(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "machine_translation_unavailable",
+            );
+        }
+        Err(_) => {
+            return error(StatusCode::TOO_MANY_REQUESTS, "machine_translation_busy");
+        }
     };
+    let deadline = tokio::time::Instant::now() + SCREEN_REQUEST_DEADLINE;
     let mut translations = Vec::with_capacity(texts.len());
     let mut failed = 0_usize;
     for text in texts {
         let key = (target.clone(), text.clone());
         let translated = match cached(&key) {
             Some(known) => known,
-            None => match state
-                .machine_translation
-                .translate(&text, None, &target)
-                .await
-            {
-                Ok(result) => {
-                    let value = Some(result.text.trim().to_string())
-                        .filter(|value| !value.is_empty() && *value != text);
-                    remember(key, value.clone());
-                    value
-                }
-                // Already in the target language, or a language the models
-                // do not read: the original stays.
-                Err(MachineTranslationError::UnsupportedLanguage) => {
-                    remember(key, None);
-                    None
-                }
-                Err(error) => {
-                    tracing::warn!(code = error.code(), "screen text translation failed");
+            None => {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
                     failed += 1;
                     None
+                } else {
+                    match tokio::time::timeout(
+                        remaining,
+                        state.machine_translation.translate(&text, None, &target),
+                    )
+                    .await
+                    {
+                        Ok(Ok(result)) => {
+                            let value = Some(result.text.trim().to_string())
+                                .filter(|value| !value.is_empty() && *value != text);
+                            remember(key, value.clone());
+                            value
+                        }
+                        // Already in the target language, or a language the models
+                        // do not read: the original stays.
+                        Ok(Err(MachineTranslationError::UnsupportedLanguage)) => {
+                            remember(key, None);
+                            None
+                        }
+                        Ok(Err(error)) => {
+                            tracing::warn!(code = error.code(), "screen text translation failed");
+                            failed += 1;
+                            None
+                        }
+                        Err(_) => {
+                            tracing::warn!("screen text translation request deadline exceeded");
+                            failed += 1;
+                            None
+                        }
+                    }
                 }
-            },
+            }
         };
         translations.push(json!({ "source": text, "text": translated }));
     }
-    Json(json!({ "translations": translations, "failed": failed })).into_response()
+    (
+        no_store_headers(),
+        Json(json!({ "translations": translations, "failed": failed })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -324,15 +442,21 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_answers_a_known_text_and_forgets_when_full() {
+    fn the_cache_answers_a_known_text_and_evicts_expired_entries() {
+        let mut local = TranslationCache::default();
+        let now = Instant::now();
         let key = ("ru".to_string(), "cache-test-text".to_string());
-        assert_eq!(cached(&key), None);
-        remember(key.clone(), Some("перевод".to_string()));
-        assert_eq!(cached(&key), Some(Some("перевод".to_string())));
-        remember(("ru".to_string(), "cache-test-same".to_string()), None);
+        assert_eq!(local.get(&key, now), None);
+        local.insert(key.clone(), Some("перевод".to_string()), now);
+        assert_eq!(local.get(&key, now), Some(Some("перевод".to_string())));
         assert_eq!(
-            cached(&("ru".to_string(), "cache-test-same".to_string())),
-            Some(None)
+            local.get(&key, now + CACHE_TTL + Duration::from_secs(1)),
+            None
         );
+        assert_eq!(local.total_bytes, 0);
+
+        let same_key = ("ru".to_string(), "cache-test-same".to_string());
+        local.insert(same_key.clone(), None, now);
+        assert_eq!(local.get(&same_key, now), Some(None));
     }
 }

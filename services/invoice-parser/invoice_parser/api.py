@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import hmac
+import os
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request, Security
@@ -14,12 +15,31 @@ from .settings import Settings
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
+        try:
+            os.umask(0o077)
+        except OSError:
+            pass
         app.state.settings = settings or Settings.from_env()
         app.state.slots = asyncio.Semaphore(app.state.settings.max_concurrency)
         yield
 
-    app = FastAPI(title="GMED Invoice Parser", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="GMED Invoice Parser",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
     bearer = HTTPBearer(auto_error=False)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.get("/health")
     async def health():
@@ -34,8 +54,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorization: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     ):
         config = app.state.settings
-        token = authorization.credentials if authorization else ""
-        if not hmac.compare_digest(token.encode(), config.api_key.encode()):
+        if authorization is None or authorization.scheme.lower() != "bearer":
+            raise HTTPException(401, "Invalid service credentials")
+        if not hmac.compare_digest(authorization.credentials.encode(), config.api_key.encode()):
             raise HTTPException(401, "Invalid service credentials")
         mime = request.headers.get("content-type", "").split(";", 1)[0].lower().strip()
         signatures = {"application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}

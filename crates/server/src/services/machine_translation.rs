@@ -5,7 +5,10 @@
 //! Document text never leaves the host. The draft is a starting point for a
 //! human reviewer, never a completed translation.
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,11 +19,49 @@ pub const LOCAL_PROVIDER_ID: &str = "local";
 /// Upper bound for one workspace draft; larger documents stay manual.
 pub const MAX_SOURCE_CHARS: usize = 100_000;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+const MAX_PROTECTED_ITEMS: usize = 200;
+const MAX_PROTECTED_ITEM_CHARS: usize = 256;
+const MIN_PROD_API_KEY_CHARS: usize = 32;
 /// CPU inference of a long document takes minutes, not seconds.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(170);
+const CIRCUIT_BREAKER_FAILURE_THRESHOLD: u32 = 5;
+const CIRCUIT_BREAKER_COOLDOWN: Duration = Duration::from_secs(15);
 
 /// Languages the bundled models translate between.
 const SUPPORTED_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
+
+#[derive(Debug, Default)]
+struct CircuitBreaker {
+    consecutive_failures: u32,
+    open_until: Option<Instant>,
+}
+
+impl CircuitBreaker {
+    fn is_open(&mut self, now: Instant) -> bool {
+        match self.open_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                self.open_until = None;
+                self.consecutive_failures = 0;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.open_until = None;
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        if self.consecutive_failures >= CIRCUIT_BREAKER_FAILURE_THRESHOLD {
+            self.open_until = Some(now + CIRCUIT_BREAKER_COOLDOWN);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct MachineTranslationCapability {
@@ -47,6 +88,7 @@ enum TranslatorState {
         base_url: String,
         api_key: Option<secrecy::SecretString>,
         client: reqwest::Client,
+        circuit: Arc<Mutex<CircuitBreaker>>,
     },
 }
 
@@ -67,6 +109,10 @@ pub enum MachineTranslationError {
     EmptyText,
     #[error("source text exceeds the machine translation limit")]
     TooLarge,
+    #[error("translation service is busy")]
+    Busy,
+    #[error("translation service timed out")]
+    Timeout,
     #[error("translation service request failed")]
     Request,
     #[error("translation service returned HTTP {0}")]
@@ -84,6 +130,8 @@ impl MachineTranslationError {
             Self::UnsupportedLanguage => "unsupported_language",
             Self::EmptyText => "empty_source_text",
             Self::TooLarge => "source_text_too_large",
+            Self::Busy => "provider_busy",
+            Self::Timeout => "provider_timeout",
             Self::Request => "provider_request_failed",
             Self::UpstreamStatus(_) => "provider_upstream_error",
             Self::ResponseTooLarge => "provider_response_too_large",
@@ -99,29 +147,105 @@ struct ServiceResponse {
     detected_source_language: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ServiceErrorEnvelope {
+    detail: Option<ServiceErrorDetail>,
+}
+
+#[derive(Deserialize)]
+struct ServiceErrorDetail {
+    code: Option<String>,
+}
+
+fn validate_service_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .ok_or("invalid_translation_service_url")?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err("invalid_translation_service_url");
+    }
+    Ok(trimmed.to_string())
+}
+
+fn map_unprocessable_body(bytes: &[u8]) -> MachineTranslationError {
+    let code = serde_json::from_slice::<ServiceErrorEnvelope>(bytes)
+        .ok()
+        .and_then(|envelope| envelope.detail)
+        .and_then(|detail| detail.code);
+    match code.as_deref() {
+        Some("empty_text") => MachineTranslationError::EmptyText,
+        Some("too_large") => MachineTranslationError::TooLarge,
+        _ => MachineTranslationError::UnsupportedLanguage,
+    }
+}
+
+fn bounded_protected_terms(protected: &[String]) -> Vec<String> {
+    protected
+        .iter()
+        .map(|term| term.trim())
+        .filter(|term| !term.is_empty() && term.chars().count() <= MAX_PROTECTED_ITEM_CHARS)
+        .take(MAX_PROTECTED_ITEMS)
+        .map(str::to_string)
+        .collect()
+}
+
 impl MachineTranslator {
     pub fn new(config: MachineTranslationConfig) -> Self {
-        let api_key = std::env::var("GMED_MT_API_KEY")
-            .ok()
+        Self::from_parts(
+            config,
+            std::env::var("GMED_MT_API_KEY").ok(),
+            crate::config::is_production_env_from_process(),
+        )
+    }
+
+    fn from_parts(
+        config: MachineTranslationConfig,
+        raw_api_key: Option<String>,
+        is_production: bool,
+    ) -> Self {
+        let api_key_str = raw_api_key
             .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .map(secrecy::SecretString::from);
+            .filter(|value| !value.is_empty());
         let state = match config.service_url {
             None => TranslatorState::NotConfigured,
-            Some(url) => match reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(5))
-                .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-            {
-                Ok(client) => TranslatorState::Ready {
-                    base_url: url.trim_end_matches('/').to_string(),
-                    api_key,
-                    client,
-                },
-                Err(_) => TranslatorState::Blocked {
-                    reason_code: "client_initialization_failed",
-                },
+            Some(url) => match validate_service_url(&url) {
+                Err(reason_code) => TranslatorState::Blocked { reason_code },
+                Ok(base_url) => {
+                    if is_production
+                        && api_key_str
+                            .as_deref()
+                            .is_none_or(|key| key.len() < MIN_PROD_API_KEY_CHARS)
+                    {
+                        TranslatorState::Blocked {
+                            reason_code: "translation_auth_not_configured",
+                        }
+                    } else {
+                        match reqwest::Client::builder()
+                            .connect_timeout(Duration::from_secs(5))
+                            .timeout(REQUEST_TIMEOUT)
+                            .redirect(reqwest::redirect::Policy::none())
+                            .build()
+                        {
+                            Ok(client) => TranslatorState::Ready {
+                                base_url,
+                                api_key: api_key_str.map(secrecy::SecretString::from),
+                                client,
+                                circuit: Arc::new(Mutex::new(CircuitBreaker::default())),
+                            },
+                            Err(_) => TranslatorState::Blocked {
+                                reason_code: "client_initialization_failed",
+                            },
+                        }
+                    }
+                }
             },
         };
         Self { state }
@@ -175,10 +299,16 @@ impl MachineTranslator {
             base_url,
             api_key,
             client,
+            circuit,
         } = &self.state
         else {
             return Err(MachineTranslationError::Unavailable);
         };
+        if let Ok(mut breaker) = circuit.lock()
+            && breaker.is_open(Instant::now())
+        {
+            return Err(MachineTranslationError::Unavailable);
+        }
         let source = source_language.map(normalize_language).transpose()?;
         let target = normalize_language(target_language)?;
         let text = text.trim();
@@ -190,11 +320,12 @@ impl MachineTranslator {
             return Err(MachineTranslationError::TooLarge);
         }
 
+        let bounded_protected = bounded_protected_terms(protected);
         let body = json!({
             "text": text,
             "source_language": source,
             "target_language": target,
-            "protected": protected,
+            "protected": bounded_protected,
         });
         let mut request = client
             .post(format!("{base_url}/v1/translate"))
@@ -207,15 +338,47 @@ impl MachineTranslator {
                 format!("Bearer {}", key.expose_secret()),
             );
         }
-        let mut response = request
-            .send()
-            .await
-            .map_err(|_| MachineTranslationError::Request)?;
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                if let Ok(mut breaker) = circuit.lock() {
+                    breaker.record_failure(Instant::now());
+                }
+                if err.is_timeout() {
+                    return Err(MachineTranslationError::Timeout);
+                }
+                return Err(MachineTranslationError::Request);
+            }
+        };
         let status = response.status();
         if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-            return Err(MachineTranslationError::UnsupportedLanguage);
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_success();
+            }
+            let mut err_bytes = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if err_bytes.len() + chunk.len() > MAX_ERROR_BODY_BYTES {
+                    break;
+                }
+                err_bytes.extend_from_slice(&chunk);
+            }
+            return Err(map_unprocessable_body(&err_bytes));
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(MachineTranslationError::Busy);
+        }
+        if status == reqwest::StatusCode::GATEWAY_TIMEOUT {
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_failure(Instant::now());
+            }
+            return Err(MachineTranslationError::Timeout);
         }
         if !status.is_success() {
+            if status.is_server_error()
+                && let Ok(mut breaker) = circuit.lock()
+            {
+                breaker.record_failure(Instant::now());
+            }
             return Err(MachineTranslationError::UpstreamStatus(status.as_u16()));
         }
         if response
@@ -225,17 +388,21 @@ impl MachineTranslator {
             return Err(MachineTranslationError::ResponseTooLarge);
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| MachineTranslationError::Request)?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| {
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_failure(Instant::now());
+            }
+            MachineTranslationError::Request
+        })? {
             if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
                 return Err(MachineTranslationError::ResponseTooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
         let parsed = parse_response(&bytes)?;
+        if let Ok(mut breaker) = circuit.lock() {
+            breaker.record_success();
+        }
         Ok(MachineTranslation {
             text: parsed.text,
             detected_source_language: parsed
@@ -282,10 +449,14 @@ pub fn normalize_protected_terms(terms: impl IntoIterator<Item = String>) -> Vec
     let mut terms: Vec<String> = terms
         .into_iter()
         .map(|term| term.trim().to_string())
-        .filter(|term| term.chars().count() >= 3)
+        .filter(|term| {
+            let count = term.chars().count();
+            (3..=MAX_PROTECTED_ITEM_CHARS).contains(&count)
+        })
         .collect();
     terms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     terms.dedup();
+    terms.truncate(MAX_PROTECTED_ITEMS);
     terms
 }
 
@@ -302,6 +473,13 @@ mod tests {
             "Anna".to_string(),
         ]);
         assert_eq!(terms, vec!["Anna Beispiel".to_string(), "Anna".to_string()]);
+    }
+
+    #[test]
+    fn protected_terms_are_capped_to_service_limit() {
+        let many: Vec<String> = (0..350).map(|i| format!("PatientName{i:04}")).collect();
+        let normalized = normalize_protected_terms(many);
+        assert_eq!(normalized.len(), MAX_PROTECTED_ITEMS);
     }
 
     #[test]
@@ -331,12 +509,17 @@ mod tests {
 
     #[test]
     fn capability_follows_service_configuration() {
-        let missing = MachineTranslator::new(MachineTranslationConfig::default());
+        let missing =
+            MachineTranslator::from_parts(MachineTranslationConfig::default(), None, false);
         assert_eq!(missing.capability().status, "not_configured");
         assert!(!missing.capability().external_calls_enabled);
-        let ready = MachineTranslator::new(MachineTranslationConfig {
-            service_url: Some("http://machine-translation:8092/".to_string()),
-        });
+        let ready = MachineTranslator::from_parts(
+            MachineTranslationConfig {
+                service_url: Some("http://machine-translation:8092/".to_string()),
+            },
+            None,
+            false,
+        );
         assert_eq!(ready.capability().status, "ready");
         assert_eq!(ready.capability().provider, LOCAL_PROVIDER_ID);
         match &ready.state {
@@ -347,9 +530,71 @@ mod tests {
         }
     }
 
+    #[test]
+    fn production_requires_strong_api_key_and_safe_service_url() {
+        let cfg = MachineTranslationConfig {
+            service_url: Some("http://machine-translation:8092".to_string()),
+        };
+        let blocked_missing = MachineTranslator::from_parts(cfg.clone(), None, true);
+        assert_eq!(blocked_missing.capability().status, "blocked");
+        assert_eq!(
+            blocked_missing.capability().reason_code,
+            "translation_auth_not_configured"
+        );
+
+        let blocked_short =
+            MachineTranslator::from_parts(cfg.clone(), Some("short-key".to_string()), true);
+        assert_eq!(blocked_short.capability().status, "blocked");
+
+        let ready_prod = MachineTranslator::from_parts(
+            cfg,
+            Some("0123456789abcdef0123456789abcdef".to_string()),
+            true,
+        );
+        assert_eq!(ready_prod.capability().status, "ready");
+
+        let bad_url = MachineTranslator::from_parts(
+            MachineTranslationConfig {
+                service_url: Some("http://user:pass@machine-translation:8092".to_string()),
+            },
+            Some("0123456789abcdef0123456789abcdef".to_string()),
+            true,
+        );
+        assert_eq!(bad_url.capability().status, "blocked");
+        assert_eq!(
+            bad_url.capability().reason_code,
+            "invalid_translation_service_url"
+        );
+    }
+
+    #[test]
+    fn unprocessable_error_codes_and_circuit_breaker_work() {
+        assert!(matches!(
+            map_unprocessable_body(br#"{"detail":{"code":"too_large"}}"#),
+            MachineTranslationError::TooLarge
+        ));
+        assert!(matches!(
+            map_unprocessable_body(br#"{"detail":{"code":"empty_text"}}"#),
+            MachineTranslationError::EmptyText
+        ));
+        assert!(matches!(
+            map_unprocessable_body(br#"{"detail":{"code":"same_language"}}"#),
+            MachineTranslationError::UnsupportedLanguage
+        ));
+
+        let mut breaker = CircuitBreaker::default();
+        let now = Instant::now();
+        for _ in 0..CIRCUIT_BREAKER_FAILURE_THRESHOLD {
+            breaker.record_failure(now);
+        }
+        assert!(breaker.is_open(now + Duration::from_secs(1)));
+        assert!(!breaker.is_open(now + CIRCUIT_BREAKER_COOLDOWN + Duration::from_secs(1)));
+    }
+
     #[tokio::test]
     async fn unavailable_translator_rejects_without_network() {
-        let translator = MachineTranslator::new(MachineTranslationConfig::default());
+        let translator =
+            MachineTranslator::from_parts(MachineTranslationConfig::default(), None, false);
         let error = translator
             .translate("Befund", Some("de"), "ru")
             .await

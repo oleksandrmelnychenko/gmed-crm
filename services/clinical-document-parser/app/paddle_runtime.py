@@ -5,9 +5,97 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
+import os
+import signal
 import threading
 import time
 from typing import Any
+
+MAX_PADDLE_INPUT_BYTES = int(
+    os.environ.get("PARSER_MAX_PADDLE_INPUT_BYTES", str(64 * 1024 * 1024))
+)
+
+# Explicit non-secret allowlist for the isolated PaddleOCR child process.
+# Parent secrets (DATABASE_URL, MESSAGE_ENCRYPTION_KEYS, API keys, etc.) are
+# scrubbed before importing native C++/Paddle/OpenCV code that decodes untrusted
+# document imagery.
+_WORKER_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONNOUSERSITE",
+        "PYTHONUTF8",
+        "VIRTUAL_ENV",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "PADDLE_PDX_CACHE_HOME",
+        "PADDLE_PDX_MODEL_SOURCE",
+        "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK",
+        "PADDLEX_HOME",
+        "FLAGS_use_mkldnn",
+        "FLAGS_enable_pir_api",
+        "FLAGS_enable_pir_in_executor",
+        "OMP_NUM_THREADS",
+        "OMP_THREAD_LIMIT",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "CPU_NUM",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+    }
+)
+
+
+def _scrub_worker_environment(cpu_threads: int) -> None:
+    """Remove all non-allowlisted environment variables inside the child worker."""
+
+    for key in list(os.environ.keys()):
+        if key not in _WORKER_ENV_ALLOWLIST:
+            os.environ.pop(key, None)
+    bounded_threads = str(max(1, cpu_threads))
+    os.environ["OMP_THREAD_LIMIT"] = bounded_threads
+    os.environ["OMP_NUM_THREADS"] = bounded_threads
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+
+
+def _input_byte_size(image: object) -> int | None:
+    nbytes = getattr(image, "nbytes", None)
+    if isinstance(nbytes, int) and nbytes >= 0:
+        return nbytes
+    if isinstance(image, (bytes, bytearray, memoryview)):
+        return len(image)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +137,17 @@ def _result_payload(result: object) -> dict[str, object]:
 
 def _worker(connection: Connection, options: PaddleRuntimeOptions) -> None:
     try:
+        try:
+            os.umask(0o077)
+        except OSError:
+            pass
+        if hasattr(os, "setsid"):
+            try:
+                os.setsid()
+            except OSError:
+                pass
+        _scrub_worker_environment(options.cpu_threads)
+
         from paddleocr import PaddleOCR
 
         pipeline = PaddleOCR(
@@ -113,6 +212,9 @@ class PaddleProcessRuntime:
     def predict(self, image: object, timeout: float) -> list[dict[str, object]]:
         if timeout <= 0:
             raise TimeoutError("Paddle OCR deadline exhausted")
+        size = _input_byte_size(image)
+        if size is not None and size > MAX_PADDLE_INPUT_BYTES:
+            raise ValueError("Paddle OCR input exceeds byte limit")
         with self._lock:
             now = time.monotonic()
             if self._disabled_until > now:
@@ -214,6 +316,18 @@ class PaddleProcessRuntime:
         with self._lock:
             self._stop()
 
+    @staticmethod
+    def _signal_worker_group(pid: int | None, sig: int) -> None:
+        if pid is None or not hasattr(os, "killpg") or not hasattr(os, "getpgid"):
+            return
+        try:
+            # Only signal the process group if the child became its own leader
+            # via setsid(), preventing accidental signaling of the parent group.
+            if os.getpgid(pid) == pid:
+                os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     def _stop(self) -> None:
         connection = self._connection
         process = self._process
@@ -222,11 +336,15 @@ class PaddleProcessRuntime:
         if connection is not None:
             connection.close()
         if process is not None:
+            pid = getattr(process, "pid", None)
             process.join(timeout=0.5)
             if process.is_alive():
+                self._signal_worker_group(pid, signal.SIGTERM)
                 process.terminate()
                 process.join(timeout=2)
             if process.is_alive():
+                if hasattr(signal, "SIGKILL"):
+                    self._signal_worker_group(pid, signal.SIGKILL)
                 kill = getattr(process, "kill", None)
                 if callable(kill):
                     kill()

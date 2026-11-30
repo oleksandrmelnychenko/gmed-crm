@@ -40,3 +40,17 @@ def test_timeout_terminates_real_worker_and_descendants(monkeypatch, tmp_path):
         assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
 
     asyncio.run(run())
+
+
+def test_sanitized_worker_env_strips_api_key_and_secrets(monkeypatch):
+    from invoice_parser.runner import sanitized_worker_env
+
+    monkeypatch.setenv("INVOICE_PARSER_API_KEY", "super-secret-invoice-key-1234567890123456")
+    monkeypatch.setenv("DATABASE_URL", "postgres://secret@db/gmed")
+    monkeypatch.setenv("PARSER_MAX_PDF_PAGES", "15")
+
+    env = sanitized_worker_env()
+    assert "INVOICE_PARSER_API_KEY" not in env
+    assert "DATABASE_URL" not in env
+    assert env["PARSER_MAX_PDF_PAGES"] == "15"
+    assert env["OMP_THREAD_LIMIT"] == "1"

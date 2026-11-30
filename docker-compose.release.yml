@@ -90,6 +90,8 @@ services:
       GMED_UPLOAD_DIR: "/app/uploads/documents"
       # Uploads are sealed at rest by the backend; the worker opens them read-only.
       MESSAGE_ENCRYPTION_KEYS: "${GMED_MESSAGE_ENCRYPTION_KEYS:?Set GMED_MESSAGE_ENCRYPTION_KEYS in your environment or release env file}"
+      REQUIRE_ENCRYPTED_BLOBS: "${GMED_REQUIRE_ENCRYPTED_BLOBS:-false}"
+      OMP_THREAD_LIMIT: "1"
       PARSER_POLL_SECONDS: "${GMED_PARSER_POLL_SECONDS:-2}"
       PARSER_MAX_FILE_BYTES: "${GMED_PARSER_MAX_FILE_BYTES:-26214400}"
       PARSER_MAX_PDF_PAGES: "${GMED_PARSER_MAX_PDF_PAGES:-80}"
@@ -130,7 +132,13 @@ services:
     networks: [parser-db-internal]
     read_only: true
     tmpfs:
-      - /tmp:size=512m,mode=1777
+      - /tmp:noexec,nosuid,nodev,size=512m,mode=1777
+    healthcheck:
+      test: [CMD, python, -c, "import os, time, sys; st = os.stat('/tmp/gmed-parser-worker.alive'); sys.exit(0 if (time.time() - st.st_mtime) < 600 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     volumes:
       - uploads:/app/uploads:ro
 
@@ -149,12 +157,14 @@ services:
     environment:
       MT_THREADS: "${GMED_MT_THREADS:-2}"
       MT_MAX_LOADED_MODELS: "${GMED_MT_MAX_LOADED_MODELS:-2}"
+      MT_MAX_CONCURRENCY: "${GMED_MT_MAX_CONCURRENCY:-2}"
+      MT_REQUEST_TIMEOUT_SECONDS: "${GMED_MT_REQUEST_TIMEOUT_SECONDS:-160}"
       GMED_ENV: "${GMED_ENV:-}"
       GMED_MT_API_KEY: "${GMED_MT_API_KEY:-}"
     networks: [translation-internal]
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      - /tmp:noexec,nosuid,nodev,size=64m,mode=1777
     restart: unless-stopped
     mem_limit: "${GMED_MT_MEMORY_LIMIT:-2g}"
     cpus: "${GMED_MT_CPUS:-2.0}"

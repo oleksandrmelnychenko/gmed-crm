@@ -330,9 +330,12 @@ upsert_env() {
 upsert_env CADDY_HOSTNAME "$CADDY_HOSTNAME_VALUE"
 upsert_env GMED_CORS_ORIGIN "$GMED_CORS_ORIGIN_VALUE"
 
-# Generate the internal OCR credential on DEV, never in the browser bundle.
+# Generate internal OCR and machine-translation credentials on DEV, never in the browser bundle.
 if ! grep -q '^GMED_INVOICE_PARSER_API_KEY=.' "$STAGING_DIR/release.env"; then
   upsert_env GMED_INVOICE_PARSER_API_KEY "$(openssl rand -hex 32)"
+fi
+if ! grep -q '^GMED_MT_API_KEY=.' "$STAGING_DIR/release.env"; then
+  upsert_env GMED_MT_API_KEY "$(openssl rand -hex 32)"
 fi
 
 required_keys=(

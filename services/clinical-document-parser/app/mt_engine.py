@@ -24,6 +24,7 @@ import os
 import re
 import textwrap
 import threading
+import time
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,12 +34,17 @@ from .mt_models import MODELS  # noqa: F401 - re-exported registry of pinned mod
 
 LANGUAGES = ("de", "ru", "uk", "en")
 MAX_SOURCE_CHARS = 100_000
+MAX_OUTPUT_CHARS = int(os.environ.get("MT_MAX_OUTPUT_CHARS", "300000"))
+MAX_SEGMENTS = int(os.environ.get("MT_MAX_SEGMENTS", "1500"))
+MAX_AUTO_PROTECTED = 300
+MAX_PROTECTED_TERMS = 400
 DEFAULT_BEAM = 4
 RETRY_BEAM = 8
 MAX_SEGMENT_CHARS = 400
 
 _ZLE_TAG = {"ru": ">>rus<<", "uk": ">>ukr<<"}
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
 
 _log = logging.getLogger(__name__)
 
@@ -111,6 +117,15 @@ class TooLarge(TranslationError):
 
 class ModelUnavailable(TranslationError):
     code = "model_unavailable"
+
+
+class TranslationTimeout(TranslationError):
+    code = "translation_timeout"
+
+
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        raise TranslationTimeout()
 
 
 class Backend(Protocol):
@@ -328,8 +343,12 @@ _PLACEHOLDER = re.compile(r"XQ(\d+)(?!\d)")
 
 def clean_protected(protected: list[str] | tuple[str, ...]) -> list[str]:
     """Distinct non-trivial terms, longest first so overlapping terms nest correctly."""
-    terms = {term.strip() for term in protected if term and len(term.strip()) >= 2}
-    return sorted(terms, key=lambda term: (-len(term), term))
+    terms = {
+        _CONTROL_CHARS.sub("", term).strip()
+        for term in protected
+        if term and len(_CONTROL_CHARS.sub("", term).strip()) >= 2
+    }
+    return sorted(terms, key=lambda term: (-len(term), term))[:MAX_PROTECTED_TERMS]
 
 
 def _protected_pattern(protected: list[str]) -> re.Pattern[str] | None:
@@ -572,7 +591,7 @@ def auto_protected(text: str, source_language: str) -> list[str]:
     found = {match.group(1).strip() for match in _TITLED_NAME.finditer(text)}
     found |= {match.group().strip() for match in _STREET.finditer(text)}
     found |= {match.group().strip() for match in _POSTCODE_CITY.finditer(text)}
-    return sorted(found)
+    return sorted(found)[:MAX_AUTO_PROTECTED]
 
 
 def symbol_pattern(symbols: set[str]) -> re.Pattern[str] | None:
@@ -673,6 +692,7 @@ class MTEngine:
         self.glossary = glossary if glossary is not None else Glossary.load(DEFAULT_GLOSSARY_PATH)
         self.routes = routes if routes is not None else parse_model_routes(os.environ.get("MT_MODEL_ROUTES"))
         self._missing_routes: set[str] = set()
+        self._missing_routes_lock = threading.Lock()
 
     def hops(self, source: str, target: str) -> list[Hop]:
         """Baseline route, with a configured model override for a direct pair.
@@ -685,32 +705,41 @@ class MTEngine:
         if model is None or len(hops) != 1:
             return hops
         if not self.backend.available(model):
-            if model not in self._missing_routes:
-                self._missing_routes.add(model)
+            should_warn = False
+            with self._missing_routes_lock:
+                if model not in self._missing_routes:
+                    self._missing_routes.add(model)
+                    should_warn = True
+            if should_warn:
                 _log.warning("MT route %s>%s: model %s unavailable, using baseline %s",
                              source, target, model, hops[0].model)
             return hops
         return [Hop(model, hops[0].tag)]
 
     def translate(self, text: str, source_language: str | None, target_language: str,
-                  protected: list[str] | tuple[str, ...] = ()) -> TranslationResult:
+                  protected: list[str] | tuple[str, ...] = (), *,
+                  deadline: float | None = None) -> TranslationResult:
         if len(text) > MAX_SOURCE_CHARS:
             raise TooLarge()
-        if not text.strip():
+        sanitized = _CONTROL_CHARS.sub("", text)
+        if not sanitized.strip():
             raise EmptyText()
         if target_language not in LANGUAGES or (source_language is not None and source_language not in LANGUAGES):
             raise UnsupportedLanguage()
-        source = source_language or detect_language(text)
+        _check_deadline(deadline)
+        source = source_language or detect_language(sanitized)
         hops = self.hops(source, target_language)
         for hop in hops:
             if not self.backend.available(hop.model):
                 raise ModelUnavailable(hop.model)
 
-        flowed = reflow(text, source, lambda line: self.glossary.is_heading(line, source))
+        flowed = reflow(sanitized, source, lambda line: self.glossary.is_heading(line, source))
         names = clean_protected(list(protected) + auto_protected(flowed, source))
         symbols = symbol_pattern(self._unencodable(hops, flowed))
         layout, segments = plan(flowed, source, target_language, names, self.glossary, symbols)
-        self._translate_segments(segments, hops, names)
+        if len(segments) > MAX_SEGMENTS:
+            raise TooLarge()
+        self._translate_segments(segments, hops, names, deadline=deadline)
         for segment in segments:
             repaired = self.glossary.repair(segment.source, segment.translated or "", target_language)
             segment.translated = _match_initial_case(segment.source, repaired)
@@ -718,7 +747,9 @@ class MTEngine:
             if segment.lower_start and first and first.group(1).isupper() and first.group(2).islower():
                 segment.translated = segment.translated[0].lower() + segment.translated[1:]
         output = "".join(item if isinstance(item, str) else (item.translated or "") for item in layout)
-        return TranslationResult(output, source, len(text), sum(segment.warning for segment in segments))
+        if len(output) > MAX_OUTPUT_CHARS:
+            raise TranslationError("output_too_large")
+        return TranslationResult(output, source, len(sanitized), sum(segment.warning for segment in segments))
 
     def _unencodable(self, hops: list[Hop], text: str) -> set[str]:
         check = getattr(self.backend, "unencodable", None)
@@ -730,19 +761,27 @@ class MTEngine:
         chars = {char for char in text if not char.isspace()}
         return set(check(hops[0].model, chars)) if hops else set()
 
-    def _run(self, hops: list[Hop], texts: list[str], beam_size: int) -> list[str]:
+    def _run(self, hops: list[Hop], texts: list[str], beam_size: int,
+             deadline: float | None = None) -> list[str]:
+        supports_deadline = bool(getattr(self.backend, "_supports_deadline", False))
         for hop in hops:
             if not texts:
                 break
-            texts = self.backend.translate(hop.model, texts, hop.tag, beam_size)
+            _check_deadline(deadline)
+            if supports_deadline:
+                texts = self.backend.translate(hop.model, texts, hop.tag, beam_size, deadline=deadline)  # type: ignore[call-arg]
+            else:
+                texts = self.backend.translate(hop.model, texts, hop.tag, beam_size)
         return texts
 
-    def _translate_segments(self, segments: list[Segment], hops: list[Hop], protected: list[str]) -> None:
+    def _translate_segments(self, segments: list[Segment], hops: list[Hop], protected: list[str],
+                            deadline: float | None = None) -> None:
         pending = segments
         for beam in (DEFAULT_BEAM, RETRY_BEAM):
             if not pending:
                 return
-            outputs = self._run(hops, [segment.masked for segment in pending], beam)
+            _check_deadline(deadline)
+            outputs = self._run(hops, [segment.masked for segment in pending], beam, deadline=deadline)
             failed: list[Segment] = []
             for segment, output in zip(pending, outputs, strict=True):
                 if placeholders_valid(output, len(segment.values)) and not _has_unknown(segment.source, output):
@@ -752,10 +791,11 @@ class MTEngine:
             pending = failed
         if not pending:
             return
+        _check_deadline(deadline)
         # Fallback 1: keep names and glossary terms masked but let the model see
         # the numbers, then copy source number spellings back in order.
         light = [mask(segment.source, protected, segment.terms, numbers=False) for segment in pending]
-        outputs = self._run(hops, [masked for masked, _ in light], DEFAULT_BEAM)
+        outputs = self._run(hops, [masked for masked, _ in light], DEFAULT_BEAM, deadline=deadline)
         remaining: list[Segment] = []
         for segment, (masked, values), output in zip(pending, light, outputs, strict=True):
             segment.warning = True
@@ -765,6 +805,7 @@ class MTEngine:
                 remaining.append(segment)
         if not remaining:
             return
+        _check_deadline(deadline)
         # Fallback 2: only names and unencodable symbols masked; glossary terms
         # go to the model as words (a term placeholder can be what gets dropped).
         verbatim = [
@@ -772,7 +813,7 @@ class MTEngine:
                  [span for span in segment.terms if segment.source[span[0]:span[1]] == span[2]], numbers=False)
             for segment in remaining
         ]
-        outputs = self._run(hops, [masked for masked, _ in verbatim], DEFAULT_BEAM)
+        outputs = self._run(hops, [masked for masked, _ in verbatim], DEFAULT_BEAM, deadline=deadline)
         unmasked: list[Segment] = []
         for segment, (masked, values), output in zip(remaining, verbatim, outputs, strict=True):
             if placeholders_valid(output, len(values)) and not _has_unknown(segment.source, output):
@@ -782,8 +823,9 @@ class MTEngine:
         remaining = unmasked
         if not remaining:
             return
+        _check_deadline(deadline)
         # Fallback 3: fully unmasked translation with the same number repair.
-        outputs = self._run(hops, [segment.source for segment in remaining], DEFAULT_BEAM)
+        outputs = self._run(hops, [segment.source for segment in remaining], DEFAULT_BEAM, deadline=deadline)
         for segment, output in zip(remaining, outputs, strict=True):
             # Never emit the SentencePiece unknown marker or a translated name:
             # keep the (reviewable) source sentence instead.
@@ -914,6 +956,8 @@ class CTranslate2Backend:
     bounded by ``MT_THREADS`` per loaded model.
     """
 
+    _supports_deadline = True
+
     def __init__(self, model_dir: Path | None = None, max_loaded: int | None = None, threads: int | None = None,
                  guard: DecodeGuard | None = None, extra_model_dir: Path | str | None = None) -> None:
         self.model_dir = Path(model_dir or os.environ.get("MT_MODEL_DIR", "/app/mt-models"))
@@ -931,20 +975,52 @@ class CTranslate2Backend:
         self._spm: dict[str, tuple[object, object]] = {}
 
     @staticmethod
-    def _complete(directory: Path) -> bool:
-        return all((directory / name).is_file() for name in ("model.bin", "source.spm", "target.spm"))
+    def _contained(base: Path, candidate: Path) -> bool:
+        try:
+            resolved_base = base.resolve()
+            resolved_candidate = candidate.resolve()
+        except OSError:
+            return False
+        return resolved_candidate.is_relative_to(resolved_base)
+
+    @classmethod
+    def _complete(cls, directory: Path, base: Path | None = None) -> bool:
+        if base is not None and not cls._contained(base, directory):
+            return False
+        for name in ("model.bin", "source.spm", "target.spm"):
+            artifact = directory / name
+            if not artifact.is_file():
+                return False
+            if base is not None and not cls._contained(base, artifact):
+                return False
+        return True
 
     def directory(self, model: str) -> Path:
         """``model_dir/<model>``; ``extra_model_dir/<model>`` only if the former is not installed."""
+        if not _MODEL_NAME.fullmatch(model):
+            raise ModelUnavailable(model)
         primary = self.model_dir / model
-        if self.extra_model_dir is not None and not self._complete(primary) and _MODEL_NAME.fullmatch(model):
+        if self._complete(primary, self.model_dir):
+            return primary
+        if self.extra_model_dir is not None:
             extra = self.extra_model_dir / model
-            if self._complete(extra):
+            if self._complete(extra, self.extra_model_dir):
                 return extra
+        if not self._contained(self.model_dir, primary):
+            raise ModelUnavailable(model)
         return primary
 
     def available(self, model: str) -> bool:
-        return self._complete(self.directory(model))
+        if not _MODEL_NAME.fullmatch(model):
+            return False
+        primary = self.model_dir / model
+        if self._complete(primary, self.model_dir):
+            return True
+        if self.extra_model_dir is not None:
+            extra = self.extra_model_dir / model
+            if self._complete(extra, self.extra_model_dir):
+                return True
+        return False
 
     def _tokenizers(self, model: str) -> tuple[object, object]:
         """SentencePiece models only (small); cached independently of the LRU."""
@@ -1027,9 +1103,11 @@ class CTranslate2Backend:
                 self._loaded.popitem(last=False)
             return entry
 
-    def translate(self, model: str, texts: list[str], tag: str | None, beam_size: int) -> list[str]:
+    def translate(self, model: str, texts: list[str], tag: str | None, beam_size: int, *,
+                  deadline: float | None = None) -> list[str]:
         if not texts:
             return []
+        _check_deadline(deadline)
         translator, source, target, lock = self._get(model)
         prefix = [tag] if tag else []
         # "</s>" is required: without it the tc-big models repeat phrases.
@@ -1038,8 +1116,15 @@ class CTranslate2Backend:
         # decode guard follows each sentence closely.
         order = sorted(range(len(batch)), key=lambda index: len(batch[index]))
         outputs: list[str] = [""] * len(batch)
-        with lock:
+        if deadline is None:
+            lock.acquire()
+        else:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not lock.acquire(timeout=remaining):
+                raise TranslationTimeout()
+        try:
             for start in range(0, len(order), 16):
+                _check_deadline(deadline)
                 indices = order[start:start + 16]
                 chunk = [batch[index] for index in indices]
                 options = self.guard.options(chunk)
@@ -1048,6 +1133,7 @@ class CTranslate2Backend:
                 runaway = [k for k, tokens in enumerate(hypotheses)
                            if self.guard.retries() and self.guard.runaway(tokens, options["max_decoding_length"])]
                 if runaway:
+                    _check_deadline(deadline)
                     again = [chunk[k] for k in runaway]
                     retried = translator.translate_batch(
                         again, beam_size=beam_size, max_batch_size=16, **self.guard.options(again, block_repeats=True),
@@ -1056,6 +1142,8 @@ class CTranslate2Backend:
                         hypotheses[k] = result.hypotheses[0]
                 for index, tokens in zip(indices, hypotheses, strict=True):
                     outputs[index] = target.decode(tokens)
+        finally:
+            lock.release()
         return outputs
 
 

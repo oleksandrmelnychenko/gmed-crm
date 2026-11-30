@@ -18,6 +18,10 @@ def json_default(value):
 
 
 def main() -> int:
+    try:
+        os.umask(0o077)
+    except OSError:
+        pass
     logging.disable(logging.CRITICAL)
     # The service's first image uses the existing CPU OCR implementation.
     os.environ["PARSER_OCR_ENGINE"] = "tesseract"
@@ -27,9 +31,11 @@ def main() -> int:
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     try:
         with contextlib.redirect_stdout(sys.stderr):
+            from PIL import Image
             from .parser import load_templates
             from .document import parse_document
 
+            Image.MAX_IMAGE_PIXELS = max(1, int(os.environ.get("PARSER_MAX_IMAGE_PIXELS", "25000000")))
             templates = load_templates(Path(os.environ.get("INVOICE_PARSER_TEMPLATE_DIR", "templates")))
             maximum = int(os.environ.get("INVOICE_PARSER_MAX_FILE_BYTES", 25 * 1024 * 1024))
             data = sys.stdin.buffer.read(maximum + 1)

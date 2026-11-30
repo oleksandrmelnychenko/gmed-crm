@@ -14,11 +14,18 @@ import unicodedata
 import warnings
 from typing import Any, Literal
 
+# Prevent Tesseract's OpenMP pool from spawning one thread per host CPU core,
+# which causes CPU thrashing and risks exhausting container pids_limit.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 MIN_USEFUL_TEXT_CHARS = 100
 MAX_FILE_BYTES = int(os.environ.get("PARSER_MAX_FILE_BYTES", str(25 * 1024 * 1024)))
 MAX_PDF_PAGES = int(os.environ.get("PARSER_MAX_PDF_PAGES", "80"))
+MAX_PDF_STREAM_BYTES = int(
+    os.environ.get("PARSER_MAX_PDF_STREAM_BYTES", str(32 * 1024 * 1024))
+)
 MAX_IMAGE_PIXELS = int(os.environ.get("PARSER_MAX_IMAGE_PIXELS", "50000000"))
+_DEFAULT_MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 MAX_EXTRACTED_TEXT_CHARS = int(os.environ.get("PARSER_MAX_EXTRACTED_TEXT_CHARS", "500000"))
 PDF_RENDER_SCALE = float(os.environ.get("PARSER_PDF_RENDER_SCALE", "2.5"))
 
@@ -314,12 +321,51 @@ def _extract_from_file(
     )
 
 
+_PYPDF_LIMIT_ATTRS = (
+    "MAX_DECLARED_STREAM_LENGTH",
+    "MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH",
+    "LZW_MAX_OUTPUT_LENGTH",
+    "RUN_LENGTH_MAX_OUTPUT_LENGTH",
+    "ZLIB_MAX_OUTPUT_LENGTH",
+)
+
+
+def _configure_pypdf_stream_limits() -> None:
+    """Bound pypdf stream decompression to mitigate FlateDecode/LZW zip-bombs."""
+
+    try:
+        from pypdf import filters
+    except Exception:
+        return
+    limit = max(1024 * 1024, MAX_PDF_STREAM_BYTES)
+    for name in _PYPDF_LIMIT_ATTRS:
+        if not hasattr(filters, name):
+            continue
+        current = getattr(filters, name)
+        if not isinstance(current, int) or current <= 0 or current > limit:
+            setattr(filters, name, limit)
+
+
+def _configure_pillow_limits() -> None:
+    """Ensure Pillow rejects image decompression bombs before pixel allocation."""
+
+    from PIL import Image
+
+    ceiling = max(1, _DEFAULT_MAX_IMAGE_PIXELS)
+    current = Image.MAX_IMAGE_PIXELS
+    if current is None or (isinstance(current, int) and current > ceiling):
+        Image.MAX_IMAGE_PIXELS = ceiling
+
+
 def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> ExtractionResult:
     from pypdf import PdfReader
 
+    _configure_pypdf_stream_limits()
+    deadline = time.monotonic() + OCR_DOCUMENT_TIMEOUT_SECONDS
     native_pages: list[str] | None = None
     native_qualities: list[_TextQuality] | None = None
     scan_image_hints: list[bool] | None = None
+    native_deadline_hit = False
     try:
         # pypdf is deliberately lenient here. Some scanner-produced PDFs emit
         # recoverable warnings or contain one malformed text layer even though
@@ -334,6 +380,14 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         scan_image_hints = []
         native_chars = 0
         for page_number in range(page_count):
+            if time.monotonic() >= deadline:
+                native_deadline_hit = True
+                remaining_pages = page_count - page_number
+                empty_quality = _assess_text_quality("")
+                native_pages.extend([""] * remaining_pages)
+                native_qualities.extend([empty_quality] * remaining_pages)
+                scan_image_hints.extend([False] * remaining_pages)
+                break
             page = reader.pages[page_number]
             try:
                 with warnings.catch_warnings():
@@ -355,7 +409,7 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         native_qualities = None
         scan_image_hints = None
 
-    if native_pages is not None and native_qualities is not None:
+    if not native_deadline_hit and native_pages is not None and native_qualities is not None:
         reliable = [
             quality.reliable
             and not (
@@ -385,6 +439,7 @@ def _extract_pdf(data: bytes, *, prefer_ocr_for_scan_pdf: bool = False) -> Extra
         native_qualities,
         scan_image_hints,
         prefer_ocr_for_scan_pdf=prefer_ocr_for_scan_pdf,
+        deadline=deadline,
     )
 
 
@@ -425,6 +480,7 @@ def _extract_native_page_text(page: object) -> str:
 def _validate_pdf_page_count(data: bytes) -> int:
     from pypdf import PdfReader
 
+    _configure_pypdf_stream_limits()
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -460,6 +516,7 @@ def _ocr_weak_pdf_pages(
     scan_image_hints: list[bool] | None,
     *,
     prefer_ocr_for_scan_pdf: bool = False,
+    deadline: float | None = None,
 ) -> ExtractionResult:
     import pypdfium2 as pdfium
 
@@ -482,7 +539,8 @@ def _ocr_weak_pdf_pages(
     extracted_pages: list[str] = []
     page_metadata: list[PageExtractionMetadata] = []
     extracted_chars = 0
-    deadline = time.monotonic() + OCR_DOCUMENT_TIMEOUT_SECONDS
+    if deadline is None:
+        deadline = time.monotonic() + OCR_DOCUMENT_TIMEOUT_SECONDS
     try:
         _check_pdf_page_limit(page_count)
         for page_number in range(page_count):
@@ -615,10 +673,16 @@ def _ocr_weak_pdf_pages(
 def _ocr_image(data: bytes, deadline: float) -> _OcrOutcome:
     from PIL import Image
 
-    image = Image.open(BytesIO(data))
+    _configure_pillow_limits()
+    try:
+        image = Image.open(BytesIO(data))
+    except Image.DecompressionBombError as exc:
+        raise _ImagePixelLimitExceeded("Image exceeds the parser pixel limit") from exc
     try:
         _check_image_size(image.width, image.height)
         return _ocr_pil_image(image, deadline, "")
+    except Image.DecompressionBombError as exc:
+        raise _ImagePixelLimitExceeded("Image exceeds the parser pixel limit") from exc
     finally:
         image.close()
 
@@ -1084,6 +1148,22 @@ def _get_paddle_runtime() -> object:
                 cooldown_seconds=PADDLE_COOLDOWN_SECONDS,
             )
         return _PADDLE_RUNTIME
+
+
+def close_paddle_runtime() -> None:
+    """Terminate and release the isolated PaddleOCR worker process, if running."""
+
+    global _PADDLE_RUNTIME
+    with _PADDLE_RUNTIME_LOCK:
+        runtime = _PADDLE_RUNTIME
+        _PADDLE_RUNTIME = None
+    if runtime is not None:
+        close = getattr(runtime, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
 
 
 def _run_paddle(image: object, deadline: float) -> _OcrOutcome:

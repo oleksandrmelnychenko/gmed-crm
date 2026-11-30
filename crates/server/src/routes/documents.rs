@@ -6707,6 +6707,8 @@ async fn extract_text_from_image_bytes_tesseract(
         let mut command = tokio::process::Command::new(executable);
         command
             .env("OMP_THREAD_LIMIT", "1")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .arg(&temp_path)
             .arg("stdout")
             .arg("--oem")
@@ -6751,6 +6753,9 @@ async fn extract_text_from_image_bytes_tesseract(
 /// Scanned PDFs carry no text layer; OCR is bounded to the first pages so a
 /// long scan cannot pin the OCR workers.
 const MAX_SCANNED_PDF_OCR_PAGES: u32 = 15;
+/// Hard ceiling across rasterization + all pages of one scanned PDF so a
+/// 15-page scan cannot hold OCR workers for 15 * per-page-timeout seconds.
+const MAX_SCANNED_PDF_OCR_DURATION: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Rasterize a scanned PDF with `pdftoppm` (poppler-utils) and OCR each page
 /// with tesseract. `Ok(None)` means no readable text; the rasterizer being
@@ -6779,23 +6784,42 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
         .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
 
     let timeout = document_ocr_timeout();
+    let doc_budget = timeout
+        .saturating_mul(3)
+        .min(MAX_SCANNED_PDF_OCR_DURATION)
+        .max(timeout);
+    let doc_deadline = tokio::time::Instant::now() + doc_budget;
+
     // Gate pdftoppm behind the OCR concurrency semaphore, then release the permit
     // before per-page tesseract calls (which re-acquire it) to avoid self-deadlock.
     {
-        let _permit = match tokio::time::timeout(timeout, document_ocr_semaphore().acquire()).await
-        {
-            Ok(Ok(permit)) => permit,
-            Ok(Err(_)) => return Err(IMAGE_OCR_UNAVAILABLE_MESSAGE),
-            Err(_) => {
-                tracing::warn!(
-                    timeout_secs = timeout.as_secs(),
-                    "pdftoppm OCR concurrency queue timed out"
-                );
-                return Err(IMAGE_OCR_FAILED_MESSAGE);
-            }
-        };
+        let remaining = doc_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(IMAGE_OCR_FAILED_MESSAGE);
+        }
+        let step_budget = remaining.min(timeout);
+        let _permit =
+            match tokio::time::timeout(step_budget, document_ocr_semaphore().acquire()).await {
+                Ok(Ok(permit)) => permit,
+                Ok(Err(_)) => return Err(IMAGE_OCR_UNAVAILABLE_MESSAGE),
+                Err(_) => {
+                    tracing::warn!(
+                        timeout_secs = step_budget.as_secs(),
+                        "pdftoppm OCR concurrency queue timed out"
+                    );
+                    return Err(IMAGE_OCR_FAILED_MESSAGE);
+                }
+            };
+        let remaining_after_wait = doc_deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .min(timeout);
+        if remaining_after_wait.is_zero() {
+            return Err(IMAGE_OCR_FAILED_MESSAGE);
+        }
         let mut command = tokio::process::Command::new("pdftoppm");
         command
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .arg("-r")
             .arg("300")
             .arg("-scale-to")
@@ -6809,7 +6833,7 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
             .arg(&pdf_path)
             .arg(work_dir.join("page"))
             .kill_on_drop(true);
-        match tokio::time::timeout(timeout, command.output()).await {
+        match tokio::time::timeout(remaining_after_wait, command.output()).await {
             Ok(Ok(output)) if output.status.success() => {}
             Ok(Ok(_)) => return Err(IMAGE_OCR_FAILED_MESSAGE),
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -6820,7 +6844,10 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
                 return Err(IMAGE_OCR_FAILED_MESSAGE);
             }
             Err(_) => {
-                tracing::warn!(timeout_secs = timeout.as_secs(), "pdftoppm timed out");
+                tracing::warn!(
+                    timeout_secs = remaining_after_wait.as_secs(),
+                    "pdftoppm timed out"
+                );
                 return Err(IMAGE_OCR_FAILED_MESSAGE);
             }
         }
@@ -6845,13 +6872,33 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
 
     let mut page_texts = Vec::new();
     for page in pages {
+        let remaining = doc_deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            tracing::warn!(
+                extracted_pages = page_texts.len(),
+                "scanned PDF OCR hit shared document deadline"
+            );
+            break;
+        }
         let image = tokio::fs::read(&page)
             .await
             .map_err(|_| IMAGE_OCR_FAILED_MESSAGE)?;
-        if let Some(text) =
-            extract_text_from_image_bytes_tesseract(&image, Some("page.png")).await?
+        match tokio::time::timeout(
+            remaining,
+            extract_text_from_image_bytes_tesseract(&image, Some("page.png")),
+        )
+        .await
         {
-            page_texts.push(text);
+            Ok(Ok(Some(text))) => page_texts.push(text),
+            Ok(Ok(None)) => {}
+            Ok(Err(err)) => return Err(err),
+            Err(_) => {
+                tracing::warn!(
+                    extracted_pages = page_texts.len(),
+                    "scanned PDF OCR page hit shared document deadline"
+                );
+                break;
+            }
         }
     }
     Ok(normalize_extracted_text(&page_texts.join("\n\n")))
@@ -36233,6 +36280,51 @@ async fn get_document_machine_translation_capability(
     Json(json!(state.machine_translation.capability())).into_response()
 }
 
+const DOCUMENT_MT_RATE_LIMIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+const DOCUMENT_MT_USER_PER_MIN: usize = 10;
+const DOCUMENT_MT_MAX_BUCKETS: usize = 2048;
+const DOCUMENT_MT_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+static DOCUMENT_MT_RATE_LIMITS: std::sync::OnceLock<
+    std::sync::Mutex<
+        std::collections::HashMap<Uuid, std::collections::VecDeque<std::time::Instant>>,
+    >,
+> = std::sync::OnceLock::new();
+static DOCUMENT_MT_SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+
+fn check_document_mt_rate_limit(user_id: Uuid) -> bool {
+    let now = std::time::Instant::now();
+    let Ok(mut buckets) = DOCUMENT_MT_RATE_LIMITS.get_or_init(Default::default).lock() else {
+        return true;
+    };
+    if buckets.len() >= DOCUMENT_MT_MAX_BUCKETS {
+        buckets.retain(|_, entries| {
+            entries.retain(|ts| now.duration_since(*ts) < DOCUMENT_MT_RATE_LIMIT_WINDOW);
+            !entries.is_empty()
+        });
+    }
+    let entries = buckets.entry(user_id).or_default();
+    while entries
+        .front()
+        .is_some_and(|ts| now.duration_since(*ts) >= DOCUMENT_MT_RATE_LIMIT_WINDOW)
+    {
+        entries.pop_front();
+    }
+    if entries.len() >= DOCUMENT_MT_USER_PER_MIN {
+        return false;
+    }
+    entries.push_back(now);
+    true
+}
+
+fn mt_no_store_headers() -> [(axum::http::header::HeaderName, &'static str); 3] {
+    [
+        (axum::http::header::CACHE_CONTROL, "private, no-store"),
+        (axum::http::header::PRAGMA, "no-cache"),
+        (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ]
+}
+
 /// Produce a machine-translation draft for a translation request. The draft
 /// is returned to the workspace and never stored by this endpoint: the
 /// interpreter reviews it and saves through the regular update flow, which
@@ -36255,6 +36347,13 @@ async fn create_document_translation_machine_draft(
         Role::Concierge,
     ]) {
         return resp;
+    }
+
+    if !check_document_mt_rate_limit(auth.user_id) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many machine translation draft requests; try again shortly",
+        );
     }
 
     let request_row = match sqlx::query(
@@ -36403,6 +36502,29 @@ async fn create_document_translation_machine_draft(
         );
     }
 
+    let _mt_permit = match tokio::time::timeout(
+        DOCUMENT_MT_SLOT_WAIT,
+        DOCUMENT_MT_SLOTS
+            .get_or_init(|| tokio::sync::Semaphore::new(2))
+            .acquire(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => {
+            return err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Machine translation is unavailable on this server",
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "The machine translation service is busy; try again later",
+            );
+        }
+    };
+
     let request_document_id = request_row
         .try_get::<Uuid, _>("document_id")
         .unwrap_or_else(|_| Uuid::nil());
@@ -36438,7 +36560,17 @@ async fn create_document_translation_machine_draft(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Source text is too long for a machine translation draft",
                 ),
-                MachineTranslationError::UpstreamStatus(429 | 503) => (
+                MachineTranslationError::Busy | MachineTranslationError::UpstreamStatus(429) => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "The machine translation service is busy; try again later",
+                ),
+                MachineTranslationError::Timeout | MachineTranslationError::UpstreamStatus(504) => {
+                    (
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "The machine translation request timed out; try again or split the text",
+                    )
+                }
+                MachineTranslationError::UpstreamStatus(503) => (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "The machine translation service is busy; try again later",
                 ),
@@ -36466,15 +36598,18 @@ async fn create_document_translation_machine_draft(
         }),
     ));
 
-    Json(json!({
-        "provider": capability.provider,
-        "source_language": source_language,
-        "detected_source_language": translation.detected_source_language,
-        "target_language": target_language,
-        "characters": translation.characters,
-        "translated_text": translation.text,
-    }))
-    .into_response()
+    (
+        mt_no_store_headers(),
+        Json(json!({
+            "provider": capability.provider,
+            "source_language": source_language,
+            "detected_source_language": translation.detected_source_language,
+            "target_language": target_language,
+            "characters": translation.characters,
+            "translated_text": translation.text,
+        })),
+    )
+        .into_response()
 }
 
 const MAX_DOCUMENT_TRANSLATION_TEXT_CHARS: usize = 300_000;
@@ -36682,6 +36817,12 @@ async fn preview_document_translation(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    if !check_document_mt_rate_limit(auth.user_id) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many machine translation draft requests; try again shortly",
+        );
+    }
     let capability = state.machine_translation.capability();
     if !capability.external_calls_enabled {
         return err(
@@ -36728,6 +36869,29 @@ async fn preview_document_translation(
         );
     }
 
+    let _mt_permit = match tokio::time::timeout(
+        DOCUMENT_MT_SLOT_WAIT,
+        DOCUMENT_MT_SLOTS
+            .get_or_init(|| tokio::sync::Semaphore::new(2))
+            .acquire(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => {
+            return err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Machine translation is unavailable on this server",
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "The machine translation service is busy; try again later",
+            );
+        }
+    };
+
     let protected = document_translation_protected_terms(&state, id).await;
     let translation = match state
         .machine_translation
@@ -36750,7 +36914,17 @@ async fn preview_document_translation(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "The document text cannot be sent for machine translation",
                 ),
-                MachineTranslationError::UpstreamStatus(429 | 503) => (
+                MachineTranslationError::Busy | MachineTranslationError::UpstreamStatus(429) => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "The machine translation service is busy; try again later",
+                ),
+                MachineTranslationError::Timeout | MachineTranslationError::UpstreamStatus(504) => {
+                    (
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "The machine translation request timed out; try again or split the text",
+                    )
+                }
+                MachineTranslationError::UpstreamStatus(503) => (
                     StatusCode::SERVICE_UNAVAILABLE,
                     "The machine translation service is busy; try again later",
                 ),
@@ -36781,16 +36955,19 @@ async fn preview_document_translation(
         }),
     ));
 
-    Json(json!({
-        "provider": capability.provider,
-        "source_language": source_language,
-        "detected_source_language": translation.detected_source_language,
-        "target_language": target_language,
-        "characters": translation.characters,
-        "source_text": source_text,
-        "translated_text": translation.text,
-    }))
-    .into_response()
+    (
+        mt_no_store_headers(),
+        Json(json!({
+            "provider": capability.provider,
+            "source_language": source_language,
+            "detected_source_language": translation.detected_source_language,
+            "target_language": target_language,
+            "characters": translation.characters,
+            "source_text": source_text,
+            "translated_text": translation.text,
+        })),
+    )
+        .into_response()
 }
 
 /// Save a reviewed translation as a child of the source document and create

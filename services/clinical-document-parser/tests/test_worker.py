@@ -553,6 +553,58 @@ class WorkerHardeningTest(unittest.TestCase):
         self.assertNotIn("Arterielle Hypertonie", logged)
         self.assertNotIn("candidate-1", logged)
 
+    def test_read_sealed_document_rejects_traversal_and_unsafe_keys(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "valid.pdf").write_bytes(b"%PDF-1.4\n")
+            subdir = root / "sub"
+            subdir.mkdir()
+            (subdir / "nested.pdf").write_bytes(b"%PDF-1.4\n")
+
+            with patch.object(worker, "UPLOAD_DIR", root):
+                self.assertEqual(worker._read_sealed_document("valid.pdf"), b"%PDF-1.4\n")
+                for bad_key in ("", ".", "..", "../valid.pdf", "sub/nested.pdf", "a\\b.pdf", "a\x00.pdf", "C:evil.pdf", "sub"):
+                    with self.assertRaises(RuntimeError, msg=f"expected rejection for {bad_key!r}"):
+                        worker._read_sealed_document(bad_key)
+
+    def test_read_sealed_document_rejects_symlink(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "uploads"
+            root.mkdir()
+            outside = Path(tmp) / "secret.txt"
+            outside.write_bytes(b"secret")
+            link = root / "link.pdf"
+            try:
+                os.symlink(outside, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable in current environment")
+
+            with patch.object(worker, "UPLOAD_DIR", root):
+                with self.assertRaises(RuntimeError):
+                    worker._read_sealed_document("link.pdf")
+
+    def test_validate_startup_config_rejects_malformed_or_missing_required_keys(self) -> None:
+        import os
+
+        with patch.dict(os.environ, {"MESSAGE_ENCRYPTION_KEYS": "broken-entry"}, clear=False):
+            with self.assertRaises(ValueError):
+                worker._validate_startup_config()
+
+        with patch.dict(
+            os.environ,
+            {"MESSAGE_ENCRYPTION_KEYS": "", "REQUIRE_ENCRYPTED_BLOBS": "true"},
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                worker._validate_startup_config()
+
 
 def sample_draft() -> dict:
     return {

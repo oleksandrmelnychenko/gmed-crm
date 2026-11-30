@@ -1047,6 +1047,35 @@ class ExtractionLimitsTest(unittest.TestCase):
 
         rendered_page.render.assert_not_called()
 
+    def test_decompression_bomb_maps_to_pixel_limit_error(self) -> None:
+        from PIL import Image
+        import app.extraction as extraction_mod
+
+        with patch.object(
+            Image,
+            "open",
+            side_effect=Image.DecompressionBombError("bomb"),
+        ):
+            with self.assertRaisesRegex(ValueError, "pixel limit"):
+                extraction_mod._ocr_image(b"\x89PNG\r\n\x1a\n", deadline=9e9)
+
+    def test_configure_pypdf_stream_limits_caps_filters_without_loosening(self) -> None:
+        import app.extraction as extraction_mod
+
+        fake_filters = SimpleNamespace(
+            MAX_DECLARED_STREAM_LENGTH=1024 * 1024 * 1024,
+            ZLIB_MAX_OUTPUT_LENGTH=2 * 1024 * 1024,
+            LZW_MAX_OUTPUT_LENGTH=None,
+        )
+        fake_pypdf = SimpleNamespace(filters=fake_filters)
+        with patch.dict(sys.modules, {"pypdf": fake_pypdf}):
+            with patch.object(extraction_mod, "MAX_PDF_STREAM_BYTES", 8 * 1024 * 1024):
+                extraction_mod._configure_pypdf_stream_limits()
+
+        self.assertEqual(fake_filters.MAX_DECLARED_STREAM_LENGTH, 8 * 1024 * 1024)
+        self.assertEqual(fake_filters.ZLIB_MAX_OUTPUT_LENGTH, 2 * 1024 * 1024)
+        self.assertEqual(fake_filters.LZW_MAX_OUTPUT_LENGTH, 8 * 1024 * 1024)
+
 
 class FakeNativePage:
     def __init__(self, text: str) -> None:

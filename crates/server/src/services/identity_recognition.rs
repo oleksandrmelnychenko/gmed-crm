@@ -11,15 +11,21 @@
 //! proposal (see [`crate::services::mrz`]).
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::NaiveDate;
+use tokio::io::AsyncReadExt as _;
 use uuid::Uuid;
 
 use crate::routes::documents::{create_private_ocr_temp_file, document_ocr_semaphore};
 use crate::services::identity_visual::{self, VisualData, Word};
 use crate::services::mrz::{self, MrzData};
 
+/// Maximum input scan size accepted for local identity OCR.
+const MAX_IDENTITY_OCR_BYTES: usize = 25 * 1024 * 1024;
+/// Maximum stdout bytes accepted from `tesseract` / `pdftoppm`.
+const MAX_OCR_STDOUT_BYTES: usize = 4 * 1024 * 1024;
 /// The pages of a PDF that are looked at: the data page is the first or second.
 const MAX_PDF_PAGES: u32 = 3;
 /// The whole run of one file, all pages and passes.
@@ -92,19 +98,53 @@ async fn run(
     if remaining.is_zero() {
         return Err(RecognitionError::Failed);
     }
-    command.kill_on_drop(true);
-    match tokio::time::timeout(remaining, command.output()).await {
-        Ok(Ok(output)) if output.status.success() => Ok(Some(output.stdout)),
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(RecognitionError::Unavailable);
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, tool, "identity recognition tool failed to start");
+            return Err(RecognitionError::Failed);
+        }
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill().await;
+        return Err(RecognitionError::Failed);
+    };
+    let read_and_wait = async {
+        let mut buf = Vec::new();
+        let mut limited = stdout.take((MAX_OCR_STDOUT_BYTES as u64) + 1);
+        limited.read_to_end(&mut buf).await?;
+        if buf.len() > MAX_OCR_STDOUT_BYTES {
+            let _ = child.kill().await;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "ocr stdout exceeded limit",
+            ));
+        }
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((status, buf))
+    };
+    match tokio::time::timeout(remaining, read_and_wait).await {
+        Ok(Ok((status, buf))) if status.success() => Ok(Some(buf)),
         // The tool refused this input or this mode: the next pass may do.
         Ok(Ok(_)) => Ok(None),
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(RecognitionError::Unavailable)
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+            tracing::warn!(tool, "identity recognition output exceeded byte limit");
+            Err(RecognitionError::Failed)
         }
         Ok(Err(error)) => {
-            tracing::warn!(error = %error, tool, "identity recognition tool failed to start");
+            tracing::warn!(error = %error, tool, "identity recognition tool failed");
             Err(RecognitionError::Failed)
         }
         Err(_) => {
+            let _ = child.kill().await;
             tracing::warn!(tool, "identity recognition timed out");
             Err(RecognitionError::Failed)
         }
@@ -326,6 +366,9 @@ pub(crate) async fn recognize(
     bytes: &[u8],
     today: NaiveDate,
 ) -> Result<Option<MrzData>, RecognitionError> {
+    if bytes.is_empty() || bytes.len() > MAX_IDENTITY_OCR_BYTES {
+        return Err(RecognitionError::UnsupportedFile);
+    }
     let extension = file_extension(bytes).ok_or(RecognitionError::UnsupportedFile)?;
     let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
     let _permit = tokio::time::timeout(RUN_TIMEOUT, document_ocr_semaphore().acquire())
@@ -371,6 +414,21 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
         assert_eq!(
             recognize(b"plain text", today).await,
+            Err(RecognitionError::UnsupportedFile)
+        );
+        assert_eq!(
+            recognize(b"", today).await,
+            Err(RecognitionError::UnsupportedFile)
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_file_is_refused_before_any_tool_runs() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
+        let mut huge = vec![0u8; MAX_IDENTITY_OCR_BYTES + 1];
+        huge[..5].copy_from_slice(b"%PDF-");
+        assert_eq!(
+            recognize(&huge, today).await,
             Err(RecognitionError::UnsupportedFile)
         );
     }

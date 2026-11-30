@@ -95,3 +95,14 @@ def test_worker_error_is_redacted(monkeypatch):
 def test_missing_service_key_prevents_startup():
     with pytest.raises(ValueError):
         Settings("")
+
+
+def test_openapi_docs_disabled_and_security_headers_present():
+    with TestClient(create_app(Settings(KEY))) as client:
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.headers["cache-control"] == "no-store"
+        assert health.headers["x-content-type-options"] == "nosniff"
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404

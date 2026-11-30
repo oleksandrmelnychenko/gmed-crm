@@ -11,12 +11,28 @@ from .translation import MAX_TRANSLATION_CHARS, MAX_TRANSLATION_OUTPUT_CHARS, cl
 from .rules import load_rules
 from .translation_segments import reflow_translation_text, repair_medical_term_renderings, repair_untranslated_terms, restore_decimal_spelling, sentence_chunks
 
+MAX_CACHE_ENTRIES = 2000
+
+
+def _validated_model_file(base: Path, *parts: str) -> Path:
+    resolved_base = base.resolve()
+    target = (resolved_base.joinpath(*parts)).resolve()
+    if not target.is_relative_to(resolved_base):
+        raise ValueError("Invalid translation model path")
+    return target
+
 
 def translate_payload(payload: dict, model_path: Path) -> dict:
     import ctranslate2
     import sentencepiece
 
-    metadata = json.loads((model_path / "metadata.json").read_text(encoding="utf-8"))
+    resolved_model_dir = model_path.resolve()
+    if not resolved_model_dir.is_dir():
+        raise ValueError("Unexpected translation model")
+    metadata_path = _validated_model_file(resolved_model_dir, "metadata.json")
+    spm_path = _validated_model_file(resolved_model_dir, "sentencepiece.model")
+    ct2_dir = _validated_model_file(resolved_model_dir, "model")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     # Default: pin Argos EN->DE package_version 1.3 (production).
     # Optional escape hatch for side packages under training/en-de/out/... :
     #   PARSER_TRANSLATION_ALLOW_NONPINNED_MODEL=1
@@ -28,8 +44,8 @@ def translate_payload(payload: dict, model_path: Path) -> dict:
     }
     if not allow_nonpinned and metadata.get("package_version") != "1.3":
         raise ValueError("Unexpected translation model")
-    tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(model_path / "sentencepiece.model"))
-    engine = ctranslate2.Translator(str(model_path / "model"), device="cpu", compute_type="int8",
+    tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(spm_path))
+    engine = ctranslate2.Translator(str(ct2_dir), device="cpu", compute_type="int8",
                                    inter_threads=1, intra_threads=2)
     cache: dict[str, str] = {}
     headings = {key.casefold(): value for key, value in load_rules()["translation_headings"].items()}
@@ -82,13 +98,16 @@ def translate_payload(payload: dict, model_path: Path) -> dict:
             if re.match(r"(?:Dr\.|Prof\.|Tel\.|Fax\s*[:.]|E-Mail\s*:|/<Dr\.)", piece.strip()) or "@" in piece:
                 output.append(piece)
                 continue
-            if piece not in cache:
+            cached = cache.get(piece)
+            if cached is None:
                 chunks = sentence_chunks(piece)
-                cache[piece] = " ".join(
+                cached = " ".join(
                     translate_sentence(chunk, value)
                     for chunk, value in zip(chunks, infer(chunks), strict=True)
                 )
-            output.append(cache[piece])
+                if len(cache) < MAX_CACHE_ENTRIES:
+                    cache[piece] = cached
+            output.append(cached)
         return "".join(output)
 
     result = {"text": translate(payload["text"]),
@@ -99,6 +118,10 @@ def translate_payload(payload: dict, model_path: Path) -> dict:
 
 
 def main() -> None:
+    try:
+        os.umask(0o077)
+    except OSError:
+        pass
     # Do not print traceback or model diagnostics into the clinical job log.
     request = sys.stdin.read(MAX_TRANSLATION_CHARS * 6 + 100_000)
     payload = json.loads(request)

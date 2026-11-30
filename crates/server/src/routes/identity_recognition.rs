@@ -17,15 +17,23 @@
 //! * The reading is recorded like a download (who had which scan read, and
 //!   whether the check digits held), without any value of the document.
 
+use std::{
+    collections::{HashMap, VecDeque},
+    net::SocketAddr,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Extension, Path, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
 use serde_json::{Value, json};
 use sqlx::Row;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::audit;
@@ -36,6 +44,20 @@ use crate::routes::lead_representatives;
 use crate::services::identity_recognition::{self, RecognitionError};
 use crate::services::mrz::MrzData;
 use crate::state::AppState;
+
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_STAFF_USER_PER_MIN: usize = 20;
+const RATE_LIMIT_STAFF_IP_PER_MIN: usize = 40;
+const RATE_LIMIT_CABINET_USER_PER_MIN: usize = 8;
+const RATE_LIMIT_CABINET_IP_PER_MIN: usize = 15;
+const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
+const CABINET_OCR_WAIT: Duration = Duration::from_secs(10);
+
+type RateLimitBuckets = Mutex<HashMap<String, VecDeque<Instant>>>;
+static RATE_LIMITS: OnceLock<RateLimitBuckets> = OnceLock::new();
+/// Keep cabinet identity OCR bounded to one concurrent run so portal traffic
+/// cannot starve staff document OCR workers.
+static CABINET_IDENTITY_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -49,9 +71,42 @@ pub fn router() -> Router<AppState> {
         )
 }
 
+fn no_store_headers() -> [(header::HeaderName, &'static str); 3] {
+    [
+        (header::CACHE_CONTROL, "private, no-store"),
+        (header::PRAGMA, "no-cache"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ]
+}
+
+fn check_rate_limit(key: &str, max_requests: usize, now: Instant) -> bool {
+    let Ok(mut buckets) = RATE_LIMITS.get_or_init(Default::default).lock() else {
+        return true;
+    };
+    if buckets.len() >= RATE_LIMIT_MAX_BUCKETS {
+        buckets.retain(|_, entries| {
+            entries.retain(|ts| now.duration_since(*ts) < RATE_LIMIT_WINDOW);
+            !entries.is_empty()
+        });
+    }
+    let entries = buckets.entry(key.to_string()).or_default();
+    while entries
+        .front()
+        .is_some_and(|ts| now.duration_since(*ts) >= RATE_LIMIT_WINDOW)
+    {
+        entries.pop_front();
+    }
+    if entries.len() >= max_requests {
+        return false;
+    }
+    entries.push_back(now);
+    true
+}
+
 fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (
         status,
+        no_store_headers(),
         Json(json!({ "error": code, "code": code, "message": message })),
     )
         .into_response()
@@ -128,8 +183,37 @@ pub(crate) fn recognition_json(found: Option<&MrzData>) -> Value {
 async fn recognize_identity_document(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(id): Path<Uuid>,
 ) -> Response {
+    let now = Instant::now();
+    if !check_rate_limit(
+        &format!("staff:user:{}", auth.user_id),
+        RATE_LIMIT_STAFF_USER_PER_MIN,
+        now,
+    ) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_exceeded",
+            "Too many identity recognition requests; try again shortly",
+        );
+    }
+    if let Some(ip) =
+        crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()))
+        && !check_rate_limit(
+            &format!("staff:ip:{}", ip.to_canonical()),
+            RATE_LIMIT_STAFF_IP_PER_MIN,
+            now,
+        )
+    {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_exceeded",
+            "Too many identity recognition requests; try again shortly",
+        );
+    }
+
     let StaffDocumentCopy { row, data, .. } =
         match load_staff_document_copy(&state, &auth, id).await {
             Ok(copy) => copy,
@@ -179,7 +263,7 @@ async fn recognize_identity_document(
         );
     }
 
-    Json(recognition_json(found.as_ref())).into_response()
+    (no_store_headers(), Json(recognition_json(found.as_ref()))).into_response()
 }
 
 /// The cabinet: a copy of the identity document of the lead or of a person
@@ -189,10 +273,38 @@ async fn recognize_identity_document(
 async fn recognize_my_identity_document(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path((lead_id, document_id)): Path<(Uuid, Uuid)>,
 ) -> Response {
     if let Err(response) = intake::require_cabinet_editor(&auth) {
         return response;
+    }
+    let now = Instant::now();
+    if !check_rate_limit(
+        &format!("cabinet:user:{}", auth.user_id),
+        RATE_LIMIT_CABINET_USER_PER_MIN,
+        now,
+    ) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_exceeded",
+            "Too many identity recognition requests; try again shortly",
+        );
+    }
+    if let Some(ip) =
+        crate::rate_limit::effective_client_ip(&headers, peer.map(|Extension(c)| c.0.ip()))
+        && !check_rate_limit(
+            &format!("cabinet:ip:{}", ip.to_canonical()),
+            RATE_LIMIT_CABINET_IP_PER_MIN,
+            now,
+        )
+    {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_exceeded",
+            "Too many identity recognition requests; try again shortly",
+        );
     }
     let not_found = || error(StatusCode::NOT_FOUND, "not_found", "Document not found");
     match intake::my_lead_access(&state, lead_id, auth.user_id).await {
@@ -255,6 +367,25 @@ async fn recognize_my_identity_document(
         return not_found();
     };
 
+    let _cabinet_permit = match tokio::time::timeout(
+        CABINET_OCR_WAIT,
+        CABINET_IDENTITY_SLOTS
+            .get_or_init(|| Semaphore::new(1))
+            .acquire(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => return recognition_error_response(RecognitionError::Unavailable),
+        Err(_) => {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "recognition_busy",
+                "Document recognition is busy; try again shortly",
+            );
+        }
+    };
+
     let found = match identity_recognition::recognize(&data, crate::app_time::today()).await {
         Ok(found) => found,
         Err(error_kind) => {
@@ -280,7 +411,7 @@ async fn recognize_my_identity_document(
     if let Err(error_value) = recorded {
         return intake::internal(error_value, "record cabinet identity recognition");
     }
-    Json(recognition_json(found.as_ref())).into_response()
+    (no_store_headers(), Json(recognition_json(found.as_ref()))).into_response()
 }
 
 /// The stored file of a representative's identity copy that the request's

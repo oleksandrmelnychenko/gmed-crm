@@ -43,7 +43,9 @@ ARG GMED_RUNTIME_GID=101
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
-    FLAGS_use_mkldnn=0
+    FLAGS_use_mkldnn=0 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1
 
 RUN echo "security-refresh=${DEBIAN_SECURITY_REFRESH}" >/dev/null \
     && apt-get update \

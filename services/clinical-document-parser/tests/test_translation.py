@@ -144,3 +144,24 @@ def test_local_model_does_not_drop_second_sentence_of_recommendation():
     value = result.translation.candidate_values[draft.candidates[0].id]
     assert "6 Wochen" in value
     assert "Behandlung" in value
+
+
+def test_translation_subprocess_strips_parent_secrets(monkeypatch, tmp_path):
+    mock_model(monkeypatch, tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgres://secret@db/gmed")
+    monkeypatch.setenv("MESSAGE_ENCRYPTION_KEYS", "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+    monkeypatch.setenv("GMED_PARSER_API_KEY", "secret-parser-key")
+    captured_env = {}
+
+    def run(command, **kwargs):
+        captured_env.update(kwargs["env"])
+        raise subprocess.CalledProcessError(1, "model")
+
+    monkeypatch.setattr(translation.subprocess, "run", run)
+    translation.with_german_translation(english_draft())
+
+    assert "OMP_THREAD_LIMIT" not in captured_env
+    assert captured_env["OMP_NUM_THREADS"] == "2"
+    assert "DATABASE_URL" not in captured_env
+    assert "MESSAGE_ENCRYPTION_KEYS" not in captured_env
+    assert "GMED_PARSER_API_KEY" not in captured_env

@@ -645,3 +645,52 @@ def test_extra_model_dir_from_environment(tmp_path, monkeypatch):
     assert backend.directory("zle-de-ft") == ft
     monkeypatch.delenv("MT_EXTRA_MODEL_DIR")
     assert CTranslate2Backend(tmp_path / "main", guard=DecodeGuard()).extra_model_dir is None
+
+
+def test_cooperative_deadline_raises_translation_timeout():
+    import time
+    from app.mt_engine import TranslationTimeout
+
+    with pytest.raises(TranslationTimeout):
+        engine().translate("Guten Tag.", "de", "uk", deadline=time.monotonic() - 1.0)
+
+
+def test_segment_count_limit_rejects_pathological_fragmented_input(monkeypatch):
+    import app.mt_engine as mt_mod
+    from app.mt_engine import TooLarge
+
+    monkeypatch.setattr(mt_mod, "MAX_SEGMENTS", 3)
+    text = "\n".join(f"Satz nummer {i} mit Befund." for i in range(6))
+    with pytest.raises(TooLarge):
+        engine().translate(text, "de", "uk")
+
+
+def test_control_characters_stripped_while_preserving_layout():
+    result = engine().translate("Hallo\x00Welt\x07\nZeile\t2.", "de", "uk")
+    assert "\x00" not in result.text
+    assert "\x07" not in result.text
+    assert "\n" in result.text and "\t" in result.text
+
+
+def test_model_directory_blocks_traversal_and_symlink_escape(tmp_path):
+    import os
+    from app.mt_engine import ModelUnavailable
+
+    main = tmp_path / "main"
+    main.mkdir()
+    outside = _model_dir(tmp_path / "outside", "escaped")
+    backend = CTranslate2Backend(main, guard=DecodeGuard())
+
+    assert not backend.available("../outside/escaped")
+    with pytest.raises(ModelUnavailable):
+        backend.directory("../outside/escaped")
+
+    link = main / "sym-model"
+    try:
+        os.symlink(outside, link)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable in current environment")
+
+    assert not backend.available("sym-model")
+    with pytest.raises(ModelUnavailable):
+        backend.directory("sym-model")

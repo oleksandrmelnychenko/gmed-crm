@@ -46,6 +46,7 @@ services:
       GMED_DEV_SKIP_TOTP: "true"
       INVOICE_PARSER_URL: "http://invoice-parser:8091"
       INVOICE_PARSER_API_KEY: "${GMED_INVOICE_PARSER_API_KEY:?Set the DEV invoice parser service key}"
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the DEV machine translation service key}"
       # DEV holds synthetic data only: no malware scan. Each standalone clamscan
       # cost about 7 s and 1 GiB, slowing uploads and starving DEV builds. PROD
       # keeps the scan mandatory; the backend refuses to start with both flags set.
@@ -63,12 +64,17 @@ services:
     ports:
       - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9091:9091"
 
+  machine-translation:
+    environment:
+      GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the DEV machine translation service key}"
+
   invoice-parser:
     build:
       context: .
       dockerfile: services/invoice-parser/Dockerfile
     environment:
       INVOICE_PARSER_API_KEY: "${GMED_INVOICE_PARSER_API_KEY:?Set the DEV invoice parser service key}"
+      OMP_THREAD_LIMIT: "1"
       PARSER_MAX_PDF_PAGES: "20"
       PARSER_MAX_IMAGE_PIXELS: "25000000"
       PARSER_MAX_EXTRACTED_TEXT_CHARS: "200000"
@@ -76,7 +82,7 @@ services:
     networks: [invoice-internal]
     read_only: true
     tmpfs:
-      - /tmp:size=256m,mode=1777
+      - /tmp:noexec,nosuid,nodev,size=256m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     init: true

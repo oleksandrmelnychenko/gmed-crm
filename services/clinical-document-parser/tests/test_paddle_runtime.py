@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 from multiprocessing.connection import Connection
+import os
 import time
 import unittest
+from unittest.mock import patch
 
-from app.paddle_runtime import PaddleProcessRuntime, PaddleRuntimeOptions
+from app.paddle_runtime import (
+    MAX_PADDLE_INPUT_BYTES,
+    PaddleProcessRuntime,
+    PaddleRuntimeOptions,
+    _scrub_worker_environment,
+)
 
 
 def slow_test_worker(
@@ -88,6 +95,44 @@ class PaddleProcessRuntimeTest(unittest.TestCase):
             runtime.close()
 
         self.assertLess(time.monotonic() - started, 4.0)
+
+    def test_scrub_worker_environment_strips_parent_secrets(self) -> None:
+        fake_env = {
+            "PATH": "/usr/bin",
+            "PADDLE_PDX_CACHE_HOME": "/app/.paddlex",
+            "DATABASE_URL": "postgres://secret:password@db/gmed",
+            "MESSAGE_ENCRYPTION_KEYS": "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "GMED_PARSER_API_KEY": "super-secret-api-key",
+            "INVOICE_PARSER_API_KEY": "invoice-secret",
+        }
+        with patch.dict(os.environ, fake_env, clear=True):
+            _scrub_worker_environment(cpu_threads=2)
+            self.assertEqual(os.environ["PATH"], "/usr/bin")
+            self.assertEqual(os.environ["PADDLE_PDX_CACHE_HOME"], "/app/.paddlex")
+            self.assertEqual(os.environ["OMP_THREAD_LIMIT"], "2")
+            self.assertEqual(os.environ["OMP_NUM_THREADS"], "2")
+            self.assertNotIn("DATABASE_URL", os.environ)
+            self.assertNotIn("MESSAGE_ENCRYPTION_KEYS", os.environ)
+            self.assertNotIn("GMED_PARSER_API_KEY", os.environ)
+            self.assertNotIn("INVOICE_PARSER_API_KEY", os.environ)
+
+    def test_oversized_input_rejected_before_spawning_worker(self) -> None:
+        runtime = PaddleProcessRuntime(
+            PaddleRuntimeOptions(
+                detection_model="test",
+                recognition_model="test",
+                detection_side_length=1280,
+                cpu_threads=1,
+            ),
+            worker_target=failing_startup_worker,
+        )
+        try:
+            with patch("app.paddle_runtime.MAX_PADDLE_INPUT_BYTES", 16):
+                with self.assertRaisesRegex(ValueError, "byte limit"):
+                    runtime.predict(b"0" * 32, timeout=1.0)
+            self.assertIsNone(runtime._process)
+        finally:
+            runtime.close()
 
 
 if __name__ == "__main__":

@@ -8,21 +8,98 @@ use axum::{
 };
 use gmed_domain::role::Role;
 use serde_json::{Value, json};
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use tokio::sync::Semaphore;
 
 use crate::{auth::middleware::AuthUser, state::AppState};
 
 const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_USER_PER_MIN: usize = 15;
+const RATE_LIMIT_MAX_BUCKETS: usize = 2048;
 static PARSE_SLOTS: OnceLock<Semaphore> = OnceLock::new();
+static INVOICE_PARSER_CLIENT: OnceLock<Result<reqwest::Client, ()>> = OnceLock::new();
+static RATE_LIMITS: OnceLock<Mutex<HashMap<String, VecDeque<Instant>>>> = OnceLock::new();
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/invoices/import-preview", post(parse_invoice))
 }
 
+fn no_store_headers() -> [(header::HeaderName, &'static str); 3] {
+    [
+        (header::CACHE_CONTROL, "private, no-store"),
+        (header::PRAGMA, "no-cache"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ]
+}
+
 fn error(status: StatusCode, code: &str) -> Response {
-    (status, Json(json!({"error": code, "message": code}))).into_response()
+    (
+        status,
+        no_store_headers(),
+        Json(json!({"error": code, "message": code})),
+    )
+        .into_response()
+}
+
+fn check_rate_limit(key: &str, max_requests: usize, now: Instant) -> bool {
+    let Ok(mut buckets) = RATE_LIMITS.get_or_init(Default::default).lock() else {
+        return true;
+    };
+    if buckets.len() >= RATE_LIMIT_MAX_BUCKETS {
+        buckets.retain(|_, entries| {
+            entries.retain(|ts| now.duration_since(*ts) < RATE_LIMIT_WINDOW);
+            !entries.is_empty()
+        });
+    }
+    let entries = buckets.entry(key.to_string()).or_default();
+    while entries
+        .front()
+        .is_some_and(|ts| now.duration_since(*ts) >= RATE_LIMIT_WINDOW)
+    {
+        entries.pop_front();
+    }
+    if entries.len() >= max_requests {
+        return false;
+    }
+    entries.push_back(now);
+    true
+}
+
+fn validate_parser_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.contains('@')
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn shared_invoice_client() -> Result<&'static reqwest::Client, ()> {
+    INVOICE_PARSER_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(190))
+                .build()
+                .map_err(|_| ())
+        })
+        .as_ref()
+        .map_err(|_| ())
 }
 
 fn supported_signature(mime: &str, bytes: &[u8]) -> bool {
@@ -44,10 +121,23 @@ async fn parse_invoice(Extension(auth): Extension<AuthUser>, request: Request) -
     {
         return response;
     }
+    if !check_rate_limit(
+        &format!("user:{}", auth.user_id),
+        RATE_LIMIT_USER_PER_MIN,
+        Instant::now(),
+    ) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "invoice_parser_rate_limited");
+    }
     let Ok(_permit) = PARSE_SLOTS.get_or_init(|| Semaphore::new(2)).try_acquire() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "invoice_parser_busy");
     };
     let Ok(url) = std::env::var("INVOICE_PARSER_URL") else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "invoice_parser_unavailable",
+        );
+    };
+    let Some(base_url) = validate_parser_url(&url) else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "invoice_parser_unavailable",
@@ -100,8 +190,8 @@ async fn parse_invoice(Extension(auth): Extension<AuthUser>, request: Request) -
             "invoice_file_type_unsupported",
         );
     }
-    match proxy_invoice(&url, &key, &mime, data.to_vec()).await {
-        Ok(payload) => ([(header::CACHE_CONTROL, "no-store")], Json(payload)).into_response(),
+    match proxy_invoice(&base_url, &key, &mime, data.to_vec()).await {
+        Ok(payload) => (no_store_headers(), Json(payload)).into_response(),
         Err(response) => response,
     }
 }
@@ -148,14 +238,20 @@ pub(crate) async fn validate_xml_invoice_source(data: &[u8]) -> Result<(), Respo
         return Err(error(StatusCode::TOO_MANY_REQUESTS, "invoice_parser_busy"));
     };
     let url = std::env::var("INVOICE_PARSER_URL").unwrap_or_default();
+    let Some(base_url) = validate_parser_url(&url) else {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "invoice_parser_unavailable",
+        ));
+    };
     let key = std::env::var("INVOICE_PARSER_API_KEY").unwrap_or_default();
-    if url.is_empty() || key.len() < 32 {
+    if key.len() < 32 {
         return Err(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "invoice_parser_unavailable",
         ));
     }
-    let result = proxy_invoice(&url, &key, "application/xml", data.to_vec()).await?;
+    let result = proxy_invoice(&base_url, &key, "application/xml", data.to_vec()).await?;
     if !is_valid_xml_invoice_result(&result) {
         return Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -166,21 +262,22 @@ pub(crate) async fn validate_xml_invoice_source(data: &[u8]) -> Result<(), Respo
 }
 
 async fn proxy_invoice(url: &str, key: &str, mime: &str, data: Vec<u8>) -> Result<Value, Response> {
+    let Some(base_url) = validate_parser_url(url) else {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "invoice_parser_unavailable",
+        ));
+    };
     // Configuration is server-owned; the browser never receives this credential
     // and cannot choose an OCR destination. Redirects must not forward the key.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(190))
-        .build()
-        .map_err(|_| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "invoice_parser_unavailable",
-            )
-        })?;
+    let client = shared_invoice_client().map_err(|_| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "invoice_parser_unavailable",
+        )
+    })?;
     let mut response = client
-        .post(format!("{}/v1/parse", url.trim_end_matches('/')))
+        .post(format!("{base_url}/v1/parse"))
         .bearer_auth(key)
         .header(header::CONTENT_TYPE, mime)
         .body(data)
@@ -308,5 +405,21 @@ mod tests {
         let mut disallowed = base;
         disallowed["structured"]["import_allowed"] = json!(false);
         assert!(!is_valid_xml_invoice_result(&disallowed));
+    }
+
+    #[test]
+    fn parser_url_validation_rejects_non_http_and_embedded_credentials() {
+        assert_eq!(
+            validate_parser_url("http://invoice-parser:8093/").as_deref(),
+            Some("http://invoice-parser:8093")
+        );
+        assert_eq!(
+            validate_parser_url("https://parser.internal:8443").as_deref(),
+            Some("https://parser.internal:8443")
+        );
+        assert!(validate_parser_url("http://user:pass@invoice-parser:8093").is_none());
+        assert!(validate_parser_url("file:///etc/passwd").is_none());
+        assert!(validate_parser_url("http://invoice-parser:8093\r\nX-Inject: 1").is_none());
+        assert!(validate_parser_url("").is_none());
     }
 }
