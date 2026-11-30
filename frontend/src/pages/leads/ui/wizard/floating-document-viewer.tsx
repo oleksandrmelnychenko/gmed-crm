@@ -1,11 +1,14 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, PictureInPicture2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /**
- * The document preview as a movable window over the wizard (owner
- * 2026-11-30): staff read a client's photo while they type the diagnosis.
- * The header moves it, the corner resizes it; the wizard stays usable.
+ * The document preview as a movable window over the whole screen (owner
+ * 2026-11-30): staff read a client's photo while they type the diagnosis,
+ * also in a dialog opened from the wizard. It lives on the page, above every
+ * dialog, and is marked as an auxiliary overlay so a click in it never
+ * dismisses the dialog underneath. The header moves it, the corner resizes it.
  */
 export function FloatingDocumentViewer({
   title,
@@ -34,16 +37,16 @@ export function FloatingDocumentViewer({
     if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
     const panel = panelRef.current;
     if (!panel) return;
-    dragRef.current = { x: event.clientX, y: event.clientY, left: panel.offsetLeft, top: panel.offsetTop };
+    const rect = panel.getBoundingClientRect();
+    dragRef.current = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     const panel = panelRef.current;
-    const parent = panel?.offsetParent as HTMLElement | null;
     if (!drag || !panel) return;
-    const maxX = Math.max(0, (parent?.clientWidth ?? window.innerWidth) - 80);
-    const maxY = Math.max(0, (parent?.clientHeight ?? window.innerHeight) - 40);
+    const maxX = Math.max(0, window.innerWidth - 80);
+    const maxY = Math.max(0, window.innerHeight - 40);
     setPosition({
       x: Math.min(maxX, Math.max(-panel.offsetWidth + 80, drag.left + event.clientX - drag.x)),
       y: Math.min(maxY, Math.max(0, drag.top + event.clientY - drag.y)),
@@ -52,14 +55,16 @@ export function FloatingDocumentViewer({
   };
   const endDrag = () => { dragRef.current = null; };
 
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <div
       ref={panelRef}
+      data-overlay-interaction-root=""
       role="dialog"
       aria-modal="false"
       aria-label={title}
       data-testid="lead-document-floating-viewer"
-      className="absolute z-50 flex h-[min(70vh,44rem)] min-h-64 w-[min(42rem,calc(100%-1rem))] min-w-72 resize flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+      className="fixed z-[1000] flex h-[min(70vh,44rem)] min-h-64 w-[min(42rem,calc(100vw-1rem))] min-w-72 resize flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
       style={position.placed ? { left: position.x, top: position.y } : { right: 16, top: position.y }}
     >
       <div
@@ -89,6 +94,7 @@ export function FloatingDocumentViewer({
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col bg-muted/30">{children}</div>
-    </div>
+    </div>,
+    document.body,
   );
 }
