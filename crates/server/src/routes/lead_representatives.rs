@@ -3362,6 +3362,17 @@ pub(crate) async fn update_my_representation(
         return request_response(&state, lead_id, auth.user_id, kind, StatusCode::OK).await;
     }
 
+    // "One parent alone" leaves the other parent's billing roles to GMED: the
+    // parent who loses the custody must not keep them (owner 2026-11-30).
+    let billing_before =
+        if fields.contains(&"custody") && next.custody.as_deref() == Some(CUSTODY_SOLE_PARENT) {
+            match BillingRolesBefore::load(&mut tx, lead_id, representation).await {
+                Ok(roles) => roles,
+                Err(error) => return intake::internal(error, "load billing roles"),
+            }
+        } else {
+            None
+        };
     let mut staged = StagedFiles::default();
     let mut contacts = loaded.contacts.clone();
     let mut invalidated = Vec::new();
@@ -3383,6 +3394,16 @@ pub(crate) async fn update_my_representation(
                 kind,
             )
             .await?;
+        }
+        if let Some(before) = &billing_before {
+            let after = load(&mut tx, lead_id)
+                .await
+                .map_err(|error| intake::internal(error, "reload representation"))?
+                .unwrap_or_default()
+                .representation;
+            if let Some(refusal) = before.refusal(&after) {
+                return Err(refusal);
+            }
         }
         finish_cabinet_write(
             &mut tx,
@@ -4566,6 +4587,72 @@ async fn publish_staff_change(state: &AppState, lead_id: Uuid, user_id: Uuid) {
     .await;
 }
 
+/// Refusal of "one parent alone" while the parent who loses the custody pays
+/// or receives the invoices (owner 2026-11-30): another payer or invoice
+/// recipient is named first.
+pub(crate) const CUSTODY_CHANGE_PAYER_ROLE: &str = "custody_change_payer_role";
+
+/// The parents who pay or receive the invoices before a custody change, and
+/// who had a place in the form then.
+struct BillingRolesBefore {
+    placed: Vec<Uuid>,
+    roles: crate::routes::lead_parent_billing_role::CurrentRoles,
+}
+
+impl BillingRolesBefore {
+    async fn load(
+        conn: &mut PgConnection,
+        lead_id: Uuid,
+        before: &Representation,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let Some(roles) =
+            crate::routes::lead_parent_billing_role::current_roles(conn, lead_id).await?
+        else {
+            return Ok(None);
+        };
+        let placed = before
+            .representatives
+            .iter()
+            .filter(|person| person.slot.is_some())
+            .map(|person| person.id)
+            .collect();
+        Ok(Some(Self { placed, roles }))
+    }
+
+    /// The refusal when a parent who pays or receives the invoices has no
+    /// place in the form under `after` any more.
+    fn refusal(&self, after: &Representation) -> Option<axum::response::Response> {
+        let losing = |id: &&Uuid| {
+            self.placed.contains(id)
+                && !after.find(**id).is_some_and(|person| person.slot.is_some())
+        };
+        let (person, role) = self
+            .roles
+            .paying
+            .iter()
+            .find(losing)
+            .map(|id| (*id, "payer"))
+            .or_else(|| {
+                self.roles
+                    .receiving
+                    .iter()
+                    .find(losing)
+                    .map(|id| (*id, "invoice_recipient"))
+            })?;
+        Some(intake::coded(
+            StatusCode::CONFLICT,
+            CUSTODY_CHANGE_PAYER_ROLE,
+            "The parent who loses the custody pays or receives the invoices; name another payer or invoice recipient first",
+            json!({
+                "field": "custody",
+                "contact_id": person,
+                "contact_name": after.find(person).map(Representative::name),
+                "role": role,
+            }),
+        ))
+    }
+}
+
 /// `POST /leads/{lead_id}/representation` `{ "custody": … }`: staff state who
 /// represents a minor. Nobody is removed by it; the parent may state it
 /// again in the cabinet, the last write stands.
@@ -4687,6 +4774,16 @@ pub(crate) async fn set_lead_custody(
     };
     let changed = previous != custody || next_custodian != previous_custodian;
     let confirmed = !changed && custody.is_some() && !loaded.custody_set_by_staff;
+    // The billing roles before "one parent alone": the parent who loses the
+    // custody must not keep paying or receiving the invoices (owner 2026-11-30).
+    let billing_before = if changed && custody.as_deref() == Some(CUSTODY_SOLE_PARENT) {
+        match BillingRolesBefore::load(&mut tx, lead_id, &loaded.representation).await {
+            Ok(roles) => roles,
+            Err(error) => return intake::internal(error, "load billing roles"),
+        }
+    } else {
+        None
+    };
     let mut invalidated = Vec::new();
     let mut access_ended = false;
     if changed {
@@ -4773,6 +4870,13 @@ pub(crate) async fn set_lead_custody(
         Ok(None) => return intake::err(StatusCode::NOT_FOUND, "Lead not found"),
         Err(error) => return intake::internal(error, "reload representation"),
     };
+    // Refused before the commit: nothing of the change stays.
+    if let Some(refusal) = billing_before
+        .as_ref()
+        .and_then(|before| before.refusal(&loaded.representation))
+    {
+        return refusal;
+    }
     // Custody decides which parents count for the risk triggers: the
     // assessment follows at once, by the staff member (QA 2026-11-03, R-F2).
     if let Err(error) = crate::risk::store::reassess(

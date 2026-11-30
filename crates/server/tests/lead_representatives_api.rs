@@ -3764,9 +3764,9 @@ async fn an_archived_request_keeps_its_logins_in_the_closed_cabinet() {
 
 /// QA 2026-11-30, B-1/B-3: staff name the parent who keeps the custody alone
 /// (not the first listed), and the parent who no longer represents the child
-/// gets no access again. The billing roles of the parent who loses the
-/// custody stay as they are (dormant, the cabinet asks again): pinned here
-/// for the open owner question.
+/// gets no access again. Owner 2026-11-30: while the parent who loses the
+/// custody pays or receives the invoices, the change is refused; staff name
+/// the other parent first.
 #[tokio::test]
 async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     let Some(app) = test_app().await else { return };
@@ -3787,7 +3787,7 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     // The father's login is the older one: without a choice he stayed.
     guardian_login(&app, lead, father).await;
     guardian_login(&app, lead, mother).await;
-    let (status, body) = set_billing_role(router, &pm, lead, father, true, true).await;
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let path = format!("/api/v1/leads/{lead}/representation");
     let sole_for = |parent: Uuid| Some(json!({ "custody": "sole_parent", "custodian_id": parent }));
@@ -3832,10 +3832,46 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
         .unwrap();
         (recipient.flatten(), payer.flatten())
     };
+    assert_eq!(billing_rows().await.0, Some(father));
+
+    // The father receives the invoices: he cannot lose the custody before
+    // staff name another recipient (owner 2026-11-30). Nothing changes.
+    let (status, body) = json_request(router, "POST", &path, &pm, sole_for(mother)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "custody_change_payer_role", "{body}");
+    assert_eq!(body["contact_id"], json!(father), "{body}");
+    assert_eq!(body["role"], "invoice_recipient", "{body}");
+    assert_ne!(
+        custody_row()
+            .await
+            .and_then(|(custody, _)| custody)
+            .as_deref(),
+        Some("sole_parent")
+    );
+    let father_access_open: bool = sqlx::query_scalar(
+        "SELECT bool_or(revoked_at IS NULL) FROM lead_portal_access
+         WHERE lead_id = $1 AND trusted_contact_id = $2",
+    )
+    .bind(lead)
+    .bind(father)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(father_access_open);
+    // Paying refuses it as well.
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(billing_rows().await, (Some(father), Some(father)));
+    let (status, body) = json_request(router, "POST", &path, &pm, sole_for(mother)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["role"], "payer", "{body}");
+    // Staff name the mother: she pays and receives the invoices.
+    let (status, body) = set_billing_role(router, &pm, lead, mother, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(billing_rows().await, (Some(mother), Some(mother)));
 
     // The mother keeps the custody alone, although the father's login is
-    // older and he receives the invoices and pays.
+    // older.
     let (status, body) = json_request(router, "POST", &path, &pm, sole_for(mother)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let slot_of = |body: &Value, person: Uuid| {
@@ -3894,9 +3930,8 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     };
     assert_eq!(represents(father), Some(json!(false)), "{intake}");
     assert_eq!(represents(mother), Some(json!(true)), "{intake}");
-    // Today the father's billing answers stay stored, without effect: he
-    // counts as no paying parent and the cabinet asks again (owner question).
-    assert_eq!(billing_rows().await, (Some(father), Some(father)));
+    // The mother, who keeps the custody, pays and receives the invoices.
+    assert_eq!(billing_rows().await, (Some(mother), Some(mother)));
     let paying = || async {
         let (status, body) = json_request(
             router,
@@ -3909,10 +3944,21 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
         assert_eq!(status, StatusCode::OK, "{body}");
         body["payer"]["same_person_as"].clone()
     };
-    assert_ne!(
+    assert_eq!(
         paying().await,
-        json!(format!("representative:{father}")),
-        "the father pays no more"
+        json!(format!("representative:{mother}")),
+        "the mother pays"
+    );
+
+    // Naming the father as the one parent instead takes the custody from
+    // the paying mother: refused as well.
+    let (status, body) = json_request(router, "POST", &path, &pm, sole_for(father)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "custody_change_payer_role", "{body}");
+    assert_eq!(body["contact_id"], json!(mother), "{body}");
+    assert_eq!(
+        custody_row().await,
+        Some((Some("sole_parent".into()), Some(mother)))
     );
 
     // Staying with "one parent alone" keeps the named parent.
@@ -3937,14 +3983,57 @@ async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(custody_row().await, Some((Some("joint".into()), None)));
-    // Both parents again: the stored answers name the father as before, and
-    // he counts as the paying parent again.
-    assert_eq!(billing_rows().await, (Some(father), Some(father)));
+    // Both parents again: the mother stays the paying parent.
+    assert_eq!(billing_rows().await, (Some(mother), Some(mother)));
     assert_eq!(
         paying().await,
-        json!(format!("representative:{father}")),
-        "the father pays again"
+        json!(format!("representative:{mother}")),
+        "the mother still pays"
     );
+}
+
+/// Owner 2026-11-30: the parent's own "one parent alone" in the cabinet is
+/// refused as well while the other parent pays; it stands once the parent
+/// who keeps the custody pays and receives the invoices.
+#[tokio::test]
+async fn cabinet_sole_custody_waits_while_the_other_parent_pays() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pm = app.staff("patient_manager");
+    let (father, mother) = (Uuid::new_v4(), Uuid::new_v4());
+    let lead = minor_lead(
+        &app,
+        json!([
+            { "id": mother, "name": "Maria Becker", "relation": "mother",
+              "email": address("maria.cabinet-sole") },
+            { "id": father, "name": "Jonas Becker", "relation": "father",
+              "email": address("jonas.cabinet-sole") }
+        ]),
+    )
+    .await;
+    let (_, login) = guardian_login(&app, lead, mother).await;
+    give_inquiry_consent(router, lead, &login).await;
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = format!("/api/v1/me/lead-requests/{lead}/representation");
+    let sole = Some(json!({ "custody": "sole_parent" }));
+
+    let (status, body) = json_request(router, "POST", &path, &login, sole.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "custody_change_payer_role", "{body}");
+    assert_eq!(body["contact_id"], json!(father), "{body}");
+    let stored: Option<Option<String>> =
+        sqlx::query_scalar("SELECT custody FROM lead_gwg_declarations WHERE lead_id = $1")
+            .bind(lead)
+            .fetch_optional(&app.suite.pool)
+            .await
+            .unwrap();
+    assert_ne!(stored.flatten().as_deref(), Some("sole_parent"));
+
+    let (status, body) = set_billing_role(router, &pm, lead, mother, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &login, sole).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 /// QA 2026-11-03, F2: a parent's cabinet tab read while that parent received

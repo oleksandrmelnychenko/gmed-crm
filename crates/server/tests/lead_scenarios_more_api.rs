@@ -1024,10 +1024,12 @@ async fn scenario_staff_and_parent_edit_the_same_request_at_once() {
         ),
     );
     assert_eq!(staff_side.0, StatusCode::OK, "{}", staff_side.1);
+    // The father pays: her "one parent alone" never stands on its own
+    // either (owner 2026-11-30).
     assert!(
-        cabinet_side.0 == StatusCode::OK
-            || (cabinet_side.0 == StatusCode::CONFLICT
-                && cabinet_side.1["code"] == "custody_set_by_staff"),
+        cabinet_side.0 == StatusCode::CONFLICT
+            && (cabinet_side.1["code"] == "custody_set_by_staff"
+                || cabinet_side.1["code"] == "custody_change_payer_role"),
         "{cabinet_side:?}"
     );
     let view = app.cabinet(lead, &anna).await;
@@ -1989,66 +1991,33 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
     )
     .await;
 
-    // The mother has custody alone.
-    app.ok(
-        StatusCode::OK,
-        "POST",
-        &format!("/leads/{lead}/representation"),
-        &app.pm(),
-        Some(json!({ "custody": "sole_parent" })),
-    )
-    .await;
-    let view = app.cabinet(lead, &request.anna).await;
-    assert_eq!(view["representation"]["custody"], "sole_parent");
-    assert_eq!(representative(&view, mother)["slot"], "rep1", "{view}");
-    assert!(representative(&view, father)["slot"].is_null(), "{view}");
-    // The mother's cabinet asks who pays again (live check 2026-10-24: step
-    // 3 was "complete" with an empty payer). The invoice had followed the
-    // paying father (owner 2026-11-03), so the recipient is asked first.
-    assert!(
-        missing(&view).contains(&"payer_kind".to_string())
-            || missing(&view).contains(&"recipient_representative_id".to_string()),
-        "{}",
-        view["progress"]
-    );
-
-    // The father paid: without custody he is no paying representative any
-    // more; staff are told, the father is not silently kept as payer.
-    let staff = app.staff_lead(lead).await;
-    let reasons = staff["readiness"]["blocking_reasons"].to_string();
-    assert!(
-        reasons.contains("Paying parent or legal representative is not named"),
-        "{reasons}"
-    );
-    let status = app
-        .ok(
-            StatusCode::OK,
-            "GET",
-            &format!("/leads/{lead}/identification-status"),
-            &app.pm(),
-            None,
-        )
-        .await;
-    assert_ne!(
-        status["payer"]["same_person_as"],
-        format!("representative:{father}"),
-        "{status}"
-    );
-    // Owner decision 2026-10-23: his access to the request ended with the
-    // custody change (audited, staff told once); his login stays and the
-    // cabinet says neutrally that the access ended.
-    assert_custody_ended_access(&app, lead, father_login, &ben, app.pm_id).await;
-    // Staff cannot name him as payer again; they name the mother.
+    // The father pays and receives the invoices: the mother cannot have the
+    // custody alone before staff name her (owner 2026-11-30). Nothing changes.
+    let custody = format!("/leads/{lead}/representation");
     let (code, refused) = app
         .call(
             "POST",
-            &format!("/leads/{lead}/payer-declaration"),
+            &custody,
             &app.pm(),
-            Some(json!({ "payer_kind": "representative", "payer_representative_id": father })),
+            Some(json!({ "custody": "sole_parent" })),
         )
         .await;
-    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
-    assert_eq!(refused["error"], "payer_representative_invalid");
+    assert_eq!(code, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "custody_change_payer_role", "{refused}");
+    assert_eq!(refused["contact_id"], json!(father), "{refused}");
+    let view = app.cabinet(lead, &request.anna).await;
+    assert_eq!(view["representation"]["custody"], "joint");
+    assert_eq!(representative(&view, father)["slot"], "rep2", "{view}");
+
+    // Staff name the mother as payer and invoice recipient first.
+    app.ok(
+        StatusCode::OK,
+        "PUT",
+        &format!("/leads/{lead}/representatives/{mother}/billing-role"),
+        &app.pm(),
+        Some(json!({ "receives_invoice": true, "pays": true })),
+    )
+    .await;
     app.ok(
         StatusCode::OK,
         "POST",
@@ -2060,6 +2029,49 @@ async fn scenario_joint_then_sole_custody_does_not_keep_the_other_parent_as_paye
         ),
     )
     .await;
+
+    // Now the mother has custody alone.
+    app.ok(
+        StatusCode::OK,
+        "POST",
+        &custody,
+        &app.pm(),
+        Some(json!({ "custody": "sole_parent" })),
+    )
+    .await;
+    let view = app.cabinet(lead, &request.anna).await;
+    assert_eq!(view["representation"]["custody"], "sole_parent");
+    assert_eq!(representative(&view, mother)["slot"], "rep1", "{view}");
+    assert!(representative(&view, father)["slot"].is_null(), "{view}");
+    let status = app
+        .ok(
+            StatusCode::OK,
+            "GET",
+            &format!("/leads/{lead}/identification-status"),
+            &app.pm(),
+            None,
+        )
+        .await;
+    assert_eq!(
+        status["payer"]["same_person_as"],
+        format!("representative:{mother}"),
+        "{status}"
+    );
+    // Owner decision 2026-10-23: his access to the request ended with the
+    // custody change (audited, staff told once); his login stays and the
+    // cabinet says neutrally that the access ended.
+    assert_custody_ended_access(&app, lead, father_login, &ben, app.pm_id).await;
+    // Staff cannot name him as payer again.
+    let (code, refused) = app
+        .call(
+            "POST",
+            &format!("/leads/{lead}/payer-declaration"),
+            &app.pm(),
+            Some(json!({ "payer_kind": "representative", "payer_representative_id": father })),
+        )
+        .await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["error"], "payer_representative_invalid");
     // The mother's sheet is the only one asked for.
     let (code, sheet) = gwg_sheet(&app, lead, &format!("representative:{mother}")).await;
     assert_eq!(code, StatusCode::OK, "{sheet}");
@@ -2195,7 +2207,16 @@ async fn scenario_cabinet_sole_custody_waits_for_staff_while_the_other_parent_ha
     let view = app.cabinet(lead, &request.anna).await;
     assert_eq!(view["representation"]["custody"], "joint", "{view}");
     assert_eq!(app.cabinet(lead, &ben).await["minor"], true);
-    // Staff state it with the proof at hand: the father's access ends.
+    // Staff state it with the proof at hand, once the mother pays and
+    // receives the invoices (owner 2026-11-30): the father's access ends.
+    app.ok(
+        StatusCode::OK,
+        "PUT",
+        &format!("/leads/{lead}/representatives/{mother}/billing-role"),
+        &app.pm(),
+        Some(json!({ "receives_invoice": true, "pays": true })),
+    )
+    .await;
     app.ok(
         StatusCode::OK,
         "POST",

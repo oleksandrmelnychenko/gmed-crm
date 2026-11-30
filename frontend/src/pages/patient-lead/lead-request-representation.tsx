@@ -121,6 +121,8 @@ const CUSTODY_SET_BY_STAFF = "custody_set_by_staff";
 const CUSTODY_ENDS_OWN_ACCESS = "custody_ends_own_access";
 /** The other parent holds an access: only GMED ends it, on proof (CAB-08). */
 const CUSTODY_OTHER_PARENT_ACTIVE = "custody_other_parent_active";
+/** The parent who would lose the custody pays or receives the invoices (owner 2026-11-30). */
+const CUSTODY_CHANGE_PAYER_ROLE = "custody_change_payer_role";
 const RELATION_GUARDIAN_NEEDS_CUSTODY = "relation_guardian_needs_custody";
 
 /**
@@ -1009,7 +1011,8 @@ export function RepresentationSection({
   // "by_staff": GMED staff stated the custody, the cabinet may not change it (owner 2026-10-22).
   // "guardian_contact": a contact GMED marked as guardian keeps the custody "guardian".
   // "own_access": the answer would end this parent's own access: only GMED states that (QA 2026-10-31, B-1).
-  const [problem, setProblem] = useState<"in_use" | "failed" | "by_staff" | "guardian_contact" | "own_access" | "other_parent" | null>(null);
+  // "payer_role": the parent who would lose the custody pays or receives the invoices (owner 2026-11-30).
+  const [problem, setProblem] = useState<"in_use" | "failed" | "by_staff" | "guardian_contact" | "own_access" | "other_parent" | "payer_role" | null>(null);
   // A person removed with "remove" leaves an empty form in its place.
   const [generations, setGenerations] = useState<Partial<Record<RepresentativeSlot, number>>>({});
   const [states, setStates] = useState<Record<string, SaveState>>({});
@@ -1089,10 +1092,10 @@ export function RepresentationSection({
           failedRef.current = true;
           setPartState(ANSWERS, "error");
           const code = errorBody(cause)?.code;
-          if (code === "representative_in_use" || code === RELATION_GUARDIAN_NEEDS_CUSTODY || code === CUSTODY_ENDS_OWN_ACCESS || code === CUSTODY_OTHER_PARENT_ACTIVE) {
+          if (code === "representative_in_use" || code === RELATION_GUARDIAN_NEEDS_CUSTODY || code === CUSTODY_ENDS_OWN_ACCESS || code === CUSTODY_OTHER_PARENT_ACTIVE || code === CUSTODY_CHANGE_PAYER_ROLE) {
             // Nothing was saved and the person stays: the form shows the stored answers again.
             const stored = savedRef.current;
-            setProblem(code === "representative_in_use" ? "in_use" : code === CUSTODY_ENDS_OWN_ACCESS ? "own_access" : code === CUSTODY_OTHER_PARENT_ACTIVE ? "other_parent" : "guardian_contact");
+            setProblem(code === "representative_in_use" ? "in_use" : code === CUSTODY_ENDS_OWN_ACCESS ? "own_access" : code === CUSTODY_OTHER_PARENT_ACTIVE ? "other_parent" : code === CUSTODY_CHANGE_PAYER_ROLE ? "payer_role" : "guardian_contact");
             setDraft((current) => ({
               has_representative: "has_representative" in patch ? stored.has_representative : current.has_representative,
               under_guardianship: "under_guardianship" in patch ? stored.under_guardianship : current.under_guardianship,
@@ -1134,7 +1137,7 @@ export function RepresentationSection({
       ].join(", ");
       if (!window.confirm(text.representativeRemoveConfirm(who))) return;
     }
-    setProblem((current) => (current === "in_use" || current === "guardian_contact" || current === "own_access" || current === "other_parent" ? null : current));
+    setProblem((current) => (current === "in_use" || current === "guardian_contact" || current === "own_access" || current === "other_parent" || current === "payer_role" ? null : current));
     setDraft(next);
     // An answer is a choice, not typing: it is saved at once, and the form it asks for opens with the reply.
     save(next);
@@ -1189,7 +1192,9 @@ export function RepresentationSection({
                 ? text.custodyEndsOwnAccess
                 : problem === "other_parent"
                   ? text.custodyOtherParentActive
-                  : text.notSaved}
+                  : problem === "payer_role"
+                    ? text.custodyChangePayerRole
+                    : text.notSaved}
       </p>
     );
 

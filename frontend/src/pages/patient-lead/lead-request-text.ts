@@ -509,6 +509,8 @@ export type LeadRequestText = {
   /** The second parent's answer would end that parent's own access (QA 2026-10-31, B-1). */
   custodyEndsOwnAccess: string;
   custodyOtherParentActive: string;
+  /** The parent who would lose the custody pays or receives the invoices (owner 2026-11-30). */
+  custodyChangePayerRole: string;
   /** One line above the legal representatives for every greyed-out field (labels audit 2026-10-26, B6). */
   representativeLockedByGmed: string;
   /** A contact GMED marked as guardian (Vormund) keeps the custody "guardian" (owner 2026-10-22). */
@@ -1605,6 +1607,7 @@ const de: LeadRequestText = {
   custodySetByStaffHint: "Von GMED angegeben; falls das nicht stimmt, schreiben Sie uns bitte.",
   custodyEndsOwnAccess: "Diese Angabe würde Ihren eigenen Zugang beenden. Bitte wenden Sie sich an GMED, wenn sich das Sorgerecht geändert hat.",
   custodyOtherParentActive: "Der andere Elternteil hat einen aktiven Zugang. Bitte wenden Sie sich an GMED, wenn sich das Sorgerecht geändert hat.",
+  custodyChangePayerRole: "Der andere Elternteil zahlt oder erhält die Rechnungen. Bitte geben Sie zuerst einen anderen Zahler bzw. Rechnungsempfänger an.",
   representativeLockedByGmed: "Grau hinterlegte Felder ändert GMED – schreiben Sie uns, falls etwas nicht stimmt.",
   custodyGuardianContact: "Bei GMED ist eine Person als Vormund eingetragen, daher bleibt die Vormundschaft angegeben. Falls das nicht stimmt, schreiben Sie uns bitte.",
   custodyOptions: {
@@ -2244,6 +2247,7 @@ const ru: LeadRequestText = {
   custodySetByStaffHint: "Указано GMED; если неверно — напишите нам.",
   custodyEndsOwnAccess: "Этот ответ закрыл бы ваш собственный доступ. Если право опеки изменилось, напишите в GMED.",
   custodyOtherParentActive: "У второго родителя есть действующий доступ. Если право опеки изменилось, напишите в GMED.",
+  custodyChangePayerRole: "Второй родитель оплачивает или получает счета. Сначала укажите другого плательщика или получателя счёта.",
   representativeLockedByGmed: "Серые поля меняет GMED — напишите нам, если что-то неверно.",
   custodyGuardianContact: "В GMED один из контактов указан как опекун, поэтому опека остаётся. Если это неверно — напишите нам.",
   custodyOptions: {
@@ -2882,6 +2886,7 @@ const uk: LeadRequestText = {
   custodySetByStaffHint: "Вказано GMED; якщо неправильно — напишіть нам.",
   custodyEndsOwnAccess: "Ця відповідь закрила б ваш власний доступ. Якщо право опіки змінилося, напишіть у GMED.",
   custodyOtherParentActive: "Другий з батьків має чинний доступ. Якщо право опіки змінилося, напишіть у GMED.",
+  custodyChangePayerRole: "Другий з батьків оплачує або отримує рахунки. Спочатку вкажіть іншого платника або отримувача рахунку.",
   representativeLockedByGmed: "Сірі поля змінює GMED — напишіть нам, якщо щось не так.",
   custodyGuardianContact: "У GMED один із контактів указано як опікуна, тому опіка залишається. Якщо це неправильно — напишіть нам.",
   custodyOptions: {
@@ -3514,6 +3519,7 @@ const en: LeadRequestText = {
   custodySetByStaffHint: "Stated by GMED; if this is wrong, please write to us.",
   custodyEndsOwnAccess: "This answer would end your own access. If custody has changed, please write to GMED.",
   custodyOtherParentActive: "The other parent has an active access. If custody has changed, please write to GMED.",
+  custodyChangePayerRole: "The other parent pays or receives the invoices. Please name another payer or invoice recipient first.",
   representativeLockedByGmed: "Greyed-out fields are changed by GMED — write to us if something is wrong.",
   custodyGuardianContact: "GMED has a contact on file as the guardian, so the guardianship stays. If this is wrong, please write to us.",
   custodyOptions: {

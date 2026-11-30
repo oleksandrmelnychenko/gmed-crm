@@ -340,6 +340,18 @@ describe("lead errors", () => {
     expect(leadErrorMessage(named, ru)).toBe("Домен «dead.example» не принимает почту — проверьте адрес");
   });
 
+  it("says the losing parent first hands over the payer or recipient role (owner 2026-11-30)", () => {
+    const refusal = (role: string) => new ApiRequestError("custody_change_payer_role", {
+      status: 409,
+      code: "custody_change_payer_role",
+      body: { code: "custody_change_payer_role", role, contact_name: "Jonas Becker" },
+    });
+    expect(leadErrorMessage(refusal("payer"), ru)).toBe(
+      "Родитель, который теряет опеку (Jonas Becker), указан плательщиком — сначала укажите другого плательщика.",
+    );
+    expect(leadErrorMessage(refusal("invoice_recipient"), de)).toContain("bitte zuerst einen anderen Rechnungsempfänger angeben");
+  });
+
   it("names the real reason when a converted lead rejects intake work", () => {
     // The backend answers 409, whose generic text ("data changed, reload") would mislead.
     const conflict = Object.assign(new Error("Converted lead must use its patient context"), { status: 409 });

@@ -391,6 +391,23 @@ export function leadErrorMessage(
   if (custodyCode === "custodian_not_a_parent") {
     return tx("Выберите одного из родителей ребёнка.", "Bitte einen Elternteil des Kindes wählen.");
   }
+  // Owner 2026-11-30: «Один родитель» only once the parent who loses the
+  // custody neither pays nor receives the invoices.
+  if (custodyCode === "custody_change_payer_role") {
+    const body = leadErrorBody(error);
+    const name = typeof body?.contact_name === "string" ? body.contact_name.trim() : "";
+    const pays = body?.role === "payer";
+    const who = name ? ` (${name})` : "";
+    return pays
+      ? tx(
+        `Родитель, который теряет опеку${who}, указан плательщиком — сначала укажите другого плательщика.`,
+        `Der Elternteil, der das Sorgerecht verliert${who}, ist als Zahler angegeben – bitte zuerst einen anderen Zahler angeben.`,
+      )
+      : tx(
+        `Родитель, который теряет опеку${who}, получает счета — сначала укажите другого получателя счёта.`,
+        `Der Elternteil, der das Sorgerecht verliert${who}, erhält die Rechnungen – bitte zuerst einen anderen Rechnungsempfänger angeben.`,
+      );
+  }
   // A server code with its own translation (e.g. a prepayment above the order
   // total) says more than the generic "check your input".
   if (isLocalizedApiError(error) && error.message.trim()) return error.message.trim();
