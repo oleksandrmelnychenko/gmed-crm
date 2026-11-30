@@ -266,6 +266,8 @@ export type OrderDetail = {
   needs_description: string | null;
   date_from?: string | null;
   date_to?: string | null;
+  /** German names of the requested specialties; medical readers only. */
+  specialty_names?: string[] | null;
   signed_patient?: boolean | null;
   signed_agency?: boolean | null;
   client_signature?: OrderClientSignature | null;

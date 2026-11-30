@@ -216,7 +216,7 @@ import {
   leistungVatRateProblem,
   localizeLeistungServerError,
 } from "./model/leistung-form-errors";
-import { priceVersionDisplayName } from "./model/order-service-presentation";
+import { orderServiceDescriptionText, priceVersionDisplayName } from "./model/order-service-presentation";
 import {
   canCancelLeistung,
   leistungCancellationNote,
@@ -5736,8 +5736,11 @@ function useOrdersPageContent() {
                             // the German text for documents (QA 2026-10-11 C-09).
                             const catalogDescription = agencyServiceLineDescription(
                               leistung.agency_service_key,
-                              leistung.agency_service_description_snapshot
-                                ?? leistung.agency_service_description,
+                              orderServiceDescriptionText(
+                                leistung.agency_service_description_snapshot
+                                  ?? leistung.agency_service_description,
+                                orderDetail,
+                              ),
                               t,
                             );
                             const leistungTitle = agencyServiceLineDisplayName(

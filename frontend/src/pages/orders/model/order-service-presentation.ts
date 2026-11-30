@@ -65,14 +65,17 @@ export function resolveServiceDescriptionTemplate(
   context: {
     dateFrom: string;
     dateTo: string;
-    specialties: string[];
+    /** `null`: not known to the reader (no medical access), the placeholders stay. */
+    specialties: string[] | null;
   },
 ) {
-  const specialties = germanList(context.specialties);
-  const resolved = template
+  const specialties = context.specialties ? germanList(context.specialties) : null;
+  const dated = template
     .replace(/\[\s*Datum\s+Beginn\s*\]/giu, () => germanDateLabel(context.dateFrom))
-    .replace(/\[\s*Datum\s+Ende\s*\]/giu, () => germanDateLabel(context.dateTo))
-    .replace(
+    .replace(/\[\s*Datum\s+Ende\s*\]/giu, () => germanDateLabel(context.dateTo));
+  const resolved = specialties === null
+    ? dated
+    : dated.replace(
       /\[\s*Fachrichtung(?:\s+(?:\d+|n(?:\s*\+\s*1)?))?\s*\](?:(?:\s*,\s*(?:und\s+)?|\s+und\s+)\[\s*Fachrichtung(?:\s+(?:\d+|n(?:\s*\+\s*1)?))?\s*\])*/giu,
       () => specialties,
     );
@@ -92,6 +95,23 @@ export function resolveServiceDescriptionItems(
   context: Parameters<typeof resolveServiceDescriptionTemplate>[1],
 ) {
   return items.map((item) => ({ ...item, text: resolveServiceDescriptionTemplate(item.text, context) }));
+}
+
+/**
+ * The catalogue text of an order's service with the order's programme period
+ * and specialties, as the lead wizard and the documents print it: the line
+ * keeps the catalogue text with its placeholders (release QA 2026-11-30).
+ */
+export function orderServiceDescriptionText(
+  text: string | null | undefined,
+  order: { date_from?: string | null; date_to?: string | null; specialty_names?: string[] | null },
+) {
+  if (!text?.trim()) return text ?? "";
+  return resolveServiceDescriptionTemplate(text, {
+    dateFrom: order.date_from ?? "",
+    dateTo: order.date_to ?? "",
+    specialties: order.specialty_names ?? null,
+  });
 }
 
 type ServiceBillingUnitKind =

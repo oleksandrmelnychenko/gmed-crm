@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  orderServiceDescriptionText,
   priceVersionDisplayName,
   serviceBillingUnitBadgeClass,
   serviceBillingUnitLabel,
@@ -49,5 +50,23 @@ describe("serviceBillingUnitLabel", () => {
   it("styles counted items like units", () => {
     expect(serviceBillingUnitBadgeClass("item")).toBe(serviceBillingUnitBadgeClass("unit"));
     expect(serviceBillingUnitBadgeClass("ride")).toBe(serviceBillingUnitBadgeClass("Pauschale"));
+  });
+});
+
+describe("orderServiceDescriptionText", () => {
+  const template = "Organisation der Behandlung im Zeitraum [Datum Beginn] bis [Datum Ende] bei Fachärzten für [Fachrichtung 1], [Fachrichtung 2] und [Fachrichtung n].";
+
+  it("fills the catalogue text with the order's period and specialties (release QA 2026-11-30)", () => {
+    expect(orderServiceDescriptionText(template, {
+      date_from: "2027-01-05",
+      date_to: "2027-01-09",
+      specialty_names: ["Endokrinologie und Diabetologie"],
+    })).toBe("Organisation der Behandlung im Zeitraum 05.01.2027 bis 09.01.2027 bei Fachärzten für Endokrinologie und Diabetologie.");
+  });
+
+  it("keeps the specialty placeholders for a reader without the specialties", () => {
+    expect(orderServiceDescriptionText(template, { date_from: "2027-01-05", date_to: null, specialty_names: undefined }))
+      .toBe("Organisation der Behandlung im Zeitraum 05.01.2027 bis noch festzulegen bei Fachärzten für [Fachrichtung 1], [Fachrichtung 2] und [Fachrichtung n].");
+    expect(orderServiceDescriptionText(null, {})).toBe("");
   });
 });

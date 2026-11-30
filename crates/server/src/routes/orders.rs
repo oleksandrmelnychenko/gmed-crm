@@ -4684,6 +4684,21 @@ async fn get_order(
 
     let can_view_medical = auth.can(Capability::PatientsMedicalView);
     let visible_needs_description = can_view_medical.then_some(needs_description).flatten();
+    // The requested specialties, German as the documents print them: the
+    // order page fills the catalogue texts' [Fachrichtung n] with them, as
+    // the lead wizard and the PDFs do (release QA 2026-11-30). Medical data,
+    // like the purpose above.
+    let specialty_names = if can_view_medical {
+        match order_specialty_names(&state, order_db_id).await {
+            Ok(names) => Some(names),
+            Err(error) => {
+                tracing::error!(error = %error, order_id = %order_id, "load order specialties");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load order");
+            }
+        }
+    } else {
+        None
+    };
     let can_view_line_billing = matches!(
         auth.role,
         Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
@@ -4819,7 +4834,8 @@ async fn get_order(
             "lead_id":source_lead_id,"source_lead_id":source_lead_id,"contract_id":contract_id,
             "case_id":case_id,"case_code":case_code,"patient_name":patient_name,"patient_pid":patient_pid,
             "phase":phase,"status":status,"intake_state":"draft","needs_description":visible_needs_description,
-            "date_from":order_date_from,"date_to":order_date_to,"signed_patient":signed_patient,"signed_agency":signed_agency,
+            "date_from":order_date_from,"date_to":order_date_to,"specialty_names":specialty_names,
+            "signed_patient":signed_patient,"signed_agency":signed_agency,
             "client_signature":client_signature,
             "total_estimated":total_estimated,"total_actual":total_actual,"currency":order_currency,
             "leistungen":leist_json,"external_invoices":[],"created_at":created_at,"updated_at":updated_at
@@ -5053,6 +5069,7 @@ async fn get_order(
         "needs_description": visible_needs_description,
         "date_from": order_date_from.map(|value| value.to_string()),
         "date_to": order_date_to.map(|value| value.to_string()),
+        "specialty_names": specialty_names,
         "signed_patient": signed_patient, "signed_agency": signed_agency,
         "client_signature": client_signature,
         "total_estimated": total_estimated, "total_actual": total_actual,
@@ -5070,6 +5087,40 @@ async fn get_order(
         "created_at": created_at, "updated_at": updated_at,
     }))
     .into_response()
+}
+
+/// The German names of the specialties an order was requested for: its
+/// lead's (as `repeat_order_document_context` prints them), else those of its
+/// order preparation's catalogue snapshot.
+async fn order_specialty_names(
+    state: &AppState,
+    order_id: Uuid,
+) -> Result<serde_json::Value, sqlx::Error> {
+    sqlx::query_scalar::<_, serde_json::Value>(
+        r#"SELECT COALESCE(
+               (SELECT jsonb_agg(COALESCE(s.name_de, selected.value) ORDER BY selected.ordinality)
+                FROM orders o
+                JOIN leads l ON l.id = o.source_lead_id
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(l.requested_specialties) = 'array'
+                         THEN l.requested_specialties ELSE '[]'::jsonb END
+                ) WITH ORDINALITY AS selected(value, ordinality)
+                LEFT JOIN medical_specializations s
+                  ON s.code = selected.value AND s.deleted_at IS NULL
+                WHERE o.id = $1),
+               (SELECT jsonb_agg(item.value->>'name_de' ORDER BY item.ordinality)
+                FROM order_intakes intake
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(intake.data->'catalog_snapshot'->'specializations') = 'array'
+                         THEN intake.data->'catalog_snapshot'->'specializations' ELSE '[]'::jsonb END
+                ) WITH ORDINALITY AS item(value, ordinality)
+                WHERE intake.order_id = $1 AND COALESCE(item.value->>'name_de', '') <> ''),
+               '[]'::jsonb
+           )"#,
+    )
+    .bind(order_id)
+    .fetch_one(&state.db)
+    .await
 }
 
 /// Whether the sanctions gate holds new work on this order (QA C2-07): the
