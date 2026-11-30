@@ -2757,6 +2757,42 @@ function isConvertedLead(lead: Pick<LeadDetail, "converted_patient_id" | "qualif
   return Boolean(lead && (lead.converted_patient_id || lead.qualification_status === "converted"));
 }
 
+const COMMERCIAL_DOCUMENT_TEMPLATE_IDS: ReadonlySet<string> = new Set<CommercialDocumentKind>([
+  "framework_contract",
+  "single_order",
+  "order_cost_estimate",
+  "cost_estimate",
+]);
+
+/**
+ * The documents a converted lead shows: conversion moves them to the patient
+ * (`lead_id` cleared), so its own list misses the set it produced. The
+ * generated documents of the set its order holds are added (release QA
+ * 2026-11-30: «Смета к заказу (KV) — Не создана» on a finished request whose
+ * KV was signed).
+ */
+export function withConvertedOrderDocuments(own: DocumentItem[], orderDocuments: DocumentItem[]): DocumentItem[] {
+  const seen = new Set(own.map((item) => item.id));
+  const moved = orderDocuments.filter((item) => {
+    if (seen.has(item.id) || !item.generated_template_id) return false;
+    seen.add(item.id);
+    return COMMERCIAL_DOCUMENT_TEMPLATE_IDS.has(item.generated_template_id) || wizardDocumentKind(item) !== null;
+  });
+  return moved.length > 0 ? [...own, ...moved] : own;
+}
+
+async function addConvertedLeadOrderDocuments(
+  leadId: string,
+  own: DocumentItem[],
+  knownOrders?: readonly { id: string }[] | null,
+): Promise<DocumentItem[]> {
+  const orders = knownOrders ?? await fetchOrders("/orders?lead_id=" + encodeURIComponent(leadId)).catch(() => []);
+  const orderDocuments = await Promise.all(orders.map((order) => fetchDocuments(
+    "/documents?order_id=" + encodeURIComponent(order.id) + "&include_archived_versions=true",
+  ).catch(() => [])));
+  return withConvertedOrderDocuments(own, orderDocuments.flat());
+}
+
 /** Whether the optional service step holds anything: a program period, a requested service, a note. */
 function serviceStepHasContent(
   draft: Pick<Draft, "programDateFrom" | "programDateTo" | "serviceNeeds" | "serviceComments" | "serviceNotes">,
@@ -4615,6 +4651,7 @@ export function LeadWizard({
             attachmentImportError = nextError;
           }
         }
+        if (isConvertedLead(nextLead)) nextDocuments = await addConvertedLeadOrderDocuments(leadId, nextDocuments);
         return { attachmentImportError, documents: nextDocuments, refused };
       });
       const leadOrdersPath = "/orders?lead_id=" + encodeURIComponent(leadId);
@@ -4830,12 +4867,15 @@ export function LeadWizard({
     const loadVersion = ++stateLoadVersionRef.current;
     const leadTicket = leadLoadGuardRef.current.begin();
     const commercialVersions = { ...commercialFlagRequestVersionRef.current };
-    const [nextLead, nextDocuments, nextOrders] = await Promise.all([
+    const [nextLead, leadDocuments, nextOrders] = await Promise.all([
       fetchLeadDetail(leadId),
       fetchDocuments("/documents?lead_id=" + encodeURIComponent(leadId) + "&include_archived_versions=true"),
       fetchOrders("/orders?lead_id=" + encodeURIComponent(leadId)).catch(() => null),
       patientReview.refresh(),
     ]);
+    const nextDocuments = isConvertedLead(nextLead)
+      ? await addConvertedLeadOrderDocuments(leadId, leadDocuments, nextOrders)
+      : leadDocuments;
     // A paper or electronic signature also signs the framework contract or the
     // order on the server: their chips follow without reopening the wizard
     // (QA 2026-10-11 C-07).
@@ -4979,7 +5019,9 @@ export function LeadWizard({
   const leadFormSourceNote = leadSelfDisclosureSourceNote(selfDisclosureIntake, tx);
   // Owner decision 2026-10-23, decided by the server: required in a new
   // patient's first onboarding, optional for a repeat order.
-  const selfDisclosureRequirement = leadSelfDisclosureRequirement(lead?.readiness.checks);
+  // A converted lead's readiness is the patient's (a repeat order): it says
+  // nothing about the finished request (release QA 2026-11-30).
+  const selfDisclosureRequirement = leadConverted ? null : leadSelfDisclosureRequirement(lead?.readiness.checks);
   const patientUploadDocuments = useMemo(() => {
     const ids = new Set(step1Portal.intake?.uploads.map((upload) => upload.document_id) ?? []);
     return documents.filter((item) => ids.has(item.id) && !item.file_deleted_at && item.has_stored_file !== false);
@@ -5103,13 +5145,16 @@ export function LeadWizard({
     const leadTicket = leadLoadGuardRef.current.begin();
     const signatureVersions = { ...commercialFlagRequestVersionRef.current };
     const leadPromise = fetchLeadDetail(targetLeadId);
-    const [nextLead, nextDocuments, nextContracts, nextOrders, nextQuotes] = await Promise.all([
+    const [nextLead, leadDocuments, nextContracts, nextOrders, nextQuotes] = await Promise.all([
       leadPromise,
       fetchDocuments(`/documents?lead_id=${encodeURIComponent(targetLeadId)}&include_archived_versions=true`),
       leadPromise.then(fetchWizardContracts),
       fetchOrders(`/orders?lead_id=${encodeURIComponent(targetLeadId)}`),
       fetchQuotes(`/quotes?lead_id=${encodeURIComponent(targetLeadId)}`),
     ]);
+    const nextDocuments = isConvertedLead(nextLead)
+      ? await addConvertedLeadOrderDocuments(targetLeadId, leadDocuments, nextOrders)
+      : leadDocuments;
     if (hydrated.current !== targetLeadId) return [];
     // A newer load is on its way: its state wins; the caller still gets the documents.
     if (stateLoadVersionRef.current !== loadVersion) return nextDocuments;
@@ -12530,6 +12575,9 @@ ${serviceCommentLines.join("\n")}`
                     const kvOutdated = commercialDocuments.order_cost_estimate.length > 0 && (estimateDocumentOutdated || (isRepeatIntake && readinessChecks.get("order_cost_estimate_document_generated") === false));
                     const vksOutdated = commercialDocuments.cost_estimate.length > 0 && (lead?.readiness.blocking_reasons.includes(COST_ESTIMATE_OUTDATED_REASON) ?? false);
                     const fwSigned = contract?.status === "signed";
+                    // The current KV signed on paper or electronically reads «Подписана» like the other rows (release QA 2026-11-30).
+                    const kvSigned = Boolean(sortWizardDocumentsNewestFirst(commercialDocuments.order_cost_estimate)
+                      .find((item) => item.is_latest_version && !wizardDocumentIsArchived(item))?.signed_at);
                     const dsgvoSigned = wizardDocuments.privacy_consents.some((item) => Boolean(item.signed_at));
                     const confSigned = wizardDocuments.confidentiality_release.some((item) => Boolean(item.signed_at));
                     const selfSigned = wizardDocuments.lead_self_disclosure.some((item) => Boolean(item.signed_at));
@@ -12721,16 +12769,20 @@ ${serviceCommentLines.join("\n")}`
                         required: true,
                         state: kvOutdated
                           ? "outdated"
-                          : commercialDocuments.order_cost_estimate.length > 0
-                            ? "current"
-                            : !hasValidLine
-                              ? "blocked"
-                              : "missing",
+                          : kvSigned
+                            ? "signed"
+                            : commercialDocuments.order_cost_estimate.length > 0
+                              ? "current"
+                              : !hasValidLine
+                                ? "blocked"
+                                : "missing",
                         stateLabel: kvOutdated
                           ? tx("Устарела", "Veraltet")
-                          : commercialDocuments.order_cost_estimate.length > 0
-                            ? tx("Создана", "Erstellt")
-                            : tx("Не создана", "Nicht erstellt"),
+                          : kvSigned
+                            ? tx("Подписана", "Unterzeichnet")
+                            : commercialDocuments.order_cost_estimate.length > 0
+                              ? tx("Создана", "Erstellt")
+                              : tx("Не создана", "Nicht erstellt"),
                         note: commercialDocuments.order_cost_estimate.length === 0 ? (
                           <span data-testid="lead-order-estimate-not-created">
                             {tx("Смета к заказу ещё не создана.", "Kostenvoranschlag zum Einzelauftrag wurde noch nicht erstellt.")}
@@ -13037,7 +13089,7 @@ ${serviceCommentLines.join("\n")}`
                             ? tx("Создан", "Erstellt")
                             : tx("Не создан", "Nicht erstellt"),
                         documents: wizardDocuments.gwg_identification,
-                        action: (
+                        action: leadConverted ? null : (
                           <LeadGwgSheetActions
                             plan={gwgSheets}
                             documents={wizardDocuments.gwg_identification}
@@ -13175,7 +13227,7 @@ ${serviceCommentLines.join("\n")}`
                     // Everything signed on paper: the same button re-signs the paper copies electronically.
                     const packageHasUnsigned = documents.some((item) => item.is_latest_version && inLeadIntakeSigningPackage(item)
                       && !wizardDocumentIsArchived(item) && item.terms_current !== false && !item.signed_at);
-                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId ? (
+                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId && !leadConverted ? (
                       <LeadSigningPackageSendButton
                         leadId={leadId}
                         paperCopies={!packageHasUnsigned}
@@ -13187,7 +13239,7 @@ ${serviceCommentLines.join("\n")}`
                     ) : undefined} />;
                   })()}
 
-                  {leadId ? (
+                  {leadId && !leadConverted ? (
                     <LeadTemplateDocument
                       leadId={leadId}
                       lang={lang}
