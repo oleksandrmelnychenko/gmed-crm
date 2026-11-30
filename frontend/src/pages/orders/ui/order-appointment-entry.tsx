@@ -179,8 +179,12 @@ export function AppointmentEntryRow({
   return (
     <form
       onSubmit={handleSubmit}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && onCancel && !event.defaultPrevented) {
+      onKeyDownCapture={(event) => {
+        // An open calendar or time list closes first, as in the planner.
+        const pickerOpen =
+          document.querySelector(".gmed-picker-paper") ||
+          event.currentTarget.querySelector('[aria-expanded="true"]');
+        if (event.key === "Escape" && onCancel && !event.defaultPrevented && !pickerOpen) {
           event.preventDefault();
           onCancel();
         }

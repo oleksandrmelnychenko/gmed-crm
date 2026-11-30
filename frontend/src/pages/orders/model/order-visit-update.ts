@@ -84,11 +84,16 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
     skip_medical_provider_binding: detail.type === "medical" && !draft.doctor.providerId,
     recurrence_scope: "single",
   };
-  // The visit's own mark only when it changed: an untouched one follows the order's planning.
-  if (draft.interpreterNeeded !== Boolean(detail.interpreter_needed)) {
+  // The visit's own mark only when the box changed: an untouched one follows the order's planning.
+  if (draft.interpreterNeeded !== draftFromVisit(detail).interpreterNeeded) {
     payload.interpreter_needed = draft.interpreterNeeded;
   }
   return payload;
+}
+
+/** Nothing in the editor changed: saving would only rewrite the visit. */
+export function visitDraftUnchanged(detail: AppointmentDetail, draft: DraftVisit) {
+  return JSON.stringify(draftFromVisit(detail)) === JSON.stringify(draft);
 }
 
 /** The notice when the server took a moved visit back to «Запланирован». */

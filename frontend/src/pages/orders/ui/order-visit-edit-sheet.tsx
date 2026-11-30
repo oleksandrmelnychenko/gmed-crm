@@ -38,7 +38,7 @@ export default function OrderVisitEditSheet({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const { t } = useLang();
   const { user } = useAuth();
-  const { providers, taxonomyNodes, staff, interpreters, providersError } =
+  const { providers, taxonomyNodes, staff, interpreters, providersError, metadataLoading } =
     useAppointmentsMetadata({ failedLoadMessage: t.common_failed_load });
   const [detail, setDetail] = useState<AppointmentDetail | null>(null);
   const permissions = appointmentRecordPermissions(appointmentPermissions(user ?? undefined), detail);
@@ -67,7 +67,8 @@ export default function OrderVisitEditSheet({
     // Checked once the visit is loaded.
   }, [detail]);
 
-  if (!detail || !permissions.canEditSchedule) return null;
+  // Opened with its lists loaded: the form is not changed after it opened.
+  if (!detail || metadataLoading || !permissions.canEditSchedule) return null;
 
   const handleSaved = async (notice: string) => {
     clearApiCache("/appointments");

@@ -89,6 +89,7 @@ import {
   draftFromVisit,
   saveVisitUpdate,
   visitDraftKey,
+  visitDraftUnchanged,
   visitUpdatePayload,
 } from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
@@ -676,6 +677,10 @@ export function OrderVisitPlanner({
     }
     if (endTimeError) return;
     const { detail, draft } = editingVisit;
+    if (visitDraftUnchanged(detail, draft)) {
+      setPopover(null);
+      return;
+    }
     if (!draft.title.trim()) {
       setVisitError(tx("Укажите название приёма", "Bezeichnung des Termins angeben"));
       return;
@@ -704,8 +709,9 @@ export function OrderVisitPlanner({
       .finally(() => setVisitSaving(false));
   };
   useEffect(() => {
-    if (followFirstDayRef.current && firstDay) setStartDayState(firstDay);
-  }, [firstDay]);
+    // Only the programme start of an order without visits arrives late.
+    if (followFirstDayRef.current && !hasOrderVisits && firstDay) setStartDayState(firstDay);
+  }, [firstDay, hasOrderVisits]);
 
   useEffect(() => {
     if (!popover) return;
