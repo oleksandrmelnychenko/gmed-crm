@@ -43,7 +43,6 @@ import {
   FileText,
   FolderOpen,
   HandCoins,
-  HeartPulse,
   History,
   Inbox,
   ListChecks,
@@ -80,7 +79,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   AdminSheetScaffold,
   AdminInlineMetric,
-  AdminSectionTitle,
   SheetFormFooter,
 } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -208,6 +206,7 @@ import {
   withSignedTermsConfirmation,
 } from "./model/client-signature";
 import { OrderResignAction } from "./ui/order-resign-action";
+import { OrderKeyValueCard, OrderKeyValueRow } from "./ui/order-key-value-card";
 import { OrderCommandHeader } from "./ui/order-command-header";
 import { OrderReadinessGatesCard } from "./ui/order-readiness-gates-card";
 import { skipPassiveOrderRefresh } from "./model/order-realtime";
@@ -4434,153 +4433,102 @@ function useOrdersPageContent() {
                 <div ref={orderSectionAnchorRef} className="absolute h-0 scroll-mt-2" />
                 {shouldRenderOrderSection("overview") ? (
                   <>
-                    <SectionCard
+                    <OrderKeyValueCard
                       icon={ClipboardList}
                       title={lang === "de" ? "Auftrag auf einen Blick" : "Главное о заказе"}
+                      testId="order-overview-card"
+                      action={orderNeedSummary.interpreterRequired ? (
+                        <StatusBadge tone="warning">
+                          {lang === "de" ? "Dolmetscher erforderlich" : "Нужен переводчик"}
+                        </StatusBadge>
+                      ) : null}
                     >
-                      <div className="grid min-w-0 gap-4 @min-[52rem]:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.6fr)]">
-                        <div className="min-w-0 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <AdminSectionTitle icon={HeartPulse}>
-                              {lang === "de" ? "Bedarf des Patienten" : "Потребность пациента"}
-                            </AdminSectionTitle>
-                            {orderNeedSummary.interpreterRequired ? (
-                              <StatusBadge tone="warning">
-                                {lang === "de" ? "Dolmetscher erforderlich" : "Нужен переводчик"}
-                              </StatusBadge>
-                            ) : null}
-                          </div>
-
-                          <div className="divide-y divide-border/60">
-                            <div className="grid gap-1.5 py-2.5 sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:gap-4">
-                              <p className="text-xs font-medium text-muted-foreground">
-                                {lang === "de" ? "Hauptanliegen" : "Основная потребность"}
-                              </p>
-                              <p className="break-words text-[13px] font-medium leading-5 text-foreground">
-                                {orderNeedSummary.primaryNeed || tx.common_not_set}
-                              </p>
-                            </div>
-
-                            {orderNeedSummary.services.length > 0 ? (
-                              <div className="py-2.5">
-                                <p className="text-xs font-medium text-muted-foreground">
-                                  {lang === "de" ? "Gewünschte Leistungen" : "Запрошенные услуги"}
-                                </p>
-                                <ol className="mt-1.5 divide-y divide-border/50">
-                                  {orderNeedSummary.services.map((service, index) => (
-                                    <li
-                                      key={`${service.name}-${index}`}
-                                      className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-2 py-2"
-                                    >
-                                      <span className="pt-0.5 text-center font-mono text-[11px] text-muted-foreground">
-                                        {index + 1}
-                                      </span>
-                                      <span className="min-w-0">
-                                        <span className="block break-words text-[13px] font-medium leading-5 text-foreground">
-                                          {localizeOrderNeedLabel(service.name, lang)}
-                                        </span>
-                                        {service.note ? (
-                                          <span className="mt-0.5 block whitespace-pre-line break-words text-xs leading-5 text-muted-foreground">
-                                            {service.note}
-                                          </span>
-                                        ) : null}
-                                      </span>
-                                    </li>
-                                  ))}
-                                </ol>
-                              </div>
-                            ) : null}
-
-                            {orderNeedSummary.facts.length > 0 || orderNeedSummary.additionalNotes.length > 0 ? (
-                              <div className="space-y-2 py-2.5">
-                                {orderNeedSummary.facts.map((fact) => (
-                                  <div key={`${fact.label}-${fact.value}`} className="grid gap-1 text-xs sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:gap-4">
-                                    <span className="text-muted-foreground">{localizeOrderNeedLabel(fact.label, lang)}</span>
-                                    <span className="font-medium text-foreground">{fact.value}</span>
-                                  </div>
-                                ))}
-                                {orderNeedSummary.additionalNotes.map((note, index) => (
-                                  <p key={`${note}-${index}`} className="break-words text-xs leading-5 text-muted-foreground">{note}</p>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        <div className="min-w-0 space-y-2">
-                        <dl className="min-w-0 divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70">
-                          {[
-                            [
-                              lang === "de" ? "Erstellt" : "Создан",
-                              formatDateTimeLabel(orderDetail.created_at),
-                            ],
-                            [
-                              lang === "de" ? "Leistungsfortschritt" : "Состояние услуг",
-                              l("orders_leistung_metrics_summary", {
-                                count: leistungMetrics.total,
-                                total: leistungMetrics.total,
-                                delivered: leistungMetrics.delivered,
-                                approved: leistungMetrics.approved,
-                              }),
-                            ],
-                          ].map(([label, value]) => (
-                            <div
-                              key={String(label)}
-                              className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-start gap-2 px-3 py-2 text-xs leading-5"
-                            >
-                              <dt className="min-w-0 break-words text-muted-foreground">
-                                {label}
-                              </dt>
-                              <dd className="min-w-0 break-words text-right font-medium text-foreground">
-                                {value}
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                        {(() => {
-                          // The version the client signed (QA C3-01).
-                          const note = clientSignatureNote(
-                            orderDetail.client_signature,
-                            Boolean(orderDetail.signed_patient),
-                            orderDetail.total_estimated,
-                            orderDetail.currency,
-                          );
-                          // While an outdated Einzelauftrag is shown in the
-                          // «Устарел» banner above, suppress the duplicate card;
-                          // once v2 is regenerated (current, unsigned), keep the
-                          // signing reminder visible so v2 is not forgotten.
-                          const singleOrderCovered = Boolean(orderDetail.patient_id) && orderDocuments.some(
-                            (document) => document.order_id === orderDetail.id
-                              && document.generated_template_id === "single_order"
-                              && isOutdatedCurrentVersion(document),
-                          );
-                          if (note?.tone === "warning" && singleOrderCovered) return null;
-                          return note ? (
-                            <>
-                              <p
-                                data-testid="order-client-signed-version"
-                                className={note.tone === "warning"
-                                  ? "rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-                                  : "rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-5 text-sky-900 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200"}
-                              >
-                                {note.text}
-                              </p>
-                              {/* After a reset the client signs a new version (QA C3-01). */}
-                              {note.tone === "warning" ? (
-                                <OrderResignAction
-                                  orderId={orderDetail.id}
-                                  patientId={orderDetail.patient_id}
-                                  leadId={orderDetail.source_lead_id}
-                                  lang={lang}
-                                />
+                      <OrderKeyValueRow label={lang === "de" ? "Hauptanliegen" : "Основная потребность"}>
+                        {orderNeedSummary.primaryNeed || tx.common_not_set}
+                      </OrderKeyValueRow>
+                      {orderNeedSummary.services.map((service, index) => (
+                        <OrderKeyValueRow
+                          key={`${service.name}-${index}`}
+                          label={index === 0 ? (lang === "de" ? "Gewünschte Leistungen" : "Запрошенные услуги") : ""}
+                        >
+                          <span className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-1">
+                            <span className="pt-px font-mono text-[11px] text-muted-foreground">{index + 1}</span>
+                            <span className="min-w-0">
+                              <span className="block">{localizeOrderNeedLabel(service.name, lang)}</span>
+                              {service.note ? (
+                                <span className="mt-0.5 block whitespace-pre-line text-xs font-normal leading-5 text-muted-foreground">
+                                  {service.note}
+                                </span>
                               ) : null}
-                            </>
-                          ) : null;
-                        })()}
-                        </div>
-                      </div>
-
-                    </SectionCard>
+                            </span>
+                          </span>
+                        </OrderKeyValueRow>
+                      ))}
+                      {orderNeedSummary.facts.map((fact) => (
+                        <OrderKeyValueRow key={`${fact.label}-${fact.value}`} label={localizeOrderNeedLabel(fact.label, lang)}>
+                          {fact.value}
+                        </OrderKeyValueRow>
+                      ))}
+                      {orderNeedSummary.additionalNotes.map((note, index) => (
+                        <OrderKeyValueRow
+                          key={`${note}-${index}`}
+                          label={index === 0 ? (lang === "de" ? "Hinweise" : "Примечания") : ""}
+                        >
+                          <span className="whitespace-pre-line font-normal">{note}</span>
+                        </OrderKeyValueRow>
+                      ))}
+                      <OrderKeyValueRow label={lang === "de" ? "Erstellt" : "Создан"}>
+                        {formatDateTimeLabel(orderDetail.created_at)}
+                      </OrderKeyValueRow>
+                      <OrderKeyValueRow label={lang === "de" ? "Leistungsfortschritt" : "Состояние услуг"}>
+                        {l("orders_leistung_metrics_summary", {
+                          count: leistungMetrics.total,
+                          total: leistungMetrics.total,
+                          delivered: leistungMetrics.delivered,
+                          approved: leistungMetrics.approved,
+                        })}
+                      </OrderKeyValueRow>
+                      {(() => {
+                        // The version the client signed (QA C3-01).
+                        const note = clientSignatureNote(
+                          orderDetail.client_signature,
+                          Boolean(orderDetail.signed_patient),
+                          orderDetail.total_estimated,
+                          orderDetail.currency,
+                        );
+                        // While an outdated Einzelauftrag is shown in the
+                        // «Устарел» banner above, suppress the duplicate card;
+                        // once v2 is regenerated (current, unsigned), keep the
+                        // signing reminder visible so v2 is not forgotten.
+                        const singleOrderCovered = Boolean(orderDetail.patient_id) && orderDocuments.some(
+                          (document) => document.order_id === orderDetail.id
+                            && document.generated_template_id === "single_order"
+                            && isOutdatedCurrentVersion(document),
+                        );
+                        if (note?.tone === "warning" && singleOrderCovered) return null;
+                        return note ? (
+                          <div className="space-y-2 px-3.5 py-2.5">
+                            <p
+                              data-testid="order-client-signed-version"
+                              className={note.tone === "warning"
+                                ? "rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+                                : "rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-5 text-sky-900 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200"}
+                            >
+                              {note.text}
+                            </p>
+                            {/* After a reset the client signs a new version (QA C3-01). */}
+                            {note.tone === "warning" ? (
+                              <OrderResignAction
+                                orderId={orderDetail.id}
+                                patientId={orderDetail.patient_id}
+                                leadId={orderDetail.source_lead_id}
+                                lang={lang}
+                              />
+                            ) : null}
+                          </div>
+                        ) : null;
+                      })()}
+                    </OrderKeyValueCard>
 
                     {orderDetail.process_gates ? (
                       <OrderReadinessGatesCard
