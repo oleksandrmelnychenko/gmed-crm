@@ -72,11 +72,10 @@ export function DetachedDocumentHost() {
     return () => { active = false; };
   }, [documentId]);
 
-  // Leaving the staff app (logout) takes the window and its file with it.
+  // The shell clears the store on logout; the file URL goes with the host.
   useEffect(() => () => {
     if (urlRef.current) revokeDocumentPreviewObjectUrl(urlRef.current);
     urlRef.current = null;
-    closeDetachedDocument();
   }, []);
 
   const list = current?.list ?? null;

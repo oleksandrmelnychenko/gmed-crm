@@ -1,5 +1,6 @@
 import { PictureInPicture2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useOptionalAuthUser } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { openDetachedDocument, type DetachedDocumentRef } from "./detached-document-store";
@@ -26,6 +27,9 @@ export function DetachDocumentButton({
   disabled?: boolean;
 }) {
   const { lang } = useLang();
+  const user = useOptionalAuthUser();
+  // The window lives in the staff app only; patient and lead cabinets have none.
+  if (user?.role === "patient") return null;
   const label = lang === "de" ? "Fenster lösen" : "Открепить окно";
   return (
     <Button

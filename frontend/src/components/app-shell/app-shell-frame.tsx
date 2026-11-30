@@ -11,7 +11,7 @@ import { isLeadPortalUser, pageLabelKeyForPath } from "@/lib/staff-route-access"
 import { cn } from "@/lib/utils";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadShellNavLabel, leadShellText } from "@/pages/patient-lead/lead-shell-text";
-import { useDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
+import { closeDetachedDocument, useDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
 import { useLocation } from "react-router-dom";
 
 import { NavPanel } from "../nav-panel";
@@ -48,6 +48,9 @@ export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProp
   const themeScope = !user ? null : patientPortal ? "patient-portal-theme" : "staff-portal-theme";
   const detachedDocument = useDetachedDocument();
   const staffApp = Boolean(user) && !patientPortal && !leadPortal;
+  // Another login (or logout) never sees the document the last one detached.
+  const userId = user?.id;
+  useEffect(() => () => closeDetachedDocument(), [userId]);
   // The browser tab names the page: "GMED · Пациенты" (QA 2026-11-12, B S3-10).
   const { pathname } = useLocation();
   const pageLabel = useMemo(() => {
