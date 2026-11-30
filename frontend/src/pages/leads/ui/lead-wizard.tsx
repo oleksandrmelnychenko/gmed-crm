@@ -11226,7 +11226,7 @@ ${serviceCommentLines.join("\n")}`
                 role="group"
                 aria-label={tx("Разделы шага «Заказ и документы»", "Bereiche von „Auftrag & Dokumente“")}
                 data-testid="lead-wizard-order-subtabs"
-                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-card p-1.5"
+                className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-card p-1.5"
               >
                 <button
                   type="button"
