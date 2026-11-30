@@ -9,11 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Field } from "@/components/ui-shell";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 
 import { deliverOrderLeistung, setOrderLeistungServiceDate } from "../data/order-api";
 
@@ -54,6 +54,9 @@ export function DeliverLeistungDialog({
   const [serviceDate, setServiceDate] = useState(today);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The field shows a typed date it did not take (a day ahead, half a date):
+  // nothing is sent while it does, never the previous date (QA 2026-11-30 E-1).
+  const [dateRefused, setDateRefused] = useState(false);
   const leistungId = leistung?.id ?? null;
 
   const correcting = leistung?.correctDate !== undefined;
@@ -64,10 +67,10 @@ export function DeliverLeistungDialog({
     setError(null);
   }, [initialDate, leistungId]);
 
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) && serviceDate <= today;
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate) && serviceDate <= today && !dateRefused;
 
   async function submit() {
-    if (!orderId || !leistung || !valid || busy) return;
+    if (!orderId || !leistung || !valid || dateRefused || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -109,14 +112,14 @@ export function DeliverLeistungDialog({
         </DialogHeader>
         <p className="break-words text-sm font-medium text-foreground">{leistung?.name}</p>
         <Field htmlFor={fieldId} label={de ? "Leistungsdatum" : "Дата оказания"}>
-          <Input
+          <GuardedDateInput
             id={fieldId}
-            type="date"
             max={today}
             value={serviceDate}
             disabled={busy}
             aria-invalid={!valid || undefined}
             onChange={(event) => setServiceDate(event.target.value)}
+            onRefusedChange={setDateRefused}
           />
         </Field>
         {serviceDate > today ? (
