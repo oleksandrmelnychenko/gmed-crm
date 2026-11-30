@@ -91,13 +91,14 @@ export const ADMIN_USER_ROLE_KEYS = [
 export type AdminUserRoleKey = (typeof ADMIN_USER_ROLE_KEYS)[number];
 
 function isCeoManagedRole(role: string | null | undefined): boolean {
-  return role === "ceo" || role === "ceo_assistant";
+  return role === "ceo";
 }
 
 /**
  * Roles the signed-in administrator may assign. Only `users.manage_ceo`
- * (the CEO) may hand out the `ceo` and `ceo_assistant` roles; the technical
- * admin sees every other staff role. The `patient` role is never offered:
+ * (the CEO) may hand out the `ceo` role; the technical
+ * admin sees every other staff role, the CEO Assistant included (owner
+ * decision 2026-09-20, QA E-4 2026-11-30). The `patient` role is never offered:
  * portal accounts come only from the patient portal activation (server:
  * `reject_patient_role`).
  * A portal account (patient or lead) keeps its role: it never becomes a staff
@@ -182,7 +183,7 @@ export function isAdminUserLoginPaused(
  */
 /**
  * Whether the signed-in administrator may act on an account of `targetRole`:
- * existing CEO and CEO Assistant accounts are changed only with
+ * existing CEO accounts are changed only with
  * `users.manage_ceo`. The same rule covers the security actions of the
  * settings page (sign-out, pending login approval) — the server answers 403
  * otherwise.

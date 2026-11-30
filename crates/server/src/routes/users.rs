@@ -348,15 +348,17 @@ fn email_already_exists() -> axum::response::Response {
     )
 }
 
-/// Assigning or managing executive roles (`ceo`, `ceo_assistant`) is reserved
-/// to the CEO (`users.manage_ceo`); a technical admin manages every other role
-/// (RBAC-02: prevents IT Admin from escalating into `ceo_assistant` full read).
+/// Assigning or managing the `ceo` role is reserved to the CEO
+/// (`users.manage_ceo`); the technical admin manages every other staff role,
+/// the CEO Assistant included (owner decision 2026-09-20, QA E-4 2026-11-30).
+/// The CEO is told of such an account change
+/// ([`account_change_needs_ceo_notice`]).
 #[allow(clippy::result_large_err)]
 pub(crate) fn ensure_can_assign_role(
     auth: &AuthUser,
     role: &str,
 ) -> Result<(), axum::response::Response> {
-    if matches!(role, "ceo" | "ceo_assistant") {
+    if role == "ceo" {
         auth.require_capability(Capability::UsersManageCeo)
     } else {
         Ok(())

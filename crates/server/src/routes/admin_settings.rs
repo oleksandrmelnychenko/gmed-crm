@@ -984,7 +984,7 @@ async fn list_pending_logins(
            JOIN users u ON u.id = pl.user_id
            WHERE pl.status = 'pending' AND pl.expires_at > now()
              AND ($1::bool OR u.role <> 'patient')
-             AND ($2::bool OR u.role NOT IN ('ceo', 'ceo_assistant'))
+             AND ($2::bool OR u.role <> 'ceo')
            ORDER BY pl.created_at DESC"#,
     )
     .bind(super::users::can_see_portal_accounts(&auth))

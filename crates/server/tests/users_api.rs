@@ -1099,6 +1099,100 @@ async fn it_admin_manages_users_but_never_the_ceo() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
+/// Owner decision 2026-09-20: the IT admin manages every user except the CEO,
+/// so also the CEO Assistant (QA E-4 2026-11-30); the CEO is told of it.
+#[tokio::test]
+async fn it_admin_manages_the_ceo_assistant_but_never_makes_a_ceo() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let it_admin_id = seed_user(&pool, "users-api-assistant", "it_admin").await;
+    let bearer = auth_header_for(it_admin_id, "it_admin");
+    let suffix = Uuid::new_v4().simple().to_string();
+
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/users",
+        &bearer,
+        json!({
+            "email": format!("it-admin-assistant-{suffix}@example.com"),
+            "name": "Assistant by IT admin",
+            "password": "Str0ng!Passw0rd",
+            "role": "ceo_assistant"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let created_id = created["id"].as_str().expect("created id").to_string();
+    let ceo_notices: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications
+         WHERE user_id = $1 AND kind = 'security_account_change' AND entity_id = $2::uuid",
+    )
+    .bind(admin_id)
+    .bind(&created_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ceo_notices, 1);
+
+    // An existing assistant (not created by this admin) is edited and deactivated.
+    let assistant_id = seed_user(&pool, "users-api-assistant", "ceo_assistant").await;
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{assistant_id}/update"),
+        &bearer,
+        json!({ "name": "Assistant renamed" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{assistant_id}/deactivate"),
+        &bearer,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{assistant_id}/activate"),
+        &bearer,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    // The CEO role stays with the CEO: no assistant becomes a CEO.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{assistant_id}/update"),
+        &bearer,
+        json!({ "role": "ceo" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let role: String = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(assistant_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(role, "ceo_assistant");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/users/{admin_id}/deactivate"),
+        &bearer,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
 /// Owner decision 2026-09-28 (Q14): patient portal accounts come only from
 /// the CEO/PM portal activation, never from the generic user administration.
 #[tokio::test]
