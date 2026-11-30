@@ -8563,6 +8563,78 @@ async fn appointment_confirmation_autofills_clinic_and_date_from_appointment() {
     );
 }
 
+/// QA 2026-11-30 D-3: the Terminbestätigung of an order names only the
+/// clinics of its medical visits; a city tour is no «Termin für Diagnostik und
+/// Behandlung», and its day is not the first examination either.
+#[tokio::test]
+async fn order_appointment_confirmation_lists_only_medical_visits() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("doc-appointment-medical-only");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let contract_id = seed_framework_contract(&pool, patient_id, admin_id, &tag).await;
+    let order_id = seed_order_with_contract(&pool, patient_id, contract_id, admin_id, &tag).await;
+    let clinic_id =
+        seed_provider_with_type_and_specialty(&pool, &tag, "medical", "Kardiologie").await;
+    let doctor_id = seed_doctor(&pool, clinic_id, &tag).await;
+    let medical_id =
+        seed_appointment(&pool, patient_id, clinic_id, doctor_id, admin_id, &tag).await;
+    let tour_tag = format!("{tag}-tour");
+    let tour_provider =
+        seed_provider_with_type_and_specialty(&pool, &tour_tag, "non_medical", "Stadtführung")
+            .await;
+    let tour_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, provider_id, appointment_type, title, date, status, created_by
+           ) VALUES ($1, $2, 'non_medical', $3, '2026-04-13', 'planned', $4)
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(tour_provider)
+    .bind(format!("Stadtführung {tag}"))
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE appointments SET order_id = $1 WHERE id = ANY($2)")
+        .bind(order_id)
+        .bind(vec![medical_id, tour_id])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(json!({
+            "template_id": "appointment_confirmation",
+            "patient_id": patient_id,
+            "order_id": order_id,
+            "language": "de"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let document_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+    let (status, bytes) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{document_id}/download"),
+        &admin_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let pdf_text = extract_pdf_text(&bytes);
+    assert!(pdf_text.contains(&format!("Clinic {tag}")), "{pdf_text:?}");
+    assert!(!pdf_text.contains(&tour_tag), "{pdf_text:?}");
+    assert!(!pdf_text.contains("Stadtführung"), "{pdf_text:?}");
+    assert!(pdf_text.contains("15.04.2026"), "{pdf_text:?}");
+    assert!(!pdf_text.contains("13.04.2026"), "{pdf_text:?}");
+}
+
 #[tokio::test]
 async fn cost_estimate_never_falls_back_to_the_order_quote_lines() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {

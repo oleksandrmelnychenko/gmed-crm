@@ -21372,7 +21372,7 @@ async fn generate_document(
                 } else {
                     bindings.clinics.clone()
                 },
-                first_examination: bindings.period_from.or(appointment_scope.first_date),
+                first_examination: bindings.period_from.or(appointment_scope.first_examination),
                 examination_weeks: bindings
                     .examination_weeks
                     .clone()
@@ -33655,6 +33655,10 @@ struct GeneratedAppointmentScope {
     first_date: Option<NaiveDate>,
     last_date: Option<NaiveDate>,
     specialties: Option<String>,
+    /// The first medical visit: clinics, specialties and examination weeks
+    /// come from medical visits only, never from a city tour or a transfer
+    /// (QA 2026-11-30 D-3).
+    first_examination: Option<NaiveDate>,
     examination_weeks: Option<String>,
 }
 
@@ -33750,6 +33754,7 @@ async fn load_generated_appointment_scope(
 
     let rows = sqlx::query(
         r#"SELECT a.date, a.title, a.location,
+                  (a.appointment_type = 'medical') AS is_medical,
                   p.name AS provider_name,
                   p.address_street, p.address_zip, p.address_city, p.address_country,
                   COALESCE(NULLIF(trim(pd.fachbereich), ''),
@@ -33780,11 +33785,19 @@ async fn load_generated_appointment_scope(
     })?;
 
     let mut dates = BTreeSet::new();
+    let mut medical_dates = BTreeSet::new();
     let mut specialties = BTreeSet::new();
     let mut clinics = BTreeMap::<String, Option<String>>::new();
     for row in rows {
+        let is_medical = row.try_get::<bool, _>("is_medical").unwrap_or(false);
         if let Ok(date) = row.try_get::<NaiveDate, _>("date") {
             dates.insert(date);
+            if is_medical {
+                medical_dates.insert(date);
+            }
+        }
+        if !is_medical {
+            continue;
         }
         if let Some(specialty) = row
             .try_get::<Option<String>, _>("specialty")
@@ -33853,7 +33866,8 @@ async fn load_generated_appointment_scope(
 
     let first_date = dates.first().copied();
     let last_date = dates.last().copied();
-    let weeks = dates
+    let first_examination = medical_dates.first().copied();
+    let weeks = medical_dates
         .iter()
         .skip(1)
         .map(|date| {
@@ -33870,6 +33884,7 @@ async fn load_generated_appointment_scope(
         last_date,
         specialties: (!specialties.is_empty())
             .then(|| specialties.into_iter().collect::<Vec<_>>().join(", ")),
+        first_examination,
         examination_weeks: (!weeks.is_empty())
             .then(|| weeks.into_iter().collect::<Vec<_>>().join(", ")),
     })
