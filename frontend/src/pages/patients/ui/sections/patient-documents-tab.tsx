@@ -1182,7 +1182,7 @@ export function PatientDocumentsTab({
               </div>
             ) : documentPreview?.url &&
               supportsInlinePreview(documentPreview.contentType) ? (
-              documentPreview.pdfData ? (
+              documentPreview.pdfData || documentPreview.contentType?.toLowerCase().startsWith("image/") ? (
                 <DocumentPreviewSurface
                   preview={documentPreview}
                   title={documentPreview.title || t.documents_preview}
