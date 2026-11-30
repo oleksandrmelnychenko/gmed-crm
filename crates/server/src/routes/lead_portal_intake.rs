@@ -658,6 +658,16 @@ where
         .collect())
 }
 
+/// A request staff archived (not converted, not deleted): the portal serves
+/// it no more ([`PORTAL_LEAD_SQL`], audit rule of 2026-11-29), «Вернуть в
+/// работу» opens it again. Expects the lead as `l`.
+pub(crate) const ARCHIVED_LEAD_SQL: &str = r#"(
+    l.converted_patient_id IS NULL
+    AND l.qualification_status <> 'deleted'
+    AND COALESCE(l.failed_outcome_status, 'none') <> 'delete_anonymized'
+    AND (l.qualification_status = 'archived'
+         OR COALESCE(l.failed_outcome_status, 'none') = 'archived'))"#;
+
 /// Whether a patient login reaches only requests (leads) and no patient
 /// active patient record: a prospective placeholder is still only a request
 /// (owner decisions 2026-10-03 and 2026-10-14). A parent's or guardian's
@@ -665,7 +675,9 @@ where
 /// ended — the child came of age, the custody changed, staff removed the
 /// contact or revoked the access — stays in the lead cabinet, which says so
 /// ([`guardian_access_ended`]), instead of landing on the patient portal of
-/// a patient that does not exist (QA 2026-10-24, B-2).
+/// a patient that does not exist (QA 2026-10-24, B-2). An archived request
+/// counts too: its login stays in the cabinet, which says the request is
+/// closed ([`request_archived`], QA 2026-11-30, A-18/B-2).
 pub(crate) async fn is_lead_only_login(
     db: &gmed_db::DbPool,
     user_id: Uuid,
@@ -681,12 +693,13 @@ pub(crate) async fn is_lead_only_login(
                               AND p.birth_date <= ($2::date - INTERVAL '18 years')::date)
                )
                AND (
-                   EXISTS(SELECT 1 FROM leads l WHERE l.portal_user_id = $1 AND {PORTAL_LEAD_SQL})
+                   EXISTS(SELECT 1 FROM leads l WHERE l.portal_user_id = $1
+                          AND (({PORTAL_LEAD_SQL}) OR {ARCHIVED_LEAD_SQL}))
                    OR EXISTS(
                        SELECT 1 FROM lead_portal_access a
                        JOIN leads l ON l.id = a.lead_id
                        WHERE a.user_id = $1 AND a.kind = 'guardian'
-                         AND {PORTAL_LEAD_SQL}
+                         AND (({PORTAL_LEAD_SQL}) OR {ARCHIVED_LEAD_SQL})
                    )
                )"#
     )))
@@ -3727,6 +3740,11 @@ async fn list_my_lead_requests(
         Ok(ended) => ended,
         Err(error) => return internal(error, "check the parents' access"),
     };
+    let request_archived = leads.is_empty()
+        && match request_archived(&state.db, auth.user_id).await {
+            Ok(archived) => archived,
+            Err(error) => return internal(error, "check archived requests"),
+        };
     let mut requests = Vec::with_capacity(leads.len());
     for (lead_id, kind) in leads {
         match request_payload(&state, lead_id, auth.user_id, kind).await {
@@ -3739,8 +3757,31 @@ async fn list_my_lead_requests(
         "own_access_closed": own_access_closed,
         "guardian_access_ended": guardian_access_ended.is_some(),
         "guardian_access_ended_reason": guardian_access_ended,
+        "request_archived": request_archived,
     }))
     .into_response()
+}
+
+/// Whether `user_id` reaches an archived request ([`ARCHIVED_LEAD_SQL`]):
+/// its own, or a child's through a parent's access that was active when it
+/// was archived. The cabinet then says that the request is closed, instead
+/// of "no open request" (QA 2026-11-30, A-18/B-2); it names nothing of it.
+async fn request_archived(db: &gmed_db::DbPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        r#"SELECT EXISTS (
+                   SELECT 1 FROM leads l
+                   WHERE l.portal_user_id = $1 AND {ARCHIVED_LEAD_SQL}
+               )
+               OR EXISTS (
+                   SELECT 1 FROM lead_portal_access a
+                   JOIN leads l ON l.id = a.lead_id
+                   WHERE a.user_id = $1 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+                     AND {ARCHIVED_LEAD_SQL}
+               )"#
+    )))
+    .bind(user_id)
+    .fetch_one(db)
+    .await
 }
 
 /// Whether a parent's access of `user_id` reaches a request no more because

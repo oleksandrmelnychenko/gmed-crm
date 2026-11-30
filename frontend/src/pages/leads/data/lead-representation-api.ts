@@ -19,12 +19,17 @@ function representationOf(value: unknown): LeadRepresentation | null {
 /**
  * Staff state who represents a minor (both parents, one parent alone, a
  * guardian). Nobody is removed by it; the server refuses it for an adult.
+ * `custodianId`: with one parent alone, the parent who keeps the custody (QA 2026-11-30, B-3).
  */
-export async function setLeadCustody(leadId: string, custody: LeadCustody): Promise<LeadRepresentation | null> {
+export async function setLeadCustody(
+  leadId: string,
+  custody: LeadCustody,
+  custodianId?: string | null,
+): Promise<LeadRepresentation | null> {
   return representationOf(
     await apiFetch<unknown>(`${base(leadId)}/representation`, {
       method: "POST",
-      body: JSON.stringify({ custody }),
+      body: JSON.stringify(custody === "sole_parent" && custodianId ? { custody, custodian_id: custodianId } : { custody }),
     }),
   );
 }

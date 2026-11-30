@@ -196,6 +196,8 @@ export type LeadRequestText = {
   guardianAccessEnded: string;
   /** A parent's access ended for another reason (a custody change, removed by staff …): neutral, names nothing (owner 2026-10-23). */
   guardianAccessEndedNeutral: string;
+  /** GMED archived the login's request (QA 2026-11-30, A-18/B-2). */
+  requestArchived: string;
   /** The only action left on that page (QA 2026-10-24, B-2). */
   signOut: string;
   requestFor: string;
@@ -1274,6 +1276,7 @@ const de: LeadRequestText = {
     "Die Person, für die Sie die Anfrage ausgefüllt haben, ist inzwischen volljährig. Ihr Zugang als Elternteil bzw. gesetzlicher Vertreter ist damit beendet. Bei Fragen wenden Sie sich bitte an GMED.",
   guardianAccessEndedNeutral:
     "Ihr Zugang zu dieser Anfrage ist beendet. Bei Fragen wenden Sie sich bitte an GMED.",
+  requestArchived: "Ihre Anfrage ist geschlossen. Bei Fragen wenden Sie sich bitte an GMED.",
   signOut: "Abmelden",
   requestFor: "Anfrage für",
   language: "Sprache",
@@ -1916,6 +1919,7 @@ const ru: LeadRequestText = {
     "Человек, для которого вы заполняли заявку, стал совершеннолетним. Поэтому ваш доступ как родителя или законного представителя закрыт. Если у вас есть вопросы, обратитесь в GMED.",
   guardianAccessEndedNeutral:
     "Ваш доступ к этой заявке закрыт. Если у вас есть вопросы, обратитесь в GMED.",
+  requestArchived: "Ваша заявка закрыта. Если у вас есть вопросы, обратитесь в GMED.",
   signOut: "Выйти",
   requestFor: "Заявка для",
   language: "Язык",
@@ -2553,6 +2557,7 @@ const uk: LeadRequestText = {
     "Людина, для якої ви заповнювали заявку, стала повнолітньою. Тому ваш доступ як батька, матері або законного представника закрито. Якщо у вас є запитання, зверніться до GMED.",
   guardianAccessEndedNeutral:
     "Ваш доступ до цієї заявки закрито. Якщо у вас є запитання, зверніться до GMED.",
+  requestArchived: "Вашу заявку закрито. Якщо у вас є запитання, зверніться до GMED.",
   signOut: "Вийти",
   requestFor: "Заявка для",
   language: "Мова",
@@ -3190,6 +3195,7 @@ const en: LeadRequestText = {
     "The person you filled in the request for has come of age. Your access as a parent or legal representative has therefore ended. If you have any questions, please contact GMED.",
   guardianAccessEndedNeutral:
     "Your access to this request has ended. If you have any questions, please contact GMED.",
+  requestArchived: "Your request has been closed. If you have any questions, please contact GMED.",
   signOut: "Sign out",
   requestFor: "Request for",
   language: "Language",

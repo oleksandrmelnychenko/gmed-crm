@@ -274,6 +274,10 @@ pub(crate) struct Answers {
     pub under_guardianship: Option<bool>,
     /// Minor: who represents the child, as stated by a parent or by staff.
     pub custody: Option<String>,
+    /// Minor under [`CUSTODY_SOLE_PARENT`]: the trusted contact staff named
+    /// as the parent who keeps the custody (QA 2026-11-30, B-3). `None`: the
+    /// first parent (oldest login, else the first contact).
+    pub sole_custodian: Option<Uuid>,
 }
 
 impl Answers {
@@ -529,6 +533,15 @@ pub(crate) fn resolve(
                 .position(|(contact_id, _)| contact_id == id)
                 .unwrap_or(usize::MAX)
         });
+        // One parent alone: the parent staff named keeps the custody, whoever
+        // got a login first (QA 2026-11-30, B-3).
+        if custody == CUSTODY_SOLE_PARENT
+            && let Some(custodian) = answers.sole_custodian
+            && let Some(position) = parents.iter().position(|(id, _)| *id == custodian)
+        {
+            let chosen = parents.remove(position);
+            parents.insert(0, chosen);
+        }
         return parents
             .into_iter()
             .enumerate()
@@ -739,6 +752,7 @@ pub(crate) async fn load_on(
     let Some(lead) = sqlx::query(
         r#"SELECT l.date_of_birth, l.trusted_contacts, l.repeat_patient_id,
                   g.has_representative, g.under_guardianship, g.custody,
+                  g.sole_custodian_contact_id,
                   COALESCE(g.custody_set_by_staff, false) AS custody_set_by_staff,
                   (l.converted_patient_id IS NOT NULL
                    OR EXISTS (SELECT 1 FROM lead_risk_assessments ra WHERE ra.lead_id=l.id AND 'G'=ANY(ra.requested_blocks))
@@ -884,6 +898,10 @@ pub(crate) async fn load_on(
             .ok()
             .flatten(),
         custody: lead.try_get::<Option<String>, _>("custody").ok().flatten(),
+        sole_custodian: lead
+            .try_get::<Option<Uuid>, _>("sole_custodian_contact_id")
+            .ok()
+            .flatten(),
     };
     let minor = crate::routes::leads::is_minor_on(
         lead.try_get::<Option<NaiveDate>, _>("date_of_birth")
@@ -3127,6 +3145,10 @@ async fn store_answers(
                -- A custody the cabinet states is the cabinet's.
                custody_set_by_staff = lead_gwg_declarations.custody_set_by_staff
                    AND lead_gwg_declarations.custody IS NOT DISTINCT FROM EXCLUDED.custody,
+               -- The parent staff named as sole custodian belongs to that custody.
+               sole_custodian_contact_id = CASE
+                   WHEN lead_gwg_declarations.custody IS NOT DISTINCT FROM EXCLUDED.custody
+                   THEN lead_gwg_declarations.sole_custodian_contact_id END,
                updated_by = EXCLUDED.updated_by,
                updated_at = now()"#,
     )
@@ -4556,8 +4578,15 @@ pub(crate) async fn set_lead_custody(
     if let Err(response) = require_staff_editor(&auth) {
         return response;
     }
+    // `custodian_id`: with "one parent alone", the parent who keeps the
+    // custody (QA 2026-11-30, B-3); without it the first parent does.
     let custody = match body.as_object().and_then(|body| body.get("custody")) {
-        Some(value) if body.as_object().is_some_and(|body| body.len() == 1) => {
+        Some(value)
+            if body.as_object().is_some_and(|body| {
+                body.keys()
+                    .all(|key| key == "custody" || key == "custodian_id")
+            }) =>
+        {
             match parse_custody(value) {
                 Ok(custody) => custody,
                 Err(()) => {
@@ -4567,6 +4596,17 @@ pub(crate) async fn set_lead_custody(
         }
         _ => return invalid_key("custody", "Only the custody is stated here"),
     };
+    let custodian = match body.get("custodian_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => match Uuid::parse_str(text.trim()) {
+            Ok(id) => Some(id),
+            Err(_) => return invalid_key("custodian_id", "A trusted contact id is expected"),
+        },
+        Some(_) => return invalid_key("custodian_id", "A trusted contact id is expected"),
+    };
+    if custodian.is_some() && custody.as_deref() != Some(CUSTODY_SOLE_PARENT) {
+        return invalid_key("custodian_id", "Named only with the custody sole_parent");
+    }
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => return intake::internal(error, "begin"),
@@ -4621,24 +4661,52 @@ pub(crate) async fn set_lead_custody(
             }),
         );
     }
-    let confirmed = previous == custody && custody.is_some() && !loaded.custody_set_by_staff;
+    // The parent named to keep the custody alone is one of the child's parents.
+    if let Some(custodian) = custodian
+        && !loaded.representation.find(custodian).is_some_and(|person| {
+            !crate::routes::leads::is_legal_guardian_relation(person.relation.as_deref())
+        })
+    {
+        return intake::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "custodian_not_a_parent",
+            "The parent who keeps the custody must be a parent of the child on file",
+            json!({ "field": "custodian_id" }),
+        );
+    }
+    let previous_custodian = loaded.representation.answers.sole_custodian;
+    // Without a new choice the sole custodian named before stays.
+    let next_custodian = if custody.as_deref() == Some(CUSTODY_SOLE_PARENT) {
+        custodian.or(if previous == custody {
+            previous_custodian
+        } else {
+            None
+        })
+    } else {
+        None
+    };
+    let changed = previous != custody || next_custodian != previous_custodian;
+    let confirmed = !changed && custody.is_some() && !loaded.custody_set_by_staff;
     let mut invalidated = Vec::new();
     let mut access_ended = false;
-    if previous != custody {
+    if changed {
         let written = async {
             // The statements row belongs to the lead: its change time and
             // author stay what the lead's last change made them. A custody
             // staff state is read-only in the cabinet (owner 2026-10-22);
             // taken back, the cabinet may state it again.
             sqlx::query(
-                r#"INSERT INTO lead_gwg_declarations (lead_id, custody, custody_set_by_staff)
-                   VALUES ($1, $2, $2 IS NOT NULL)
+                r#"INSERT INTO lead_gwg_declarations
+                       (lead_id, custody, custody_set_by_staff, sole_custodian_contact_id)
+                   VALUES ($1, $2, $2 IS NOT NULL, $3)
                    ON CONFLICT (lead_id) DO UPDATE SET
                        custody = EXCLUDED.custody,
-                       custody_set_by_staff = EXCLUDED.custody_set_by_staff"#,
+                       custody_set_by_staff = EXCLUDED.custody_set_by_staff,
+                       sole_custodian_contact_id = EXCLUDED.sole_custodian_contact_id"#,
             )
             .bind(lead_id)
             .bind(&custody)
+            .bind(next_custodian)
             .execute(&mut *tx)
             .await?;
             audit::write_in_transaction(
@@ -4648,7 +4716,12 @@ pub(crate) async fn set_lead_custody(
                     Some(auth.user_id),
                     "lead",
                     Some(lead_id),
-                    json!({ "custody": custody, "previous": previous }),
+                    json!({
+                        "custody": custody,
+                        "previous": previous,
+                        "custodian_id": next_custodian,
+                        "previous_custodian_id": previous_custodian,
+                    }),
                 ),
             )
             .await?;
@@ -4729,7 +4802,7 @@ pub(crate) async fn set_lead_custody(
     if access_ended {
         notify_custody_access_ended(&state, lead_id).await;
     }
-    if previous != custody || confirmed {
+    if changed || confirmed {
         publish_staff_change(&state, lead_id, auth.user_id).await;
     }
     Json(json!({ "representation": staff_payload(&loaded) })).into_response()
@@ -5549,6 +5622,41 @@ mod tests {
         let parents = resolve(true, &contacts, &HashMap::new(), &logins, &joint);
         assert_eq!(parents[0].id, id(1));
         assert_eq!(parents[0].slot, Some(SLOT_REP1));
+    }
+
+    /// QA 2026-11-30, B-3: under "one parent alone" the parent staff named
+    /// keeps the custody, also against the other parent's older login.
+    #[test]
+    fn the_named_sole_custodian_represents_the_child() {
+        let contacts = vec![
+            contact(1, "Jonas Becker", "father"),
+            contact(3, "Maria Becker", "mother"),
+        ];
+        let logins = vec![(id(1), id(9)), (id(3), id(8))];
+        let slots = |answers: &Answers| {
+            resolve(true, &contacts, &HashMap::new(), &logins, answers)
+                .iter()
+                .map(|person| (person.id, person.slot))
+                .collect::<Vec<_>>()
+        };
+        let mut sole = Answers {
+            custody: Some(CUSTODY_SOLE_PARENT.into()),
+            ..Answers::default()
+        };
+        // Nobody named: the oldest login, as before.
+        assert_eq!(slots(&sole), vec![(id(1), Some(SLOT_REP1)), (id(3), None)]);
+        sole.sole_custodian = Some(id(3));
+        assert_eq!(slots(&sole), vec![(id(3), Some(SLOT_REP1)), (id(1), None)]);
+        // The name counts only under "one parent alone".
+        let joint = Answers {
+            custody: Some(CUSTODY_JOINT.into()),
+            sole_custodian: Some(id(3)),
+            ..Answers::default()
+        };
+        assert_eq!(
+            slots(&joint),
+            vec![(id(1), Some(SLOT_REP1)), (id(3), Some(SLOT_REP2))]
+        );
     }
 
     /// Risk trigger T13 (owner 2026-11-02): a minor represented by the

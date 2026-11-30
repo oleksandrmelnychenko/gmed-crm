@@ -8605,6 +8605,13 @@ async fn manual_lead_gets_a_patient_login() {
     assert_eq!(row["portal_account"]["is_active"], true, "{row}");
     assert_eq!(row["portal_account"]["password_change_pending"], false);
     assert!(row["portal_account"]["last_login_at"].is_null());
+    // The lead itself carries the same state: the wizard's access dialog read
+    // it from there and showed «Нет доступа» for a used login (QA 2026-11-30, A-1).
+    let (status, detail) =
+        json_request(&app, "GET", &format!("/api/v1/leads/{lead_id}"), &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["portal_account"], row["portal_account"], "{detail}");
+    assert!(detail["portal_account"]["user_id"].is_string(), "{detail}");
 
     // Sales creates leads too, but does not get the password.
     let (status, by_sales) = json_request(

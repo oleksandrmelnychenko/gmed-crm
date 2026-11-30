@@ -991,19 +991,23 @@ export function LeadGuardianAccess({
       })}
       {candidates.map((candidate) => {
         const contactId = candidate.trusted_contact_id;
+        // A parent who does not represent the child gets no access (QA 2026-11-30, B-1).
+        const represents = candidate.represents !== false;
         return (
-          <div key={contactId ?? candidate.name ?? ""} className="grid min-w-0 items-center gap-3 rounded-xl border border-input bg-card p-3.5 shadow-xs @[48rem]:grid-cols-[minmax(0,1fr)_auto]">
+          <div key={contactId ?? candidate.name ?? ""} className="grid min-w-0 items-center gap-3 rounded-xl border border-input bg-card p-3.5 shadow-xs @[48rem]:grid-cols-[minmax(0,1fr)_auto]" data-testid="lead-guardian-candidate">
             <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground"><UserRound aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="break-words">{candidate.name ?? "—"}</span></span>
-                <StatusChip tone="warning">{tx("Доступ не выдан", "Zugang nicht erteilt")}</StatusChip>
+                {represents
+                  ? <StatusChip tone="warning">{tx("Доступ не выдан", "Zugang nicht erteilt")}</StatusChip>
+                  : <StatusChip tone="neutral">{tx("Не представляет ребёнка", "Vertritt das Kind nicht")}</StatusChip>}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
                 {candidate.relation ? <TrustedContactRole relation={candidate.relation} tx={tx} /> : null}
                 <span className="inline-flex min-w-0 items-center gap-1.5"><Mail aria-hidden="true" className="size-3.5 shrink-0" /><span className="break-all">{candidate.email ?? tx("нет e-mail", "keine E-Mail")}</span></span>
               </div>
             </div>
-            {canIssue && contactId && candidate.email ? (
+            {canIssue && represents && contactId && candidate.email ? (
               <Button
                 type="button"
                 variant="default"

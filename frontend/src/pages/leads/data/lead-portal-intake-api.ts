@@ -62,6 +62,12 @@ export type LeadGuardianCandidate = {
   relation: string | null;
   email: string | null;
   access_id: string | null;
+  /**
+   * False for a parent who does not represent the child under the stated custody (one parent
+   * alone, a Vormund): the server refuses an access for him (QA 2026-11-30, B-1). Absent on an
+   * older server.
+   */
+  represents?: boolean;
 };
 
 /**

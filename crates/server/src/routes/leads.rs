@@ -5621,6 +5621,22 @@ async fn get_lead(
                   intake_model, prospect_patient_id, referrer_patient_id,
                   repeat_patient_id, retention_warning_sent_at,
                   source_relation_id, source_contact_lead_id, source_contact_id,
+                  portal_user_id,
+                  (SELECT u.is_active FROM users u WHERE u.id = leads.portal_user_id) AS portal_active,
+                  (SELECT u.password_reset_required FROM users u WHERE u.id = leads.portal_user_id)
+                      AS portal_password_change_pending,
+                  (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = leads.portal_user_id)
+                      AS portal_last_login_at,
+                  (SELECT max(e.created_at) FROM portal_login_emails e
+                    WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
+                      AND e.status = 'sent')
+                      AS portal_login_emailed_at,
+                  (SELECT e.delivery_status FROM portal_login_emails e
+                    WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
+                      AND e.status = 'sent'
+                    ORDER BY e.created_at DESC
+                    LIMIT 1)
+                      AS portal_login_email_delivery,
                   (
                       SELECT p.patient_id FROM patients p
                       WHERE p.id = leads.repeat_patient_id
@@ -5902,6 +5918,9 @@ async fn get_lead(
         }
     };
     obj.insert("trusted_contacts".into(), trusted_contacts);
+    // The login state, as the list row has it: the wizard's access dialog
+    // showed «Нет доступа» for a used login without it (QA 2026-11-30, A-1).
+    obj.insert("portal_account".into(), lead_portal_account_summary(&row));
     obj.insert(
         "preferred_location".into(),
         s_opt(&row, "preferred_location"),

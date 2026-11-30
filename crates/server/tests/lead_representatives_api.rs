@@ -3688,6 +3688,242 @@ async fn set_billing_role(
     .await
 }
 
+/// QA 2026-11-30, A-18/B-2: a login whose only request staff archived stays
+/// in the lead cabinet, which says the request is closed, instead of landing
+/// on a patient portal of a patient that does not exist. Reopening the
+/// request brings it back.
+#[tokio::test]
+async fn an_archived_request_keeps_its_logins_in_the_closed_cabinet() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pm = app.staff("patient_manager");
+    let (adult, own_login) = adult_lead(&app, json!([])).await;
+    let mother = Uuid::new_v4();
+    let child = minor_lead(
+        &app,
+        json!([
+            { "id": mother, "name": "Anna Muster", "relation": "mother",
+              "email": address("anna.archived") }
+        ]),
+    )
+    .await;
+    let (_, parent) = guardian_login(&app, child, mother).await;
+
+    for (lead, login) in [(adult, &own_login), (child, &parent)] {
+        let (status, body) = json_request(
+            router,
+            "POST",
+            &format!("/api/v1/leads/{lead}/failed-flow"),
+            &pm,
+            Some(json!({ "resolution": "archive", "reason": "Kein Kontakt" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let (status, me) = json_request(router, "GET", "/api/v1/me", login, None).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        assert_eq!(me["portal_mode"], "lead", "{me}");
+        let (status, list) =
+            json_request(router, "GET", "/api/v1/me/lead-requests", login, None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["requests"], json!([]), "{list}");
+        assert_eq!(list["request_archived"], true, "{list}");
+        // The archive rule of 2026-11-29 stays: the request is not served.
+        let (status, _) = json_request(
+            router,
+            "GET",
+            &format!("/api/v1/me/lead-requests/{lead}"),
+            login,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // No patient portal behind it.
+        let (status, refused) =
+            json_request(router, "GET", "/api/v1/me/invoices", login, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        assert_eq!(refused["code"], "lead_portal_only", "{refused}");
+
+        // Back in work: the request is served again.
+        let (status, body) = json_request(
+            router,
+            "POST",
+            &format!("/api/v1/leads/{lead}/qualify"),
+            &pm,
+            Some(json!({ "status": "in_progress" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, list) =
+            json_request(router, "GET", "/api/v1/me/lead-requests", login, None).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["requests"].as_array().map(Vec::len), Some(1), "{list}");
+        assert_eq!(list["request_archived"], false, "{list}");
+    }
+}
+
+/// QA 2026-11-30, B-1/B-3: staff name the parent who keeps the custody alone
+/// (not the first listed), and the parent who no longer represents the child
+/// gets no access again. The billing roles of the parent who loses the
+/// custody stay as they are (dormant, the cabinet asks again): pinned here
+/// for the open owner question.
+#[tokio::test]
+async fn sole_custody_names_the_parent_and_keeps_the_other_out() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pool = &app.suite.pool;
+    let pm = app.staff("patient_manager");
+    let (father, mother) = (Uuid::new_v4(), Uuid::new_v4());
+    let lead = minor_lead(
+        &app,
+        json!([
+            { "id": father, "name": "Jonas Becker", "relation": "father",
+              "email": address("jonas.sole-custody") },
+            { "id": mother, "name": "Maria Becker", "relation": "mother",
+              "email": address("maria.sole-custody") }
+        ]),
+    )
+    .await;
+    // The father's login is the older one: without a choice he stayed.
+    guardian_login(&app, lead, father).await;
+    guardian_login(&app, lead, mother).await;
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = format!("/api/v1/leads/{lead}/representation");
+    let sole_for = |parent: Uuid| Some(json!({ "custody": "sole_parent", "custodian_id": parent }));
+    let custody_row = || async {
+        sqlx::query_as::<_, (Option<String>, Option<Uuid>)>(
+            "SELECT custody, sole_custodian_contact_id FROM lead_gwg_declarations WHERE lead_id = $1",
+        )
+        .bind(lead)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    };
+
+    // The parent is named only with "one parent alone", and is a parent.
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &path,
+        &pm,
+        Some(json!({ "custody": "joint", "custodian_id": mother })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &pm, sole_for(Uuid::new_v4())).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "custodian_not_a_parent", "{body}");
+
+    let billing_rows = || async {
+        let recipient: Option<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT representative_contact_id FROM lead_invoice_recipients WHERE lead_id = $1",
+        )
+        .bind(lead)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        let payer: Option<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT payer_representative_id FROM lead_payer_declarations WHERE lead_id = $1",
+        )
+        .bind(lead)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        (recipient.flatten(), payer.flatten())
+    };
+    assert_eq!(billing_rows().await, (Some(father), Some(father)));
+
+    // The mother keeps the custody alone, although the father's login is
+    // older and he receives the invoices and pays.
+    let (status, body) = json_request(router, "POST", &path, &pm, sole_for(mother)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let slot_of = |body: &Value, person: Uuid| {
+        body["representation"]["representatives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == person.to_string())
+            .map(|entry| entry["slot"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(slot_of(&body, mother), json!("rep1"), "{body}");
+    assert_eq!(slot_of(&body, father), Value::Null, "{body}");
+    assert_eq!(
+        custody_row().await,
+        Some((Some("sole_parent".into()), Some(mother)))
+    );
+    let father_revoked: bool = sqlx::query_scalar(
+        "SELECT bool_and(revoked_at IS NOT NULL) FROM lead_portal_access
+         WHERE lead_id = $1 AND trusted_contact_id = $2",
+    )
+    .bind(lead)
+    .bind(father)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(father_revoked);
+
+    // B-1: the father gets no access again, and staff are not offered one.
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &format!("/api/v1/leads/{lead}/portal-guardians"),
+        &pm,
+        Some(json!({ "trusted_contact_id": father })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "guardian_not_representing", "{body}");
+    let (status, intake) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/leads/{lead}/portal-intake"),
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{intake}");
+    let represents = |person: Uuid| {
+        intake["guardians"]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["trusted_contact_id"] == person.to_string())
+            .map(|entry| entry["represents"].clone())
+    };
+    assert_eq!(represents(father), Some(json!(false)), "{intake}");
+    assert_eq!(represents(mother), Some(json!(true)), "{intake}");
+    // Today the father's billing answers stay stored, without effect: he
+    // counts as no paying parent and the cabinet asks again (owner question).
+    assert_eq!(billing_rows().await, (Some(father), Some(father)));
+
+    // Staying with "one parent alone" keeps the named parent.
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &path,
+        &pm,
+        Some(json!({ "custody": "sole_parent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(slot_of(&body, mother), json!("rep1"), "{body}");
+    // Back to both parents: the name goes with "one parent alone".
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &path,
+        &pm,
+        Some(json!({ "custody": "joint" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(custody_row().await, Some((Some("joint".into()), None)));
+    // Both parents again: the stored answers name the father as before.
+    assert_eq!(billing_rows().await, (Some(father), Some(father)));
+}
+
 /// QA 2026-11-03, F2: a parent's cabinet tab read while that parent received
 /// the invoices; staff then named the other parent. The tab's next save is
 /// refused, never written onto the other parent's recipient row.

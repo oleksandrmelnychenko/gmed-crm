@@ -158,6 +158,8 @@ export function LeadRequestPage({
   // reason the page does not name (a custody change, removed by staff …; QA 2026-10-24, B-2).
   const [guardianAccessEnded, setGuardianAccessEnded] = useState(false);
   const [guardianAccessEndedNeutral, setGuardianAccessEndedNeutral] = useState(false);
+  // GMED archived the request (QA 2026-11-30, A-18/B-2): a closed state, not the patient portal.
+  const [requestArchived, setRequestArchived] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => (embedded ? staffLeadId : new URLSearchParams(window.location.search).get("lead")));
   const [error, setError] = useState("");
   // Switching requests must not replace a queue whose uploads are still running.
@@ -275,10 +277,12 @@ export function LeadRequestPage({
         ownAccessClosed: closed,
         guardianAccessEnded: ended,
         guardianAccessEndedReason: endedReason,
+        requestArchived: archived,
       } = await fetchMyLeadRequestList();
       setRequestLang(asLeadCabinetLang(loaded[0]?.personal_data.primary_language));
       setOwnAccessClosed(closed);
       setGuardianAccessEnded(ended);
+      setRequestArchived(archived);
       // An older server names no reason and ended the access only when the child came of age.
       setGuardianAccessEndedNeutral(endedReason !== null && endedReason !== "came_of_age");
       setRequests(loaded);
@@ -331,8 +335,8 @@ export function LeadRequestPage({
   // the neutral notice stays (QA 2026-10-24, B-2/D-4).
   useEffect(() => {
     if (!userId || !requests) return;
-    setLeadPortalClosed(userId, leadMode && requests.length === 0 && guardianAccessEnded);
-  }, [guardianAccessEnded, leadMode, requests, userId]);
+    setLeadPortalClosed(userId, leadMode && requests.length === 0 && (guardianAccessEnded || requestArchived));
+  }, [guardianAccessEnded, leadMode, requestArchived, requests, userId]);
 
   // First visit of a request in German or Russian: the whole portal takes that
   // language once, unless the account already has a language of its own (a
@@ -386,7 +390,7 @@ export function LeadRequestPage({
         <h1 className="text-xl font-semibold">{text.title}</h1>
         <p
           className="text-sm text-muted-foreground"
-          data-testid={ownAccessClosed ? "lead-request-guardian-only" : guardianAccessEnded ? "lead-request-guardian-access-ended" : undefined}
+          data-testid={ownAccessClosed ? "lead-request-guardian-only" : guardianAccessEnded ? "lead-request-guardian-access-ended" : requestArchived ? "lead-request-archived" : undefined}
         >
           {ownAccessClosed
             ? text.guardianOnly
@@ -394,11 +398,13 @@ export function LeadRequestPage({
               ? guardianAccessEndedNeutral
                 ? text.guardianAccessEndedNeutral
                 : text.guardianAccessEnded
-              : text.noRequest}
+              : requestArchived
+                ? text.requestArchived
+                : text.noRequest}
         </p>
         {/* The access ended: nothing to do here but to sign out (QA 2026-10-24, B-2). */}
         {/* An account with a patient portal keeps working: the way there, no sign-out (QA 2026-10-31, B-8). */}
-        {guardianAccessEnded && !ownAccessClosed && leadMode ? (
+        {(guardianAccessEnded || requestArchived) && !ownAccessClosed && leadMode ? (
           <Button type="button" variant="outline" onClick={() => void logout()} data-testid="lead-request-sign-out">
             {text.signOut}
           </Button>
@@ -407,7 +413,7 @@ export function LeadRequestPage({
         {!ownAccessClosed && !leadMode && user?.role === "patient" ? (
           <div className="space-y-3" data-testid="lead-request-patient-portal">
             {/* Not "your request moved there": this access ended, nothing moved. */}
-            {guardianAccessEnded ? null : <p className="text-sm">{text.noRequestPortal}</p>}
+            {guardianAccessEnded || requestArchived ? null : <p className="text-sm">{text.noRequestPortal}</p>}
             <Button type="button" onClick={() => staffGo("/", { replace: true })}>
               {text.openPatientPortal}
             </Button>

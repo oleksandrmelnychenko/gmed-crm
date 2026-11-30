@@ -383,6 +383,14 @@ export function leadErrorMessage(
       "Diese Person hat eine eigene Anfrage – das Passwort wird in ihrer Anfrage vergeben.",
     );
   }
+  // Custody and parents' access (QA 2026-11-30, B-1/B-3).
+  const custodyCode = leadErrorBody(error)?.code ?? leadErrorCode(error);
+  if (custodyCode === "guardian_not_representing") {
+    return tx("Этот родитель не представляет ребёнка — доступ не выдаётся.", "Dieser Elternteil vertritt das Kind nicht – kein Zugang.");
+  }
+  if (custodyCode === "custodian_not_a_parent") {
+    return tx("Выберите одного из родителей ребёнка.", "Bitte einen Elternteil des Kindes wählen.");
+  }
   // A server code with its own translation (e.g. a prepayment above the order
   // total) says more than the generic "check your input".
   if (isLocalizedApiError(error) && error.message.trim()) return error.message.trim();

@@ -888,8 +888,17 @@ test("staff state who represents the child, and the block warns when it does not
     await expect(page.getByRole("option", { name: option, exact: true })).toBeVisible();
   }
   await page.getByRole("option", { name: "Один родитель (единоличная опека)", exact: true }).click();
+  // Two parents on file: staff choose who keeps the custody and confirm (QA 2026-11-30, B-3).
+  const soleDialog = page.getByTestId("lead-custody-sole-dialog");
+  await expect(soleDialog).toBeVisible();
+  expect(calls.custody).toEqual([]);
+  const confirmSole = soleDialog.getByTestId("lead-custody-sole-confirm");
+  await expect(confirmSole).toBeDisabled();
+  await soleDialog.getByRole("radio", { name: "Ben Muster" }).check();
+  await confirmSole.click();
+  await expect(soleDialog).toHaveCount(0);
   await expect(select).toContainText("Один родитель (единоличная опека)");
-  expect(calls.custody).toEqual([{ custody: "sole_parent" }]);
+  expect(calls.custody).toEqual([{ custody: "sole_parent", custodian_id: BEN_ID }]);
   await expect(custody.getByTestId("lead-custody-error")).toHaveCount(0);
   // Stated now: "not stated" is no longer offered, and the same answer is not sent again.
   await select.click();

@@ -1005,12 +1005,15 @@ export async function fetchMyLeadRequestList(): Promise<{
    * when the child came of age.
    */
   guardianAccessEndedReason: string | null;
+  /** The login's only request was archived by GMED (QA 2026-11-30, A-18/B-2). */
+  requestArchived: boolean;
 }> {
   const result = await apiFetch<{
     requests?: LeadRequest[];
     own_access_closed?: boolean;
     guardian_access_ended?: boolean;
     guardian_access_ended_reason?: string | null;
+    request_archived?: boolean;
   }>("/me/lead-requests", {
     forceFresh: true,
   });
@@ -1020,6 +1023,7 @@ export async function fetchMyLeadRequestList(): Promise<{
     ownAccessClosed: result.own_access_closed === true,
     guardianAccessEnded: result.guardian_access_ended === true,
     guardianAccessEndedReason: typeof reason === "string" && reason.trim() ? reason : null,
+    requestArchived: result.request_archived === true,
   };
 }
 

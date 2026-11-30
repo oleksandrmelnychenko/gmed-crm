@@ -81,6 +81,23 @@ fn internal(error: impl std::fmt::Display, what: &str) -> axum::response::Respon
     err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
 }
 
+/// Refusal of an access for a parent who does not represent the child.
+pub(crate) const GUARDIAN_NOT_REPRESENTING: &str = "guardian_not_representing";
+
+/// Whether the trusted contact `contact_id` represents the minor of
+/// `representation` (has a place in the form: both parents under joint
+/// custody, the one parent under sole custody, the Vormund under a
+/// guardianship). An adult's lead is not judged here.
+pub(crate) fn represents_child(
+    representation: &crate::routes::lead_representatives::Representation,
+    contact_id: Uuid,
+) -> bool {
+    !representation.minor
+        || representation
+            .find(contact_id)
+            .is_some_and(|person| person.slot.is_some())
+}
+
 /// Names compared for "the same person": case and spacing do not matter.
 pub(crate) fn same_person_name(left: &str, right: &str) -> bool {
     let normalize = |value: &str| {
@@ -158,6 +175,10 @@ pub(crate) async fn auto_link_parent_logins_in_tx(
     let contacts: Value = lead
         .try_get::<Option<Value>, _>("trusted_contacts")?
         .unwrap_or_else(|| json!([]));
+    // A parent who does not represent the child gets no access (QA 2026-11-30, B-1).
+    let representation = crate::routes::lead_representatives::load(tx, lead_id)
+        .await?
+        .map(|loaded| loaded.representation);
     let mut linked = Vec::new();
     for contact in contacts.as_array().into_iter().flatten() {
         if !crate::routes::leads::is_parent_or_guardian_relation(
@@ -172,6 +193,12 @@ pub(crate) async fn auto_link_parent_logins_in_tx(
         else {
             continue;
         };
+        if representation
+            .as_ref()
+            .is_some_and(|representation| !represents_child(representation, contact_id))
+        {
+            continue;
+        }
         let Some(email) = normalize_portal_email(contact.get("email").and_then(Value::as_str))
         else {
             continue;
@@ -602,6 +629,12 @@ pub(crate) async fn guardian_access_summary(
             })
         })
         .collect();
+    let representation = {
+        let mut conn = db.acquire().await?;
+        crate::routes::lead_representatives::load(&mut conn, lead_id)
+            .await?
+            .map(|loaded| loaded.representation)
+    };
     let candidates: Vec<Value> = contacts
         .as_array()
         .into_iter()
@@ -616,6 +649,12 @@ pub(crate) async fn guardian_access_summary(
                 .get("id")
                 .and_then(Value::as_str)
                 .and_then(|id| Uuid::parse_str(id).ok());
+            // Staff are offered no access for a parent who does not
+            // represent the child (QA 2026-11-30, B-1).
+            let represents = match (&representation, id) {
+                (Some(representation), Some(id)) => represents_child(representation, id),
+                _ => true,
+            };
             let active = links.iter().find(|row| {
                 row.try_get::<Option<Uuid>, _>("trusted_contact_id")
                     .ok()
@@ -630,6 +669,7 @@ pub(crate) async fn guardian_access_summary(
                 "relation": contact.get("relation").and_then(Value::as_str),
                 "email": normalize_portal_email(contact.get("email").and_then(Value::as_str)),
                 "access_id": active.and_then(|row| row.try_get::<Uuid, _>("id").ok()),
+                "represents": represents,
             })
         })
         .collect();
@@ -753,6 +793,21 @@ async fn issue_guardian_access(
             "not_a_guardian",
             "Only a parent or legal guardian gets access to a minor's request",
         );
+    }
+    // A parent who does not represent the child under the stated custody (one
+    // parent alone, a Vormund) gets no access (QA 2026-11-30, B-1): the
+    // custody change ended it, and a new login would make him the
+    // representative again.
+    match crate::routes::lead_representatives::load(&mut tx, lead_id).await {
+        Ok(Some(loaded)) if !represents_child(&loaded.representation, body.trusted_contact_id) => {
+            return coded(
+                StatusCode::CONFLICT,
+                GUARDIAN_NOT_REPRESENTING,
+                "This parent does not represent the child under the stated custody",
+            );
+        }
+        Ok(_) => {}
+        Err(error) => return internal(error, "load representation"),
     }
     let Some(email) = normalize_portal_email(contact.get("email").and_then(Value::as_str)) else {
         return coded(
