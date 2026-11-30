@@ -7088,6 +7088,139 @@ async fn repeat_intake_creation_is_atomic_replayable_visible_and_archivable() {
         "discarding allows a fresh intake"
     );
 }
+
+/// QA 2026-11-30 (route crawler): «Нова заявка для цієї особи» for a
+/// converted patient whose own login is still held by the converted request
+/// answered 500 — the repeat insert copied the login into the unique
+/// `leads.portal_user_id`. The new request takes the login over from the
+/// closed requests of the patient, and the person reaches it in the cabinet;
+/// an archived repeat draft hands it on to the next request again.
+#[tokio::test]
+async fn repeat_intake_takes_the_login_over_from_the_converted_request() {
+    let Some(app) = test_app().await else { return };
+    let pool = &app.suite.pool;
+    let pm = app.auth_header("patient_manager");
+    let patient = seed_repeat_patient(&app, true).await;
+    let login: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash, name, role, is_active)
+         VALUES ($1, 'test-password-hash', 'Repeat Regression', 'patient', true) RETURNING id",
+    )
+    .bind(format!(
+        "repeat-login-{}@example.com",
+        Uuid::new_v4().simple()
+    ))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient)
+    .bind(login)
+    .bind(app.ceo_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let converted = insert_previous_request_lead(
+        pool,
+        "qualified",
+        "Earlier request",
+        Some(patient),
+        None,
+        app.ceo_id,
+    )
+    .await;
+    sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
+        .bind(converted)
+        .bind(login)
+        .execute(pool)
+        .await
+        .unwrap();
+    let portal_user = |lead: Uuid| async move {
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT portal_user_id FROM leads WHERE id = $1")
+            .bind(lead)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/leads",
+        &pm,
+        Some(json!({
+            "first_name": "Repeat",
+            "last_name": "Regression",
+            "repeat_patient_id": patient,
+            "creation_key": Uuid::new_v4(),
+        })),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {created}");
+    let repeat = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    assert_eq!(portal_user(repeat).await, Some(login));
+    assert_eq!(portal_user(converted).await, None);
+    assert_eq!(
+        audit_count_of(pool, "move_portal_login_to_repeat_intake", repeat).await,
+        1
+    );
+    let assigned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM patient_assignments
+                       WHERE patient_id = $1 AND user_id = $2 AND revoked_at IS NULL)",
+    )
+    .bind(patient)
+    .bind(login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(assigned, "the patient record keeps the login");
+
+    let cabinet = format!(
+        "Bearer {}",
+        jwt::issue_access_token(TEST_SECRET, login, "patient", Uuid::new_v4()).unwrap()
+    );
+    let (status, mine) =
+        json_request(&app, "GET", "/api/v1/me/lead-requests", &cabinet, None).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    let listed: Vec<&str> = mine["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|request| request["lead_id"].as_str())
+        .collect();
+    assert_eq!(listed, vec![repeat.to_string().as_str()], "{mine}");
+
+    // An archived repeat draft hands the login on to the next request.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/leads/{repeat}/failed-flow"),
+        &pm,
+        Some(json!({"resolution":"archive","reason":"not_our_lead"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, fresh) = json_request(
+        &app,
+        "POST",
+        "/api/v1/leads",
+        &pm,
+        Some(json!({
+            "first_name": "Repeat",
+            "last_name": "Regression",
+            "repeat_patient_id": patient,
+            "creation_key": Uuid::new_v4(),
+        })),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {fresh}");
+    let fresh = Uuid::parse_str(fresh["id"].as_str().unwrap()).unwrap();
+    assert_ne!(fresh, repeat);
+    assert_eq!(portal_user(fresh).await, Some(login));
+    assert_eq!(portal_user(repeat).await, None);
+}
+
 #[tokio::test]
 async fn repeat_intake_requires_existing_patient_access_before_assignment() {
     let Some(app) = test_app().await else { return };

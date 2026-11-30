@@ -4934,6 +4934,70 @@ fn repeat_representative_citizenships(stored: Vec<String>) -> Vec<String> {
     codes
 }
 
+/// Gives the repeat request `lead_id` of `patient` the patient's own login.
+/// A login belongs to one request (`idx_leads_portal_user_id`): the patient's
+/// requests the cabinet no longer serves — the converted one, an archived or
+/// deleted repeat draft — hand it over, with an audit event in the same
+/// transaction (QA 2026-11-30: the copy answered 500 while the converted
+/// request still held it). A request the cabinet still serves keeps the
+/// login; then nothing changes and `false` comes back.
+pub(crate) async fn take_over_patient_login_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lead_id: Uuid,
+    patient: Uuid,
+    login: Uuid,
+    actor: Uuid,
+) -> Result<bool, sqlx::Error> {
+    use crate::routes::lead_portal_intake::PORTAL_LEAD_SQL;
+    let held_elsewhere: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        r#"SELECT EXISTS(
+               SELECT 1 FROM leads l
+               WHERE l.portal_user_id = $1 AND l.id <> $2
+                 AND ({PORTAL_LEAD_SQL}
+                      OR NOT COALESCE($3::uuid = ANY(ARRAY[l.converted_patient_id,
+                                                           l.repeat_patient_id,
+                                                           l.prospect_patient_id]), false)))"#
+    )))
+    .bind(login)
+    .bind(lead_id)
+    .bind(patient)
+    .fetch_one(&mut **tx)
+    .await?;
+    if held_elsewhere {
+        return Ok(false);
+    }
+    let released: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE leads SET portal_user_id = NULL WHERE portal_user_id = $1 AND id <> $2 RETURNING id",
+    )
+    .bind(login)
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
+        .bind(lead_id)
+        .bind(login)
+        .execute(&mut **tx)
+        .await?;
+    if !released.is_empty() {
+        audit::write_in_transaction(
+            tx,
+            &audit::domain_event(
+                "move_portal_login_to_repeat_intake",
+                Some(actor),
+                "lead",
+                Some(lead_id),
+                json!({
+                    "portal_user_id": login,
+                    "patient_id": patient,
+                    "released_lead_ids": released,
+                }),
+            ),
+        )
+        .await?;
+    }
+    Ok(true)
+}
+
 async fn create_repeat_intake(
     state: &AppState,
     auth: &AuthUser,
@@ -5011,26 +5075,8 @@ async fn create_repeat_intake(
     let id: Option<Uuid> = sqlx::query_scalar(
         // The citizenships the conversion carried to the record come back
         // (scenario test 2026-10-23: the repeat request asked them again).
-        // Returning adult patients also carry over their active own portal
-        // login so the repeat intake appears in their cabinet immediately and
-        // never deadlocks with `409 portal_email_taken`.
-        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships,portal_user_id)
-         SELECT p.first_name,p.last_name,p.email,p.phone_primary,'manual',$4::text,p.languages[1],p.birth_date,p.gender,p.address_street,p.address_city,p.address_zip,$2,'staff_wizard','patient_first',$3,p.id,p.id,p.citizenships,
-                CASE
-                    WHEN p.birth_date IS NULL OR p.birth_date <= (CURRENT_DATE - INTERVAL '18 years') THEN (
-                        SELECT pa.user_id
-                        FROM patient_assignments pa
-                        JOIN users u ON u.id = pa.user_id
-                        WHERE pa.patient_id = p.id
-                          AND pa.revoked_at IS NULL
-                          AND pa.source <> 'lead_guardian'
-                          AND u.role = 'patient'
-                          AND u.is_active
-                        ORDER BY pa.assigned_at DESC, pa.user_id DESC
-                        LIMIT 1
-                    )
-                    ELSE NULL
-                END
+        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships)
+         SELECT p.first_name,p.last_name,p.email,p.phone_primary,'manual',$4::text,p.languages[1],p.birth_date,p.gender,p.address_street,p.address_city,p.address_zip,$2,'staff_wizard','patient_first',$3,p.id,p.id,p.citizenships
          FROM patients p WHERE p.id=$1 AND p.lifecycle_status IN ('active','inactive') RETURNING id")
         .bind(patient).bind(auth.user_id).bind(key).bind(country).fetch_optional(&mut *tx).await.map_err(failed)?;
     let id = id.ok_or_else(|| {
@@ -5039,6 +5085,38 @@ async fn create_repeat_intake(
             "Patient is not available for repeat intake",
         )
     })?;
+    // Returning adult patients also carry over their active own portal login
+    // so the repeat intake appears in their cabinet immediately and never
+    // deadlocks with `409 portal_email_taken`.
+    let login: Option<Uuid> = sqlx::query_scalar(
+        r#"SELECT pa.user_id
+           FROM patients p
+           JOIN patient_assignments pa ON pa.patient_id = p.id
+           JOIN users u ON u.id = pa.user_id
+           WHERE p.id = $1
+             AND (p.birth_date IS NULL OR p.birth_date <= (CURRENT_DATE - INTERVAL '18 years'))
+             AND pa.revoked_at IS NULL
+             AND pa.source <> 'lead_guardian'
+             AND u.role = 'patient'
+             AND u.is_active
+           ORDER BY pa.assigned_at DESC, pa.user_id DESC
+           LIMIT 1"#,
+    )
+    .bind(patient)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(failed)?;
+    if let Some(login) = login {
+        take_over_patient_login_in_tx(&mut tx, id, patient, login, auth.user_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, lead_id = %id, patient_id = %patient, "carry the patient login over to a repeat intake");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create repeat intake",
+                )
+            })?;
+    }
     prefill_minor_repeat_representation(&mut tx, id, patient, auth.user_id)
         .await
         .map_err(|error| {

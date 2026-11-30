@@ -563,12 +563,16 @@ pub(crate) async fn create_for_lead_in_tx(
         .bind(email)
         .fetch_optional(&mut **tx)
         .await?
+        // The patient's converted request may still hold the login.
+        && crate::routes::leads::take_over_patient_login_in_tx(
+            tx,
+            lead_id,
+            repeat_patient_id,
+            existing_user_id,
+            created_by,
+        )
+        .await?
     {
-        sqlx::query("UPDATE leads SET portal_user_id = $2 WHERE id = $1")
-            .bind(lead_id)
-            .bind(existing_user_id)
-            .execute(&mut **tx)
-            .await?;
         audit::write_in_transaction(
             tx,
             &audit::domain_event(
