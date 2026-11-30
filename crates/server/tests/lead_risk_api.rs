@@ -2195,6 +2195,23 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     assert!(trigger(&staff, "T15", "patient").is_none(), "{staff}");
     assert_eq!(staff["level"], 1, "{staff}");
     assert_eq!(staff["status"], "awaiting_answers", "{staff}");
+    // Like a client's unsent answer it holds the Patientenformular.
+    let changed = || {
+        let app = &app;
+        async move {
+            let (status, intake) = request(
+                app,
+                "GET",
+                &format!("/leads/{lead_id}/portal-intake"),
+                &app.ceo(),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{intake}");
+            intake["changed_since_submit"].clone()
+        }
+    };
+    assert_eq!(changed().await, json!(true));
 
     // The cabinet asks what the «Да» brings (level 3 opens A, I, K), so the
     // send is recorded here as `follow-up/submit` records it: both fire, K.o.
@@ -2203,6 +2220,7 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
     assert!(trigger(&staff, "T15", "patient").is_some(), "{staff}");
     assert_eq!(staff["level"], 3, "{staff}");
+    assert_eq!(changed().await, json!(false));
 
     // Answered once, then a staff change while L stays requested: it waits,
     // the cabinet offers the send again, and the send counts.
@@ -2320,7 +2338,7 @@ async fn follow_up_sent(app: &TestApp, lead_id: Uuid) {
 #[tokio::test]
 async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     let Some(app) = test_app().await else { return };
-    let (lead_id, _patient) = cabinet_lead(&app, "Amir").await;
+    let (lead_id, patient) = cabinet_lead(&app, "Amir").await;
     let (status, started) = request(
         &app,
         "POST",
@@ -2380,6 +2398,39 @@ async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
     .await
     .unwrap();
     assert_eq!(unsent().await, json!([]));
+
+    // The QA case through the cabinet: block A is asked again, the client
+    // changes the profession (a marker with the value's digest) and does not
+    // send it.
+    sqlx::query(
+        "UPDATE lead_risk_assessments SET status = 'awaiting_answers', requested_blocks = ARRAY['A'],
+                follow_up_answered_at = NULL
+         WHERE lead_id = $1",
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    let path = format!("/me/lead-requests/{lead_id}");
+    let (status, _) = request(
+        &app,
+        "POST",
+        &format!("{path}/consent"),
+        &patient,
+        Some(json!({ "purpose": "lead_inquiry_processing", "version": CONSENT_VERSION, "language": "de" })),
+    )
+    .await;
+    assert!(status.is_success());
+    let (status, saved) = request(
+        &app,
+        "POST",
+        &format!("{path}/enhanced-details"),
+        &patient,
+        Some(json!({ "occupation": "QA Senior Engineer" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(unsent().await, json!(["enhanced_details"]));
 }
 
 /// No tipping-off (QA 2026-10-30): a held lead's own login gets the same

@@ -3246,8 +3246,10 @@ where
 /// answer. Not a change to send: medical documents added to the sent request
 /// («Dokumente nachreichen»), a new copy of an identity document (staff
 /// confirm it in place), the trusted persons (after the send only a
-/// withdrawal), the payer's files, and staff's own edits and uploads in the
-/// client's form (owner 2026-10-29).
+/// withdrawal), the payer's files, and staff's uploads in the client's form
+/// (owner 2026-10-29). Staff's answers in the client's form wait for the
+/// send for the client like the client's own while the follow-up asks
+/// (owner 2026-11-30, `risk::inputs`), so they count here too.
 ///
 /// The expression alone is not the answer: such a change waits for a send
 /// only while a follow-up block is open ([`changes_await_send`]).
@@ -3259,7 +3261,6 @@ pub(super) const CHANGED_SINCE_SUBMIT_SQL: &str = r#"l.portal_submitted_at IS NO
                  THEN l.portal_field_updates ELSE '{}'::jsonb END
         ) AS field(name, entry)
         WHERE field.name <> 'trusted_persons'
-          AND COALESCE(field.entry->>'kind', '') <> 'staff'
           -- The paying parent's own payment route after the send goes with its save.
           AND NOT COALESCE((field.entry->>'sent_with_save')::boolean, false)
           AND (field.entry->>'at')::timestamptz > GREATEST(

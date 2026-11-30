@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { normalizeLeadPayerLinkState, type LeadPayerLinkState } from "../data/lead-payer-link-api";
 import { normalizeLeadPortalIntake, type LeadPortalIntake } from "../data/lead-portal-intake-api";
-import type { GwgPayerStatement } from "../model/lead-gwg-statements";
+import { unsentClientChange, type GwgPayerStatement } from "../model/lead-gwg-statements";
 import { LeadGwgStatements } from "./lead-gwg-statements";
 
 const ru = (text: string) => text;
@@ -1068,6 +1068,15 @@ describe("LeadGwgStatements: answers the client saved but did not send (owner 20
     expect(render(portalState({ identification: followUp }))).not.toContain("lead-gwg-unsent-change");
     // Another part changed: the stay and PEP groups stay unmarked.
     expect(render(portalState({ identification: followUp, unsent_changes: ["billing"] }))).not.toContain("lead-gwg-unsent-change");
+  });
+
+  it("maps each part of the form to the groups that show it", () => {
+    // QA A-17: «Профессия» is in the extra details.
+    expect(unsentClientChange(["enhanced_details"], "enhanced_details")).toBe(true);
+    expect(unsentClientChange(["enhanced_details"], "legal")).toBe(false);
+    expect(unsentClientChange(["invoice_recipient"], "billing")).toBe(true);
+    expect(unsentClientChange(["representative_questions"], "representation")).toBe(true);
+    expect(unsentClientChange(undefined, "follow_up")).toBe(false);
   });
 });
 
