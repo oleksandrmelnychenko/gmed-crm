@@ -1,6 +1,4 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { conciergeSaleGross } from "@/components/order-budget/order-budget";
-import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import {
   Fragment,
   Suspense,
@@ -12,22 +10,15 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type FormEvent,
   useReducer,
   type SetStateAction,
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  BedDouble,
-  BusFront,
   CalendarClock,
-  CalendarPlus,
-  CarFront,
   ClipboardList,
   ConciergeBell,
   ContactRound,
-  Crown,
-  Languages,
   NotebookPen,
   UserRoundCheck,
   WalletCards,
@@ -36,11 +27,9 @@ import {
   ListChecks,
   LoaderCircle,
   Pencil,
-  Plane,
   Plus,
   RefreshCw,
   Search,
-  type LucideIcon,
 } from "lucide-react";
 import { StaffLink } from "@/components/staff-link";
 import { localizeTaskNote } from "@/lib/task-labels";
@@ -58,8 +47,6 @@ import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { formatPortalTimeWindow } from "@/lib/portal-datetime";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Dialog } from "@/components/ui/dialog";
-import { AdminDialogScaffold, AdminFormSection } from "@/components/admin-dialog-scaffold";
 import { AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
 import { ColumnVisibilityMenu } from "@/components/data-table/column-visibility-menu";
 import { DataTable } from "@/components/data-table/data-table";
@@ -79,16 +66,13 @@ import {
   PageHeader,
   Section,
   checkboxClass,
-  inputClass as shellInputClassName,
-  selectClass as shellSelectClassName,
-  textareaClass as shellTextareaClassName,
 } from "@/components/ui-shell";
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { moneyInputMessage, moneyInputText, parseMoneyInput, roundCents } from "@/lib/money";
+import { moneyInputMessage, moneyInputText, roundCents } from "@/lib/money";
 import { hasCapability } from "@/lib/permissions";
 import { ReadOnlyScope } from "@/components/read-only-scope";
-import { autoFilledCostEstimate, servicesPermissions } from "@/pages/services.model";
+import { servicesPermissions } from "@/pages/services.model";
 import { AgencyCatalogReadOnly } from "@/pages/services-agency-catalog";
 import { readsAgencyCatalogWithoutPrices } from "@/pages/services-agency-catalog.model";
 import {
@@ -97,7 +81,6 @@ import {
   isConciergeServiceFinancialLocked,
 } from "@/pages/concierge/model";
 import {
-  blankServiceDetailsForm,
   serviceDetailsError,
   serviceDetailsFormFrom,
   serviceDetailsKind,
@@ -105,12 +88,38 @@ import {
   serviceDetailsRows,
   serviceDetailsTitle,
   taxonomyCodeOf,
-  type ServiceDetails,
-  type ServiceDetailsForm,
   type ServiceDetailsKey,
   type ServiceDetailsKind,
 } from "@/pages/concierge/service-details";
 import { ServiceDetailsFields } from "@/pages/concierge/service-details-fields";
+import {
+  CreateConciergeServiceDialog,
+  type CreateConciergeServiceInitial,
+} from "@/pages/concierge/create-service-dialog";
+import {
+  PatientVisibilityMark,
+  SERVICE_KIND_ICONS,
+  SERVICE_KIND_OPTIONS,
+  SERVICE_LOOKUPS_CACHE_TTL_MS,
+  calculatedServiceTotal,
+  formInputClassName,
+  formSelectClassName,
+  formTextareaClassName,
+  formatMoneyInput,
+  integerInputValue,
+  openServiceOrders,
+  optionalMoney,
+  providerPickerContainerClassName,
+  providerServiceOptionLabel,
+  providerServiceUnitPrice,
+  serviceKindLabel,
+  type CreateServiceFormState,
+  type PatientOption,
+  type ProviderOption,
+  type ServiceOrderOption,
+  type StaffConciergeService,
+  type StaffOption,
+} from "@/pages/concierge/service-form";
 import {
   formatEnumLabelFromKeys,
   uiText,
@@ -143,132 +152,7 @@ const PatientServicesPage = lazy(() =>
   })),
 );
 
-type StaffConciergeService = {
-  id: string;
-  patient_id: string;
-  patient_name: string;
-  patient_pid: string;
-  appointment_id: string | null;
-  appointment_title: string | null;
-  /** The order the service counts for: linked directly or through its appointment (QA 2026-11-11 L1). */
-  order_id?: string | null;
-  order_number?: string | null;
-  /** True when the order is linked on the service itself, not through an appointment. */
-  order_linked_directly?: boolean;
-  provider_id: string | null;
-  provider_name: string | null;
-  provider_service_id: string | null;
-  provider_service_name: string | null;
-  taxonomy_node_id: string | null;
-  taxonomy_node_code: string | null;
-  taxonomy_node_name_de: string | null;
-  taxonomy_node_name_ru: string | null;
-  assigned_concierge_id: string | null;
-  assigned_concierge_name: string | null;
-  service_kind: string;
-  title: string;
-  status: string;
-  booking_reference: string | null;
-  vendor_name: string | null;
-  vendor_contact: string | null;
-  service_address?: string | null;
-  starts_at: string | null;
-  ends_at: string | null;
-  cost_estimate: string | null;
-  actual_cost: string | null;
-  quantity: string;
-  unit_price: string | null;
-  currency: string;
-  billing_status: string;
-  /** Internal staff note; never sent to the patient. */
-  service_notes: string | null;
-  /** The patient's own request text; read-only for staff. */
-  patient_note?: string | null;
-  /** The patient's own budget from the portal request; read-only for staff, shown to the patient. */
-  patient_budget?: string | null;
-  /** The only staff text the patient portal shows. */
-  patient_visible_note?: string | null;
-  /** The kind with own fields (restaurant, transfer, tickets); null keeps the generic form. */
-  details_kind?: string | null;
-  /** The own fields of that kind; the patient sees them too. */
-  details?: ServiceDetails | null;
-  billing_notes: string | null;
-  request_source: string;
-  completed_at: string | null;
-  billed_at: string | null;
-  linked_task_id?: string | null;
-  allowed_statuses?: string[];
-  allowed_billing_statuses?: string[];
-  financial_locked?: boolean;
-  booking_decision_required_at?: string | null;
-  created_at: string;
-  updated_at: string;
-};
 
-type PatientOption = {
-  id: string;
-  patient_id: string;
-  first_name?: string | null;
-  last_name?: string | null;
-};
-
-type ProviderOption = {
-  id: string;
-  name: string;
-  provider_type: string;
-  address_city?: string | null;
-  taxonomy_node_id?: string | null;
-  taxonomy_node_code?: string | null;
-  taxonomy_node_name_de?: string | null;
-  taxonomy_node_name_ru?: string | null;
-  taxonomy_node?: ProviderTaxonomyNode | null;
-  taxonomy_path?: ProviderTaxonomyNode[];
-  taxonomy_node_ids?: string[];
-};
-
-type StaffOption = {
-  id: string;
-  name: string;
-  role: string;
-};
-
-/** An order a concierge service can be linked to (QA 2026-11-11 L1). */
-type ServiceOrderOption = {
-  id: string;
-  order_number: string;
-  status?: string | null;
-};
-
-/** Only an open order takes a new service; the server refuses others. */
-function openServiceOrders(rows: ServiceOrderOption[]) {
-  return rows.filter((row) => !row.status || row.status === "active" || row.status === "paused");
-}
-
-type CreateServiceFormState = {
-  patientId: string;
-  /** An open order of the patient the service belongs to; "" for none. */
-  orderId: string;
-  providerId: string;
-  providerServiceId: string;
-  taxonomyNodeId: string;
-  assignedConciergeId: string;
-  serviceKind: string;
-  title: string;
-  bookingReference: string;
-  vendorName: string;
-  vendorContact: string;
-  startsAt: string;
-  endsAt: string;
-  costEstimate: string;
-  actualCost: string;
-  quantity: string;
-  currency: string;
-  serviceNotes: string;
-  patientVisibleNote: string;
-  billingNotes: string;
-  /** The own fields of the service kind (restaurant, transfer, tickets). */
-  details: ServiceDetailsForm;
-};
 
 type EditServiceFormState = CreateServiceFormState & {
   status: string;
@@ -301,7 +185,6 @@ type ConciergeServiceUpdatePayload = Partial<{
 }>;
 
 const STAFF_SERVICES_CACHE_TTL_MS = 10_000;
-const SERVICE_LOOKUPS_CACHE_TTL_MS = 30_000;
 const DEFAULT_FROZEN_COLUMNS = ["title"];
 const MAX_FROZEN_COLUMNS = 3;
 const STAFF_SERVICES_PAGE_SIZE = 50;
@@ -313,21 +196,6 @@ const STAFF_SERVICES_REALTIME_EVENTS = [
   "concierge_service.booking_requested",
   "concierge_service.booking_confirmed",
 ] as const;
-const formInputClassName = shellInputClassName;
-const formSelectClassName = shellSelectClassName;
-const providerPickerContainerClassName =
-  "sm:grid-cols-[minmax(180px,0.85fr)_minmax(220px,1.15fr)]";
-const formTextareaClassName = cn(shellTextareaClassName, "min-h-24");
-const SERVICE_KIND_ICONS: Record<string, LucideIcon | undefined> = {
-  hotel: BedDouble,
-  transfer: BusFront,
-  vip_terminal: Crown,
-  flight: Plane,
-  chauffeur: CarFront,
-  translation_support: Languages,
-  other: ConciergeBell,
-};
-const SERVICE_KIND_OPTIONS = Object.keys(SERVICE_KIND_ICONS);
 
 const SERVICE_STATUS_LABEL_KEYS = {
   planned: "operations_status_planned",
@@ -347,15 +215,6 @@ const SERVICE_BILLING_STATUS_LABEL_KEYS = {
   reversed: "appointment_billing_status_reversed",
 } satisfies Partial<Record<string, TranslationKey>>;
 
-const SERVICE_KIND_LABEL_KEYS = {
-  hotel: "staff_services_kind_hotel",
-  transfer: "staff_services_kind_transfer",
-  vip_terminal: "staff_services_kind_vip_terminal",
-  flight: "staff_services_kind_flight",
-  chauffeur: "staff_services_kind_chauffeur",
-  translation_support: "staff_services_kind_translation_support",
-  other: "staff_services_kind_other",
-} satisfies Partial<Record<string, TranslationKey>>;
 
 const SERVICE_SOURCE_LABEL_KEYS = {
   patient_portal: "staff_services_source_patient_portal",
@@ -364,31 +223,6 @@ const SERVICE_SOURCE_LABEL_KEYS = {
   staff: "staff_services_source_care_team",
 } satisfies Partial<Record<string, TranslationKey>>;
 
-function blankCreateServiceForm(defaultConciergeId = ""): CreateServiceFormState {
-  return {
-    patientId: "",
-    orderId: "",
-    providerId: "",
-    providerServiceId: "",
-    taxonomyNodeId: "",
-    assignedConciergeId: defaultConciergeId,
-    serviceKind: "other",
-    title: "",
-    bookingReference: "",
-    vendorName: "",
-    vendorContact: "",
-    startsAt: "",
-    endsAt: "",
-    costEstimate: "",
-    actualCost: "",
-    quantity: "1",
-    currency: "EUR",
-    serviceNotes: "",
-    patientVisibleNote: "",
-    billingNotes: "",
-    details: blankServiceDetailsForm(),
-  };
-}
 
 function buildEditServiceForm(service: StaffConciergeService, lang: Lang): EditServiceFormState {
   return {
@@ -419,70 +253,6 @@ function buildEditServiceForm(service: StaffConciergeService, lang: Lang): EditS
   };
 }
 
-/** Says next to a field label whether the patient sees it on the portal (release QA S2-1). */
-function PatientVisibilityMark({ visible, label }: { visible: boolean; label: string }) {
-  return (
-    <span
-      className={cn(
-        "ml-1.5 font-normal",
-        visible ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground/80",
-      )}
-    >
-      · {label}
-    </span>
-  );
-}
-
-function patientOptionLabel(patient: PatientOption) {
-  const name = [patient.first_name, patient.last_name].filter(Boolean).join(" ");
-  return name ? `${patient.patient_id} | ${name}` : patient.patient_id;
-}
-
-// Typed in the German money format like every money field (owner 2026-11-11).
-function optionalMoney(value: string) {
-  if (!value.trim()) return null;
-  return parseMoneyInput(value);
-}
-
-function integerInputValue(value: string) {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return Number.NaN;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
-}
-
-function formatMoneyInput(value: number) {
-  if (!Number.isFinite(value)) return "";
-  return moneyInputText(value);
-}
-
-function providerServiceUnitPrice(service: ServiceItem | null | undefined) {
-  if (!service || service.price_type === "on_request") return null;
-  const candidates =
-    service.price_type === "range"
-      ? [service.price_from, service.price, service.price_to]
-      : [service.price, service.price_from, service.price_to];
-  for (const value of candidates) {
-    if (value === null || value === undefined || String(value).trim() === "") continue;
-    const parsed = Number(String(value).replace(",", "."));
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-}
-
-function providerServiceOptionLabel(service: ServiceItem) {
-  const unitPrice = providerServiceUnitPrice(service);
-  return unitPrice === null
-    ? service.service_name
-    : `${service.service_name} | ${formatPortalCurrency(unitPrice)}`;
-}
-
-function calculatedServiceTotal(service: ServiceItem | null | undefined, quantityInput: string) {
-  const unitPrice = providerServiceUnitPrice(service);
-  const quantity = integerInputValue(quantityInput);
-  if (unitPrice === null || !Number.isFinite(quantity) || quantity <= 0) return null;
-  return roundCents(unitPrice * quantity);
-}
 
 function buildServicesPath(filters: {
   search: string;
@@ -518,9 +288,6 @@ function billingStatusLabel(value: string, t: Translations) {
   return formatEnumLabelFromKeys(value, SERVICE_BILLING_STATUS_LABEL_KEYS, t);
 }
 
-function serviceKindLabel(value: string, t: Translations) {
-  return formatEnumLabelFromKeys(value, SERVICE_KIND_LABEL_KEYS, t);
-}
 
 function serviceSourceLabel(value: string, t: Translations) {
   return formatEnumLabelFromKeys(value, SERVICE_SOURCE_LABEL_KEYS, t);
@@ -953,9 +720,8 @@ type StaffServicesPageState = {
   lookupError: string;
   lookupsLoading: boolean;
   createOpen: boolean;
-  createBusy: boolean;
-  createError: string;
-  createForm: CreateServiceFormState;
+  /** The patient and order a `?create=1` link opens the form with. */
+  createInitial: CreateConciergeServiceInitial | null;
   editMode: boolean;
   editBusy: boolean;
   editError: string;
@@ -978,11 +744,7 @@ type StaffServicesPageAction =
   | { type: "services-load-start" }
   | { type: "services-load-success"; items: StaffConciergeService[] }
   | { type: "services-load-error"; message: string }
-  | {
-      type: "create-success";
-      created: StaffConciergeService;
-      defaultConciergeId: string;
-    }
+  | { type: "create-success"; created: StaffConciergeService }
   | { type: "update-success"; updated: StaffConciergeService };
 
 const STAFF_SERVICES_INITIAL_STATE: StaffServicesPageState = {
@@ -1007,9 +769,7 @@ const STAFF_SERVICES_INITIAL_STATE: StaffServicesPageState = {
   lookupError: "",
   lookupsLoading: false,
   createOpen: false,
-  createBusy: false,
-  createError: "",
-  createForm: blankCreateServiceForm(),
+  createInitial: null,
   editMode: false,
   editBusy: false,
   editError: "",
@@ -1073,8 +833,8 @@ function staffServicesPageReducer(
           action.created,
           ...state.items.filter((item) => item.id !== action.created.id),
         ],
-        createForm: blankCreateServiceForm(action.defaultConciergeId),
         createOpen: false,
+        createInitial: null,
         version: state.version + 1,
       };
     case "update-success":
@@ -1144,9 +904,7 @@ function useStaffServicesPageContent() {
       lookupError,
       lookupsLoading,
       createOpen,
-      createBusy,
-      createError,
-      createForm,
+      createInitial,
       editMode,
       editBusy,
       editError,
@@ -1176,12 +934,8 @@ function useStaffServicesPageContent() {
     setStaffServicesField("selectedServiceId", value);
   const setCreateOpen = (value: SetStateAction<boolean>) =>
     setStaffServicesField("createOpen", value);
-  const setCreateBusy = (value: SetStateAction<boolean>) =>
-    setStaffServicesField("createBusy", value);
-  const setCreateError = (value: SetStateAction<string>) =>
-    setStaffServicesField("createError", value);
-  const setCreateForm = (value: SetStateAction<CreateServiceFormState>) =>
-    setStaffServicesField("createForm", value);
+  const setCreateInitial = (value: SetStateAction<CreateConciergeServiceInitial | null>) =>
+    setStaffServicesField("createInitial", value);
   const setEditMode = (value: SetStateAction<boolean>) =>
     setStaffServicesField("editMode", value);
   const setEditBusy = (value: SetStateAction<boolean>) =>
@@ -1190,15 +944,12 @@ function useStaffServicesPageContent() {
     setStaffServicesField("editError", value);
   const setEditForm = (value: SetStateAction<EditServiceFormState | null>) =>
     setStaffServicesField("editForm", value);
-  const [providerServices, setProviderServices] = useState<ServiceItem[]>([]);
-  const [providerServicesLoading, setProviderServicesLoading] = useState(false);
-  const [providerServicesError, setProviderServicesError] = useState("");
   const [editProviderServices, setEditProviderServices] = useState<ServiceItem[]>([]);
   const [editProviderServicesLoading, setEditProviderServicesLoading] = useState(false);
   const [editProviderServicesError, setEditProviderServicesError] = useState("");
-  // The open orders of the patient in the create or edit form: a service
-  // linked to one counts for its «non-medical services» gate (QA 2026-11-11 L1).
-  const orderPatientId = createOpen ? createForm.patientId : editMode ? editForm?.patientId ?? "" : "";
+  // The open orders of the patient in the edit form: a service linked to
+  // one counts for its «non-medical services» gate (QA 2026-11-11 L1).
+  const orderPatientId = editMode ? editForm?.patientId ?? "" : "";
   const [patientOrders, setPatientOrders] = useState<ServiceOrderOption[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -1287,25 +1038,9 @@ function useStaffServicesPageContent() {
     });
   }
 
-  // A concierge creates services for itself; others pick the concierge
-  // explicitly instead of getting the first one of the list.
-  const defaultConciergeId = useMemo(
-    () => (user?.role === "concierge" ? user.id : ""),
-    [user?.id, user?.role],
-  );
-
-  const selectedPatient = useMemo(
-    () => patients.find((patient) => patient.id === createForm.patientId) ?? null,
-    [createForm.patientId, patients],
-  );
   const selectedService = useMemo(
     () => items.find((item) => item.id === selectedServiceId) ?? null,
     [items, selectedServiceId],
-  );
-  // The own fields follow the service kind (rides) or the chosen category.
-  const createDetailsKind = serviceDetailsKind(
-    createForm.serviceKind,
-    taxonomyCodeOf(createForm.taxonomyNodeId, taxonomyNodes),
   );
   const editDetailsKind = editForm
     ? serviceDetailsKind(
@@ -1321,26 +1056,10 @@ function useStaffServicesPageContent() {
     selectedService?.details,
     lang,
   );
-  const setCreateDetailsField = (key: ServiceDetailsKey, value: string) =>
-    setCreateForm((current) => ({ ...current, details: { ...current.details, [key]: value } }));
   const setEditDetailsField = (key: ServiceDetailsKey, value: string) =>
     setEditForm((current) =>
       current ? { ...current, details: { ...current.details, [key]: value } } : current,
     );
-  const selectedProviderService = useMemo(
-    () =>
-      providerServices.find((service) => service.id === createForm.providerServiceId) ??
-      null,
-    [createForm.providerServiceId, providerServices],
-  );
-  const selectedProviderServiceUnitPrice = useMemo(
-    () => providerServiceUnitPrice(selectedProviderService),
-    [selectedProviderService],
-  );
-  const selectedProviderServiceTotal = useMemo(
-    () => calculatedServiceTotal(selectedProviderService, createForm.quantity),
-    [createForm.quantity, selectedProviderService],
-  );
   const selectedEditProviderService = useMemo(
     () =>
       editProviderServices.find((service) => service.id === editForm?.providerServiceId) ??
@@ -1361,39 +1080,15 @@ function useStaffServicesPageContent() {
     [editForm, selectedEditProviderService],
   );
 
-  const lastAutoTitleRef = useRef<string>("");
-  // The estimate the catalogue item filled in last: a catalogue change
-  // replaces only that value or an empty field, never a typed one (QA D-4).
-  const lastAutoCostEstimateRef = useRef<string>("");
-
-  const handleServiceKindChange = (nextKind: string) => {
-    const nextAutoTitle = serviceKindLabel(nextKind, t);
-    const previousAutoTitle = lastAutoTitleRef.current;
-    setCreateForm((current) => {
-      const userEditedTitle =
-        current.title.trim().length > 0 && current.title !== previousAutoTitle;
-      const nextTitle = userEditedTitle ? current.title : nextAutoTitle;
-      return { ...current, serviceKind: nextKind, title: nextTitle };
-    });
-    lastAutoTitleRef.current = nextAutoTitle;
-  };
-
   const openCreateSheet = useCallback(() => {
-    setCreateError("");
-    setCreateForm(blankCreateServiceForm(defaultConciergeId));
-    lastAutoTitleRef.current = "";
-    lastAutoCostEstimateRef.current = "";
+    setCreateInitial(null);
     setCreateOpen(true);
-  }, [defaultConciergeId]);
+  }, []);
 
   const closeCreateSheet = useCallback(() => {
     setCreateOpen(false);
-    setCreateError("");
-    setCreateBusy(false);
-    setCreateForm(blankCreateServiceForm(defaultConciergeId));
-    lastAutoTitleRef.current = "";
-    lastAutoCostEstimateRef.current = "";
-  }, [defaultConciergeId]);
+    setCreateInitial(null);
+  }, []);
 
   const openServiceDetail = useCallback((service: StaffConciergeService) => {
     setSelectedServiceId(service.id);
@@ -1466,14 +1161,7 @@ function useStaffServicesPageContent() {
     }
     if (!canCreateService || deepLinkCreateHandledRef.current) return;
     deepLinkCreateHandledRef.current = true;
-    setCreateError("");
-    setCreateForm({
-      ...blankCreateServiceForm(defaultConciergeId),
-      patientId: deepLinkedPatientId,
-      orderId: deepLinkedPatientId ? deepLinkedOrderId : "",
-    });
-    lastAutoTitleRef.current = "";
-    lastAutoCostEstimateRef.current = "";
+    setCreateInitial({ patientId: deepLinkedPatientId, orderId: deepLinkedOrderId });
     setCreateOpen(true);
     setSearchParams(
       (current) => {
@@ -1488,7 +1176,6 @@ function useStaffServicesPageContent() {
     deepLinkedCreate,
     deepLinkedOrderId,
     deepLinkedPatientId,
-    defaultConciergeId,
     setSearchParams,
   ]);
 
@@ -1567,72 +1254,6 @@ function useStaffServicesPageContent() {
       cancelled = true;
     };
   }, [canCreateService, t]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!createOpen || !createForm.providerId) {
-      setProviderServices([]);
-      setProviderServicesError("");
-      setProviderServicesLoading(false);
-      dispatchStaffServicesState({
-        type: "update",
-        updater: (state) =>
-          state.createForm.providerServiceId
-            ? {
-                ...state,
-                createForm: {
-                  ...state.createForm,
-                  providerServiceId: "",
-                },
-              }
-            : state,
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setProviderServicesLoading(true);
-    setProviderServicesError("");
-    fetchProviderDetail(createForm.providerId)
-      .then((provider) => {
-        if (cancelled) return;
-        setProviderServices(provider.services);
-        dispatchStaffServicesState({
-          type: "update",
-          updater: (state) => {
-            if (
-              !state.createForm.providerServiceId ||
-              provider.services.some((service) => service.id === state.createForm.providerServiceId)
-            ) {
-              return state;
-            }
-            return {
-              ...state,
-              createForm: {
-                ...state.createForm,
-                providerServiceId: "",
-              },
-            };
-          },
-        });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setProviderServices([]);
-        setProviderServicesError(
-          err instanceof Error ? err.message : t.staff_services_lookup_failed,
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setProviderServicesLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [createForm.providerId, createOpen, t.staff_services_lookup_failed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1725,101 +1346,6 @@ function useStaffServicesPageContent() {
       cancelled = true;
     };
   }, [deepLinkedCreate, deepLinkedOrderId, deepLinkedPatientId, mineOnly, search, t, taxonomyNodeId, version]);
-
-  async function handleCreateService(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setCreateError("");
-
-    const title = createForm.title.trim();
-    if (!createForm.patientId) {
-      setCreateError(t.staff_services_patient_required);
-      return;
-    }
-    if (!title) {
-      setCreateError(t.staff_services_title_required);
-      return;
-    }
-
-    const quantity = integerInputValue(createForm.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      setCreateError(t.staff_services_quantity_integer_required);
-      return;
-    }
-
-    const calculatedCostEstimate =
-      selectedProviderServiceTotal === null
-        ? null
-        : roundCents(selectedProviderServiceTotal);
-    // A typed estimate wins; the catalogue total only fills an empty field (D-4).
-    const costEstimate =
-      optionalMoney(createForm.costEstimate) ?? calculatedCostEstimate;
-    const actualCost = optionalMoney(createForm.actualCost);
-    if (Number.isNaN(costEstimate) || Number.isNaN(actualCost)) {
-      setCreateError(t.staff_services_cost_invalid);
-      return;
-    }
-    // Never negative, like the server (D-1).
-    if ((costEstimate ?? 0) < 0 || (actualCost ?? 0) < 0) {
-      setCreateError(moneyInputMessage("negative", lang));
-      return;
-    }
-
-    const currency = createForm.currency.trim().toUpperCase() || "EUR";
-    if (currency.length !== 3) {
-      setCreateError(t.staff_services_currency_invalid);
-      return;
-    }
-    const detailsError = serviceDetailsError(createDetailsKind, createForm.details, lang);
-    if (detailsError) {
-      setCreateError(detailsError);
-      return;
-    }
-
-    setCreateBusy(true);
-    try {
-      const created = await apiFetch<StaffConciergeService>("/concierge-services", {
-        method: "POST",
-        body: JSON.stringify({
-          patient_id: createForm.patientId,
-          order_id: createForm.orderId || null,
-          provider_id: createForm.providerId || null,
-          provider_service_id: createForm.providerServiceId || null,
-          taxonomy_node_id: createForm.taxonomyNodeId || null,
-          assigned_concierge_id: createForm.assignedConciergeId || null,
-          service_kind: createForm.serviceKind,
-          title,
-          booking_reference: createForm.bookingReference.trim() || null,
-          vendor_name: createForm.vendorName.trim() || null,
-          vendor_contact: createForm.vendorContact.trim() || null,
-          starts_at: createForm.startsAt ? toRfc3339(createForm.startsAt) : null,
-          ends_at: createForm.endsAt ? toRfc3339(createForm.endsAt) : null,
-          cost_estimate: costEstimate,
-          actual_cost: actualCost,
-          quantity,
-          unit_price: selectedProviderServiceUnitPrice,
-          currency,
-          service_notes: createForm.serviceNotes.trim() || null,
-          patient_visible_note: createForm.patientVisibleNote.trim() || null,
-          billing_notes: createForm.billingNotes.trim() || null,
-          details: serviceDetailsPayload(createDetailsKind, createForm.details),
-        }),
-      });
-      clearApiCache("/concierge-services");
-      dispatchStaffServicesState({
-        type: "create-success",
-        created,
-        defaultConciergeId,
-      });
-    } catch (err) {
-      setCreateError(
-        err instanceof Error
-          ? err.message
-          : t.staff_services_create_failed,
-      );
-    } finally {
-      setCreateBusy(false);
-    }
-  }
 
   async function handleEditServiceSave() {
     if (!selectedService || !editForm) return;
@@ -2911,478 +2437,12 @@ function useStaffServicesPageContent() {
         </SheetContent>
       </Sheet>
 
-      <Dialog open={createOpen} onOpenChange={(open) => (open ? setCreateOpen(true) : closeCreateSheet())}>
-            <AdminDialogScaffold
-              onSubmit={handleCreateService}
-              maxWidthClassName="sm:max-w-[760px]"
-              icon={CalendarPlus}
-              title={t.staff_services_create_title}
-              description={
-                selectedPatient
-                  ? patientOptionLabel(selectedPatient)
-                  : t.staff_services_create_description
-              }
-              footer={
-                <SheetFormFooter
-                  cancelLabel={t.common_cancel}
-                  submitLabel={t.common_save}
-                  submittingLabel={t.common_save}
-                  submitting={createBusy}
-                  submitDisabled={createBusy || lookupsLoading}
-                  onCancel={closeCreateSheet}
-                />
-              }
-            >
-              <div className="space-y-3 rounded-xl">
-                {createError ? (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                    {createError}
-                  </div>
-                ) : null}
-
-                <AdminFormSection icon={ContactRound} title={t.staff_services_create_section_service}>
-                  {/* One column never wider than the form: a long patient name no longer scrolls the form sideways on a phone (QA 2026-11-11, B-19). */}
-                  <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_patient}
-                      </span>
-                      <NativeComboboxSelect
-                        required
-                        value={createForm.patientId}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, patientId: event.target.value, orderId: "" }))
-                        }
-                        className={formSelectClassName}
-                      >
-                        <option value="">{t.staff_services_select}</option>
-                        {patients.map((patient) => (
-                          <option key={patient.id} value={patient.id}>
-                            {patientOptionLabel(patient)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </label>
-
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">{orderFieldLabel}</span>
-                      <NativeComboboxSelect
-                        value={createForm.orderId}
-                        disabled={!createForm.patientId}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, orderId: event.target.value }))
-                        }
-                        className={formSelectClassName}
-                        aria-label={orderFieldLabel}
-                      >
-                        <option value="">{noOrderLabel}</option>
-                        {patientOrders.map((order) => (
-                          <option key={order.id} value={order.id}>
-                            {order.order_number}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                      <OrderBudgetIndicator
-                        orderId={createForm.orderId || null}
-                        lang={lang}
-                        deltaGross={(budget) =>
-                          conciergeSaleGross(
-                            budget,
-                            (selectedProviderServiceUnitPrice ?? 0) * integerInputValue(createForm.quantity),
-                          )
-                        }
-                        testId="concierge-service-budget"
-                      />
-                    </label>
-
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_kind}
-                      </span>
-                      <NativeComboboxSelect
-                        value={createForm.serviceKind}
-                        onChange={(event) => handleServiceKindChange(event.target.value)}
-                        className={formSelectClassName}
-                      >
-                        {SERVICE_KIND_OPTIONS.map((kind) => (
-                          <option key={kind} value={kind}>
-                            {serviceKindLabel(kind, t)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </label>
-                  </div>
-
-                  <label className="block space-y-1.5 text-sm">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t.staff_services_form_title}
-                    </span>
-                    <Input
-                      required
-                      value={createForm.title}
-                      onChange={(event) =>
-                        setCreateForm((current) => ({ ...current, title: event.target.value }))
-                      }
-                      className={formInputClassName}
-                    />
-                  </label>
-                </AdminFormSection>
-
-                <AdminFormSection icon={UserRoundCheck} title={t.staff_services_create_section_assignment}>
-                  {/* minmax(0, 1fr) columns and min-w-0: a long name stays inside the 390 px dialog (QA D-10). */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="min-w-0 space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_concierge}
-                      </span>
-                      <NativeComboboxSelect
-                        value={createForm.assignedConciergeId}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({
-                            ...current,
-                            assignedConciergeId: event.target.value,
-                          }))
-                        }
-                        className={cn(formSelectClassName, "w-full min-w-0 max-w-full")}
-                      >
-                        <option value="">{t.staff_services_unassigned}</option>
-                        {conciergeStaff.map((member) => (
-                          <option key={member.id} value={member.id}>
-                            {member.name}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </label>
-                  </div>
-                </AdminFormSection>
-
-                <AdminFormSection icon={CalendarClock} title={t.staff_services_create_section_schedule}>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_start}
-                      </span>
-                      <Input
-                        type="datetime-local"
-                        value={createForm.startsAt}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, startsAt: event.target.value }))
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_end}
-                      </span>
-                      <Input
-                        type="datetime-local"
-                        value={createForm.endsAt}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, endsAt: event.target.value }))
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-                  </div>
-                </AdminFormSection>
-
-                <AdminFormSection icon={WalletCards} title={t.staff_services_create_section_finance}>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="space-y-1.5 text-sm sm:col-span-3">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_provider}
-                      </span>
-                      <ProviderSelectWithTaxonomyFilter
-                        value={createForm.providerId}
-                        providers={providers}
-                        taxonomyNodes={taxonomyNodes}
-                        providerType="non_medical"
-                        taxonomyValue={createForm.taxonomyNodeId}
-                        taxonomyMode="leaf"
-                        providerPlaceholder={t.staff_services_optional}
-                        taxonomyPlaceholder={t.services_category}
-                        taxonomyAllLabel={t.services_category}
-                        containerClassName={providerPickerContainerClassName}
-                        taxonomySelectClassName={formSelectClassName}
-                        providerSelectClassName={formSelectClassName}
-                        providerLabel={(provider) => providerOptionLabel(provider, lang)}
-                        onTaxonomyChange={(taxonomyNodeId) =>
-                          setCreateForm((current) => ({
-                            ...current,
-                            taxonomyNodeId,
-                          }))
-                        }
-                        onChange={(providerId) =>
-                          setCreateForm((current) => ({
-                            ...current,
-                            providerId,
-                            providerServiceId: "",
-                          }))
-                        }
-                      />
-                    </label>
-
-                    <label className="space-y-1.5 text-sm sm:col-span-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.providers_services}
-                      </span>
-                      <NativeComboboxSelect
-                        value={createForm.providerServiceId}
-                        onChange={(event) => {
-                          const providerServiceId = event.target.value;
-                          const service =
-                            providerServices.find((item) => item.id === providerServiceId) ??
-                            null;
-                          const nextTotal = calculatedServiceTotal(
-                            service,
-                            createForm.quantity,
-                          );
-                          const previousAuto = lastAutoCostEstimateRef.current;
-                          const nextAuto = nextTotal === null ? "" : formatMoneyInput(nextTotal);
-                          setCreateForm((current) => ({
-                            ...current,
-                            providerServiceId,
-                            title:
-                              !current.title.trim() && service
-                                ? service.service_name
-                                : current.title,
-                            costEstimate: autoFilledCostEstimate(current.costEstimate, previousAuto, nextAuto),
-                            currency: service?.currency ?? current.currency,
-                          }));
-                          lastAutoCostEstimateRef.current = nextAuto;
-                        }}
-                        className={formSelectClassName}
-                        disabled={!createForm.providerId || providerServicesLoading}
-                      >
-                        <option value="">
-                          {providerServicesLoading
-                            ? t.common_loading
-                            : t.staff_services_optional}
-                        </option>
-                        {providerServices.map((service) => (
-                          <option key={service.id} value={service.id}>
-                            {providerServiceOptionLabel(service)}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    </label>
-
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.invoices_workspace_quantity}
-                      </span>
-                      <Input
-                        type="number"
-                        min="1"
-                        step="1"
-                        inputMode="numeric"
-                        value={createForm.quantity}
-                        onChange={(event) => {
-                          const quantity = event.target.value;
-                          if (!/^\d*$/.test(quantity)) return;
-                          const nextTotal = calculatedServiceTotal(
-                            selectedProviderService,
-                            quantity,
-                          );
-                          const previousAuto = lastAutoCostEstimateRef.current;
-                          const nextAuto = nextTotal === null ? "" : formatMoneyInput(nextTotal);
-                          setCreateForm((current) => ({
-                            ...current,
-                            quantity,
-                            costEstimate: autoFilledCostEstimate(current.costEstimate, previousAuto, nextAuto),
-                          }));
-                          lastAutoCostEstimateRef.current = nextAuto;
-                        }}
-                        className={formInputClassName}
-                      />
-                    </label>
-
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.providers_service_price}
-                      </span>
-                      <Input
-                        readOnly
-                        value={
-                          selectedProviderServiceUnitPrice === null
-                            ? ""
-                            : formatMoneyInput(selectedProviderServiceUnitPrice)
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_cost_estimate}
-                      </span>
-                      <Input
-                        inputMode="decimal"
-                        value={createForm.costEstimate}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({
-                            ...current,
-                            costEstimate: event.target.value,
-                          }))
-                        }
-                        className={formInputClassName}
-                      />
-                      {selectedProviderServiceTotal !== null
-                        && createForm.costEstimate.trim()
-                        && createForm.costEstimate !== formatMoneyInput(selectedProviderServiceTotal) ? (
-                        <span className="block text-xs text-muted-foreground">
-                          {lang === "de"
-                            ? `Weicht vom Katalogpreis ab (${formatMoneyInput(selectedProviderServiceTotal)}); Ihre Schätzung wird gespeichert.`
-                            : `Отличается от цены каталога (${formatMoneyInput(selectedProviderServiceTotal)}); сохранится ваша оценка.`}
-                        </span>
-                      ) : null}
-                    </label>
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_actual_cost}
-                      </span>
-                      <Input
-                        inputMode="decimal"
-                        value={createForm.actualCost}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, actualCost: event.target.value }))
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_currency}
-                      </span>
-                      <Input
-                        value={createForm.currency}
-                        maxLength={3}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, currency: event.target.value }))
-                        }
-                        className={cn(formInputClassName, "uppercase")}
-                      />
-                    </label>
-                    {providerServicesError ? (
-                      <div className="sm:col-span-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                        {providerServicesError}
-                      </div>
-                    ) : null}
-                  </div>
-                </AdminFormSection>
-
-                {createDetailsKind ? (
-                  <AdminFormSection icon={ClipboardList} title={serviceDetailsTitle(createDetailsKind, lang)}>
-                    <ServiceDetailsFields
-                      kind={createDetailsKind}
-                      value={createForm.details}
-                      lang={lang}
-                      onChange={setCreateDetailsField}
-                      inputClassName={formInputClassName}
-                      textareaClassName={formTextareaClassName}
-                      idPrefix="create-service-details"
-                    />
-                    <p className="mt-2 text-xs text-muted-foreground">{t.staff_services_visible_to_patient}</p>
-                  </AdminFormSection>
-                ) : null}
-
-                <AdminFormSection icon={NotebookPen} title={t.staff_services_create_section_vendor_notes}>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_booking_reference}
-                        <PatientVisibilityMark visible label={t.staff_services_visible_to_patient} />
-                      </span>
-                      <Input
-                        value={createForm.bookingReference}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({
-                            ...current,
-                            bookingReference: event.target.value,
-                          }))
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-                    <label className="space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_vendor}
-                        <PatientVisibilityMark visible label={t.staff_services_visible_to_patient} />
-                      </span>
-                      <Input
-                        value={createForm.vendorName}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, vendorName: event.target.value }))
-                        }
-                        className={formInputClassName}
-                      />
-                    </label>
-                  </div>
-
-                  <label className="block space-y-1.5 text-sm">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t.staff_services_form_vendor_contact}
-                      <PatientVisibilityMark visible={false} label={t.staff_services_hidden_from_patient} />
-                    </span>
-                    <Input
-                      value={createForm.vendorContact}
-                      onChange={(event) =>
-                        setCreateForm((current) => ({ ...current, vendorContact: event.target.value }))
-                      }
-                      className={formInputClassName}
-                    />
-                  </label>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_service_notes}
-                        <PatientVisibilityMark visible={false} label={t.staff_services_hidden_from_patient} />
-                      </span>
-                      <textarea
-                        value={createForm.serviceNotes}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, serviceNotes: event.target.value }))
-                        }
-                        className={formTextareaClassName}
-                        rows={4}
-                      />
-                    </label>
-
-                    <label className="block space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_patient_visible_note}
-                        <PatientVisibilityMark visible label={t.staff_services_visible_to_patient} />
-                      </span>
-                      <textarea
-                        value={createForm.patientVisibleNote}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, patientVisibleNote: event.target.value }))
-                        }
-                        className={formTextareaClassName}
-                        rows={4}
-                      />
-                    </label>
-
-                    <label className="block space-y-1.5 text-sm">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t.staff_services_form_billing_notes}
-                      </span>
-                      <textarea
-                        value={createForm.billingNotes}
-                        onChange={(event) =>
-                          setCreateForm((current) => ({ ...current, billingNotes: event.target.value }))
-                        }
-                        className={formTextareaClassName}
-                        rows={4}
-                      />
-                    </label>
-                  </div>
-                </AdminFormSection>
-              </div>
-            </AdminDialogScaffold>
-      </Dialog>
+      <CreateConciergeServiceDialog
+        open={createOpen}
+        initial={createInitial}
+        onClose={closeCreateSheet}
+        onCreated={(created) => dispatchStaffServicesState({ type: "create-success", created })}
+      />
     </div>
   );
 }

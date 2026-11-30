@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -23,8 +23,10 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { servicesPermissions } from "@/pages/services.model";
 
 import { updateOrderPlanningPreparation } from "../data/order-api";
 import { PLANNING_ANCHOR_IDS } from "../model/blocking-reasons";
@@ -50,6 +52,13 @@ import {
   OrderPlannedAppointments,
   PlanReleaseButton,
 } from "./order-planned-appointments";
+
+// The services page's create form: loaded once «Консьерж-услуга» is pressed.
+const CreateConciergeServiceDialog = lazy(() =>
+  import("@/pages/concierge/create-service-dialog").then((module) => ({
+    default: module.CreateConciergeServiceDialog,
+  })),
+);
 
 export type OrderPlanningWorkspaceProps = {
   orderDetail: OrderDetail;
@@ -147,6 +156,8 @@ export function OrderPlanningWorkspace({
   const [nonMedicalDialogSeed, setNonMedicalDialogSeed] =
     useState<NonMedicalAppointmentSeed | null>(null);
   const [nonMedicalNotice, setNonMedicalNotice] = useState("");
+  const { user } = useAuth();
+  const [conciergeDialogOpen, setConciergeDialogOpen] = useState(false);
 
   useEffect(() => {
     setNonMedicalDialogSeed(null);
@@ -302,9 +313,9 @@ export function OrderPlanningWorkspace({
   const conciergeCreateHref = detailPatientId
     ? `/services?patient=${encodeURIComponent(detailPatientId)}&order=${encodeURIComponent(orderDetail.id)}`
     : "";
-  const conciergeNewServiceHref = conciergeCreateHref
-    ? `${conciergeCreateHref}&create=1`
-    : "";
+  // «Консьерж-услуга» opens the services page's create form right here
+  // (owner 2026-11-30: «чому РЕДІРЕКТ?»).
+  const canCreateConciergeService = Boolean(detailPatientId) && servicesPermissions(user).canCreateService;
 
   return (
     <section
@@ -676,21 +687,17 @@ export function OrderPlanningWorkspace({
                       {tx("Немедицинский приём", "Nicht-med. Termin")}
                     </Button>
                   ) : null}
-                  {conciergeNewServiceHref ? (
-                    <StaffLink
-                      to={conciergeNewServiceHref}
+                  {canCreateConciergeService ? (
+                    <Button
+                      type="button"
+                      size="sm"
                       data-testid="order-planning-add-concierge-service"
-                      data-slot="button"
-                      data-variant="default"
-                      data-size="sm"
-                      className={cn(
-                        buttonVariants({ variant: "default", size: "sm" }),
-                        "h-7 gap-1 text-xs",
-                      )}
+                      className="h-7 gap-1 text-xs"
+                      onClick={() => setConciergeDialogOpen(true)}
                     >
                       <Plus className="size-3.5" />
                       {tx("Консьерж-услуга", "Concierge-Service")}
-                    </StaffLink>
+                    </Button>
                   ) : null}
                   {conciergeCreateHref ? (
                     <StaffLink
@@ -1029,6 +1036,19 @@ export function OrderPlanningWorkspace({
             onReload();
           }}
         />
+      ) : null}
+      {canCreateConciergeService && conciergeDialogOpen ? (
+        <Suspense fallback={null}>
+        <CreateConciergeServiceDialog
+          open={conciergeDialogOpen}
+          initial={{ patientId: detailPatientId ?? "", orderId: orderDetail.id }}
+          onClose={() => setConciergeDialogOpen(false)}
+          onCreated={() => {
+            setConciergeDialogOpen(false);
+            onReload();
+          }}
+        />
+        </Suspense>
       ) : null}
     </section>
   );
