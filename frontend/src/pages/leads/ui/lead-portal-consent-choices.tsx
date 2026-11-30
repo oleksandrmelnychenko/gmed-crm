@@ -258,8 +258,8 @@ export function PortalConsentChoiceView({ intake, tx }: { intake: LeadPortalInta
         <h4><SectionHeading icon={Send}>{tx("Каналы передачи данных", "Kommunikationswege zur Datenübermittlung")}</SectionHeading></h4>
         <dl className="grid gap-2 @sm:grid-cols-2 @3xl:grid-cols-4">
           {PORTAL_CONSENT_CHANNELS.filter((key) => key !== "channel_threema").map((key) => (
-            <div key={key} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg bg-muted/35 px-3 py-2 text-sm">
-              <dt className="font-medium">{labels[key]}</dt><dd>{choice(key)}</dd>
+            <div key={key} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/35 px-3 py-2 text-sm">
+              <dt className="min-w-0 truncate font-sans font-medium">{labels[key]}</dt><dd className="shrink-0">{choice(key)}</dd>
             </div>
           ))}
         </dl>

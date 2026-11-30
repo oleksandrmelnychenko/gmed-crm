@@ -13019,7 +13019,10 @@ ${serviceCommentLines.join("\n")}`
                       ),
                     });
 
-                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId ? (
+                    // Nothing left to sign (e.g. everything signed on paper): no e-sign button.
+                    const packageHasUnsigned = documents.some((item) => item.is_latest_version && inLeadIntakeSigningPackage(item)
+                      && !wizardDocumentIsArchived(item) && item.terms_current !== false && !item.signed_at);
+                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId && packageHasUnsigned ? (
                       <LeadSigningPackageSendButton
                         leadId={leadId}
                         contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
