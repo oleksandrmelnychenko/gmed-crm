@@ -587,6 +587,8 @@ const LOCALIZED_API_ERRORS: Record<string, string> = {
   // A minor's own login while the parents have access (lead_portal_intake.rs, lead_portal_account.rs).
   lead_request_guardian_only: "api_lead_request_guardian_only",
   minor_own_login_closed: "api_minor_own_login_closed",
+  // A patient cabinet staff closed (patient_portal_closure.rs, owner decision 2026-11-30).
+  portal_closed: "api_portal_closed",
   // The payer declaration's phone (lead_payer.rs, field `phone`).
   payer_phone_invalid: "api_payer_phone_invalid",
   // A second open translation request into one language (patient_document_requests.rs, documents.rs).

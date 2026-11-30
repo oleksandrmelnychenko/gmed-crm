@@ -21,6 +21,7 @@ import type { PatientServicePackageItem } from "../../model/detail-tab-types";
 import type { PatientAssignment } from "../../model/list-model";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
+import { PatientPortalClosureControl } from "./patient-portal-closure-control";
 
 const PATIENT_CHAT_STAFF_ROLES = new Set([
   "ceo",
@@ -165,8 +166,17 @@ export function PatientPortalHeaderActions({
   const showActiveChip = canManagePortalAccount && portalAccountIsActive;
   const showActivateButton =
     canManagePortalAccount && hasEligiblePortalPackage && !portalAccountIsActive;
+  // Own login or a parent's access: the cabinet can be closed.
+  const showClosureControl =
+    canManagePortalAccount &&
+    assignments.some((item) => item.user_role === "patient" && !item.revoked_at);
 
-  if (!showActiveChip && !showActivateButton && !canOpenPatientChat) {
+  if (
+    !showActiveChip &&
+    !showActivateButton &&
+    !canOpenPatientChat &&
+    !showClosureControl
+  ) {
     return null;
   }
 
@@ -272,6 +282,10 @@ export function PatientPortalHeaderActions({
             {portalAccountEmail ? ` · ${portalAccountEmail}` : ""}
           </span>
         </Button>
+      ) : null}
+
+      {showClosureControl ? (
+        <PatientPortalClosureControl patientId={patientId} lang={lang} />
       ) : null}
 
       {showActivateButton ? (
