@@ -237,6 +237,8 @@ async fn load_inner(
                        WHERE e.lead_id = l.id AND e.kind = 'follow_up_answered')
                   ) AS follow_up_sent_at,
                   l.portal_field_updates,
+                  (l.portal_submitted_at IS NOT NULL) AS request_sent,
+                  l.wizard_state->>'step1_fill_mode' AS fill_mode,
                   (SELECT max(r.updated_at) FROM lead_representatives r
                    JOIN users ru ON ru.id = r.updated_by
                    WHERE r.lead_id = l.id AND ru.role <> 'patient') AS representatives_staff_at,
@@ -377,7 +379,6 @@ async fn load_inner(
                 legacy_identity_fingerprint: hex::encode(Sha256::digest(legacy.to_string().as_bytes())),
             }
         }).collect();
-    let pending_unsent = pending_cabinet(conn, lead_id, &row, &active).await?;
     // The payer link's statement counts once sent (submit), also its PEP and
     // sanctions answers; the preview of the payer form counts the draft.
     let statement_draft = third_party && flag("statement_draft");
@@ -428,8 +429,9 @@ async fn load_inner(
         confirmed_hit_patient: flag("patient_hit"),
         confirmed_hit_payer: flag("payer_hit_confirmed") || flag("recipient_hit_confirmed"),
         today: Some(today),
-        pending_unsent,
+        pending_unsent: Vec::new(),
     };
+    inputs.pending_unsent = pending_cabinet(conn, lead_id, &row, &active, &inputs).await?;
     // The payer triggers the link's unsent draft answers (owner decision
     // 2026-10-25 «Рахувати лише відправлене»): T6 (the payer's citizenship,
     // residence or seat), T14 (PEP), T15 (sanctions links) and — extended
@@ -517,11 +519,17 @@ use super::{
 /// T12, T13 and T16 are never pending: T12 and T13 are withdrawn as soon as
 /// they no longer fire, T16 is a confirmed hit. The payer link's unsent
 /// draft is added by [`load`] itself (the statement's `submitted_at`).
+///
+/// Staff filling in the client's form wait for «Отправить за клиента» like
+/// the client (owner 2026-11-30, QA C-1) while that send can still come
+/// ([`staff_answers_wait`]); otherwise their entries count at once (owner
+/// 2026-10-29).
 async fn pending_cabinet(
     conn: &mut PgConnection,
     lead_id: Uuid,
     row: &sqlx::postgres::PgRow,
     representation: &crate::routes::lead_representatives::Loaded,
+    inputs: &Inputs,
 ) -> Result<Vec<(&'static str, &'static str)>, sqlx::Error> {
     use crate::routes::lead_portal_intake::{self as intake, marker_time, value_marker};
     use chrono::{DateTime, Utc};
@@ -537,14 +545,19 @@ async fn pending_cabinet(
     // A paying parent's payment route saved after the send goes to GMED with
     // its save (owner 2026-10-26): never pending.
     // Staff's own entries in the client's form count at once (owner
-    // 2026-10-29): only the client's changes wait for a send.
-    let by_staff = |key: &str| {
-        markers
-            .get(key)
-            .and_then(|marker| marker.get("kind"))
-            .and_then(serde_json::Value::as_str)
-            == Some("staff")
+    // 2026-10-29) unless a send for the client can still come (owner
+    // 2026-11-30): then they wait like the client's changes.
+    let staff_marker = |marker: &serde_json::Value| {
+        marker.get("kind").and_then(serde_json::Value::as_str) == Some("staff")
     };
+    let staff_after_send = markers.as_object().is_some_and(|all| {
+        all.values().any(|marker| {
+            staff_marker(marker) && after(marker_time(Some(marker)), follow_up_sent_at)
+        })
+    });
+    let staff_waits = staff_after_send && staff_answers_wait(conn, lead_id, row, inputs).await?;
+    let by_staff =
+        |key: &str| !staff_waits && markers.get(key).is_some_and(|marker| staff_marker(marker));
     let unsent = |key: &str| {
         markers
             .get(key)
@@ -607,11 +620,17 @@ async fn pending_cabinet(
     let staff_saved_representative: Option<DateTime<Utc>> =
         row.try_get("representatives_staff_at").ok().flatten();
     let questions_at = marker_time(markers.get("representative_questions"));
+    // Staff's save of the row in the client's form is that same write.
+    let questions_by_waiting_staff = staff_waits
+        && markers
+            .get("representative_questions")
+            .is_some_and(|marker| staff_marker(marker));
     let questions_unsent = !by_staff("representative_questions")
         && after(questions_at, follow_up_sent_at)
-        && questions_at
-            .zip(staff_saved_representative)
-            .is_none_or(|(answered, staff)| answered > staff);
+        && (questions_by_waiting_staff
+            || questions_at
+                .zip(staff_saved_representative)
+                .is_none_or(|(answered, staff)| answered > staff));
     let representation_marker = crate::routes::lead_representatives::REPRESENTATION_MARKER;
     let representation_unsent = unsent(representation_marker)
         && digest_matches(
@@ -622,6 +641,58 @@ async fn pending_cabinet(
         add(&["T1", "T2", "T14", "T15"], REPRESENTATIVE);
     }
     Ok(pending)
+}
+
+/// Whether staff's answers in the client's form wait for a send for the
+/// client (owner 2026-11-30, QA C-1): before the request is sent while the
+/// client fills it in (`step1_fill_mode = patient`: the send precedes the
+/// Patientenformular), and after it while the cabinet's follow-up asks — a
+/// running assessment, not decided, with a cabinet block open. Otherwise no
+/// send can come (staff fill in the form themselves and the form is made
+/// without one, or nothing is asked any more), so staff's entry counts at
+/// once as in the wizard.
+async fn staff_answers_wait(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    row: &sqlx::postgres::PgRow,
+    inputs: &Inputs,
+) -> Result<bool, sqlx::Error> {
+    use super::store;
+    if !row.try_get::<bool, _>("request_sent").unwrap_or(false) {
+        return Ok(row
+            .try_get::<Option<String>, _>("fill_mode")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("patient"));
+    }
+    let Some(stored) = store::load(conn, lead_id)
+        .await?
+        .filter(store::Assessment::started)
+    else {
+        return Ok(false);
+    };
+    if matches!(
+        stored.status.as_str(),
+        store::STATUS_RELEASED | store::STATUS_REJECTED
+    ) {
+        return Ok(false);
+    }
+    let config = store::load_config(conn).await?;
+    let answers = store::load_block_answers(conn, lead_id, inputs, None).await?;
+    Ok(store::block_states(
+        &stored.triggers,
+        stored.level(),
+        &stored.requested_blocks,
+        &config,
+        &answers,
+    )
+    .iter()
+    .any(|(block, state)| {
+        super::cabinet::CABINET_BLOCKS.contains(block)
+            && state.open
+            && state.party == store::PARTY_CABINET
+    }))
 }
 
 #[cfg(test)]

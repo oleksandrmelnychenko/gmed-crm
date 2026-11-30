@@ -2123,6 +2123,265 @@ async fn only_sent_cabinet_answers_fire_triggers() {
     assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
 }
 
+/// Owner 2026-11-30 (QA C-1): staff filling in the client's form while the
+/// follow-up asks wait for «Отправить за клиента» like the client — a saved
+/// PEP or sanctions «Да» fires nothing until sent, the send fires it; also
+/// after the follow-up was answered once (the change must be sendable).
+#[tokio::test]
+async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
+    let Some(app) = test_app().await else { return };
+    let (lead_id, patient) = cabinet_lead(&app, "Reza").await;
+    let path = format!("/me/lead-requests/{lead_id}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("/leads/{lead_id}/risk-assessment/restart"),
+        &app.ceo(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let (status, body) = request(
+        &app,
+        "POST",
+        &format!("{path}/payer"),
+        &patient,
+        Some(json!({ "payer_kind": "self", "acts_on_own_account": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = request(
+        &app,
+        "POST",
+        &format!("{path}/consent"),
+        &patient,
+        Some(json!({ "purpose": "lead_inquiry_processing", "version": CONSENT_VERSION, "language": "de" })),
+    )
+    .await;
+    assert!(status.is_success());
+    send_request(&app, lead_id).await;
+    let (status, body) = decide(
+        &app,
+        &app.ceo(),
+        lead_id,
+        json!({ "decision": "request_more", "reason": "Please answer the legal questions", "blocks": ["L"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let staff_answer = |body: Value| {
+        let app = &app;
+        async move {
+            let (status, saved) = request(
+                app,
+                "POST",
+                &format!("/me/lead-requests/{lead_id}/identification"),
+                &app.pm(),
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+        }
+    };
+    // Saved by staff, not sent: nothing fires, the status still waits.
+    staff_answer(json!({
+        "pep_self": true, "pep_related": false, "sanctions_links": true,
+        "pep_office": "Bürgermeister", "pep_country": "UA", "pep_period": "2010 bis 2014",
+        "pep_wealth_origin": "Gehalt", "sanctions_link_name": "Synthetic Trading",
+        "sanctions_link_kind": "business", "sanctions_link_since_extent": "seit 2019, gering",
+    }))
+    .await;
+    let staff = assessment(&app, lead_id).await;
+    assert!(trigger(&staff, "T14", "patient").is_none(), "{staff}");
+    assert!(trigger(&staff, "T15", "patient").is_none(), "{staff}");
+    assert_eq!(staff["level"], 1, "{staff}");
+    assert_eq!(staff["status"], "awaiting_answers", "{staff}");
+
+    // The cabinet asks what the «Да» brings (level 3 opens A, I, K), so the
+    // send is recorded here as `follow-up/submit` records it: both fire, K.o.
+    follow_up_sent(&app, lead_id).await;
+    let staff = assessment(&app, lead_id).await;
+    assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
+    assert!(trigger(&staff, "T15", "patient").is_some(), "{staff}");
+    assert_eq!(staff["level"], 3, "{staff}");
+
+    // Answered once, then a staff change while L stays requested: it waits,
+    // the cabinet offers the send again, and the send counts.
+    let (lead_id, patient) = cabinet_lead(&app, "Nima").await;
+    let path = format!("/me/lead-requests/{lead_id}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("/leads/{lead_id}/risk-assessment/restart"),
+        &app.ceo(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    for (endpoint, body) in [
+        (
+            "payer",
+            json!({ "payer_kind": "self", "acts_on_own_account": true }),
+        ),
+        (
+            "consent",
+            json!({ "purpose": "lead_inquiry_processing", "version": CONSENT_VERSION, "language": "de" }),
+        ),
+    ] {
+        let (status, saved) = request(
+            &app,
+            "POST",
+            &format!("{path}/{endpoint}"),
+            &patient,
+            Some(body),
+        )
+        .await;
+        assert!(status.is_success(), "{saved}");
+    }
+    // A copy of the passport, so block I (T12) asks nothing.
+    let (status, body) = upload(&app, &format!("{path}/identity-document"), &patient).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    send_request(&app, lead_id).await;
+    let (status, body) = decide(
+        &app,
+        &app.ceo(),
+        lead_id,
+        json!({ "decision": "request_more", "reason": "Please answer the legal questions", "blocks": ["L"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let answer_as_staff = |body: Value| {
+        let app = &app;
+        async move {
+            let (status, saved) = request(
+                app,
+                "POST",
+                &format!("/me/lead-requests/{lead_id}/identification"),
+                &app.pm(),
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+        }
+    };
+    let send_again = || {
+        let app = &app;
+        async move {
+            request(
+                app,
+                "POST",
+                &format!("/me/lead-requests/{lead_id}/follow-up/submit"),
+                &app.pm(),
+                Some(json!({ "recorded_how": "in_person" })),
+            )
+            .await
+        }
+    };
+    answer_as_staff(json!({ "pep_self": false, "pep_related": false, "sanctions_links": false }))
+        .await;
+    let (status, sent) = send_again().await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert!(sent["follow_up"]["answered_at"].is_string(), "{sent}");
+    answer_as_staff(json!({
+        "pep_self": true, "pep_office": "Abgeordneter", "pep_country": "UA",
+        "pep_period": "2018 bis 2022", "pep_wealth_origin": "Gehalt",
+    }))
+    .await;
+    let staff = assessment(&app, lead_id).await;
+    assert!(trigger(&staff, "T14", "patient").is_none(), "{staff}");
+    assert_eq!(staff["level"], 1, "{staff}");
+    // The change is sendable: an unchanged repeat would record nothing.
+    let (status, form) = request(&app, "GET", &path, &app.pm(), None).await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert_eq!(form["follow_up"]["changed_since_answer"], true, "{form}");
+    follow_up_sent(&app, lead_id).await;
+    let staff = assessment(&app, lead_id).await;
+    assert!(trigger(&staff, "T14", "patient").is_some(), "{staff}");
+    assert_eq!(staff["level"], 3, "{staff}");
+}
+
+/// The follow-up's send as `follow-up/submit` stores it, after every save.
+async fn follow_up_sent(app: &TestApp, lead_id: Uuid) {
+    sqlx::query(
+        "UPDATE lead_risk_assessments
+         SET follow_up_answered_at = clock_timestamp() + interval '1 second'
+         WHERE lead_id = $1",
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+}
+
+/// Owner 2026-11-30 (QA A-17): an answer the client saved after the last
+/// send and never sent stands once the follow-up is closed; staff see the
+/// part of the form marked (`unsent_changes`), also after the release. Staff's
+/// own entries, earlier saves and a send — also one a later "request more"
+/// cleared — leave no mark.
+#[tokio::test]
+async fn staff_see_which_answers_the_client_saved_but_did_not_send() {
+    let Some(app) = test_app().await else { return };
+    let (lead_id, _patient) = cabinet_lead(&app, "Amir").await;
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("/leads/{lead_id}/risk-assessment/restart"),
+        &app.ceo(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    sqlx::query(
+        r#"UPDATE leads SET portal_submitted_at = clock_timestamp() - interval '1 hour',
+                  portal_field_updates = jsonb_build_object(
+                      'statements', jsonb_build_object(
+                          'at', clock_timestamp() - interval '2 hours', 'kind', 'self'),
+                      'enhanced_details', jsonb_build_object(
+                          'at', clock_timestamp() - interval '10 minutes', 'kind', 'self'),
+                      'representation', jsonb_build_object(
+                          'at', clock_timestamp() - interval '10 minutes', 'kind', 'staff'))
+           WHERE id = $1"#,
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    let unsent = || {
+        let app = &app;
+        async move {
+            let (status, intake) = request(
+                app,
+                "GET",
+                &format!("/leads/{lead_id}/portal-intake"),
+                &app.ceo(),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{intake}");
+            intake["unsent_changes"].clone()
+        }
+    };
+    assert_eq!(unsent().await, json!(["enhanced_details"]));
+    // Released: the follow-up is closed, the answer stands — still marked.
+    sqlx::query("UPDATE lead_risk_assessments SET status = 'released' WHERE lead_id = $1")
+        .bind(lead_id)
+        .execute(app.pool())
+        .await
+        .unwrap();
+    assert_eq!(unsent().await, json!(["enhanced_details"]));
+    // A follow-up send after it, recorded in the history although a later
+    // "request more" cleared `follow_up_answered_at`: nothing is unsent.
+    sqlx::query(
+        r#"INSERT INTO lead_risk_events (lead_id, at, kind, level, triggers, status, cause)
+           VALUES ($1, clock_timestamp() - interval '5 minutes', 'follow_up_answered', 1, '[]',
+                   'clear', 'cabinet')"#,
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    assert_eq!(unsent().await, json!([]));
+}
+
 /// No tipping-off (QA 2026-10-30): a held lead's own login gets the same
 /// refusal as any other client from the staff routes, never the gate's reason.
 #[tokio::test]
@@ -2508,6 +2767,81 @@ async fn a_parent_without_a_billing_role_raises_no_country_trigger() {
     assert!(
         trigger(&with_role, "T1", "representative").is_some(),
         "{with_role}"
+    );
+}
+
+/// QA 2026-11-30, B-4: a minor at level 2 whose father pays showed block A
+/// «Источник средств» as answered while nobody stated the father's funds.
+/// Staff see the payer's funds missing until the father's questionnaire or
+/// staff's own entry states them; the cabinet's follow-up does not wait for
+/// them (the mother cannot answer them).
+#[tokio::test]
+async fn block_a_waits_for_the_paying_parents_funds() {
+    let Some(app) = test_app().await else { return };
+    let father = minor_contact("Felix Kindtest", "father");
+    let father_id: Uuid = father["id"].as_str().unwrap().parse().unwrap();
+    let lead_id = insert_minor_lead(
+        &app,
+        "Noah",
+        json!([minor_contact("Olga Kindtest", "mother"), father]),
+    )
+    .await;
+    sqlx::query("UPDATE leads SET citizenships = '{IR}' WHERE id = $1")
+        .bind(lead_id)
+        .execute(app.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO lead_gwg_declarations (lead_id, custody) VALUES ($1, 'joint')")
+        .bind(lead_id)
+        .execute(app.pool())
+        .await
+        .unwrap();
+    let (status, body) = request(
+        &app,
+        "PUT",
+        &format!("/leads/{lead_id}/representatives/{father_id}/billing-role"),
+        &app.pm(),
+        Some(json!({ "receives_invoice": true, "pays": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("/leads/{lead_id}/risk-assessment/restart"),
+        &app.ceo(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let staff = assessment(&app, lead_id).await;
+    assert_eq!(staff["level"], 2, "{staff}");
+    let block = &staff["blocks"]["A"];
+    assert_eq!(block["open"], true, "{staff}");
+    assert_eq!(block["answered"], false, "{staff}");
+    assert!(
+        block["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("payer_funds_source")),
+        "{staff}"
+    );
+
+    // Staff state the father's funds on the declaration: answered.
+    sqlx::query(
+        "UPDATE lead_payer_declarations SET source_of_funds = 'savings' WHERE lead_id = $1",
+    )
+    .bind(lead_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    let staff = assessment(&app, lead_id).await;
+    assert!(
+        !staff["blocks"]["A"]["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("payer_funds_source")),
+        "{staff}"
     );
 }
 

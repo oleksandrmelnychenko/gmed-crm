@@ -9084,9 +9084,42 @@ async fn get_lead_portal_intake(
             Ok(loaded) => loaded,
             Err(error) => return internal(error, "load statements"),
         };
+    // What the client saved after the last send and never sent (owner
+    // 2026-11-30, A-17): staff see it marked next to the group.
+    let unsent_changes = if statements_visible {
+        let personal = patient_field_markers(lead_id, &data, &updates);
+        let identification_hash = value_marker(
+            lead_id,
+            IDENTIFICATION_MARKER,
+            Some(&identification.marker_value()),
+        );
+        let current = |key: &str, hash: &str| match key {
+            PAYER_MARKER => payer_marker.is_some(),
+            BILLING_MARKER => billing_updated_at.is_some(),
+            ENHANCED_DETAILS_MARKER => !enhanced_details["updated_at"].is_null(),
+            INVOICE_RECIPIENT_MARKER => !billing["recipient_updated_at"].is_null(),
+            IDENTIFICATION_MARKER => hash == identification_hash,
+            key if EDITABLE_FIELDS.contains(&key) => personal.get(key).is_some(),
+            _ => true,
+        };
+        match state.db.acquire().await {
+            Ok(mut conn) => {
+                crate::risk::cabinet::unsent_client_changes(&mut conn, lead_id, &updates, current)
+                    .await
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        Ok(Vec::new())
+    };
+    let unsent_changes = match unsent_changes {
+        Ok(keys) => keys,
+        Err(error) => return internal(error, "load unsent changes"),
+    };
     Json(json!({
         "lead_id": lead_id,
         "fill_mode": fill_mode,
+        "unsent_changes": unsent_changes,
         "patient_fields": patient_field_markers(lead_id, &data, &updates),
         "patient_payer": payer_marker,
         "payer_organisation": payer_organisation,

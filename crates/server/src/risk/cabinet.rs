@@ -255,11 +255,13 @@ pub async fn follow_up_json(
         .as_ref()
         .and_then(|assessment| assessment.follow_up_answered_at);
     let requested_at = store::follow_up_requested_at(conn, lead_id).await?;
+    // Staff's answers in the client's form wait for the send as well while
+    // the follow-up asks (owner 2026-11-30, `risk::inputs`): their change
+    // must be sendable, so it counts here too.
     let changed_since_answer: bool = if let Some(answered_at) = answered_at {
         sqlx::query_scalar(r#"SELECT EXISTS (
             SELECT 1 FROM leads l, jsonb_each(CASE WHEN jsonb_typeof(l.portal_field_updates) = 'object' THEN l.portal_field_updates ELSE '{}'::jsonb END) f
             WHERE l.id = $1 AND f.key = ANY(ARRAY['enhanced_details','statements','identification','representation','representative_questions','billing','payer'])
-              AND COALESCE(f.value->>'kind', '') <> 'staff'
               AND NOT COALESCE((f.value->>'sent_with_save')::boolean, false)
               AND (f.value->>'at')::timestamptz > $2
         ) OR EXISTS (
@@ -365,7 +367,10 @@ pub async fn follow_up_json(
                     state
                         .missing
                         .iter()
-                        .filter(|key| key.as_str() != store::FOLLOW_UP_SUBMIT)
+                        .filter(|key| {
+                            key.as_str() != store::FOLLOW_UP_SUBMIT
+                                && !store::PAYER_FUNDS_KEYS.contains(&key.as_str())
+                        })
                         .collect::<Vec<_>>()
                 ),
             );
@@ -390,6 +395,53 @@ pub async fn follow_up_json(
         "identity_since": identity_since,
         "representatives": answers.representatives.iter().filter(|person| person.country_questions).collect::<Vec<_>>(),
     }))
+}
+
+/// The parts of the client's form (keys of `leads.portal_field_updates`)
+/// the client — the lead or a parent — saved after the last send and never
+/// sent (owner 2026-11-30, A-17): once the follow-up is closed such an
+/// answer stands as the request and is printed, so staff see it marked. The
+/// last send is the request's or the follow-up's, also one a later "request
+/// more" cleared. Staff's own entries, a paying parent's route sent with its
+/// save, the trusted persons and a value staff changed since (`current`:
+/// whether the marker's `hash` still matches the value) are none.
+pub async fn unsent_client_changes(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    updates: &Value,
+    current: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    let sent_at: Option<DateTime<Utc>> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        r#"SELECT GREATEST(
+                      l.portal_submitted_at,
+                      ra.follow_up_answered_at,
+                      (SELECT max(e.at) FROM lead_risk_events e
+                       WHERE e.lead_id = l.id AND e.kind = 'follow_up_answered'))
+           FROM leads l
+           LEFT JOIN lead_risk_assessments ra ON ra.lead_id = l.id
+           WHERE l.id = $1 AND l.portal_submitted_at IS NOT NULL"#,
+    )
+    .bind(lead_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    let (Some(sent_at), Some(markers)) = (sent_at, updates.as_object()) else {
+        return Ok(Vec::new());
+    };
+    Ok(markers
+        .iter()
+        .filter(|(key, marker)| {
+            key.as_str() != "trusted_persons"
+                && marker.get("kind").and_then(Value::as_str) != Some("staff")
+                && marker.get("sent_with_save").and_then(Value::as_bool) != Some(true)
+                && intake::marker_time(Some(marker)).is_some_and(|at| at > sent_at)
+                && marker
+                    .get("hash")
+                    .and_then(Value::as_str)
+                    .is_none_or(|hash| current(key, hash))
+        })
+        .map(|(key, _)| key.clone())
+        .collect())
 }
 
 /// The cabinet blocks that still miss something (for `follow-up/submit`).

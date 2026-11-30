@@ -256,6 +256,11 @@ pub struct BlockAnswers {
     pub route_by: Option<PaymentRouteBy>,
     /// The payer is a legal representative, independent of the current viewer.
     pub paying_parent: bool,
+    /// What the paying parent's own funds still miss — `(source,
+    /// description)` by the one rule of `lead_funds` (the sent payer
+    /// questionnaire, else staff's entry on the declaration); both `false`
+    /// for any other payer.
+    pub paying_parent_funds_missing: (bool, bool),
     pub statement_submitted: bool,
     /// Staff entered the third-party payer's payment route
     /// (`payment_route_entered_by = staff`): it counts at once (owner
@@ -434,6 +439,15 @@ pub async fn load_block_answers(
     let Some(row) = row else {
         return Ok(BlockAnswers::default());
     };
+    let paying_parent_funds_missing = if paying_parent {
+        let statement = crate::routes::lead_funds::load_statement_funds(conn, lead_id).await?;
+        crate::routes::lead_funds::lead_funds(payer.as_ref(), statement.as_ref())
+            .payer
+            .map(|funds| funds.missing_parts())
+            .unwrap_or_default()
+    } else {
+        (false, false)
+    };
     let text = |column: &str| row.try_get::<Option<String>, _>(column).ok().flatten();
     let identity_uploaded_at: Option<DateTime<Utc>> =
         row.try_get("identity_uploaded_at").ok().flatten();
@@ -484,6 +498,7 @@ pub async fn load_block_answers(
         representation_missing,
         route_by: Some(route_by),
         paying_parent,
+        paying_parent_funds_missing,
         statement_submitted: row
             .try_get::<Option<DateTime<Utc>>, _>("statement_submitted_at")
             .ok()
@@ -560,6 +575,18 @@ fn block_missing(block: &str, answers: &BlockAnswers) -> (&'static str, Vec<Stri
                 }
                 if description_missing {
                     missing.push("funds_description");
+                }
+            }
+            // The paying parent's own funds, stated in that questionnaire:
+            // block A is not answered while nobody stated them (QA
+            // 2026-11-30, B-4: «заполнено» with no source anywhere).
+            if paying_parent {
+                let (source_missing, description_missing) = answers.paying_parent_funds_missing;
+                if source_missing {
+                    missing.push(PAYER_FUNDS_KEYS[0]);
+                }
+                if description_missing {
+                    missing.push(PAYER_FUNDS_KEYS[1]);
                 }
             }
             // A child has no occupation or sector (QA 2026-10-24, B-4): the
@@ -777,7 +804,18 @@ pub struct BlockState {
 }
 
 /// The keys of block A about the source of the funds and its proof.
-const FUNDS_KEYS: [&str; 3] = ["funds_source", "funds_description", "funds_proof_upload"];
+const FUNDS_KEYS: [&str; 5] = [
+    "funds_source",
+    "funds_description",
+    "funds_proof_upload",
+    PAYER_FUNDS_KEYS[0],
+    PAYER_FUNDS_KEYS[1],
+];
+
+/// The keys of block A the paying parent answers in the own payer
+/// questionnaire, not in the follow-up: staff see them, the cabinet's
+/// follow-up send never waits for them (the other parent cannot answer).
+pub const PAYER_FUNDS_KEYS: [&str; 2] = ["payer_funds_source", "payer_funds_description"];
 
 /// Whether block A asks the source of the funds and its proof: only with the
 /// enhanced check (the lead's one level 2 or 3, [`Assessment::level`] — the
@@ -2629,6 +2667,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(block_missing("A", &parent).1, vec!["sector"]);
+        // QA 2026-11-30, B-4: a minor's block A at level 2 read «заполнено»
+        // while the paying parent's funds were stated nowhere. They are
+        // missing now — for staff only, and only while the funds are asked.
+        let unstated = BlockAnswers {
+            minor: true,
+            paying_parent_funds_missing: (true, false),
+            ..parent.clone()
+        };
+        assert_eq!(block_missing("A", &unstated).1, vec!["payer_funds_source"]);
+        let config = RiskConfig::default();
+        let level_two = block_states(&[], 2, &[], &config, &unstated);
+        assert!(level_two["A"].open && !level_two["A"].answered);
+        assert_eq!(computed_status(2, &level_two), STATUS_AWAITING);
+        let level_one = block_states(&[], 1, &[], &config, &unstated);
+        assert!(level_one["A"].missing.is_empty());
+        let other_words = BlockAnswers {
+            paying_parent_funds_missing: (false, true),
+            ..unstated.clone()
+        };
+        assert_eq!(
+            block_missing("A", &other_words).1,
+            vec!["payer_funds_description"]
+        );
+        let stated = BlockAnswers {
+            paying_parent_funds_missing: (false, false),
+            ..unstated
+        };
+        assert!(block_missing("A", &stated).1.is_empty());
         let own = BlockAnswers {
             payer: Some(Declaration {
                 payer_kind: lead_payer::PAYER_KIND_SELF.into(),
