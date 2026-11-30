@@ -1387,7 +1387,10 @@ export function withdrawLeadDocument(leadId: string, documentId: string): Promis
  * a proposal for the form: nothing is stored by the reading.
  */
 export function recognizeLeadIdentityDocument(leadId: string, documentId: string): Promise<unknown> {
-  return apiFetch<unknown>(`${base(leadId)}/documents/${encodeURIComponent(documentId)}/identity-recognition`, { method: "POST" });
+  return apiFetch<unknown>(`${base(leadId)}/documents/${encodeURIComponent(documentId)}/identity-recognition`, {
+    method: "POST",
+    timeoutMs: 90_000,
+  });
 }
 
 const payerQuestionnaire = (leadId: string) => `${base(leadId)}/payer-questionnaire`;

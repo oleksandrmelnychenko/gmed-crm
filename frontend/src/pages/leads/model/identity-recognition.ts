@@ -294,6 +294,17 @@ export function recognitionErrorText(code: string | null | undefined, tx: Tx): s
       return tx("Распознаются только документы, удостоверяющие личность.", "Nur Ausweisdokumente werden gelesen.");
     case "recognition_unavailable":
       return tx("Распознавание на этом сервере недоступно. Введите данные вручную.", "Die Erkennung ist auf diesem Server nicht verfügbar. Bitte manuell eingeben.");
+    case "recognition_busy":
+    case "rate_limit_exceeded":
+      return tx(
+        "Сервер сейчас занят распознаванием других документов. Подождите немного и попробуйте ещё раз.",
+        "Der Server ist gerade mit der Erkennung anderer Dokumente ausgelastet. Bitte kurz warten und erneut versuchen.",
+      );
+    case "timeout":
+      return tx(
+        "Распознавание заняло слишком много времени. Попробуйте ещё раз или загрузите более чёткий скан страницы с фото.",
+        "Die Erkennung hat zu lange gedauert. Bitte erneut versuchen oder einen klareren Scan der Datenseite hochladen.",
+      );
     default:
       return tx("Не удалось распознать документ. Введите данные вручную.", "Das Dokument konnte nicht gelesen werden. Bitte manuell eingeben.");
   }

@@ -74,6 +74,12 @@ RUN echo "security-refresh=${DEBIAN_SECURITY_REFRESH}" >/dev/null \
         tesseract-ocr-eng \
         tesseract-ocr-rus \
         tesseract-ocr-ukr \
+    && curl -fsSL \
+        https://raw.githubusercontent.com/Shreeshrii/tessdata_ocrb/0daabbebc043922effa111711a5804467bf961d4/ocrb_int.traineddata \
+        -o /usr/share/tesseract-ocr/5/tessdata/ocrb.traineddata \
+    && echo "814f0d862538249d4122db8d41807b08fd7c31181455df7f596a2ed5ce4434ee  /usr/share/tesseract-ocr/5/tessdata/ocrb.traineddata" | sha256sum -c - \
+    && chmod 0644 /usr/share/tesseract-ocr/5/tessdata/ocrb.traineddata \
+    && tesseract --list-langs | grep -qx ocrb \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssh2-1)" ge '1.10.0-3+deb12u1' \
     && freshclam --quiet \
     && rm -rf /var/lib/apt/lists/*

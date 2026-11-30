@@ -4668,10 +4668,17 @@ async fn recognize_upload(
     if let Err(error) = recorded {
         return intake::internal(error, "record payer identity recognition");
     }
-    Json(super::identity_recognition::recognition_json(
-        found.as_ref(),
-    ))
-    .into_response()
+    (
+        [
+            (axum::http::header::CACHE_CONTROL, "private, no-store"),
+            (axum::http::header::PRAGMA, "no-cache"),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(super::identity_recognition::recognition_json(
+            found.as_ref(),
+        )),
+    )
+        .into_response()
 }
 
 /// `DELETE /public/payer-link/documents/{document_id}`: a file of the payer's

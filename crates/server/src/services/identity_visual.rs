@@ -129,11 +129,17 @@ fn fold(text: &str) -> String {
         .chars()
         .map(|ch| match ch {
             'é' | 'è' | 'ê' | 'ë' => 'e',
-            'á' | 'à' | 'â' | 'ä' => 'a',
+            'á' | 'à' | 'â' | 'ä' | 'ą' => 'a',
             'ó' | 'ò' | 'ô' | 'ö' => 'o',
             'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ç' => 'c',
+            'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
+            'ç' | 'ć' => 'c',
+            'ş' | 'ś' => 's',
+            'ğ' => 'g',
+            'ł' => 'l',
+            'ń' => 'n',
+            'ż' | 'ź' => 'z',
+            'ё' => 'е',
             other => other,
         })
         .collect()
@@ -143,37 +149,87 @@ fn month(name: &str) -> Option<u32> {
     let name = fold(name);
     let name = name.trim_matches(|ch: char| !ch.is_alphabetic());
     const MONTHS: &[(&str, u32)] = &[
+        // French / English / German / Italian / Spanish / Polish / Turkish
         ("juil", 7),
         ("juin", 6),
         ("jan", 1),
         ("gen", 1),
         ("ene", 1),
+        ("sty", 1),
+        ("oca", 1),
         ("feb", 2),
         ("fev", 2),
+        ("lut", 2),
+        ("sub", 2),
         ("mar", 3),
         ("mrz", 3),
+        ("maer", 3),
         ("apr", 4),
         ("avr", 4),
         ("abr", 4),
+        ("kwi", 4),
+        ("nis", 4),
         ("may", 5),
         ("mai", 5),
         ("mag", 5),
+        ("maj", 5),
         ("jun", 6),
         ("giu", 6),
+        ("cze", 6),
+        ("haz", 6),
         ("jul", 7),
         ("lug", 7),
+        ("lip", 7),
+        ("tem", 7),
         ("aug", 8),
         ("aou", 8),
         ("ago", 8),
+        ("sie", 8),
+        ("agu", 8),
         ("sep", 9),
         ("set", 9),
+        ("wrz", 9),
+        ("eyl", 9),
         ("oct", 10),
         ("okt", 10),
         ("ott", 10),
+        ("paz", 10),
+        ("eki", 10),
         ("nov", 11),
+        ("lis", 11),
+        ("kas", 11),
         ("dec", 12),
         ("dez", 12),
         ("dic", 12),
+        ("gru", 12),
+        ("ara", 12),
+        // Ukrainian (Cyrillic)
+        ("січ", 1),
+        ("лют", 2),
+        ("бер", 3),
+        ("кві", 4),
+        ("тра", 5),
+        ("чер", 6),
+        ("лип", 7),
+        ("сер", 8),
+        ("вер", 9),
+        ("жов", 10),
+        ("лис", 11),
+        ("гру", 12),
+        // Russian (Cyrillic)
+        ("янв", 1),
+        ("фев", 2),
+        ("мар", 3),
+        ("апр", 4),
+        ("май", 5),
+        ("мая", 5),
+        ("июн", 6),
+        ("июл", 7),
+        ("авг", 8),
+        ("сен", 9),
+        ("окт", 10),
+        ("ноя", 11),
+        ("дек", 12),
     ];
     MONTHS
         .iter()
@@ -185,9 +241,9 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
         \b(?P<d>\d{1,2})
-        \s*[.\-/\x20]\s*
-        (?P<m>\d{1,2}|[^\s\d./]{3,}\.?(?:\s*/\s*[^\s\d./]{3,}\.?)?)
-        \s*[.\-/\x20]\s*
+        \s*[.,\-/\x20]\s*
+        (?P<m>\d{1,2}|[^\s.,/]{2,}\.?(?:\s*/\s*[^\s.,/]{2,}\.?)?)
+        \s*[.,\-/\x20]\s*
         (?P<y>\d{4}|\d{2})\b",
     )
     .expect("date pattern")
@@ -202,7 +258,7 @@ struct FoundDate {
     last: usize,
 }
 
-fn dates(lines: &[Vec<Word>], today: NaiveDate) -> Vec<FoundDate> {
+fn dates(lines: &[Vec<Word>], valid_until: Option<NaiveDate>, today: NaiveDate) -> Vec<FoundDate> {
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let mut text = String::new();
@@ -221,10 +277,12 @@ fn dates(lines: &[Vec<Word>], today: NaiveDate) -> Vec<FoundDate> {
                 continue;
             };
             let month_text = &captures["m"];
-            let month_number = match month_text.parse::<u32>() {
-                Ok(number) => Some(number),
-                Err(_) => month_text.split('/').find_map(month),
-            };
+            let month_number =
+                if month_text.len() <= 2 && month_text.chars().all(|ch| ch.is_ascii_digit()) {
+                    month_text.parse::<u32>().ok()
+                } else {
+                    month_text.split('/').find_map(month)
+                };
             let Some(month_number) = month_number else {
                 continue;
             };
@@ -232,10 +290,13 @@ fn dates(lines: &[Vec<Word>], today: NaiveDate) -> Vec<FoundDate> {
                 continue;
             };
             if captures["y"].len() == 2 {
-                year += if 2000 + year <= today.year() {
-                    2000
+                let in_2000s = 2000 + year;
+                year = if in_2000s <= today.year()
+                    || valid_until.is_some_and(|end| end.year() == in_2000s)
+                {
+                    in_2000s
                 } else {
-                    1900
+                    1900 + year
                 };
             }
             let Some(date) = NaiveDate::from_ymd_opt(year, month_number, day) else {
@@ -273,16 +334,25 @@ const ISSUE_LABELS: &[&str] = &[
     "ausgestellt",
     "rilascio",
     "expedic",
-    "выдачи",
-    "видачі",
+    "выдач",
+    "видач",
+    "wydan",
+    "verilis",
 ];
 const AUTHORITY_LABELS: &[&str] = &[
     "authority",
     "autorit",
     "behorde",
+    "behdrde",
     "beherde",
+    "ausstellende",
     "autoridad",
     "орган",
+    "видав",
+    "выдав",
+    "підрозділ",
+    "urzad",
+    "makam",
 ];
 /// Words of the labels of a data page: a line made of them is no value.
 const LABEL_WORDS: &[&str] = &[
@@ -312,15 +382,58 @@ const LABEL_WORDS: &[&str] = &[
     "gultig",
     "passport",
     "passeport",
+    "reisepass",
     "authority",
     "autorit",
     "behorde",
     "sex",
+    "geschlecht",
+    // Ukrainian & Russian passport field labels
+    "дата",
+    "видачі",
+    "видано",
+    "видав",
+    "видання",
+    "орган",
+    "дійсний",
+    "народження",
+    "стать",
+    "громадянство",
+    "прізвище",
+    "паспорт",
+    "підпис",
+    "власника",
+    "місце",
+    "запис",
+    "номер",
+    "що",
+    "выдачи",
+    "выдавший",
+    "выдан",
+    "подпись",
+    "владельца",
+    "рождения",
+    "гражданство",
+    "фамилия",
+    "место",
+    "пол",
+    "действителен",
 ];
 
 fn has_any(word: &Word, needles: &[&str]) -> bool {
     let text = fold(&word.text);
     needles.iter().any(|needle| text.contains(needle))
+}
+
+fn mrz_like(word: &Word) -> bool {
+    let text = word.text.trim();
+    text.contains("<<")
+        || (text.len() >= 14 && text.contains('<'))
+        || (text.len() >= 24
+            && text.chars().any(|ch| ch.is_ascii_digit())
+            && text
+                .chars()
+                .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '<'))
 }
 
 fn label_like(word: &Word) -> bool {
@@ -455,22 +568,83 @@ fn authority(
     };
     if let Some((label_line, label_word)) = label(lines, AUTHORITY_LABELS) {
         let reach = label_word.height.max(8);
-        // The value stands under the label, in the label's column.
+        // Expand across the contiguous bilingual label column (e.g.
+        // `Орган, що видав / Authority`) so a left-aligned value like `8012`
+        // under `Орган,` is still matched even if OCR only recognized `Authority`.
+        let mut col_left = label_word.left;
+        let mut col_right = label_word.right();
+        let line_words = &lines[label_line];
+        if let Some(pos) = line_words
+            .iter()
+            .position(|w| w.left == label_word.left && w.top == label_word.top)
+        {
+            let mut idx = pos;
+            while idx > 0 {
+                let prev = &line_words[idx - 1];
+                let curr = &line_words[idx];
+                if curr.left - prev.right() <= reach * 3
+                    && (label_like(prev)
+                        || prev.text == "/"
+                        || prev.text.ends_with('/')
+                        || curr.text.starts_with('/')
+                        || (pos - idx <= 2 && prev.text.chars().all(|c| !c.is_ascii_digit())))
+                {
+                    col_left = col_left.min(prev.left);
+                    idx -= 1;
+                } else {
+                    break;
+                }
+            }
+            let mut idx = pos + 1;
+            while idx < line_words.len() {
+                let prev = &line_words[idx - 1];
+                let next = &line_words[idx];
+                if next.left - prev.right() <= reach * 3
+                    && (label_like(next) || next.text == "/" || prev.text.ends_with('/'))
+                {
+                    col_right = col_right.max(next.right());
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        // The value stands under the label, in the label's column (sometimes
+        // wrapped across two lines, e.g. `LANDESHAUPTSTADT` / `MÜNCHEN`).
         for (index, line) in lines.iter().enumerate().skip(label_line + 1).take(2) {
-            let Some(from) = line
-                .iter()
-                .position(|word| word.right() > label_word.left - reach)
-            else {
+            let Some(from) = line.iter().position(|word| word.right() > col_left - reach) else {
                 continue;
             };
             if line[from].top - label_word.top > reach * 7
-                || line[from].left > label_word.left + reach * 4
+                || line[from].left > col_right.max(col_left + reach * 4) + reach * 2
             {
                 continue;
             }
-            let words = column(line, from, &taken(index));
-            if words.iter().any(|word| label_like(word)) {
+            let mut words = column(line, from, &taken(index));
+            if words.iter().any(|word| label_like(word) || mrz_like(word)) {
                 continue;
+            }
+            if let Some(first_word) = words.first().copied()
+                && let Some(next_line) = lines.get(index + 1)
+                && let Some(next_from) = next_line
+                    .iter()
+                    .position(|word| word.right() > col_left - reach)
+            {
+                let next_first = &next_line[next_from];
+                let line_h = first_word.height.max(next_first.height).max(8);
+                let vertical_gap = next_first.top - (first_word.top + first_word.height);
+                if vertical_gap >= -4
+                    && vertical_gap <= line_h * 2
+                    && next_first.left <= col_right.max(col_left + reach * 4) + reach * 2
+                {
+                    let extra = column(next_line, next_from, &taken(index + 1));
+                    if !extra.is_empty()
+                        && words.len() + extra.len() <= 10
+                        && !extra.iter().any(|word| label_like(word) || mrz_like(word))
+                    {
+                        words.extend(extra);
+                    }
+                }
             }
             if let Some(text) = clean_authority(&words) {
                 return Some((text, confident(&words)));
@@ -480,7 +654,12 @@ fn authority(
         let line = &lines[label_line];
         let after: Vec<&Word> = line
             .iter()
-            .filter(|word| word.left > label_word.left && !label_like(word) && word.text != "/")
+            .filter(|word| {
+                word.left > label_word.left
+                    && !label_like(word)
+                    && !mrz_like(word)
+                    && word.text != "/"
+            })
             .collect();
         if let Some(text) = clean_authority(&after) {
             return Some((text, false));
@@ -491,7 +670,7 @@ fn authority(
     let issued = issued?;
     let line = &lines[issued.line];
     let words = column(line, issued.last + 1, &taken(issued.line));
-    if words.iter().any(|word| label_like(word)) {
+    if words.iter().any(|word| label_like(word) || mrz_like(word)) {
         return None;
     }
     clean_authority(&words).map(|text| (text, false))
@@ -506,7 +685,7 @@ pub(crate) fn read(
     today: NaiveDate,
 ) -> VisualData {
     let lines = lines(words);
-    let found = dates(&lines, today);
+    let found = dates(&lines, valid_until, today);
     let issued = issued_on(&lines, &found, birth, valid_until, today);
     let authority = authority(&lines, &found, issued.as_ref().map(|(item, _)| item));
     VisualData {
@@ -630,7 +809,7 @@ mod tests {
         let lines = lines(&words(
             "10,10,30,20 c90 03|50,10,90,20 c90 OKT/OCT|150,10,30,20 c90 19",
         ));
-        let found = dates(&lines, today());
+        let found = dates(&lines, None, today());
         assert_eq!(found.len(), 1);
         assert_eq!(Some(found[0].date), date(2019, 10, 3));
         assert!(fits_expiry(
@@ -660,5 +839,67 @@ mod tests {
         });
         assert_eq!(data.issued_on, date(2020, 6, 16));
         assert!(data.complete() && data.issued_on_confirmed);
+    }
+
+    #[test]
+    fn reads_multiline_german_authority_cyrillic_months_and_skips_mrz() {
+        let multiline = "452,712,226,18 c90 Behörde/Authority/Autorité|452,740,210,22 c92 LANDESHAUPTSTADT|452,770,140,22 c94 MÜNCHEN|64,860,1050,30 c90 P<D<<MUSTERMANN<<ERIKA<<<<<<<<<<<<<<<<<<<<<<";
+        let data = read(
+            &words(multiline),
+            date(1974, 8, 12),
+            date(2030, 6, 15),
+            today(),
+        );
+        assert_eq!(
+            data.issuing_authority.as_deref(),
+            Some("LANDESHAUPTSTADT MÜNCHEN")
+        );
+        assert!(data.issuing_authority_confident);
+
+        // Cyrillic month + comma separator (common OCR punctuation confusion).
+        assert_eq!(month("ЧЕР"), Some(6));
+        assert_eq!(month("СІЧ"), Some(1));
+        assert_eq!(month("ДЕК"), Some(12));
+        let lines_ua = lines(&words(
+            "10,10,30,20 c90 15|50,10,60,20 c90 ЧЕР|120,10,55,20 c90 2020|10,50,180,20 c90 16,06.2020",
+        ));
+        let found = dates(&lines_ua, None, today());
+        assert_eq!(found.len(), 2);
+        assert_eq!(Some(found[0].date), date(2020, 6, 15));
+        assert_eq!(Some(found[1].date), date(2020, 6, 16));
+    }
+
+    #[test]
+    fn reads_ukrainian_biometric_passport_bilingual_dates_and_4digit_authority_code() {
+        // Real Ukrainian biometric passport layout:
+        // - Bilingual short-year dates (`15 4EP/JUN 20` where Latin OCR misread `ЧЕР` as `4EP`)
+        // - Future 2-digit expiry (`15 ЧЕР/JUN 30`) resolved to 2030, not 1930
+        // - 4-digit authority code `8012` left-aligned under `Opran, wo / Authority`
+        //   even when Cyrillic `Орган,` was garbled and only `Authority` matched
+        // - Wrapped Ukrainian label `Підпис власника` never mistaken for authority
+        let ua_page = "450,560,60,14 c90 Дата|518,560,70,14 c90 видачі|595,560,10,14 c90 /|612,560,110,14 c92 Date of issue|900,560,68,14 c75 Opran,|975,560,24,14 c80 що|1006,560,55,14 c70 bndab|1068,560,10,14 c90 /|1084,560,92,14 c95 Authority|450,590,30,22 c92 15|488,590,115,22 c88 4EP/JUN|612,590,34,22 c94 20|900,590,62,22 c95 8012|450,650,90,14 c90 Дійсний до|548,650,110,14 c90 / Expiry|900,650,75,14 c90 Підпис|982,650,90,14 c90 власника|450,680,30,22 c92 15|488,680,115,22 c90 ЧЕР/JUN|612,680,34,22 c94 30";
+        let data = read(
+            &words(ua_page),
+            date(1990, 2, 15),
+            date(2030, 6, 15),
+            today(),
+        );
+        assert_eq!(data.issued_on, date(2020, 6, 15));
+        assert!(data.issued_on_confirmed);
+        assert_eq!(data.issuing_authority.as_deref(), Some("8012"));
+        assert!(data.issuing_authority_confident);
+
+        // Ukrainian ID card uses space-separated numeric dates (`15 06 2020`).
+        let ua_id_back = "120,210,130,14 c90 Дата видачі / Date of issue|120,240,30,20 c94 15|156,240,30,20 c94 06|192,240,60,20 c95 2020|420,210,140,14 c90 Орган, що видав / Authority|420,240,60,20 c96 8012";
+        let id_data = read(
+            &words(ua_id_back),
+            date(1990, 2, 15),
+            date(2030, 6, 15),
+            today(),
+        );
+        assert_eq!(id_data.issued_on, date(2020, 6, 15));
+        assert!(id_data.issued_on_confirmed);
+        assert_eq!(id_data.issuing_authority.as_deref(), Some("8012"));
+        assert!(id_data.issuing_authority_confident);
     }
 }

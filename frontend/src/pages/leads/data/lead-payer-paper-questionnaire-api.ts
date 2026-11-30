@@ -109,7 +109,10 @@ export function createStaffPayerClient(leadId: string): PayerLinkClient {
     canUploadRegisterExtract: false,
     uploadRegisterExtract: unavailable,
     recognizeIdentityDocument: (documentId: string) =>
-      apiFetch<unknown>(`/documents/${encodeURIComponent(documentId)}/identity-recognition`, { method: "POST" }),
+      apiFetch<unknown>(`/documents/${encodeURIComponent(documentId)}/identity-recognition`, {
+        method: "POST",
+        timeoutMs: 90_000,
+      }),
     withdrawDocument: unavailable,
     submit: () => call(`${base(leadId)}/submit`, { method: "POST", body: JSON.stringify({ declared_correct: true }) }),
   } as PayerLinkClient;

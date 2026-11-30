@@ -180,6 +180,12 @@ describe("recognitionErrorText (QA 2026-11-11, B-11)", () => {
     expect(text).not.toContain("нужен PDF");
     expect(text).toContain("Введите данные вручную");
   });
+
+  it("distinguishes timeout and busy/rate-limit errors from hard failures", () => {
+    expect(recognitionErrorText("timeout", tx)).toContain("слишком много времени");
+    expect(recognitionErrorText("recognition_busy", tx)).toContain("занят");
+    expect(recognitionErrorText("rate_limit_exceeded", tx)).toContain("занят");
+  });
 });
 
 // Owner 2026-11-13: the patient card reads the scan too; its form keeps number and "valid until" only.

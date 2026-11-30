@@ -11,6 +11,7 @@ pub mod document_validity;
 pub mod drug_matching;
 pub mod gba_ais;
 pub mod identity_document;
+pub mod identity_preprocess;
 pub mod identity_recognition;
 pub mod identity_visual;
 pub mod interpreter_booking_links;

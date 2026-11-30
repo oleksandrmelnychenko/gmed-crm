@@ -60,6 +60,7 @@ hickory-resolver = { version = "0.26", default-features = false, features = ["to
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rss = "2"
 quick-xml = "0.42"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "bmp", "gif"] }
 
 secrecy = { version = "0.10", features = ["serde"] }
 gmed-domain = { path = "../domain" }
