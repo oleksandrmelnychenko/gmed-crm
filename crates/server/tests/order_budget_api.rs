@@ -169,25 +169,81 @@ async fn budget_counts_own_services_against_the_signed_contract() {
         Decimal::from(1190)
     );
 
-    // A planned medical visit is only projected by the planning grid: the
-    // plan itself stays the order lines.
-    sqlx::query(
+    // A planned medical visit beyond the order's treatment-organisation units
+    // counts with the fee its completion adds, as the planning grid projected
+    // it before it was created (QA 2026-11-30 D-4).
+    let visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (patient_id, order_id, appointment_type, title, date,
                                      status, created_by)
-           VALUES ($1, $2, 'medical', 'Kontrolle', CURRENT_DATE + 7, 'planned', $3)"#,
+           VALUES ($1, $2, 'medical', 'Kontrolle', CURRENT_DATE + 7, 'planned', $3)
+           RETURNING id"#,
     )
     .bind(patient_id)
     .bind(order_id)
     .bind(admin_id)
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
     .unwrap();
     let (_, with_visit) = get_budget(&app, order_id, &ceo).await;
+    let visit_fee = if with_visit["visit_fee_gross"].is_null() {
+        Decimal::ZERO
+    } else {
+        money(&with_visit["visit_fee_gross"])
+    };
+    assert!(visit_fee > Decimal::ZERO, "{with_visit:?}");
+    assert_eq!(with_visit["planned_parts"]["pending_visits_uncovered"], 1);
+    assert_eq!(
+        money(&with_visit["planned_parts"]["pending_visits_fee_gross"]),
+        visit_fee
+    );
     assert_eq!(
         money(&with_visit["planned_own_services_gross"]),
-        Decimal::from(1190)
+        Decimal::from(1190) + visit_fee
+    );
+    assert_eq!(
+        money(&with_visit["remaining_gross"]),
+        Decimal::ZERO - visit_fee
     );
     assert_eq!(with_visit["free_visit_units"], 0);
+
+    // A visit with a line of its own delivers that line and adds no fee:
+    // counted once, as its line.
+    let own_line = seed_line(
+        &pool,
+        order_id,
+        patient_id,
+        "Kardiologie",
+        1,
+        200,
+        19,
+        false,
+    )
+    .await;
+    sqlx::query("UPDATE order_leistungen SET source_medical_appointment_id = $2 WHERE id = $1")
+        .bind(own_line)
+        .bind(visit)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, with_own_line) = get_budget(&app, order_id, &ceo).await;
+    assert_eq!(
+        with_own_line["planned_parts"]["pending_visits_uncovered"], 0,
+        "{with_own_line:?}"
+    );
+    assert_eq!(
+        money(&with_own_line["planned_own_services_gross"]),
+        Decimal::from(1190 + 238)
+    );
+    sqlx::query("UPDATE order_leistungen SET status = 'cancelled' WHERE id = $1")
+        .bind(own_line)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE appointments SET status = 'cancelled' WHERE id = $1")
+        .bind(visit)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         money(&budget["contract_own_services_net"]),
         Decimal::from(1000)

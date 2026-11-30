@@ -696,10 +696,25 @@ async fn get_order_budget(
                 WHERE appointment.order_id = $1
                   AND appointment.appointment_type = 'medical'
                   AND appointment.status = 'completed') AS completed,
+               -- A visit with a line of its own («Добавить в смету») delivers
+               -- that line on completion and adds no fee; a linked
+               -- treatment-organisation line is among the units above.
                (SELECT COUNT(*) FROM appointments appointment
                 WHERE appointment.order_id = $1
                   AND appointment.appointment_type = 'medical'
-                  AND appointment.status NOT IN ('completed', 'cancelled')) AS pending,
+                  AND appointment.status NOT IN ('completed', 'cancelled')
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM order_leistungen own
+                      LEFT JOIN agency_service_catalog own_catalog
+                             ON own_catalog.id = own.agency_service_id
+                      WHERE own.source_medical_appointment_id = appointment.id
+                        AND own.status <> 'cancelled'
+                        AND NOT (own.source_service_group_id IS NULL
+                                 AND COALESCE(own.agency_service_key_snapshot,
+                                              own_catalog.service_key)
+                                     IS NOT DISTINCT FROM 'treatment_organization')
+                  )) AS pending,
                fee.unit_price, fee.vat_rate, UPPER(fee.currency) AS currency
            FROM (SELECT 1) one
            LEFT JOIN LATERAL (
@@ -755,7 +770,7 @@ async fn get_order_budget(
         visits.try_get("completed").unwrap_or(0),
         visits.try_get("pending").unwrap_or(0),
     );
-    // Estimate only (not part of the plan, see below).
+    // Part of the plan (see below).
     let mut planned_visits = Amounts::default();
     if let Some(fee) = visit_fee {
         planned_visits = Amounts {
@@ -893,9 +908,12 @@ async fn get_order_budget(
     let contract = contract_sum(versions, &amendments, &|id| billed_lines.contains(&id));
     let mut planned = planned_services;
     planned.add(concierge_amounts);
-    // Pending visits stay out of the plan: whether a completed visit adds a
-    // line depends on its provider, doctor and service group at completion
-    // (`appointments.rs`). The estimate below only projects new grid visits.
+    // Pending medical visits beyond the order's treatment-organisation units
+    // count with the fee their completion adds (`appointments.rs`), the same
+    // way the planning grid projects them before they are created: creating
+    // the visits never takes the amount back out (QA 2026-11-30 D-4). A
+    // completed visit's own line then replaces its estimate.
+    planned.add(planned_visits);
     let amounts_of = |row: &sqlx::postgres::PgRow| Amounts {
         net: row.try_get::<Decimal, _>("net").unwrap_or(Decimal::ZERO),
         gross: row.try_get::<Decimal, _>("gross").unwrap_or(Decimal::ZERO),
