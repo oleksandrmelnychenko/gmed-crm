@@ -7170,6 +7170,24 @@ async fn update_lead(
     let representative_changed = trusted_contacts
         .as_ref()
         .is_some_and(|contacts| *contacts != current_guardians);
+    // A contact marked or added as guardian (Vormund) takes the parents'
+    // places: refused below while a parent who loses it pays or receives the
+    // invoices, as a custody change is (owner 2026-11-30).
+    let billing_before_guardian = if representative_changed {
+        match super::lead_representatives::BillingRolesBefore::load_before_guardian(
+            &mut tx, lead_id,
+        )
+        .await
+        {
+            Ok(roles) => roles,
+            Err(error) => {
+                tracing::error!(%error, lead_id = %lead_id, "load billing roles before contacts");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    } else {
+        None
+    };
     // «PEP-статус проверен» lives in the wizard state: its change is audited
     // as an action of its own (GwG traceability), so the stored value before
     // the update is read in the same transaction.
@@ -7394,6 +7412,17 @@ async fn update_lead(
     } else {
         false
     };
+    if let Some(before) = billing_before_guardian.as_ref() {
+        match before.guardian_refusal(&mut tx, lead_id).await {
+            // Refused before the commit: nothing of the save stays.
+            Ok(Some(refusal)) => return refusal,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, lead_id = %lead_id, "check billing roles after contacts");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    }
     let previous_citizenships = match citizenships.as_deref() {
         Some(codes) => {
             match super::lead_payer::set_lead_citizenships(&mut tx, lead_id, codes).await {

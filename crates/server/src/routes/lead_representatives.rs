@@ -4593,9 +4593,10 @@ async fn publish_staff_change(state: &AppState, lead_id: Uuid, user_id: Uuid) {
 pub(crate) const CUSTODY_CHANGE_PAYER_ROLE: &str = "custody_change_payer_role";
 
 /// The parents who pay or receive the invoices before a custody change, and
-/// who had a place in the form then.
-struct BillingRolesBefore {
-    placed: Vec<Uuid>,
+/// who had a place in the form then (with their names: a parent who loses
+/// the place to a guardian is no representative afterwards).
+pub(crate) struct BillingRolesBefore {
+    placed: Vec<(Uuid, String)>,
     roles: crate::routes::lead_parent_billing_role::CurrentRoles,
 }
 
@@ -4614,16 +4615,50 @@ impl BillingRolesBefore {
             .representatives
             .iter()
             .filter(|person| person.slot.is_some())
-            .map(|person| person.id)
+            .map(|person| (person.id, person.name()))
             .collect();
         Ok(Some(Self { placed, roles }))
+    }
+
+    /// Before a staff contact save under the custody "guardian" while no
+    /// guardian (Vormund) is on file: a contact marked or added as guardian
+    /// takes the parents' places in the form ([`resolve`]), which waits like
+    /// a custody change while a parent who loses the place pays or receives
+    /// the invoices (owner 2026-11-30). `None` when the save cannot do so.
+    pub(crate) async fn load_before_guardian(
+        conn: &mut PgConnection,
+        lead_id: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let Some(loaded) = load(conn, lead_id).await? else {
+            return Ok(None);
+        };
+        let before = &loaded.representation;
+        if !before.minor || before.answers.custody() != CUSTODY_GUARDIAN || has_guardian(before) {
+            return Ok(None);
+        }
+        Self::load(conn, lead_id, before).await
+    }
+
+    /// The refusal of the contact save [`Self::load_before_guardian`]
+    /// prepared, read after the save in its transaction: only once a
+    /// guardian represents the child.
+    pub(crate) async fn guardian_refusal(
+        &self,
+        conn: &mut PgConnection,
+        lead_id: Uuid,
+    ) -> Result<Option<axum::response::Response>, sqlx::Error> {
+        let after = load(conn, lead_id)
+            .await?
+            .unwrap_or_default()
+            .representation;
+        Ok(has_guardian(&after).then(|| self.refusal(&after)).flatten())
     }
 
     /// The refusal when a parent who pays or receives the invoices has no
     /// place in the form under `after` any more.
     fn refusal(&self, after: &Representation) -> Option<axum::response::Response> {
         let losing = |id: &&Uuid| {
-            self.placed.contains(id)
+            self.placed.iter().any(|(placed, _)| placed == *id)
                 && !after.find(**id).is_some_and(|person| person.slot.is_some())
         };
         let (person, role) = self
@@ -4646,11 +4681,24 @@ impl BillingRolesBefore {
             json!({
                 "field": "custody",
                 "contact_id": person,
-                "contact_name": after.find(person).map(Representative::name),
+                "contact_name": after.find(person).map(Representative::name).or_else(|| {
+                    self.placed
+                        .iter()
+                        .find(|(placed, _)| *placed == person)
+                        .map(|(_, name)| name.clone())
+                }),
                 "role": role,
             }),
         ))
     }
+}
+
+/// A guardian (Vormund) by relation represents the child.
+fn has_guardian(representation: &Representation) -> bool {
+    representation
+        .representatives
+        .iter()
+        .any(|person| crate::routes::leads::is_legal_guardian_relation(person.relation.as_deref()))
 }
 
 /// `POST /leads/{lead_id}/representation` `{ "custody": … }`: staff state who
