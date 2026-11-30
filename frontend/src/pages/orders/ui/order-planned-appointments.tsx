@@ -469,7 +469,7 @@ export function OrderPlannedAppointments({
               data-testid="order-planned-appointments-confirm-all"
               disabled={confirming !== null}
               onClick={() => setConfirmAllOpen(true)}
-              data-slot="button" data-variant="outline" data-size="sm" className={buttonVariants({ variant: "outline", size: "sm" })}
+              data-slot="button" data-variant="default" data-size="sm" className={buttonVariants({ variant: "default", size: "sm" })}
             >
               {confirming && confirming.length > 1 ? (
                 <LoaderCircle className="size-3.5 animate-spin" />
@@ -680,7 +680,7 @@ export function OrderPlannedAppointments({
                           data-testid="order-planned-appointment-confirm"
                           disabled={confirming !== null}
                           onClick={() => void confirmVisits([appointment.id])}
-                          data-slot="button" data-variant="outline" data-size="sm" className={buttonVariants({ variant: "outline", size: "sm" })}
+                          data-slot="button" data-variant="default" data-size="sm" className={buttonVariants({ variant: "default", size: "sm" })}
                         >
                           {confirming?.includes(appointment.id) ? (
                             <LoaderCircle className="size-3.5 animate-spin" />
