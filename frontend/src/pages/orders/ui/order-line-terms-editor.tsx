@@ -75,10 +75,13 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
           {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileLabel(profile, lang)}</option>)}
         </NativeComboboxSelect>
       </label>
-      <Button type="button" size="sm" variant="outline" className="h-7 rounded-md px-2.5 text-xs" disabled={busy || !changed || parsed === null} onClick={() => void save()}>
-        {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-        {tx("Сохранить", "Speichern")}
-      </Button>
+      {/* «Сохранить» appears only once something changed (owner 2026-11-30). */}
+      {changed || busy ? (
+        <Button type="button" size="sm" className="h-7 rounded-md px-2.5 text-xs" disabled={busy || parsed === null} onClick={() => void save()}>
+          {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+          {tx("Сохранить", "Speichern")}
+        </Button>
+      ) : null}
       {error ? <p role="alert" className="w-full text-xs text-destructive">{error}</p> : null}
     </div>
   );

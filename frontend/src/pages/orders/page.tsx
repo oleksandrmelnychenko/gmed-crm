@@ -464,6 +464,10 @@ const ORDER_TASK_STATUS_LABEL_KEYS = {
   cancelled: "orders_task_status_cancelled",
 } satisfies Partial<Record<string, TranslationKey>>;
 
+/** The main step of a service line («Отметить как оказанную», «Одобрить»): green. */
+const LEISTUNG_PRIMARY_ACTION_CLASS =
+  "h-7 rounded-md bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500";
+
 function SectionCard({
   icon,
   title,
@@ -5804,6 +5808,17 @@ function useOrdersPageContent() {
                                           >
                                             {leistungBillingStatusLabel(billingStatus)}
                                           </Badge>
+                                          <Badge
+                                            variant="outline"
+                                            data-testid="leistung-invoiced-quantity"
+                                            className="rounded-full px-2 py-0 text-[11px] leading-5 tabular-nums text-muted-foreground"
+                                          >
+                                            {lang === "de" ? "Abgerechnet" : "Выставлено"}:{" "}
+                                            <span className="ml-1 font-medium text-foreground">
+                                              {formatNumber(leistung.invoiced_quantity ?? 0, locale)} /{" "}
+                                              {formatNumber(leistung.quantity, locale)}
+                                            </span>
+                                          </Badge>
                                           {leistung.is_cost_passthrough ? (
                                             <Badge
                                               variant="outline"
@@ -5921,16 +5936,9 @@ function useOrdersPageContent() {
                                 </div>
 
                                 <div
-                                  className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 bg-muted/15 px-3.5 py-1.5 text-xs"
+                                  className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 bg-muted/15 px-3.5 py-1.5 text-xs empty:hidden"
                                   data-testid="leistung-facts"
                                 >
-                                  <span className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
-                                    <span>{lang === "de" ? "Abgerechnet" : "Выставлено"}:</span>
-                                    <span className="font-medium text-foreground">
-                                      {formatNumber(leistung.invoiced_quantity ?? 0, locale)} /{" "}
-                                      {formatNumber(leistung.quantity, locale)}
-                                    </span>
-                                  </span>
                                   {invoiceReferences.length > 0 ? (
                                     <span className="inline-flex flex-wrap items-center gap-1">
                                       <span className="text-muted-foreground">
@@ -6015,8 +6023,58 @@ function useOrdersPageContent() {
                                   ) : null}
                                 </div>
 
-                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-3.5 py-1.5">
-                                  <div className="flex flex-wrap items-center gap-1.5 empty:hidden" data-testid="leistung-actions">
+                                <div
+                                  className="flex flex-wrap items-center gap-1.5 border-t border-border/50 px-3.5 py-1.5"
+                                  data-testid="leistung-actions"
+                                >
+                                    {permissions.canApproveLeistung &&
+                                    !leistung.delivered_at &&
+                                    leistung.status !== "cancelled" &&
+                                    // Billed estimated outlays are a placeholder, never delivered (QA3 C S1-1).
+                                    // Pre-invoiced interpreter hour pools are settled from approved interpreter reports.
+                                    !(leistung.status === "invoiced" && leistung.is_cost_passthrough &&
+                                      leistung.description.trim() === "Voraussichtliche Auslagen") &&
+                                    !(leistung.status === "invoiced" && !leistung.approved_at &&
+                                      !leistung.source_medical_appointment_id &&
+                                      (leistung.agency_service_key_snapshot ?? leistung.agency_service_key) === "interpreter_hours") ? (
+                                      <Button
+                                        size="sm"
+                                        className={LEISTUNG_PRIMARY_ACTION_CLASS}
+                                        onClick={() =>
+                                          void handleDeliverLeistung(leistung.id)
+                                        }
+                                        disabled={
+                                          approvingLeistungId === leistung.id
+                                        }
+                                      >
+                                        {approvingLeistungId === leistung.id ? (
+                                          <LoaderCircle className="size-3.5 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="size-3.5" />
+                                        )}
+                                        {lang === "de" ? "Als erbracht markieren" : "Отметить как оказанную"}
+                                      </Button>
+                                    ) : null}
+                                    {permissions.canApproveLeistung &&
+                                    leistung.status === "delivered" ? (
+                                      <Button
+                                        size="sm"
+                                        className={LEISTUNG_PRIMARY_ACTION_CLASS}
+                                        onClick={() =>
+                                          void handleApproveLeistung(leistung.id)
+                                        }
+                                        disabled={
+                                          approvingLeistungId === leistung.id
+                                        }
+                                      >
+                                        {approvingLeistungId === leistung.id ? (
+                                          <LoaderCircle className="size-3.5 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="size-3.5" />
+                                        )}
+                                        {t.orders_approve}
+                                      </Button>
+                                    ) : null}
                                     {permissions.canManagePartnerCosts && leistung.status !== "cancelled" ? (
                                       <Button
                                         type="button"
@@ -6041,64 +6099,16 @@ function useOrdersPageContent() {
                                         {lang === "de" ? "Geplante Partnerkosten bearbeiten" : "Изменить плановые затраты на партнёра"}
                                       </Button>
                                     ) : null}
-                                    {permissions.canApproveLeistung &&
-                                    !leistung.delivered_at &&
-                                    leistung.status !== "cancelled" &&
-                                    // Billed estimated outlays are a placeholder, never delivered (QA3 C S1-1).
-                                    // Pre-invoiced interpreter hour pools are settled from approved interpreter reports.
-                                    !(leistung.status === "invoiced" && leistung.is_cost_passthrough &&
-                                      leistung.description.trim() === "Voraussichtliche Auslagen") &&
-                                    !(leistung.status === "invoiced" && !leistung.approved_at &&
-                                      !leistung.source_medical_appointment_id &&
-                                      (leistung.agency_service_key_snapshot ?? leistung.agency_service_key) === "interpreter_hours") ? (
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-7 rounded-md px-2.5 text-xs"
-                                        onClick={() =>
-                                          void handleDeliverLeistung(leistung.id)
-                                        }
-                                        disabled={
-                                          approvingLeistungId === leistung.id
-                                        }
-                                      >
-                                        {approvingLeistungId === leistung.id ? (
-                                          <LoaderCircle className="size-3.5 animate-spin" />
-                                        ) : (
-                                          <CheckCircle2 className="size-3.5" />
-                                        )}
-                                        {lang === "de" ? "Als erbracht markieren" : "Отметить как оказанную"}
-                                      </Button>
-                                    ) : null}
-                                    {permissions.canApproveLeistung &&
-                                    leistung.status === "delivered" ? (
-                                      <Button
-                                        size="sm"
-                                        className="h-7 rounded-md px-2.5 text-xs"
-                                        onClick={() =>
-                                          void handleApproveLeistung(leistung.id)
-                                        }
-                                        disabled={
-                                          approvingLeistungId === leistung.id
-                                        }
-                                      >
-                                        {approvingLeistungId === leistung.id ? (
-                                          <LoaderCircle className="size-3.5 animate-spin" />
-                                        ) : (
-                                          <CheckCircle2 className="size-3.5" />
-                                        )}
-                                        {t.orders_approve}
-                                      </Button>
-                                    ) : null}
+                                  <div className="ml-auto flex flex-wrap items-center gap-1">
                                     {canCancelLeistung(
                                       leistung,
                                       permissions.canCancelLeistung,
                                     ) ? (
                                       <Button
                                         type="button"
-                                        variant="destructive"
+                                        variant="ghost"
                                         size="sm"
-                                        className="h-7 rounded-md px-2.5 text-xs"
+                                        className="h-7 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                                         onClick={() =>
                                           setCancelLeistungTarget({
                                             id: leistung.id,
@@ -6115,7 +6125,6 @@ function useOrdersPageContent() {
                                         {lang === "de" ? "Leistung stornieren" : "Отменить услугу"}
                                       </Button>
                                     ) : null}
-                                  </div>
                                   <button
                                     type="button"
                                     aria-expanded={detailsExpanded}
@@ -6125,7 +6134,7 @@ function useOrdersPageContent() {
                                         [leistung.id]: !current[leistung.id],
                                       }))
                                     }
-                                    className="ml-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                                   >
                                     <span>{lang === "de" ? "Details" : "Подробности"}</span>
                                     <ChevronDown
@@ -6136,6 +6145,7 @@ function useOrdersPageContent() {
                                       )}
                                     />
                                   </button>
+                                  </div>
                                 </div>
 
                                 {detailsExpanded ? (
@@ -6176,7 +6186,8 @@ function useOrdersPageContent() {
                                   </div>
                                 ) : null}
 
-                                {permissions.canAddLeistung && !orderStepsLocked
+                                {/* Discount and tax profile sit under «Подробности» (owner 2026-11-30). */}
+                                {detailsExpanded && permissions.canAddLeistung && !orderStepsLocked
                                   && leistung.status !== "cancelled" && leistung.status !== "invoiced"
                                   && invoiceReferences.length === 0 ? (
                                   <OrderLineTermsEditor
