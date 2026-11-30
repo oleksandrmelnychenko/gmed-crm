@@ -608,9 +608,8 @@ export function OrderPlanningWorkspace({
               </span>
               <Button
                 type="button"
-                variant="outline"
                 size="sm"
-                className="h-7 rounded-md bg-white text-xs"
+                className="h-7 rounded-md text-xs"
                 onClick={() => onStepChange("plan")}
               >
                 {tx("Перейти к шагу 2", "Zu Schritt 2")}
@@ -656,10 +655,9 @@ export function OrderPlanningWorkspace({
                   {canCreateNonMedicalAppointment ? (
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
                       data-testid="order-planning-add-non-medical-appointment"
-                      className="h-7 gap-1 bg-background text-xs"
+                      className="h-7 gap-1 text-xs"
                       onClick={() => {
                         setNonMedicalNotice("");
                         setNonMedicalDialogSeed({});
@@ -674,11 +672,11 @@ export function OrderPlanningWorkspace({
                       to={conciergeNewServiceHref}
                       data-testid="order-planning-add-concierge-service"
                       data-slot="button"
-                      data-variant="outline"
+                      data-variant="default"
                       data-size="sm"
                       className={cn(
-                        buttonVariants({ variant: "outline", size: "sm" }),
-                        "h-7 gap-1 bg-background text-xs",
+                        buttonVariants({ variant: "default", size: "sm" }),
+                        "h-7 gap-1 text-xs",
                       )}
                     >
                       <Plus className="size-3.5" />
