@@ -33,6 +33,10 @@ export type OrderCancellationSummary = {
   reason: string | null;
   cancelled_services: Array<{ id: string; description: string; quantity: string; gross: number }>;
   cancelled_appointment_ids: string[];
+  /** Open concierge services cancelled with the order. */
+  cancelled_concierge_service_ids: string[];
+  /** Partner bookings and billed services kept for the concierge's decision. */
+  kept_concierge_service_ids: string[];
   closed_quotes: Array<{ id: string; quote_number: string; previous_status: string }>;
   rejected_amendment_ids: string[];
   settlement: OrderCancellationSettlement | null;
@@ -99,6 +103,10 @@ export function normalizeOrderCancellationSummary(value: unknown): OrderCancella
       };
     }),
     cancelled_appointment_ids: list(source.cancelled_appointment_ids).map((id) => text(id)),
+    cancelled_concierge_service_ids: list(source.cancelled_concierge_service_ids).map((id) =>
+      text(id),
+    ),
+    kept_concierge_service_ids: list(source.kept_concierge_service_ids).map((id) => text(id)),
     closed_quotes: list(source.closed_quotes).map((entry) => {
       const quote = record(entry);
       return {

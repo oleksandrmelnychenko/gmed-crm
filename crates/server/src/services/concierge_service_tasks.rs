@@ -769,6 +769,87 @@ pub(crate) async fn close_services_of_closed_appointments_in_tx(
     Ok(result)
 }
 
+/// The open services of a cancelled order (QA 2026-11-30 D-7): the order
+/// cancellation says «Невыполненное будет отменено», so its open concierge
+/// services are cancelled too, whoever entered them. As for a cancelled
+/// appointment (Q4), a service with a partner booking or a billed one is
+/// never cancelled automatically: it is flagged for a decision and its
+/// concierge is notified. Returns the cancelled and the kept (flagged)
+/// service ids with the checklist changes and notifications of
+/// [`ClosedAppointmentServices`].
+pub(crate) async fn close_services_of_cancelled_order_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    order_id: Uuid,
+    actor_id: Uuid,
+) -> Result<(Vec<Uuid>, Vec<Uuid>, ClosedAppointmentServices), sqlx::Error> {
+    let services = sqlx::query(
+        r#"SELECT service.id, service.patient_id, service.title,
+                  service.billing_status, service.starts_at, service.vendor_name,
+                  service.assigned_concierge_id,
+                  (service.status IN ('booked', 'confirmed', 'in_service')
+                   OR service.booking_reference IS NOT NULL
+                   OR EXISTS (
+                       SELECT 1 FROM concierge_service_partner_interactions interaction
+                       WHERE (interaction.concierge_service_id = service.id
+                              OR interaction.task_id = concierge_service_canonical_task_id(service.id))
+                         AND interaction.outcome IN ('booking_requested', 'booking_confirmed')
+                   )) AS has_partner_booking,
+                  (SELECT task.assigned_to FROM tasks task
+                   WHERE task.id = concierge_service_canonical_task_id(service.id)) AS task_assignee
+           FROM concierge_services service
+           LEFT JOIN appointments appointment ON appointment.id = service.appointment_id
+           WHERE COALESCE(service.order_id, appointment.order_id) = $1
+             AND service.status NOT IN ('completed', 'cancelled')
+           ORDER BY service.created_at, service.id
+           FOR UPDATE OF service"#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut cancelled = Vec::new();
+    let mut kept = Vec::new();
+    let mut result = ClosedAppointmentServices::default();
+    for service in services {
+        let service_id: Uuid = service.try_get("id")?;
+        let billing: String = service.try_get("billing_status")?;
+        let has_partner_booking: bool = service.try_get("has_partner_booking")?;
+        if has_partner_booking || is_financially_locked(&billing) {
+            result.decision_notifications.extend(
+                flag_booking_decision_in_tx(tx, &service, actor_id, "order_cancelled").await?,
+            );
+            kept.push(service_id);
+            continue;
+        }
+        sqlx::query(
+            r#"UPDATE concierge_services
+               SET service_notes = concat_ws(
+                       E'\n',
+                       NULLIF(service_notes, ''),
+                       'Automatically cancelled with the cancelled order'
+                   )
+               WHERE id = $1"#,
+        )
+        .bind(service_id)
+        .execute(&mut **tx)
+        .await?;
+        result.checklist_changes.extend(
+            close_service_in_tx(
+                tx,
+                service_id,
+                "cancelled",
+                &SystemStep {
+                    actor_id,
+                    reason: "order_cancelled",
+                },
+            )
+            .await?,
+        );
+        cancelled.push(service_id);
+    }
+    Ok((cancelled, kept, result))
+}
+
 async fn flag_booking_decision_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     service: &sqlx::postgres::PgRow,

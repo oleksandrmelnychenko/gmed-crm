@@ -576,13 +576,18 @@ function conciergeBookingDecisionNotificationCopy(
     reason?: string;
   }>(item.body);
   const changed = data?.reason === "appointment_type_changed";
+  const orderCancelled = data?.reason === "order_cancelled";
   const title = lang === "de"
-    ? changed
-      ? "Termin geändert – Concierge-Buchung prüfen"
-      : "Termin abgesagt – Concierge-Buchung prüfen"
-    : changed
-      ? "Приём изменён — проверьте бронирование консьержа"
-      : "Приём отменён — проверьте бронирование консьержа";
+    ? orderCancelled
+      ? "Auftrag storniert – Concierge-Buchung prüfen"
+      : changed
+        ? "Termin geändert – Concierge-Buchung prüfen"
+        : "Termin abgesagt – Concierge-Buchung prüfen"
+    : orderCancelled
+      ? "Заказ отменён — проверьте бронирование консьержа"
+      : changed
+        ? "Приём изменён — проверьте бронирование консьержа"
+        : "Приём отменён — проверьте бронирование консьержа";
   if (!data) return { title, body: item.body };
   const slot = data.starts_at ? formatAppDateTime(data.starts_at) : "";
   const hint = lang === "de"

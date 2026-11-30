@@ -7278,6 +7278,13 @@ struct OrderCancellation {
     cancelled_services: Vec<serde_json::Value>,
     cancelled_service_ids: Vec<Uuid>,
     cancelled_appointment_ids: Vec<Uuid>,
+    /// Open concierge services cancelled with the order.
+    cancelled_concierge_service_ids: Vec<Uuid>,
+    /// Partner bookings and billed services kept for the concierge's decision.
+    kept_concierge_service_ids: Vec<Uuid>,
+    /// Partner bookings flagged for a decision instead (published after commit).
+    concierge_decision_notifications:
+        Vec<crate::services::concierge_service_tasks::PendingBookingDecisionNotification>,
     closed_quotes: Vec<crate::routes::contracts::ClosedOrderQuote>,
     rejected_amendment_ids: Vec<Uuid>,
     settlement: Option<serde_json::Value>,
@@ -7296,6 +7303,8 @@ impl OrderCancellation {
             "phase": self.phase,
             "cancelled_services": self.cancelled_services,
             "cancelled_appointment_ids": self.cancelled_appointment_ids,
+            "cancelled_concierge_service_ids": self.cancelled_concierge_service_ids,
+            "kept_concierge_service_ids": self.kept_concierge_service_ids,
             "closed_quotes": self
                 .closed_quotes
                 .iter()
@@ -7490,14 +7499,29 @@ async fn cancel_order_in_tx(
         )
         .await?;
 
+    // Open concierge services of the order are cancelled with it; a partner
+    // booking is flagged for its concierge's decision (QA 2026-11-30 D-7).
+    // A withdrawn lead order is reopened as it was, so it keeps them.
+    let (cancelled_concierge_service_ids, kept_concierge_service_ids, closed_concierge) =
+        if reason == LEAD_ARCHIVED_CANCELLATION_REASON {
+            Default::default()
+        } else {
+            crate::services::concierge_service_tasks::close_services_of_cancelled_order_in_tx(
+                tx, order_id, actor_id,
+            )
+            .await
+            .map_err(failed)?
+        };
+
     // Open checklist work of the order no longer applies; its tasks are
     // cancelled with it (owner decision 2026-09-28).
-    let checklist_changes =
+    let mut checklist_changes =
         crate::routes::workflow_checklists::resolve_items_of_cancelled_order_in_tx(
             tx, order_id, actor_id,
         )
         .await
         .map_err(failed)?;
+    checklist_changes.extend(closed_concierge.checklist_changes);
 
     let closed_quotes = crate::routes::contracts::close_open_order_quotes_for_cancelled_order_tx(
         tx, order_id, actor_id,
@@ -7546,6 +7570,9 @@ async fn cancel_order_in_tx(
         cancelled_services,
         cancelled_service_ids,
         cancelled_appointment_ids,
+        cancelled_concierge_service_ids,
+        kept_concierge_service_ids,
+        concierge_decision_notifications: closed_concierge.decision_notifications,
         closed_quotes,
         rejected_amendment_ids,
         settlement,
@@ -7614,6 +7641,8 @@ async fn cancel_order(
             "reason": reason,
             "cancelled_service_ids": cancellation.cancelled_service_ids,
             "cancelled_appointment_ids": cancellation.cancelled_appointment_ids,
+            "cancelled_concierge_service_ids": cancellation.cancelled_concierge_service_ids,
+            "kept_concierge_service_ids": cancellation.kept_concierge_service_ids,
             "closed_quote_ids": cancellation
                 .closed_quotes
                 .iter()
@@ -7730,6 +7759,11 @@ async fn cancel_order(
         state,
         auth.user_id,
         &cancellation.checklist_changes,
+    )
+    .await;
+    crate::services::concierge_service_tasks::publish_booking_decision_notifications(
+        state,
+        &cancellation.concierge_decision_notifications,
     )
     .await;
 

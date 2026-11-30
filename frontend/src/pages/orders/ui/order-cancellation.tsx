@@ -287,6 +287,22 @@ export function OrderCancellationDialog({
                       {tx("Предстоящие приёмы", "Anstehende Termine")}:{" "}
                       {preview.cancelled_appointment_ids.length}
                     </li>
+                    {preview.cancelled_concierge_service_ids.length > 0 ? (
+                      <li data-testid="order-cancel-concierge-services">
+                        {tx("Консьерж-сервисы", "Concierge-Services")}:{" "}
+                        {preview.cancelled_concierge_service_ids.length}
+                      </li>
+                    ) : null}
+                    {preview.kept_concierge_service_ids.length > 0 ? (
+                      <li data-testid="order-cancel-concierge-bookings-kept">
+                        {tx(
+                          "Бронирования консьержа без отмены (решает консьерж)",
+                          "Concierge-Buchungen ohne Storno (Entscheidung des Concierge)",
+                        )}
+                        :{" "}
+                        {preview.kept_concierge_service_ids.length}
+                      </li>
+                    ) : null}
                     <li>
                       {tx("Открытые предложения (сметы)", "Offene Angebote")}:{" "}
                       {preview.closed_quotes.length > 0

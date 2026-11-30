@@ -1637,6 +1637,87 @@ async fn order_status_machine_blocks_phase_changes_and_terminal_reopen() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// QA 2026-11-30 D-7: «Отменить заказ» cancels the order's open concierge
+/// services too; a partner booking is not cancelled automatically but
+/// flagged for its concierge's decision. A completed one stays.
+#[tokio::test]
+async fn cancelling_an_order_cancels_its_open_concierge_services() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("order-cancel-concierge");
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let patient_id = create_patient(&app, &pm_bearer, &tag).await;
+    let order_id = create_order(&app, &pm_bearer, patient_id).await;
+    let seed = |title: String, status: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO concierge_services (patient_id, order_id, service_kind, title, status, created_by)
+                   VALUES ($1, $2, 'chauffeur', $3, $4, $5)
+                   RETURNING id"#,
+            )
+            .bind(patient_id)
+            .bind(order_id)
+            .bind(title)
+            .bind(status)
+            .bind(pm_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let planned = seed(format!("Flughafentransfer {tag}"), "planned").await;
+    let booked = seed(format!("Gebuchter Transfer {tag}"), "confirmed").await;
+    let done = seed(format!("Erledigter Transfer {tag}"), "completed").await;
+
+    let (status, preview) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/cancellation-preview"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["cancelled_concierge_service_ids"],
+        json!([planned.to_string()]),
+        "{preview}"
+    );
+    assert_eq!(
+        preview["kept_concierge_service_ids"],
+        json!([booked.to_string()]),
+        "{preview}"
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/status"),
+        &pm_bearer,
+        Some(json!({ "status": "cancelled", "reason": "Patient withdrew the request" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, bool)>(
+                "SELECT status, booking_decision_required_at IS NOT NULL FROM concierge_services WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(state(planned).await, ("cancelled".to_string(), false));
+    assert_eq!(state(booked).await, ("confirmed".to_string(), true));
+    assert_eq!(state(done).await, ("completed".to_string(), false));
+}
+
 #[tokio::test]
 async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     let Some((app, pool, _admin_id)) = test_context().await else {
