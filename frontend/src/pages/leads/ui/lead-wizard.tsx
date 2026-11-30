@@ -145,6 +145,7 @@ import {
   payerAmlCountries,
   payerGateErrorText,
   payerReadinessReasonLabels,
+  payerSignatureSequence,
 } from "../model/lead-payer";
 import {
   WIZARD_ANCHOR_IDS,
@@ -3008,8 +3009,26 @@ export function commercialReadinessFeedback(
   };
 }
 
+/**
+ * Signatures are recorded in the rows of step 4's document set (owner
+ * 2026-11-30): their blockers still count on step 5, but a jump leads to the row.
+ */
+const SIGNATURE_ROW_REASONS: Readonly<Record<string, string>> = {
+  "Framework contract is not signed": FRAMEWORK_DOCUMENT_ID,
+  "Customer order signature is missing": ORDER_DOCUMENT_ID,
+  "Agency order signature is missing": ORDER_DOCUMENT_ID,
+};
+
+function readinessReasonJumpStep(reason: string): StepId {
+  return SIGNATURE_ROW_REASONS[reason] ? "order_docs" : readinessReasonStep(reason);
+}
+
+function readinessReasonJumpSubtab(reason: string): OrderDocsSubtab | undefined {
+  return SIGNATURE_ROW_REASONS[reason] ? "docs" : readinessReasonOrderSubtab(reason);
+}
+
 function readinessReasonFieldId(reason: string, draft: Draft | null) {
-  return readinessReasonTargetFieldId(reason, draft, MASTER_FIELD_IDS);
+  return SIGNATURE_ROW_REASONS[reason] ?? readinessReasonTargetFieldId(reason, draft, MASTER_FIELD_IDS);
 }
 
 function masterValidationIssues(errors: MasterValidationErrors, tx: Tx): ValidationIssue[] {
@@ -4443,9 +4462,9 @@ export function LeadWizard({
       lastWizardErrorRef.current = readinessReasonText(firstReason, tx, false, null);
       setError("");
       setValidationContext({ kind: "server", reasons });
-      const targetStep = readinessReasonStep(firstReason);
+      const targetStep = readinessReasonJumpStep(firstReason);
       setStep(targetStep);
-      const targetSubtab = readinessReasonOrderSubtab(firstReason);
+      const targetSubtab = readinessReasonJumpSubtab(firstReason);
       if (targetSubtab) setOrderDocsSubtab(targetSubtab);
       const fieldId = readinessReasonFieldId(firstReason, null);
       if (fieldId) {
@@ -5795,8 +5814,8 @@ export function LeadWizard({
     }
     return validationContext.reasons.map((reason) => ({
       key: reason,
-      step: readinessReasonStep(reason),
-      subtab: readinessReasonOrderSubtab(reason),
+      step: readinessReasonJumpStep(reason),
+      subtab: readinessReasonJumpSubtab(reason),
       message: readinessReasonText(reason, tx, Boolean(draft && isMinor(draft.birthDate, new Date())), lead?.readiness, commercialDocuments.order_cost_estimate.length > 0),
       fieldId: readinessReasonFieldId(reason, draft),
     }));
@@ -8780,20 +8799,10 @@ ${serviceCommentLines.join("\n")}`
       void finishIntake("signing_release");
       return;
     }
-    // The signatures are recorded in the rows of step 4's document set (owner 2026-11-30).
-    const signatureRow = reason === "Framework contract is not signed"
-      ? FRAMEWORK_DOCUMENT_ID
-      : reason === "Customer order signature is missing" || reason === "Agency order signature is missing"
-        ? ORDER_DOCUMENT_ID
-        : null;
-    if (signatureRow) {
-      openValidationIssue({ key: reason, step: "order_docs", subtab: "docs", message: "", fieldId: signatureRow });
-      return;
-    }
     openValidationIssue({
       key: reason,
-      step: readinessReasonStep(reason),
-      subtab: readinessReasonOrderSubtab(reason),
+      step: readinessReasonJumpStep(reason),
+      subtab: readinessReasonJumpSubtab(reason),
       message: readinessReasonText(reason, tx, draftIsMinor, lead?.readiness, commercialDocuments.order_cost_estimate.length > 0),
       fieldId: readinessReasonFieldId(reason, draft),
     });
@@ -9596,7 +9605,7 @@ ${serviceCommentLines.join("\n")}`
 
         {/* No «Сотруднику: …» prose (owner 2026-11-30): the step badges and step 5's list name what is open. */}
         <LeadWizardNextActionBar
-          action={leadNextAction?.actor === "staff" ? null : leadNextAction}
+          action={leadNextAction?.actor === "staff" && leadNextAction.tone === "brand" ? null : leadNextAction}
           currentStep={step}
           disabled={loading || isBusy}
           onJump={(targetStep, targetSubtab, targetFieldId) => {
@@ -13073,8 +13082,8 @@ ${serviceCommentLines.join("\n")}`
                 const clientDemo = demoSignatureChecks.includes("order_signed_patient");
                 const payerDemo = demoSignatureChecks.includes("cost_assumption_signed");
                 const agencyDemo = demoSignatureChecks.includes("order_signed_agency");
-                const clientDone = signedPatient || clientDemo;
-                const payerDone = !payerRequired || payerSigned || payerDemo;
+                // GMED may sign when the server says so (`agency_may_sign`, 409 otherwise).
+                const agencyMaySign = payerSignatureSequence(payer.data?.status).agency !== "blocked";
                 const openDocumentRow = (fieldId: string) => openValidationIssue({ key: `release-${fieldId}`, step: "order_docs", subtab: "docs", message: "", fieldId });
                 const signatureItems: ReleaseSignatureItem[] = [
                   {
@@ -13103,10 +13112,10 @@ ${serviceCommentLines.join("\n")}`
                       ? tx("GMED подписал заказ", "GMED hat den Auftrag unterzeichnet")
                       : agencyDemo
                         ? tx("DEV · GMED подписал тестовый заказ", "DEV · GMED hat den Testauftrag unterzeichnet")
-                        : clientDone && payerDone
+                        : agencyMaySign
                           ? tx("GMED: можно подписывать", "GMED: Unterschrift möglich")
                           : tx("GMED: подпись пока недоступна", "GMED: Unterschrift noch gesperrt"),
-                    state: signedAgency ? "done" : agencyDemo ? "demo" : clientDone && payerDone ? "pending" : "blocked",
+                    state: signedAgency ? "done" : agencyDemo ? "demo" : agencyMaySign ? "pending" : "blocked",
                     onOpen: () => openDocumentRow(ORDER_DOCUMENT_ID),
                   },
                 ];
@@ -13194,7 +13203,7 @@ ${serviceCommentLines.join("\n")}`
                             ))}
                           </div>
                         </div>
-                      ) : leadConverted ? null : (
+                      ) : leadConverted || !conversionReady ? null : (
                         <StatusChip tone="success" className="w-fit" data-testid="lead-release-ready">
                           <Check aria-hidden="true" />
                           {tx("Готово", "Bereit")}
