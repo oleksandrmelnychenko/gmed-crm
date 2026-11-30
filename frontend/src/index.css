@@ -267,14 +267,17 @@
 }
 
 .lead-wizard-step-tab > svg { color: var(--foreground); }
-.lead-wizard-step-tab:not([aria-selected="true"]):hover { background: var(--muted); }
+.lead-wizard-step-tab:not([aria-selected="true"]):not([aria-current="step"]):hover { background: var(--muted); }
 
+/* `aria-current="step"`: the same look for step links that are no tabs (the order phases). */
 .lead-wizard-step-pill,
-.lead-wizard-step-tab[aria-selected="true"] {
+.lead-wizard-step-tab[aria-selected="true"],
+.lead-wizard-step-tab[aria-current="step"] {
   background: var(--tabs-pill-bg);
   box-shadow: inset 0 0 0 1px var(--step-border);
 }
-.lead-wizard-step-tab[aria-selected="true"] { font-weight: 600; }
+.lead-wizard-step-tab[aria-selected="true"],
+.lead-wizard-step-tab[aria-current="step"] { font-weight: 600; color: var(--tabs-text-active); }
 
 /* The active button supplies the first frame until the sliding outline is positioned. */
 .lead-wizard-step-tabs[data-pill-ready="true"] > .lead-wizard-step-tab[aria-selected="true"] {
