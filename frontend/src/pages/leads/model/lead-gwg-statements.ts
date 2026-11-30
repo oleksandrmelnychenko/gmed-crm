@@ -21,6 +21,7 @@ import type {
   LeadRepresentative,
 } from "../data/lead-portal-intake-api";
 import type { LeadGwgFollowUpAnswers } from "./lead-risk-intake";
+import type { ClientFormSection } from "./lead-client-form-steps";
 import {
   PAYER_RELATIONSHIP_KINDS,
   invoiceTaxLine,
@@ -30,6 +31,33 @@ import {
   type PaymentMethod,
   type PayerRelationshipKind,
 } from "./lead-payer";
+
+/**
+ * The marks of the client's form (`portal_field_updates`) behind each group of
+ * «Данные от пациента»: the form keeps one mark per part, not per field.
+ */
+const UNSENT_KEYS_BY_SECTION: Partial<Record<ClientFormSection, readonly string[]>> = {
+  person: ["identification", "statements"],
+  birth: ["identification", "statements"],
+  identity: ["identification"],
+  economic_interest: ["payer", "statements"],
+  follow_up: ["statements"],
+  legal: ["identification", "statements"],
+  enhanced_details: ["enhanced_details"],
+  representation: ["representation", "representative_questions"],
+  billing: ["billing", "invoice_recipient"],
+  payer_organisation: ["payer"],
+};
+
+/**
+ * Whether the client saved part of this group after the last send and never
+ * sent it (`unsent_changes` of the portal intake): once the follow-up is
+ * closed that answer stands and is printed, so staff see it marked (owner
+ * 2026-11-30, A-17).
+ */
+export function unsentClientChange(unsent: readonly string[] | undefined, section: ClientFormSection): boolean {
+  return (UNSENT_KEYS_BY_SECTION[section] ?? []).some((key) => unsent?.includes(key) === true);
+}
 
 /** A recipient's relationship to the patient: the kind, in words for "other". */
 function recipientRelationshipLabel(kind: string | null, words: string | null, tx: Tx): string {

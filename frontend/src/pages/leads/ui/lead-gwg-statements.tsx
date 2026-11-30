@@ -72,6 +72,7 @@ import {
   enhancedDetailsShown,
   enhancedFundsProofMissing,
   gwgStatementsTitle,
+  unsentClientChange,
   type BillingStatement,
   type GwgPayerStatement,
   type RepresentationStatements,
@@ -98,6 +99,20 @@ const STATEMENT_CARD_COLUMNS = "grid-cols-1 @sm/statement:grid-cols-2 @3xl/state
 const STATEMENT_CARD = "@container/statement min-w-0 space-y-3 rounded-xl border border-border/60 bg-card p-3";
 const STATEMENT_SECTION = "space-y-2.5 border-t border-border/50 pt-3";
 
+/** The parts of the client's form saved but not sent (`unsent_changes`), with the wizard's language. */
+const UnsentChangesContext = createContext<{ keys: readonly string[]; tx: Tx } | null>(null);
+
+/** «изменено клиентом, не отправлено» next to a group the client changed without sending (owner 2026-11-30, A-17). */
+function UnsentChangeMark({ section }: { section: ClientFormSection }) {
+  const unsent = useContext(UnsentChangesContext);
+  if (!unsent || !unsentClientChange(unsent.keys, section)) return null;
+  return (
+    <StatusChip tone="warning" className="whitespace-normal" data-testid="lead-gwg-unsent-change">
+      {unsent.tx("изменено клиентом, не отправлено", "vom Kunden geändert, nicht gesendet")}
+    </StatusChip>
+  );
+}
+
 function StatementHeading({ children, icon, edit }: { children: ReactNode; icon: LucideIcon; edit?: ClientFormSection }) {
   const heading = (
     <h4 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold leading-5 text-foreground">
@@ -108,7 +123,10 @@ function StatementHeading({ children, icon, edit }: { children: ReactNode; icon:
   // Staff change the client's answers in the client's form (owner 2026-10-29).
   return (
     <div className="flex min-w-0 items-center justify-between gap-2">
-      {heading}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {heading}
+        <UnsentChangeMark section={edit} />
+      </div>
       <ClientFormEditButton section={edit} />
     </div>
   );
@@ -407,6 +425,7 @@ function RepresentationGroup({
               : `${tx("изменено в кабинете", "im Portal geändert")} · ${formatAppDateTime(updatedAt)}`}
           </StatusChip>
         ) : null}
+        <UnsentChangeMark section="representation" />
         <ClientFormEditButton section="representation" className="ml-auto" />
       </div>
       <dl className={cn("grid grid-cols-1 gap-x-5 gap-y-2.5", !card && "sm:grid-cols-2")}>
@@ -502,6 +521,7 @@ function PayerOrganisationGroup({
           {tx("Плательщик — данные организации из кабинета", "Zahler – Organisationsangaben aus dem Portal")}
         </StatementHeading>
         {marker ? <PatientFieldBadge marker={marker} tx={tx} /> : null}
+        <UnsentChangeMark section="payer_organisation" />
         <ClientFormEditButton section="payer_organisation" className="ml-auto" />
       </div>
       <dl className={cn("grid gap-x-4 gap-y-3", card ? STATEMENT_CARD_COLUMNS : STATEMENT_COLUMNS)}>
@@ -570,6 +590,7 @@ function BillingGroup({
             <PatientFieldBadge marker={{ at: updatedAt, access_kind: null }} markerKey="billing" tx={tx} />
           </span>
         ) : null}
+        <UnsentChangeMark section="billing" />
         <ClientFormEditButton section="billing" className="ml-auto" />
       </div>
       <dl className={cn("grid gap-x-4 gap-y-3", card ? STATEMENT_CARD_COLUMNS : STATEMENT_COLUMNS)}>
@@ -760,6 +781,7 @@ function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPort
             {tx("усиленная проверка требуется по правилу GMED", "verstärkte Prüfung nach GMED-Regel erforderlich")}
           </span>
         ) : null}
+        <UnsentChangeMark section="enhanced_details" />
         <ClientFormEditButton section="enhanced_details" className="ml-auto" />
       </div>
       <dl className={cn("grid gap-x-5 gap-y-2.5", card ? "grid-cols-1" : STATEMENT_COLUMNS)}>
@@ -1003,7 +1025,11 @@ export function LeadGwgStatements({
   /** Staff may move a cabinet file into another slot (owner 2026-10-24). */
   onMoveDocument?: (document: LeadIdentityDocument, target: UploadMoveTarget) => void;
 }) {
-  const body = <LeadGwgStatementsBody {...props} />;
+  const body = (
+    <UnsentChangesContext.Provider value={{ keys: props.intake?.unsent_changes ?? [], tx: props.tx }}>
+      <LeadGwgStatementsBody {...props} />
+    </UnsentChangesContext.Provider>
+  );
   if (!onMoveDocument || !props.intake) return body;
   return (
     <UploadMoveContext.Provider value={{ targets: uploadMoveTargets(props.intake, props.tx), onMove: onMoveDocument }}>

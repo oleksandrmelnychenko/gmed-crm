@@ -1052,3 +1052,22 @@ describe("LeadGwgStatements: trigger flow additions", () => {
   });
 });
 
+describe("LeadGwgStatements: answers the client saved but did not send (owner 2026-11-30, A-17)", () => {
+  const followUp = { residence_since: "2019", stay_reason: "work", pep_self: true, pep_office: "Bürgermeister" };
+
+  it("marks the group whose part of the form the client changed without sending", () => {
+    const html = render(portalState({ identification: followUp, unsent_changes: ["statements"] }));
+    expect(html).toContain('data-testid="lead-gwg-unsent-change"');
+    expect(html).toContain("изменено клиентом, не отправлено");
+    expect(render(portalState({ identification: followUp, unsent_changes: ["statements"] }), undefined, "de"))
+      .toContain("vom Kunden geändert, nicht gesendet");
+  });
+
+  it("marks nothing when everything was sent or the server sends no list", () => {
+    expect(render(portalState({ identification: followUp, unsent_changes: [] }))).not.toContain("lead-gwg-unsent-change");
+    expect(render(portalState({ identification: followUp }))).not.toContain("lead-gwg-unsent-change");
+    // Another part changed: the stay and PEP groups stay unmarked.
+    expect(render(portalState({ identification: followUp, unsent_changes: ["billing"] }))).not.toContain("lead-gwg-unsent-change");
+  });
+});
+
