@@ -31,6 +31,9 @@ import {
   filterPatientLabResultsByPeriod,
   groupPatientLabResults,
   recommendationPeriodInverted,
+  blankRecommendationDraft,
+  recommendationDraftPayload,
+  recommendationToDraft,
 } from "./patient-clinical-tab";
 import {
   PatientRecommendationOverviewItem,
@@ -608,6 +611,17 @@ describe("PatientRecommendationsSection", () => {
     expect(recommendationPeriodInverted({ valid_from: "2026-12-01", valid_to: "2026-12-01" })).toBe(false);
     expect(recommendationPeriodInverted({ valid_from: "2026-12-01", valid_to: null })).toBe(false);
     expect(recommendationPeriodInverted({ valid_from: null, valid_to: "2026-01-01" })).toBe(false);
+  });
+
+  it("sends the «Срок» so a dated recommendation of the PM opens its task (QA F-1)", () => {
+    const draft = { ...blankRecommendationDraft(), title: " Kontrolle ", due_at: "2026-12-02" };
+    expect(recommendationDraftPayload(draft)).toMatchObject({ title: "Kontrolle", due_at: "2026-12-02" });
+    expect(recommendationDraftPayload(blankRecommendationDraft()).due_at).toBeNull();
+    // Editing keeps a stored due date (also one the CEO set): re-saving the
+    // form never clears it and cancels the task by accident.
+    const stored = recommendationToDraft(recommendation({ due_at: "2026-12-02T12:00:00+00:00" }));
+    expect(stored.due_at).toBe("2026-12-02");
+    expect(recommendationDraftPayload(stored).due_at).toBe("2026-12-02");
   });
 
   it("uses the Russian label for the add recommendation button", () => {

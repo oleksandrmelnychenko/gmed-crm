@@ -1305,7 +1305,7 @@ export function recommendationPeriodInverted(draft: { valid_from: string | null;
   return Boolean(draft.valid_from && draft.valid_to && draft.valid_to < draft.valid_from);
 }
 
-type RecommendationDraft = {
+export type RecommendationDraft = {
   id?: string;
   title: string;
   description: string | null;
@@ -1315,6 +1315,8 @@ type RecommendationDraft = {
   priority: string | null;
   valid_from: string | null;
   valid_to: string | null;
+  /** «Срок» as YYYY-MM-DD: a dated recommendation opens a task (owner 2026-11-30). */
+  due_at: string | null;
   reminder_lead_days: number | null;
   reminder_at: string | null;
   lifecycle_status: RecommendationLifecycleStatus;
@@ -1333,6 +1335,7 @@ function blankRecommendationDraft(): RecommendationDraft {
     priority: "normal",
     valid_from: null,
     valid_to: null,
+    due_at: null,
     reminder_lead_days: null,
     reminder_at: null,
     lifecycle_status: "aktiv",
@@ -1353,6 +1356,9 @@ function recommendationToDraft(rec: PatientRecommendation): RecommendationDraft 
     priority: rec.priority,
     valid_from: rec.valid_from,
     valid_to: rec.valid_to,
+    // A due date saved from a date input is stored at 12:00 UTC; any other
+    // timestamp is shown on its Berlin calendar day (as in /recommendations).
+    due_at: rec.due_at ? appDateKeyOf(rec.due_at) || null : null,
     reminder_lead_days: rec.reminder_lead_days,
     reminder_at: rec.reminder_at,
     lifecycle_status: rec.lifecycle_status,
@@ -1361,6 +1367,29 @@ function recommendationToDraft(rec: PatientRecommendation): RecommendationDraft 
     note_intern: rec.note_intern,
   };
 }
+
+/** The create/update body of the card's recommendation form. */
+export function recommendationDraftPayload(draft: RecommendationDraft) {
+  return {
+    title: draft.title.trim(),
+    description: draft.description,
+    recommendation_type: draft.recommendation_type,
+    source_doctor_id: draft.source_doctor_id,
+    recommended_on: draft.recommended_on,
+    priority: draft.priority,
+    valid_from: draft.valid_from,
+    valid_to: draft.valid_to,
+    due_at: draft.due_at || null,
+    reminder_lead_days: draft.reminder_lead_days,
+    reminder_at: draft.reminder_at,
+    lifecycle_status: draft.lifecycle_status,
+    outcome_note: draft.lifecycle_status === "aktiv" ? null : draft.outcome_note,
+    outcome_at: draft.lifecycle_status === "erfolg" ? draft.outcome_at : null,
+    note_intern: draft.note_intern,
+  };
+}
+
+export { blankRecommendationDraft, recommendationToDraft };
 
 function lifecycleBadgeClass(status: RecommendationLifecycleStatus): string {
   switch (status) {
@@ -1422,22 +1451,7 @@ export function PatientRecommendationsSection({
     if (!editing || !isValid(editing)) return;
     setBusy(true);
     try {
-      const payload = {
-        title: editing.title.trim(),
-        description: editing.description,
-        recommendation_type: editing.recommendation_type,
-        source_doctor_id: editing.source_doctor_id,
-        recommended_on: editing.recommended_on,
-        priority: editing.priority,
-        valid_from: editing.valid_from,
-        valid_to: editing.valid_to,
-        reminder_lead_days: editing.reminder_lead_days,
-        reminder_at: editing.reminder_at,
-        lifecycle_status: editing.lifecycle_status,
-        outcome_note: editing.lifecycle_status === "aktiv" ? null : editing.outcome_note,
-        outcome_at: editing.lifecycle_status === "erfolg" ? editing.outcome_at : null,
-        note_intern: editing.note_intern,
-      };
+      const payload = recommendationDraftPayload(editing);
       if (editing.id) {
         await updatePatientRecommendation(patientId, editing.id, payload);
       } else {
@@ -1721,7 +1735,16 @@ export function PatientRecommendationsSection({
                   ) : null}
                 </Field>
               </div>
-              <div className="grid gap-2 md:grid-cols-2">
+              <div className="grid gap-2 md:grid-cols-3">
+                <Field label={tx("Срок", "Fälligkeitsdatum")}>
+                  <Input
+                    type="date"
+                    aria-label={tx("Срок", "Fälligkeitsdatum")}
+                    value={editing.due_at ?? ""}
+                    onChange={(e) => set({ due_at: blankToNull(e.target.value) })}
+                    className={inputClass}
+                  />
+                </Field>
                 <Field label={tx("Напомнить за (дней)", "Erinnerung (Tage vorher)")}>
                   <Input
                     type="number"
