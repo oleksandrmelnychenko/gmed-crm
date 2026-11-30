@@ -14909,7 +14909,7 @@ ${serviceCommentLines.join("\n")}`
           }
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
               {tx("Найден существующий пациент", "Vorhandener Patient gefunden")}
