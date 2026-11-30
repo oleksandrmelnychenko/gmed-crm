@@ -967,6 +967,23 @@ pub(crate) async fn follow_up_open(
     Ok(follow_up["required"] == json!(true))
 }
 
+/// `changed_since_submit` as staff and the Patientenformular read it:
+/// `changed` is [`CHANGED_SINCE_SUBMIT_SQL`] of the lead. After the send the
+/// cabinet takes an answer and a send only while GMED requests a follow-up
+/// block ([`refused_after_send`]). Once the follow-up is closed — staff
+/// released or rejected the check, or no block is asked any more — nothing
+/// can be sent, and what the lead saved before stands as the request (PROD
+/// 2026-11-30: a lead saved block C, staff released the check the same
+/// evening, and the Patientenformular waited for a send that could not come).
+pub(crate) async fn changes_await_send(
+    conn: &mut sqlx::PgConnection,
+    lead_id: Uuid,
+    caller: Uuid,
+    changed: bool,
+) -> Result<bool, sqlx::Error> {
+    Ok(changed && follow_up_open(conn, lead_id, caller).await?)
+}
+
 /// Whether a cabinet write of the kind `open` is refused because the request
 /// is sent ([`AfterSend`]). Called with the lead locked.
 pub(crate) async fn refused_after_send(
@@ -3218,6 +3235,9 @@ where
 /// confirm it in place), the trusted persons (after the send only a
 /// withdrawal), the payer's files, and staff's own edits and uploads in the
 /// client's form (owner 2026-10-29).
+///
+/// The expression alone is not the answer: such a change waits for a send
+/// only while a follow-up block is open ([`changes_await_send`]).
 pub(super) const CHANGED_SINCE_SUBMIT_SQL: &str = r#"l.portal_submitted_at IS NOT NULL AND (
     EXISTS (
         SELECT 1
@@ -3620,9 +3640,11 @@ pub(crate) async fn request_payload(
             .try_get::<Option<DateTime<Utc>>, _>("portal_submitted_at")
             .ok()
             .flatten(),
-        "changed_since_submit": row
-            .try_get::<bool, _>("changed_since_submit")
-            .unwrap_or(false),
+        // Only while the follow-up is open: otherwise there is no send.
+        "changed_since_submit": follow_up_requested
+            && row
+                .try_get::<bool, _>("changed_since_submit")
+                .unwrap_or(false),
         "retention_deadline_at": deadline,
     }))
 }
@@ -8517,6 +8539,23 @@ async fn get_lead_portal_intake(
     let updates: Value = row
         .try_get("portal_field_updates")
         .unwrap_or_else(|_| json!({}));
+    let changed_since_submit = match state.db.acquire().await {
+        Ok(mut conn) => {
+            changes_await_send(
+                &mut conn,
+                lead_id,
+                auth.user_id,
+                row.try_get::<bool, _>("changed_since_submit")
+                    .unwrap_or(false),
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    let changed_since_submit = match changed_since_submit {
+        Ok(changed) => changed,
+        Err(error) => return internal(error, "load the follow-up state"),
+    };
     // The payer stated in the cabinet, while it is still what the patient
     // entered (staff may have changed it since in the compliance step).
     let declaration = match state.db.acquire().await {
@@ -9021,9 +9060,7 @@ async fn get_lead_portal_intake(
         "submitted_at": time(&row, "portal_submitted_at"),
         // The lead changed answers after sending and has not sent again: the
         // answers shown are not the confirmed ones (as in the cabinet).
-        "changed_since_submit": row
-            .try_get::<bool, _>("changed_since_submit")
-            .unwrap_or(false),
+        "changed_since_submit": changed_since_submit,
         "submitted_by": submitted_by,
         "consents": consent_items,
         "consent_form": consent_form,

@@ -15121,6 +15121,15 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     assert_eq!(body["document_id"], json!(document_id), "{body}");
     // A draft edited after submission must never be printed with the old
     // declaration timestamp. The API guard also applies to direct callers.
+    // An answer waits for a send only while GMED asks a follow-up block.
+    sqlx::query(
+        r#"INSERT INTO lead_risk_assessments (lead_id, started_at, status, requested_blocks)
+           VALUES ($1, now(), 'awaiting_answers', ARRAY['A'])"#,
+    )
+    .bind(lead_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         r#"UPDATE leads SET city = 'Hamburg', portal_field_updates =
            jsonb_build_object('city', jsonb_build_object('at', portal_submitted_at + interval '1 second'))
@@ -15187,6 +15196,103 @@ async fn the_leads_patient_form_is_generated_after_the_request_was_sent() {
     let fresh_text = extract_pdf_text(&bytes);
     assert!(fresh_text.contains("10115 Hamburg"), "{fresh_text}");
     assert!(!fresh_text.contains("10115 Berlin"), "{fresh_text}");
+
+    // PROD 2026-11-30: the lead saved a follow-up answer and did not send it;
+    // staff released the check, which closes the follow-up. Nothing can be
+    // sent any more, so the form no longer waits for a send.
+    let fresh_id = Uuid::parse_str(fresh["id"].as_str().unwrap()).unwrap();
+    sqlx::query(
+        r#"UPDATE leads SET portal_field_updates = portal_field_updates ||
+           jsonb_build_object('billing', jsonb_build_object(
+               'at', portal_submitted_at + interval '1 second', 'kind', 'self'))
+           WHERE id = $1"#,
+    )
+    .bind(lead_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let intake_changed = |expected: bool| {
+        let (app, admin_bearer) = (app.clone(), admin_bearer.clone());
+        async move {
+            let (status, intake) = json_request(
+                &app,
+                "GET",
+                &format!("/api/v1/leads/{lead_id}/portal-intake"),
+                &admin_bearer,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{intake}");
+            assert_eq!(intake["changed_since_submit"], expected, "{intake}");
+        }
+    };
+    intake_changed(true).await;
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(generate(
+            json!({ "lead_id": lead_id, "replace_document_id": fresh_id }),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "lead_request_changed_since_submit");
+    sqlx::query("UPDATE lead_risk_assessments SET status = 'released' WHERE lead_id = $1")
+        .bind(lead_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    intake_changed(false).await;
+    let (status, released) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(generate(
+            json!({ "lead_id": lead_id, "replace_document_id": fresh_id }),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+
+    // The state that lead is in today: the released check was reassessed to
+    // «clear» at level 1 with the stored cash trigger and no requested block.
+    // Cash alone opens no cabinet block, so nothing waits for a send either.
+    sqlx::query(
+        r#"UPDATE lead_risk_assessments
+           SET status = 'clear', level = 1, points = 3, patient_points = 3,
+               requested_blocks = '{}', triggers = $2
+           WHERE lead_id = $1"#,
+    )
+    .bind(lead_id)
+    .bind(json!([{
+        "key": "T9",
+        "subject": "patient",
+        "variant": null,
+        "points": 3,
+        "knockout": false,
+        "first_fired_at": "2026-11-18T16:38:37Z",
+        "last_fired_at": "2026-11-18T16:38:37Z",
+        "active": true,
+    }]))
+    .execute(&pool)
+    .await
+    .unwrap();
+    intake_changed(false).await;
+    let (status, cleared) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(generate(json!({
+            "lead_id": lead_id,
+            "replace_document_id": released["id"],
+        }))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
 }
 
 /// Owner decision 2026-10-23: staff who fill the lead's data in themselves

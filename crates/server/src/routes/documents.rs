@@ -30661,10 +30661,17 @@ async fn load_lead_self_disclosure(
     if !self_disclosure_source_ready(submitted_at.is_some(), fill_mode.as_deref()) {
         return Err(lead_request_not_sent());
     }
+    // Nobody's cabinet login looks here: `Uuid::nil()`.
     if submitted_at.is_some()
-        && row
-            .try_get::<bool, _>("changed_since_submit")
-            .map_err(|error| failed(error, "submission state"))?
+        && super::lead_portal_intake::changes_await_send(
+            &mut conn,
+            lead_id,
+            Uuid::nil(),
+            row.try_get::<bool, _>("changed_since_submit")
+                .map_err(|error| failed(error, "submission state"))?,
+        )
+        .await
+        .map_err(|error| failed(error, "follow-up state"))?
     {
         return Err((StatusCode::CONFLICT, Json(json!({
             "error": "lead_request_changed_since_submit",
