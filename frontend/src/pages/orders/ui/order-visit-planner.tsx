@@ -138,6 +138,8 @@ type OrderVisitPlannerProps = {
   confirmingVisitIds?: readonly string[] | null;
   /** «Подтвердить» on a visit's card: the clinic confirmed the slot. */
   onConfirmVisit?: (appointmentId: string) => void;
+  /** «×» on a visit of this order: asks, then cancels it (owner 2026-11-30). */
+  onCancelVisit?: (appointmentId: string) => void;
   /** Opens inline creation of a non-medical appointment for the clicked slot. */
   onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
   /** External reload trigger so inline-created visits appear on the grid immediately. */
@@ -187,6 +189,7 @@ export function OrderVisitPlanner({
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
+  onCancelVisit,
   onAddNonMedical,
   reloadNonce = 0,
 }: OrderVisitPlannerProps) {
@@ -1452,6 +1455,7 @@ export function OrderVisitPlanner({
                     // A visit of this order still «Запланирован»: the clinic's
                     // confirmation is set on its card (owner 2026-11-28).
                     const visitId = slot.same_order && slot.id && plannedVisitIds?.has(slot.id) && onConfirmVisit ? slot.id : null;
+                    const cancelId = slot.same_order && slot.id && onCancelVisit ? slot.id : null;
                     return (
                       <div
                         key={id}
@@ -1459,7 +1463,8 @@ export function OrderVisitPlanner({
                         title={`${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""} ${who}`}
                         className={cn(
                           "pointer-events-none absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
-                          visitId ? "border-l-amber-500 pr-6" : "border-l-slate-500",
+                          visitId ? "border-l-amber-500" : "border-l-slate-500",
+                          visitId && cancelId ? "pr-11" : visitId || cancelId ? "pr-6" : undefined,
                         )}
                         style={{
                           top: topOf(start) + 1,
@@ -1491,6 +1496,25 @@ export function OrderVisitPlanner({
                             ) : (
                               <Check aria-hidden="true" className="size-3" />
                             )}
+                          </button>
+                        ) : null}
+                        {cancelId ? (
+                          <button
+                            type="button"
+                            data-testid="order-visit-planner-cancel"
+                            aria-label={tx("Отменить приём", "Termin absagen")}
+                            title={tx("Отменить приём", "Termin absagen")}
+                            disabled={Boolean(confirmingVisitIds)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onCancelVisit?.(cancelId);
+                            }}
+                            className={cn(
+                              "pointer-events-auto absolute top-0.5 inline-flex size-5 items-center justify-center rounded border border-destructive/50 bg-white text-destructive hover:bg-destructive/10 disabled:opacity-50 dark:bg-slate-900",
+                              visitId ? "right-6" : "right-0.5",
+                            )}
+                          >
+                            <X aria-hidden="true" className="size-3" />
                           </button>
                         ) : null}
                       </div>

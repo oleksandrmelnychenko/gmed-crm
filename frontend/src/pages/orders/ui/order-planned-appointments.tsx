@@ -332,6 +332,24 @@ export function OrderPlannedAppointments({
   // confirms (owner 2026-11-28: «этот чекбокс что означает?»).
   const [confirmOneId, setConfirmOneId] = useState<string | null>(null);
   const confirmOne = (appointments ?? []).find((item) => item.id === confirmOneId) ?? null;
+  // «×» on a visit in the grid: cancel it after a question (owner 2026-11-30).
+  const [cancelOneId, setCancelOneId] = useState<string | null>(null);
+  const cancelOne = (appointments ?? []).find((item) => item.id === cancelOneId) ?? null;
+  const cancelVisit = async (id: string) => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    setConfirming([id]);
+    setActionError(null);
+    try {
+      await updateAppointmentStatus(id, "cancelled");
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : String(reason));
+    }
+    confirmingRef.current = false;
+    setConfirming(null);
+    if (onChanged) onChanged();
+    else setReleaseNonce((value) => value + 1);
+  };
   const confirmingRef = useRef(false);
   const confirmVisits = async (ids: string[]) => {
     setConfirmAllOpen(false);
@@ -591,6 +609,7 @@ export function OrderPlannedAppointments({
             plannedVisitIds={planning ? plannedVisitIds : undefined}
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}
+            onCancelVisit={setCancelOneId}
             onAddNonMedical={onAddNonMedical}
             reloadNonce={reloadNonce}
           />
@@ -612,6 +631,26 @@ export function OrderPlannedAppointments({
               const id = confirmOneId;
               setConfirmOneId(null);
               if (id) void confirmVisits([id]);
+            }}
+          />
+        ) : null}
+        {gridShown ? (
+          <DirtyDismissConfirmDialog
+            open={cancelOne !== null}
+            title={tx("Отменить приём?", "Termin absagen?")}
+            message={
+              cancelOne
+                ? `${[plannedDayLabel(cancelOne.date, lang), plannedTimeLabel(cancelOne), cancelOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Отменён».", "Der Termin erhält den Status „Abgesagt“.")}`
+                : ""
+            }
+            cancelLabel={tx("Назад", "Zurück")}
+            confirmLabel={tx("Отменить приём", "Termin absagen")}
+            confirmDisabled={confirming !== null}
+            onCancel={() => setCancelOneId(null)}
+            onConfirm={() => {
+              const id = cancelOneId;
+              setCancelOneId(null);
+              if (id) void cancelVisit(id);
             }}
           />
         ) : null}
