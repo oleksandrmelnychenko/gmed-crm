@@ -88,6 +88,7 @@ export function PatientPortalHeaderActions({
 
   const [activatedPortalAccount, setActivatedPortalAccount] =
     useState<PortalAccountActivationResponse | null>(null);
+  const [portalClosed, setPortalClosed] = useState(false);
   const [loadedPackages, setLoadedPackages] = useState<
     PatientServicePackageItem[] | null
   >(null);
@@ -272,20 +273,35 @@ export function PatientPortalHeaderActions({
           variant="outline"
           size="sm"
           data-testid="patient-header-portal-active"
-          className="h-8 max-w-64 shrink-0 gap-1.5 rounded-lg border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+          data-portal-closed={portalClosed ? "true" : undefined}
+          className={
+            portalClosed
+              ? "h-8 max-w-64 shrink-0 gap-1.5 rounded-lg border-amber-300 bg-amber-50 px-2.5 text-xs text-amber-900 hover:border-amber-400 hover:bg-amber-100 hover:text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+              : "h-8 max-w-64 shrink-0 gap-1.5 rounded-lg border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+          }
           onClick={openPortalAccountActivation}
           title={tx("Редактировать аккаунт портала", "Patientenkonto bearbeiten")}
         >
-          <CheckCircle2 className="size-3.5 shrink-0" />
+          {portalClosed ? (
+            <LockKeyhole className="size-3.5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="size-3.5 shrink-0" />
+          )}
           <span className="truncate">
-            {tx("Портал активен", "Portal aktiv")}
+            {portalClosed
+              ? tx("Портал закрыт", "Portal geschlossen")
+              : tx("Портал активен", "Portal aktiv")}
             {portalAccountEmail ? ` · ${portalAccountEmail}` : ""}
           </span>
         </Button>
       ) : null}
 
       {showClosureControl ? (
-        <PatientPortalClosureControl patientId={patientId} lang={lang} />
+        <PatientPortalClosureControl
+          patientId={patientId}
+          lang={lang}
+          onClosedChange={setPortalClosed}
+        />
       ) : null}
 
       {showActivateButton ? (

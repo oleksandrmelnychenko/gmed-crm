@@ -26,9 +26,11 @@ import {
 export function PatientPortalClosureControl({
   patientId,
   lang,
+  onClosedChange,
 }: {
   patientId: string;
   lang: Lang;
+  onClosedChange?: (closed: boolean) => void;
 }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -55,6 +57,11 @@ export function PatientPortalClosureControl({
       cancelled = true;
     };
   }, [patientId]);
+
+  const closed = closure?.closed ?? false;
+  useEffect(() => {
+    onClosedChange?.(closed);
+  }, [closed, onClosedChange]);
 
   const items = useMemo(() => closure?.items ?? [], [closure]);
   const groups = useMemo(() => groupPortalClosureItems(items), [items]);
@@ -88,16 +95,33 @@ export function PatientPortalClosureControl({
     }
   }
 
-  function openDialog() {
+  async function openDialog() {
     setError("");
-    setHidden(new Set(items.map(portalClosureItemKey)));
-    setDialogOpen(true);
+    setBusy(true);
+    try {
+      // What the portal shows right now, not at page load.
+      const fresh = await apiFetch<PortalClosureState>(
+        `/patients/${patientId}/portal-closure`,
+        { forceFresh: true },
+      );
+      setClosure(fresh);
+      setHidden(new Set((fresh.items ?? []).map(portalClosureItemKey)));
+      setDialogOpen(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : tx("Не удалось загрузить.", "Laden fehlgeschlagen."),
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   function onToggle(checked: boolean) {
     if (busy) return;
     if (checked) {
-      openDialog();
+      void openDialog();
     } else {
       void save(false, []);
     }
