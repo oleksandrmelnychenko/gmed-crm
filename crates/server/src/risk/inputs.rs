@@ -556,8 +556,7 @@ async fn pending_cabinet(
         })
     });
     let staff_waits = staff_after_send && staff_answers_wait(conn, lead_id, row, inputs).await?;
-    let by_staff =
-        |key: &str| !staff_waits && markers.get(key).is_some_and(|marker| staff_marker(marker));
+    let by_staff = |key: &str| !staff_waits && markers.get(key).is_some_and(staff_marker);
     let unsent = |key: &str| {
         markers
             .get(key)
@@ -624,7 +623,7 @@ async fn pending_cabinet(
     let questions_by_waiting_staff = staff_waits
         && markers
             .get("representative_questions")
-            .is_some_and(|marker| staff_marker(marker));
+            .is_some_and(staff_marker);
     let questions_unsent = !by_staff("representative_questions")
         && after(questions_at, follow_up_sent_at)
         && (questions_by_waiting_staff
