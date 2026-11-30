@@ -5967,6 +5967,19 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
         .execute(pool)
         .await
         .unwrap();
+    // QA 2026-11-30: the cabinet's sign-in e-mail made the conversion fail
+    // (500, `portal_login_emails_one_subject`). It stays on the lead.
+    sqlx::query(
+        r#"INSERT INTO portal_login_emails
+               (lead_id, user_id, recipient, language, status, provider_message_id, sent_by)
+           VALUES ($1, $2, 'atomic-login@example.com', 'de', 'sent', 'qa-atomic-login', $3)"#,
+    )
+    .bind(lead_id)
+    .bind(portal_user)
+    .bind(app.patient_manager_id)
+    .execute(pool)
+    .await
+    .unwrap();
     // The signed DSGVO consent is released to the patient; the ID scan stays internal.
     sqlx::query(
         "UPDATE documents SET visibility = 'patient_visible' WHERE lead_id = $1 AND compliance_kind = 'dsgvo'",
@@ -6037,6 +6050,14 @@ async fn ready_lead_conversion_atomically_transfers_onboarding_artifacts() {
     .await;
     assert_eq!(status, StatusCode::OK, "{converted}");
     let patient_id = Uuid::parse_str(converted["patient_id"].as_str().unwrap()).unwrap();
+    let login_emails: (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE lead_id = $1), count(*) FILTER (WHERE patient_id IS NOT NULL) FROM portal_login_emails WHERE lead_id = $1",
+    )
+    .bind(lead_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(login_emails, (1, 0));
 
     let patient: ConvertedPatientRow = sqlx::query_as(
         r#"SELECT first_name, last_name, nationality, residence_country, languages,

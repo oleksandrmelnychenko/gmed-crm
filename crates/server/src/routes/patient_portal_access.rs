@@ -541,14 +541,9 @@ async fn link_converted_request_login(
     .execute(&mut *tx)
     .await
     .map_err(|error| internal(error, patient_id, "link request consents"))?;
-    sqlx::query(
-        "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
-    )
-    .bind(lead_id)
-    .bind(patient_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|error| internal(error, patient_id, "link request login emails"))?;
+    // The sign-in e-mails stay on the lead: a row names one subject
+    // (`portal_login_emails_one_subject`), and the patient's readers and the
+    // erasure reach them through the converted lead.
     audit::write_in_transaction(
         &mut tx,
         &audit::domain_event(

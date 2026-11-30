@@ -974,13 +974,9 @@ pub async fn link_to_patient_in_tx(
     .bind(patient_id)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
-    )
-    .bind(lead_id)
-    .bind(patient_id)
-    .execute(&mut **tx)
-    .await?;
+    // The sign-in e-mails stay on the lead: a row names one subject
+    // (`portal_login_emails_one_subject`), and the patient's readers and the
+    // erasure reach them through the converted lead.
     share_released_documents_in_tx(tx, patient_id, assigned_by).await?;
     Ok(())
 }

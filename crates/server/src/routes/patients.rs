@@ -8276,20 +8276,9 @@ async fn activate_patient_portal_account(
                 "Failed to activate patient account",
             )
         })?;
-        sqlx::query(
-            "UPDATE portal_login_emails SET patient_id = $2 WHERE lead_id = $1 AND patient_id IS NULL",
-        )
-        .bind(lead_id)
-        .bind(patient_uuid)
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, patient_id = %patient_uuid, %lead_id, "link converted lead login emails");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to activate patient account",
-            )
-        })?;
+        // The sign-in e-mails stay on the lead: a row names one subject
+        // (`portal_login_emails_one_subject`), and the patient's readers and the
+        // erasure reach them through the converted lead.
         audit::write_in_transaction(
             &mut tx,
             &audit::domain_event(
