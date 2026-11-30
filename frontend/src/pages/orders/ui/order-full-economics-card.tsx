@@ -1,4 +1,5 @@
-import { Activity, ClipboardList, LoaderCircle, Wallet } from "lucide-react";
+import { Activity, ClipboardList, Info, LoaderCircle, Wallet } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { Banner } from "@/components/ui-shell";
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -128,11 +129,12 @@ export function OrderFullEconomicsCard({
               orderEconomics.actual.billed_to_patient_gross,
               orderEconomics.actual.final_invoice_issued,
             ) > 0 ? (
-              <p className="text-xs text-muted-foreground" data-testid="order-not-yet-billed">
+              <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
+                <Info aria-hidden="true" className="size-3.5 shrink-0" />
                 {de
                   ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`
                   : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`}
-              </p>
+              </StatusChip>
             ) : null}
 
             <OrderConciergeSales

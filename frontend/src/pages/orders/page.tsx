@@ -73,7 +73,9 @@ import {
   X,
   type LucideIcon,
   Pencil,
+  Info,
 } from "lucide-react";
+import { StatusChip } from "@/components/ui/status-chip";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -4801,11 +4803,12 @@ function useOrdersPageContent() {
                             orderEconomics.actual.billed_to_patient_gross,
                             orderEconomics.actual.final_invoice_issued,
                           ) > 0 ? (
-                            <p className="text-xs text-muted-foreground" data-testid="order-not-yet-billed">
+                            <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
+                              <Info aria-hidden="true" className="size-3.5 shrink-0" />
                               {lang === "de"
                                 ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`
                                 : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`}
-                            </p>
+                            </StatusChip>
                           ) : null}
                           <OrderConciergeSales economics={orderEconomics} lang={lang} formatMoney={formatOptionalMoney} />
 
