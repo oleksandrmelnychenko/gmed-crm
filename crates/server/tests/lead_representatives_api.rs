@@ -4036,6 +4036,102 @@ async fn cabinet_sole_custody_waits_while_the_other_parent_pays() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Owner 2026-11-30: «Опекун» drops the second parent's place in the form
+/// like «Один родитель» does, so it waits as well while that parent pays or
+/// receives the invoices, by staff and in the cabinet. Nothing of a refused
+/// change stays; once the roles moved, the change stands.
+#[tokio::test]
+async fn guardian_custody_waits_while_the_parent_who_loses_the_place_pays() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pool = &app.suite.pool;
+    let pm = app.staff("patient_manager");
+    let stored_custody = |lead: Uuid| async move {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT custody FROM lead_gwg_declarations WHERE lead_id = $1",
+        )
+        .bind(lead)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .flatten()
+    };
+    let guardian = Some(json!({ "custody": "guardian" }));
+
+    // Staff: the father, second in the form, receives the invoices, then pays.
+    let (father, mother) = (Uuid::new_v4(), Uuid::new_v4());
+    let lead = minor_lead(
+        &app,
+        json!([
+            { "id": mother, "name": "Maria Becker", "relation": "mother",
+              "email": address("maria.staff-guardian") },
+            { "id": father, "name": "Jonas Becker", "relation": "father",
+              "email": address("jonas.staff-guardian") }
+        ]),
+    )
+    .await;
+    let path = format!("/api/v1/leads/{lead}/representation");
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &pm, guardian.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "custody_change_payer_role", "{body}");
+    assert_eq!(body["contact_id"], json!(father), "{body}");
+    assert_eq!(body["role"], "invoice_recipient", "{body}");
+    assert_ne!(stored_custody(lead).await.as_deref(), Some("guardian"));
+    let (status, body) = set_billing_role(router, &pm, lead, father, false, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &pm, guardian.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["role"], "payer", "{body}");
+    assert_ne!(stored_custody(lead).await.as_deref(), Some("guardian"));
+    // The mother keeps her place: she pays and receives the invoices.
+    let (status, body) = set_billing_role(router, &pm, lead, mother, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &pm, guardian.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_custody(lead).await.as_deref(), Some("guardian"));
+
+    // Cabinet: the mother states «Опекун» while the father pays.
+    let (father, mother) = (Uuid::new_v4(), Uuid::new_v4());
+    let lead = minor_lead(
+        &app,
+        json!([
+            { "id": mother, "name": "Maria Becker", "relation": "mother",
+              "email": address("maria.cabinet-guardian") },
+            { "id": father, "name": "Jonas Becker", "relation": "father",
+              "email": address("jonas.cabinet-guardian") }
+        ]),
+    )
+    .await;
+    let (_, login) = guardian_login(&app, lead, mother).await;
+    give_inquiry_consent(router, lead, &login).await;
+    let (status, body) = set_billing_role(router, &pm, lead, father, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = format!("/api/v1/me/lead-requests/{lead}/representation");
+    let (status, body) = json_request(router, "POST", &path, &login, guardian.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "custody_change_payer_role", "{body}");
+    assert_eq!(body["contact_id"], json!(father), "{body}");
+    assert_ne!(stored_custody(lead).await.as_deref(), Some("guardian"));
+    let father_on_file: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM leads, jsonb_array_elements(trusted_contacts) contact
+                        WHERE leads.id = $1 AND contact->>'id' = $2)",
+    )
+    .bind(lead)
+    .bind(father.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(father_on_file, "the refused change removes nobody");
+
+    let (status, body) = set_billing_role(router, &pm, lead, mother, true, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(router, "POST", &path, &login, guardian).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_custody(lead).await.as_deref(), Some("guardian"));
+}
+
 /// QA 2026-11-03, F2: a parent's cabinet tab read while that parent received
 /// the invoices; staff then named the other parent. The tab's next save is
 /// refused, never written onto the other parent's recipient row.

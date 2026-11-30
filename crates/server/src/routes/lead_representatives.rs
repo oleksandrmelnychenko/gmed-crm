@@ -3362,17 +3362,17 @@ pub(crate) async fn update_my_representation(
         return request_response(&state, lead_id, auth.user_id, kind, StatusCode::OK).await;
     }
 
-    // "One parent alone" leaves the other parent's billing roles to GMED: the
-    // parent who loses the custody must not keep them (owner 2026-11-30).
-    let billing_before =
-        if fields.contains(&"custody") && next.custody.as_deref() == Some(CUSTODY_SOLE_PARENT) {
-            match BillingRolesBefore::load(&mut tx, lead_id, representation).await {
-                Ok(roles) => roles,
-                Err(error) => return intake::internal(error, "load billing roles"),
-            }
-        } else {
-            None
-        };
+    // A custody change ("one parent alone", "guardian") leaves the billing
+    // roles to GMED: a parent who loses the place in the form must not keep
+    // them (owner 2026-11-30).
+    let billing_before = if fields.contains(&"custody") {
+        match BillingRolesBefore::load(&mut tx, lead_id, representation).await {
+            Ok(roles) => roles,
+            Err(error) => return intake::internal(error, "load billing roles"),
+        }
+    } else {
+        None
+    };
     let mut staged = StagedFiles::default();
     let mut contacts = loaded.contacts.clone();
     let mut invalidated = Vec::new();
@@ -4587,9 +4587,9 @@ async fn publish_staff_change(state: &AppState, lead_id: Uuid, user_id: Uuid) {
     .await;
 }
 
-/// Refusal of "one parent alone" while the parent who loses the custody pays
-/// or receives the invoices (owner 2026-11-30): another payer or invoice
-/// recipient is named first.
+/// Refusal of a custody change ("one parent alone", "guardian") while a
+/// parent who loses the place in the form pays or receives the invoices
+/// (owner 2026-11-30): another payer or invoice recipient is named first.
 pub(crate) const CUSTODY_CHANGE_PAYER_ROLE: &str = "custody_change_payer_role";
 
 /// The parents who pay or receive the invoices before a custody change, and
@@ -4774,9 +4774,10 @@ pub(crate) async fn set_lead_custody(
     };
     let changed = previous != custody || next_custodian != previous_custodian;
     let confirmed = !changed && custody.is_some() && !loaded.custody_set_by_staff;
-    // The billing roles before "one parent alone": the parent who loses the
-    // custody must not keep paying or receiving the invoices (owner 2026-11-30).
-    let billing_before = if changed && custody.as_deref() == Some(CUSTODY_SOLE_PARENT) {
+    // The billing roles before a custody change ("one parent alone",
+    // "guardian"): a parent who loses the place in the form must not keep
+    // paying or receiving the invoices (owner 2026-11-30).
+    let billing_before = if changed {
         match BillingRolesBefore::load(&mut tx, lead_id, &loaded.representation).await {
             Ok(roles) => roles,
             Err(error) => return intake::internal(error, "load billing roles"),
