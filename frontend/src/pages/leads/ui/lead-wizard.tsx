@@ -70,6 +70,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  PictureInPicture2,
   ContactRound,
   Download,
   Eye,
@@ -128,6 +129,7 @@ import {
   BookOpenText,
 } from "lucide-react";
 import { ZoomableImage } from "./wizard/zoomable-image";
+import { FloatingDocumentViewer } from "./wizard/floating-document-viewer";
 import { rememberPreviewList, takePreviewList } from "./wizard/document-preview-list";
 
 import { AdminSectionTitle, AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
@@ -4066,6 +4068,8 @@ export function LeadWizard({
   const [documentPreviewError, setDocumentPreviewError] = useState("");
   // The documents the preview pages through: the list it was opened from.
   const [previewList, setPreviewList] = useState<readonly DocumentItem[] | null>(null);
+  // The preview as a movable window over the wizard (owner 2026-11-30).
+  const [previewDetached, setPreviewDetached] = useState(false);
   // The person whose document data a refused signature names: the banner
   // leads straight to that person's document form (DEV 2026-10-22).
   const [documentPreviewJump, setDocumentPreviewJump] = useState<string | null>(null);
@@ -13405,6 +13409,30 @@ ${serviceCommentLines.join("\n")}`
             </div>
           </footer>
         ) : error ? <div role="alert" className="shrink-0 border-t border-border p-4"><Banner tone="error">{error}</Banner></div> : null}
+        {documentPreview && previewDetached ? (
+          <FloatingDocumentViewer
+            title={documentPreview.title}
+            page={previewPage}
+            busy={isBusy}
+            onPage={pagePreview}
+            onDock={() => setPreviewDetached(false)}
+            onClose={() => { setPreviewDetached(false); replaceDocumentPreview(null); }}
+            tx={tx}
+          >
+            {documentPreview.kind === "image" ? (
+              <ZoomableImage key={documentPreview.url} src={documentPreview.url} alt={documentPreview.title} tx={tx} />
+            ) : documentPreview.kind === "pdf" ? (
+              <SignatureDocumentPreview documentId={documentPreview.id} onReady={ignoreDocumentPreviewReady} />
+            ) : (
+              <iframe
+                title={documentPreview.title}
+                src={documentPreview.url}
+                sandbox={documentPreviewSandbox(documentPreview.contentType)}
+                className="m-3 min-h-0 flex-1 border border-border bg-white"
+              />
+            )}
+          </FloatingDocumentViewer>
+        ) : null}
       </DialogContent>
       </Dialog>
       {/* The AML form opened from another step: the payer's funds part still reaches its slot. */}
@@ -14364,7 +14392,7 @@ ${serviceCommentLines.join("\n")}`
         </DialogContent>
       </Dialog>
       <Dialog
-        open={Boolean(documentPreview)}
+        open={Boolean(documentPreview) && !previewDetached}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) replaceDocumentPreview(null);
         }}
@@ -14400,6 +14428,17 @@ ${serviceCommentLines.join("\n")}`
                       </Button>
                     </div>
                   ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    title={tx("Открепить окно", "Fenster lösen")}
+                    aria-label={tx("Открепить окно", "Fenster lösen")}
+                    data-testid="lead-document-preview-detach"
+                    onClick={() => setPreviewDetached(true)}
+                  >
+                    <PictureInPicture2 aria-hidden="true" className="size-3.5" />
+                  </Button>
                   {documentPreview.kind === "pdf" ? (
                     <Button
                       type="button"
