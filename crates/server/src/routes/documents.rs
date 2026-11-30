@@ -1521,6 +1521,9 @@ struct PatientUploadPreset {
     is_medical: bool,
 }
 
+/// `default_status`: a patient document nobody signs (no signature frames,
+/// e.g. the Terminbestätigung) is active at once and can be released; one
+/// that needs a signature stays a draft until it is signed (owner 2026-11-30).
 const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
     DocumentTemplateDefinition {
         id: "free_text_document",
@@ -1544,7 +1547,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "treatment_plan",
         category: "treatment_plan",
         default_auto_name: "Untersuchungsplan",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",
@@ -1565,7 +1568,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "medication_summary",
         category: "medication_summary",
         default_auto_name: "Medikamentenübersicht",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",
@@ -1604,7 +1607,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "visa_invitation",
         category: "visa_invitation_letter",
         default_auto_name: "Einladungsschreiben (Visum)",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",
@@ -1709,7 +1712,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "cost_estimate",
         category: "finance_cost_estimate",
         default_auto_name: "Vorläufige Kostenkalkulation",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",
@@ -1724,7 +1727,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "appointment_confirmation",
         category: "administrative_appointment_confirmation",
         default_auto_name: "Terminbestätigung",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",
@@ -1769,7 +1772,7 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         art: "privacy_information",
         category: "consent",
         default_auto_name: "Informationsblatt zum Datenschutz",
-        default_status: "draft",
+        default_status: "active",
         default_visibility: "patient_visible",
         mime_type: "application/pdf",
         file_extension: "pdf",

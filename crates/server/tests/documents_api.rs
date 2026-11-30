@@ -6987,6 +6987,132 @@ async fn appointment_confirmation_auto_generates_doc_id() {
     );
 }
 
+/// Owner 2026-11-30: a generated patient document nobody signs (the
+/// Terminbestätigung) starts active and is released to the portal at once; a
+/// real draft is still refused, and a document to sign still starts a draft.
+#[tokio::test]
+async fn unsigned_generated_document_starts_active_and_is_released_at_once() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("unsigned-doc-active");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let portal_user = seed_user(&pool, &format!("{tag}-portal"), "patient").await;
+    seed_patient_assignment(&pool, patient_id, portal_user, admin_id).await;
+    let confirmation = |status: Option<&str>| {
+        let mut body = json!({
+            "template_id": "appointment_confirmation",
+            "patient_id": patient_id,
+            "language": "de",
+            "bindings": {
+                "period_from": "2025-11-17",
+                "clinics": [{ "name": "Klinik München", "address": "Musterstr. 1, München" }]
+            }
+        });
+        if let Some(status) = status {
+            body["status"] = json!(status);
+        }
+        body
+    };
+
+    let (status, catalog) = json_request(
+        &app,
+        "GET",
+        "/api/v1/documents/templates",
+        &admin_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let default_status = |id: &str| {
+        catalog["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .map(|item| item["default_status"].clone())
+    };
+    assert_eq!(
+        default_status("appointment_confirmation"),
+        Some(json!("active"))
+    );
+    assert_eq!(default_status("framework_contract"), Some(json!("draft")));
+    assert_eq!(
+        default_status("confidentiality_release"),
+        Some(json!("draft"))
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(confirmation(None)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let document_id = body["id"].as_str().unwrap().to_string();
+    let stored: String = sqlx::query_scalar("SELECT status FROM documents WHERE id = $1::uuid")
+        .bind(&document_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "active");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{document_id}/portal-release"),
+        &admin_bearer,
+        Some(json!({ "requires_confirmation": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A draft staff ask for stays unreleasable.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(confirmation(Some("draft"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let draft_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{draft_id}/portal-release"),
+        &admin_bearer,
+        Some(json!({ "requires_confirmation": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // The Schweigepflichtsentbindung is signed: a draft until then.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(json!({
+            "template_id": "confidentiality_release",
+            "patient_id": patient_id,
+            "language": "de",
+            "bindings": { "party_sign_place": "Berlin" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let signed_id = body["id"].as_str().unwrap().to_string();
+    let stored: String = sqlx::query_scalar("SELECT status FROM documents WHERE id = $1::uuid")
+        .bind(&signed_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "draft");
+}
+
 #[tokio::test]
 async fn appointment_confirmation_extracts_passport_bindings_for_edit_prefill() {
     let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
@@ -7632,6 +7758,32 @@ async fn ceo_can_generate_every_builtin_document_template_as_pdf() {
             "{}",
             case.template_id
         );
+        // Owner 2026-11-30: a patient document with signature frames is a
+        // draft until signed; one nobody signs is active at once.
+        if detail_body["visibility"] == "patient_visible" {
+            let signed: bool = sqlx::query_scalar(
+                "SELECT COALESCE(generated_bindings ? '_signature_anchors', false) FROM documents WHERE id = $1",
+            )
+            .bind(document_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let signed_template = matches!(
+                case.template_id,
+                "framework_contract"
+                    | "single_order"
+                    | "order_cost_estimate"
+                    | "consent_data_release_child"
+                    | "consent_data_release_single"
+            );
+            assert_eq!(signed, signed_template, "{}", case.template_id);
+            assert_eq!(
+                detail_body["status"],
+                if signed { "draft" } else { "active" },
+                "{} (signature frames: {signed})",
+                case.template_id
+            );
+        }
 
         let (status, bytes) = bytes_request(
             &app,
