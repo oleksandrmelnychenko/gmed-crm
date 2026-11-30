@@ -6,6 +6,7 @@ import {
   CalendarRange,
   Check,
   CheckCircle2,
+  CircleAlert,
   Eye,
   FileText,
   Languages,
@@ -22,6 +23,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { SectionHeading } from "@/components/ui/section-heading";
+import { StatusChip } from "@/components/ui/status-chip";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
@@ -561,16 +563,18 @@ export function OrderPlanningWorkspace({
                     <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">{step.title}</span>
                   </div>
-                  <div
-                    className={cn(
-                      "mt-0.5 truncate text-[11px] font-medium",
-                      step.ready
-                        ? "text-muted-foreground"
-                        : "text-amber-700 dark:text-amber-400",
-                    )}
+                  <StatusChip
+                    tone={step.ready ? "success" : "warning"}
+                    data-testid={`order-planning-step-status-${step.key}`}
+                    className="mt-1 py-0 text-[11px] leading-[18px] [&>svg]:size-3"
                   >
-                    {step.badge}
-                  </div>
+                    {step.ready ? (
+                      <Check aria-hidden="true" />
+                    ) : (
+                      <CircleAlert aria-hidden="true" />
+                    )}
+                    <span className="truncate">{step.badge}</span>
+                  </StatusChip>
                 </div>
               </div>
             </button>
