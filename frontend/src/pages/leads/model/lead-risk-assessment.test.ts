@@ -12,6 +12,7 @@ import {
   riskCanRestart,
   riskCanWithdraw,
   riskDecisionErrorText,
+  riskCauseLabel,
   riskDisplayedScore,
   riskEventLabel,
   riskGateErrorText,
@@ -257,6 +258,22 @@ describe("the risk assessment of a lead (staff)", () => {
     expect(riskEventLabel(event("hit_decision"), de)).toBe("Auslöser zurückgenommen (falsch positiv)");
     expect(riskEventLabel(event("cabinet"), de)).toBe("Auslöser zurückgenommen (Voraussetzung entfallen)");
     expect(riskEventLabel(event("staff"), ru)).toBe("Триггер снят (условие больше не выполняется)");
+  });
+
+  it("names staff's send for the client, not the patient (QA 2026-11-30)", () => {
+    const sent = (actorStaff: boolean) => ({
+      id: "e2", at: null, kind: "follow_up_answered", level: 1, points: 0,
+      cause: "cabinet", actor_name: "Paula Managerin", actor_staff: actorStaff, status: null,
+    });
+    expect(riskEventLabel(sent(true), ru)).toBe("Сотрудник отправил доп. сведения за клиента");
+    expect(riskEventLabel(sent(false), ru)).toBe("Пациент отправил доп. сведения");
+    expect(riskCauseLabel("cabinet", ru, true)).toBe("сотрудник за клиента");
+    expect(riskCauseLabel("cabinet", ru)).toBe("кабинет пациента");
+    const normalized = normalizeLeadRiskAssessment({
+      lead_id: "l1", started_at: "2026-11-30T10:00:00Z", follow_up_answered_by_staff: true, history: [sent(true)],
+    });
+    expect(normalized?.follow_up_answered_by_staff).toBe(true);
+    expect(normalized?.history[0]?.actor_staff).toBe(true);
   });
 
   it("explains the server's decision errors", () => {

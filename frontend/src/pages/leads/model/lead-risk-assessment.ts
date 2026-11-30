@@ -150,6 +150,8 @@ export type RiskHistoryEvent = {
   /** `cabinet`, `staff`, `payer_link`, `screening`, `hit_decision`, `gate`, `read`, `config`. */
   cause: string | null;
   actor_name: string | null;
+  /** A staff member acted (a send for the client goes through the cabinet's route). */
+  actor_staff?: boolean;
   /** The status after a `status` event, when the server sends it. */
   status: string | null;
 };
@@ -184,6 +186,8 @@ export type LeadRiskAssessment = RiskScore & {
   blocks: RiskBlockState[];
   requested_blocks: string[];
   follow_up_answered_at: string | null;
+  /** Staff sent the last follow-up for the client («Отправить за клиента»). */
+  follow_up_answered_by_staff?: boolean;
   /** When staff last requested cabinet blocks the lead has not sent again; null on an older server. */
   follow_up_requested_at: string | null;
   review_notice: boolean;
@@ -336,6 +340,7 @@ function normalizeEvent(value: unknown, index: number): RiskHistoryEvent | null 
     points: numberOrNull(raw.points),
     cause: text(raw.cause),
     actor_name: text(raw.actor_name),
+    actor_staff: raw.actor_staff === true,
     status: text(raw.status),
   };
 }
@@ -404,6 +409,7 @@ export function normalizeLeadRiskAssessment(value: unknown): LeadRiskAssessment 
     blocks: normalizeBlocks(raw.blocks),
     requested_blocks: letters(raw.requested_blocks),
     follow_up_answered_at: text(raw.follow_up_answered_at),
+    follow_up_answered_by_staff: raw.follow_up_answered_by_staff === true,
     follow_up_requested_at: text(raw.follow_up_requested_at),
     review_notice: raw.review_notice === true,
     uncounted_parents: normalizeUncountedParents(raw.uncounted_parents),
@@ -789,7 +795,9 @@ export function riskEventLabel(event: RiskHistoryEvent, tx: Tx): string {
     case "raised":
       return tx("Риск повышен", "Risiko erhöht");
     case "follow_up_answered":
-      return tx("Пациент отправил доп. сведения", "Ergänzende Angaben gesendet");
+      return event.actor_staff
+        ? tx("Сотрудник отправил доп. сведения за клиента", "Ergänzende Angaben für den Kunden gesendet")
+        : tx("Пациент отправил доп. сведения", "Ergänzende Angaben gesendet");
     case "trigger_withdrawn":
       // T16 after a false-positive decision (or set by an open hit before 2026-10-11); T12 once a valid
       // identity document is on file, T13 once nobody but the parents acts for the lead (owner 2026-10-10, 2026-11-02).
@@ -805,10 +813,13 @@ export function riskEventLabel(event: RiskHistoryEvent, tx: Tx): string {
   }
 }
 
-export function riskCauseLabel(cause: string | null, tx: Tx): string {
+export function riskCauseLabel(cause: string | null, tx: Tx, actorStaff = false): string {
   switch (cause) {
     case "cabinet":
-      return tx("кабинет пациента", "Patientenportal");
+      // Staff's «Отправить за клиента» goes through the cabinet's route.
+      return actorStaff
+        ? tx("сотрудник за клиента", "Mitarbeiter für den Kunden")
+        : tx("кабинет пациента", "Patientenportal");
     case "staff":
       return tx("сотрудник", "Mitarbeiter");
     case "payer_link":

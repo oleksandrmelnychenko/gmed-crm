@@ -548,7 +548,9 @@ export function LeadRiskAssessmentPanel({
             {started && assessment.follow_up_answered_at ? (
               <StatusChip tone="info" data-testid="lead-risk-follow-up-answered">
                 <CalendarDays />
-                {tx("Пациент отправил сведения", "Angaben gesendet am")} {formatAppDateTime(assessment.follow_up_answered_at)}
+                {assessment.follow_up_answered_by_staff
+                  ? tx("Сотрудник отправил сведения за клиента", "Für den Kunden gesendet am")
+                  : tx("Пациент отправил сведения", "Angaben gesendet am")} {formatAppDateTime(assessment.follow_up_answered_at)}
               </StatusChip>
             ) : null}
           </div>
@@ -667,7 +669,7 @@ export function LeadRiskAssessmentPanel({
                         <StatusChip tone="info"><CalendarDays aria-hidden="true" /><time dateTime={event.at ?? undefined}>{formatAppDateTime(event.at) || "—"}</time></StatusChip>
                         {event.level ? <StatusChip tone={riskLevelTone(event.level)}>{riskLevelLabel(event.level, tx)}</StatusChip> : null}
                         {event.points !== null ? <StatusChip className="text-foreground">{event.points} {tx("б.", "P.")}</StatusChip> : null}
-                        {event.cause ? <StatusChip className="text-foreground">{riskCauseLabel(event.cause, tx)}</StatusChip> : null}
+                        {event.cause ? <StatusChip className="text-foreground">{riskCauseLabel(event.cause, tx, event.actor_staff)}</StatusChip> : null}
                         {event.actor_name ? <StatusChip className="text-foreground"><UserRound aria-hidden="true" />{event.actor_name}</StatusChip> : null}
                       </div>
                     </li>

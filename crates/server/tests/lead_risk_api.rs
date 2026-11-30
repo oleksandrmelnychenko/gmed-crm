@@ -1248,6 +1248,11 @@ async fn the_cabinet_sees_neutral_follow_up_blocks_only() {
     .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert!(sent["follow_up"]["answered_at"].is_string(), "{sent}");
+    // The client sent it: no staff send for the client.
+    assert_eq!(
+        assessment(&app, lead_id).await["follow_up_answered_by_staff"],
+        false
+    );
     // The answers of the blocks (birth data, legal questions, own economic
     // interest) went with them: none marks the base form as changed after
     // the submit (live check 2026-10-24: block B's answers asked to send the
@@ -2299,6 +2304,18 @@ async fn staff_answers_in_the_client_form_count_once_sent_for_the_client() {
     let (status, sent) = send_again().await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert!(sent["follow_up"]["answered_at"].is_string(), "{sent}");
+    // The risk block says staff sent it for the client (QA 2026-11-30, S3).
+    let staff = assessment(&app, lead_id).await;
+    assert_eq!(staff["follow_up_answered_by_staff"], true, "{staff}");
+    let answered = staff["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|event| event["kind"] == "follow_up_answered")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(answered["actor_staff"], true, "{answered}");
     answer_as_staff(json!({
         "pep_self": true, "pep_office": "Abgeordneter", "pep_country": "UA",
         "pep_period": "2018 bis 2022", "pep_wealth_origin": "Gehalt",

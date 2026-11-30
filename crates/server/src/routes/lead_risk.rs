@@ -262,7 +262,8 @@ async fn decisions_json(conn: &mut PgConnection, lead_id: Uuid) -> Result<Vec<Va
 async fn history_json(conn: &mut PgConnection, lead_id: Uuid) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT e.at, e.kind, e.level, e.points, e.patient_points, e.payer_points, e.triggers,
-                  e.status, e.cause, e.actor, u.name AS actor_name
+                  e.status, e.cause, e.actor, u.name AS actor_name,
+                  u.role <> 'patient' AS actor_staff
            FROM lead_risk_events e
            LEFT JOIN users u ON u.id = e.actor
            WHERE e.lead_id = $1
@@ -286,6 +287,9 @@ async fn history_json(conn: &mut PgConnection, lead_id: Uuid) -> Result<Vec<Valu
                 "cause": row.try_get::<String, _>("cause").ok(),
                 "actor": row.try_get::<Option<Uuid>, _>("actor").ok().flatten(),
                 "actor_name": row.try_get::<Option<String>, _>("actor_name").ok().flatten(),
+                // Staff sent the client's answers for the client («Отправить
+                // за клиента»), although through the cabinet's route.
+                "actor_staff": row.try_get::<Option<bool>, _>("actor_staff").ok().flatten(),
             })
         })
         .collect())
@@ -412,6 +416,12 @@ async fn assessment_json(
         // again (QA 2026-10-24, C-8); `follow_up_requested_at` dates that
         // request, so "requested" and "answered" are told by the later one.
         "follow_up_answered_at": stored.as_ref().and_then(|assessment| assessment.follow_up_answered_at),
+        // Whether staff sent the last follow-up for the client.
+        "follow_up_answered_by_staff": history
+            .iter()
+            .rev()
+            .find(|event| event["kind"] == "follow_up_answered")
+            .is_some_and(|event| event["actor_staff"] == json!(true)),
         "follow_up_requested_at": follow_up_requested_at,
         "review_notice": review_notice,
         "preview": preview,
