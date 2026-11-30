@@ -299,7 +299,7 @@ export function OrderCommandHeader({
           >
             {subjectInitials || <ClipboardList className="size-4" />}
           </div>
-          <div className="min-w-[180px] flex-1 sm:min-w-[220px]">
+          <div data-testid="order-header-name" className="min-w-[180px] flex-1 sm:min-w-[220px] lg:min-w-[20rem]">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h1
                 className="min-w-0 max-w-full break-words text-xl font-semibold leading-tight tracking-tight text-foreground"
