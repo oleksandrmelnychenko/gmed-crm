@@ -31934,15 +31934,16 @@ fn build_lead_self_disclosure_pdf(
                 .unwrap_or_else(|| "____________________".to_string()),
         ]
     };
-    // The last sentence is the owner's text of 2026-10-26.
+    // The last sentence is the owner's text of 2026-10-26. The funds sentence
+    // is the one the client confirms in the cabinet (QA 2026-11-30, C-2).
     let declaration = if betreuer.is_some() {
-        "Ich versichere als rechtliche/r Betreuer/in der oben bezeichneten Person, dass die Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
+        "Ich versichere als rechtliche/r Betreuer/in der oben bezeichneten Person, dass die Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
     } else if !minor {
-        "Ich versichere, dass meine Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
+        "Ich versichere, dass meine Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
     } else if signers.len() > 1 {
-        "Wir versichern als gesetzliche Vertreter, dass unsere Angaben richtig und vollständig sind. Änderungen teilen wir der GMED unverzüglich mit. Uns ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
+        "Wir versichern als gesetzliche Vertreter, dass unsere Angaben richtig und vollständig sind. Änderungen teilen wir der GMED unverzüglich mit. Wir bestätigen, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Uns ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
     } else {
-        "Ich versichere als gesetzliche/r Vertreter/in, dass meine Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
+        "Ich versichere als gesetzliche/r Vertreter/in, dass meine Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit. Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden, wenn die Angaben nicht oder nur unzureichend gemacht werden."
     };
     // The heading, the declaration and the signatures stay on one page: the
     // signature line never stands alone on the last page (QA 2026-10-12).
@@ -45837,6 +45838,8 @@ mod tests {
             "7. Auskunft an Dritte",
             "8. Versicherung",
             "Ich versichere, dass meine Angaben richtig und vollständig sind. Änderungen teile ich der GMED unverzüglich mit.",
+            // The funds sentence the client confirms in the cabinet (QA 2026-11-30, C-2).
+            "Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen.",
             "Mir ist bekannt, dass GMED – Agentur für Patientenbetreuung berechtigt ist, die Zusammenarbeit abzulehnen oder zu beenden",
             "Anna Maria Muster",
             "Unterschrift Patient/in",
@@ -45990,6 +45993,7 @@ mod tests {
             "Herkunft der Mittel Ersparnisse",
             "Ersparnisse der Familie",
             "Ich versichere als gesetzliche/r Vertreter/in, dass meine Angaben richtig und vollständig sind.",
+            "Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen.",
             "Unterschrift gesetzl. Vertreter/in",
             "[x] Nein, nur wir als Eltern.",
             super::THIRD_PARTY_DISCLOSURE_INTRO_PARENTS,
@@ -46185,6 +46189,40 @@ mod tests {
         let joint = text_of(&minor("joint", "Elternteil"));
         assert!(joint.contains("Daten unseres Kindes"), "{joint}");
         assert!(!joint.contains("meines Kindes"), "{joint}");
+        // Every signer confirms the origin of the funds as the client does in
+        // the cabinet (QA 2026-11-30, C-2).
+        for text in [&ward, &sole, &joint] {
+            assert!(
+                text.contains("Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen.")
+                    || text.contains("Wir bestätigen, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen."),
+                "{text}"
+            );
+        }
+        // Two guardians (Vormünder) sign together: «Wir».
+        let both = super::LeadSelfDisclosure {
+            acting_persons: vec![
+                super::LeadDisclosurePerson {
+                    role: "Vormund",
+                    name: "Greta Vormund".to_string(),
+                    ..Default::default()
+                },
+                super::LeadDisclosurePerson {
+                    role: "Vormund",
+                    name: "Hans Vormund".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..minor("guardian", "Vormund")
+        };
+        let both = text_of(&both);
+        assert!(
+            both.contains("Wir versichern als gesetzliche Vertreter"),
+            "{both}"
+        );
+        assert!(
+            both.contains("Wir bestätigen, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen. Uns ist bekannt"),
+            "{both}"
+        );
 
         // An adult under rechtliche Betreuung: the Betreuer signs.
         let betreut = super::LeadSelfDisclosure {
@@ -46217,6 +46255,10 @@ mod tests {
             text.contains(
                 "Ich versichere als rechtliche/r Betreuer/in der oben bezeichneten Person"
             ),
+            "{text}"
+        );
+        assert!(
+            text.contains("Ich bestätige, dass die für die Bezahlung verwendeten Mittel nicht aus strafbaren Handlungen stammen."),
             "{text}"
         );
         assert!(
