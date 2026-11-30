@@ -1079,6 +1079,33 @@ WHERE l.portal_submitted_at IS NOT NULL
 ORDER BY pu.created_at DESC
 LIMIT 60;
 
+-- [INFO] The risk assessment of the I08 / I09 leads: whether a follow-up is
+-- still open for the lead to send (status, level, requested blocks, stored
+-- triggers as key:subject:points:active - no personal data).
+SELECT 'I10_lead_changed_since_submit_assessment' AS check_id, l.id AS lead,
+       a.status, a.level, a.points, a.started_at IS NOT NULL AS started, a.requested_blocks,
+       a.follow_up_answered_at, a.config_version, a.updated_at,
+       (SELECT string_agg(concat_ws(':', t ->> 'key', t ->> 'subject', t ->> 'points', t ->> 'active'), ', ')
+        FROM jsonb_array_elements(a.triggers) t) AS triggers,
+       (SELECT string_agg(concat_ws(':', d.decision, array_to_string(d.blocks, ''), d.decided_at::text), ', ' ORDER BY d.decided_at)
+        FROM lead_risk_decisions d WHERE d.lead_id = l.id) AS decisions,
+       (SELECT string_agg(concat_ws(':', e.kind, e.status, e.cause, e.at::text), ', ' ORDER BY e.at)
+        FROM lead_risk_events e WHERE e.lead_id = l.id) AS events
+FROM leads l
+LEFT JOIN lead_risk_assessments a ON a.lead_id = l.id
+WHERE l.portal_submitted_at IS NOT NULL
+  AND l.qualification_status <> 'deleted'
+  AND l.converted_patient_id IS NULL
+  AND EXISTS (
+      SELECT 1
+      FROM jsonb_each(CASE WHEN jsonb_typeof(l.portal_field_updates) = 'object'
+                           THEN l.portal_field_updates ELSE '{}'::jsonb END) AS field(name, entry)
+      WHERE field.name <> 'trusted_persons'
+        AND COALESCE(field.entry ->> 'kind', '') <> 'staff'
+        AND NOT COALESCE((field.entry ->> 'sent_with_save')::boolean, false)
+        AND (field.entry ->> 'at')::timestamptz > GREATEST(l.portal_submitted_at, a.follow_up_answered_at))
+LIMIT 20;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
