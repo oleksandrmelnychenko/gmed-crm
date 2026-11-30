@@ -444,6 +444,7 @@ import {
   updateLeadServiceSelection,
   useLeadLabels,
 } from "@/pages/leads/model/leads-model";
+import { contractStartEditable } from "@/pages/leads/model/lead-contract-start";
 
 import {
   LeadWizardDocumentMetadata,
@@ -766,6 +767,14 @@ type CommercialDocumentKind =
   | "single_order"
   | "order_cost_estimate"
   | "cost_estimate";
+
+/** The documents issued again when the contract start date changes (owner 2026-11-30). */
+const CONTRACT_START_DOCUMENTS: readonly CommercialDocumentKind[] = [
+  "framework_contract",
+  "single_order",
+  "order_cost_estimate",
+  "cost_estimate",
+];
 
 type AutosaveSnapshot = {
   draft: Draft;
@@ -7936,6 +7945,29 @@ ${serviceCommentLines.join("\n")}`
     }
   }
 
+  // The start date of a contract that is not signed yet is changed in the
+  // contract itself, and the documents already made for it are issued again
+  // as new versions (owner 2026-11-30); the server keeps the status.
+  async function saveContractStart(target: ContractItem, value: string) {
+    if (!value || value === target.valid_from) return;
+    setBusy("contract-valid-from");
+    setError("");
+    let saved = false;
+    try {
+      const updated = await updateContractStatus(target.id, { status: target.status, valid_from: value });
+      setContracts((current) => current.map((item) => (item.id === target.id ? { ...item, ...updated } : item)));
+      saved = true;
+    } catch (nextError) {
+      setError(errorText(nextError, tx));
+    } finally {
+      setBusy(null);
+    }
+    if (!saved) return;
+    for (const kind of CONTRACT_START_DOCUMENTS) {
+      if (commercialDocuments[kind].length > 0) await generateCommercialDocument(kind);
+    }
+  }
+
   async function signContract(documentId: string, fromPreview = false) {
     setBusy("sign-" + documentId);
     setError("");
@@ -12004,8 +12036,11 @@ ${serviceCommentLines.join("\n")}`
                           required
                           className={inputClass}
                           value={contract ? contract.valid_from ?? "" : draft.contractValidFrom}
-                          disabled={isBusy || Boolean(contract)}
-                          onChange={(event) => patch("contractValidFrom", event.target.value)}
+                          disabled={isBusy || !contractStartEditable(contract)}
+                          onChange={(event) => {
+                            if (contract) void saveContractStart(contract, event.target.value);
+                            else patch("contractValidFrom", event.target.value);
+                          }}
                         />
                       </Field>
                       <Field
