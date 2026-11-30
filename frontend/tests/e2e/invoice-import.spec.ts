@@ -35,7 +35,7 @@ const vatRateLabel = /^(Ставка НДС|Umsatzsteuersatz)$/;
 const invoice = { schema_version: "1.0", requires_review: true, extraction_complete: true, warnings: [], text: "Synthetic invoice R-42",
   fields: { supplier_name: "Testklinik", external_invoice_number: "R-42", invoice_date: "2026-09-01", due_date: "2026-09-15", amount_net: "100.00", amount_vat: "19.00", amount_gross: "119.00", currency: "EUR" } };
 
-async function prepare(page: Page, options: { pdf?: string; scope?: "company" | "patient_order"; xml?: string; parserFails?: boolean; saveFailsOnce?: boolean; delayedParse?: Promise<void>; parserTexts?: string[]; preview?: Partial<InvoiceImportPreview> } = {}) {
+async function prepare(page: Page, options: { pdf?: string; scope?: "company" | "patient_order"; xml?: string; parserFails?: boolean; saveFailsOnce?: boolean; delayedParse?: Promise<void>; parserTexts?: string[]; preview?: Partial<InvoiceImportPreview>; orderServices?: Array<Record<string, unknown>> } = {}) {
   const writes: Array<Record<string, unknown>> = [];
   const uploads: string[] = [];
   const discards: string[] = [];
@@ -59,6 +59,7 @@ async function prepare(page: Page, options: { pdf?: string; scope?: "company" | 
       { id: orderB, order_number: "O-102", patient_id: patientB, patient_name: "Boris Beta", patient_pid: "PT-102" },
     ];
     if (path === "/invoices") body = { items: [], total: 0, page: 1, per_page: 25, total_pages: 1 };
+    if (path === `/orders/${orderA}` && options.orderServices) body = { id: orderA, order_number: "O-101", patient_id: patientA, leistungen: options.orderServices };
     if (path === "/invoices/import-preview") {
       expect(route.request().headers()["content-type"]).toBe(options.pdf ? "application/pdf" : options.xml ? "application/xml" : "image/png");
       await options.delayedParse;
@@ -592,6 +593,27 @@ test("review links corrected invoice and original to selected patient, retry reu
   expect(uploads[0]).toContain(orderB);
   expect(writes).toHaveLength(2);
   expect(writes[1]).toMatchObject({ patient_id: patientB, source_document_id: documentId, external_invoice_number: "R-42-checked", amount_gross: 119, amount_net: 100, amount_vat: 19, currency: "EUR", status: "received", paid_by: "unpaid" });
+});
+
+test("a supplier invoice of an order is linked to the pass-through service it pays (QA E-3)", async ({ page }) => {
+  const passThrough = "00000000-0000-0000-0000-000000000501";
+  const { dialog, writes } = await prepare(page, { orderServices: [
+    { id: passThrough, description: "Laboruntersuchung Klinik", status: "planned", is_cost_passthrough: true, quantity: 1, unit_price: 119 },
+    { id: "00000000-0000-0000-0000-000000000502", description: "Concierge-Begleitung", status: "planned", is_cost_passthrough: false, quantity: 2, unit_price: 240 },
+    { id: "00000000-0000-0000-0000-000000000503", description: "Storniertes Labor", status: "cancelled", is_cost_passthrough: true, quantity: 1, unit_price: 50 },
+  ] });
+  await selectClient(page, "Alpha", "O-101");
+  const service = dialog.getByRole("combobox", { name: /^(Услуга заказа|Leistung des Auftrags)$/ });
+  await service.click();
+  // Only services a supplier cost can belong to: no own service, no cancelled one.
+  await expect(page.getByRole("option", { name: "Concierge-Begleitung" })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "Storniertes Labor" })).toHaveCount(0);
+  await page.getByRole("option", { name: "Laboruntersuchung Klinik" }).click();
+  await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
+  await dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ patient_id: patientA, order_leistung_id: passThrough });
 });
 
 test("manual review stays available when parser is unavailable, including mobile", async ({ page }) => {

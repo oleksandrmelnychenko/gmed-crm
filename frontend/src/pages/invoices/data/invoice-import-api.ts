@@ -63,12 +63,16 @@ export function confirmCompanyInvoiceImport(
 
 export function confirmInvoiceImport(
   documentId: string, patientId: string, orderId: string, fields: InvoiceImportFields, notes: string,
-  providerId?: string,
+  providerId?: string, orderServiceId?: string,
 ) {
   const path = orderId ? `/orders/${orderId}/external-invoices` : `/patients/${patientId}/external-invoices`;
   return apiFetch<{ id: string }>(path, {
     method: "POST", body: JSON.stringify({
       patient_id: patientId, source_document_id: documentId,
+      // The order service the supplier cost belongs to: a cost of a service
+      // billed to the patient is GMED's cost only, never a second patient
+      // receivable (owner 2026-09-25 #10, QA E-3 2026-11-30).
+      order_leistung_id: (orderId && orderServiceId) || null,
       provider_id: providerId || null, supplier_name: fields.supplier_name.trim() || null,
       external_invoice_number: fields.external_invoice_number.trim(),
       invoice_date: fields.invoice_date || null, due_date: fields.due_date || null,

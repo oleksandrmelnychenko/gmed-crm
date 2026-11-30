@@ -20,6 +20,9 @@ import { XmlInvoiceOriginal } from "./xml-invoice-original";
 import { StructuredInvoiceDetails } from "./structured-invoice-details";
 import { InvoiceSupplierField, type InvoiceSupplierProvider } from "./invoice-supplier-field";
 import { InvoiceImportAmounts } from "./invoice-import-amounts";
+import { fetchOrder } from "@/pages/orders/data/order-api";
+import { supplierInvoiceServiceOptions } from "@/pages/orders/model/order-model";
+import type { Leistung } from "@/pages/orders/model/types";
 import { defaultInvoiceVatCalculation, invoiceVatRate, validInvoiceVatRate } from "../model/import-amounts";
 
 type Props = {
@@ -41,6 +44,9 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   // null allows OCR matching; an empty string is an explicit manual clear.
   const [manualPatientId, setManualPatientId] = useState<string | null>(initialPatientId || orders.find((order) => order.id === initialOrderId)?.patient_id || null);
   const [orderId, setOrderId] = useState(initialOrderId);
+  // The order service the supplier cost belongs to (QA E-3 2026-11-30).
+  const [orderServiceId, setOrderServiceId] = useState("");
+  const [orderServices, setOrderServices] = useState<{ orderId: string; services: Leistung[] } | null>(null);
   const [fields, setFields] = useState(blankImportFields);
   const [vatCalculation, setVatCalculation] = useState(defaultInvoiceVatCalculation);
   const [systemSupplier, setSystemSupplier] = useState(false);
@@ -80,6 +86,15 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     };
   }, []);
 
+  useEffect(() => {
+    if (scope !== "patient_order" || !orderId) return;
+    let active = true;
+    fetchOrder(orderId)
+      .then((order) => { if (active) setOrderServices({ orderId, services: Array.isArray(order?.leistungen) ? order.leistungen : [] }); })
+      .catch(() => { if (active) setOrderServices({ orderId, services: [] }); });
+    return () => { active = false; };
+  }, [scope, orderId]);
+
   const patientMatch = useMemo(() => preview ? preview.structured
     ? matchInvoiceRecipient(preview.recipient?.name, patients) : matchInvoicePatient(preview.text, patients) : null, [preview, patients]);
   const patientId = manualPatientId ?? patientMatch?.patientId ?? "";
@@ -91,6 +106,10 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const selectedPatient = patients.find((patient) => patient.id === patientId);
   const patientOrders = orders.filter((order) => order.patient_id === patientId);
   const selectedOrder = patientOrders.find((order) => order.id === orderId);
+  const serviceOptions = scope === "patient_order" && selectedOrder && orderServices?.orderId === orderId
+    ? supplierInvoiceServiceOptions(orderServices.services)
+    : [];
+  const linkedOrderServiceId = serviceOptions.some((service) => service.id === orderServiceId) ? orderServiceId : "";
   const supplierRequired = scope === "company" || !orderId;
   const totalsValid = importTotalsMatch(fields);
   const contextReady = scope === "company"
@@ -228,7 +247,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       }
       const created = scope === "company"
         ? await confirmCompanyInvoiceImport(sourceId, fields, notes, systemSupplier ? supplierProvider?.id : undefined)
-        : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined);
+        : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined, linkedOrderServiceId);
       uncommittedDocumentId.current = "";
       if (mounted.current) setDocumentId("");
       onCreated({ id: created.id, scope, orderId: scope === "patient_order" ? orderId || undefined : undefined });
@@ -366,11 +385,15 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
                   <option value="">{tx("Найти клиента по имени или ID", "Patient nach Name oder ID suchen")}</option>
                   {patients.map((patient) => <option key={patient.id} value={patient.id}>{[patient.last_name, patient.first_name, patient.patient_id].filter(Boolean).join(" · ")}</option>)}
                 </NativeComboboxSelect></Field>
-                <Field label={tx("Заказ клиента (необязательно)", "Auftrag des Patienten (optional)")}><NativeComboboxSelect aria-label={tx("Заказ клиента", "Auftrag des Patienten")} value={orderId} disabled={!patientId || saving || Boolean(documentId)} onChange={(event) => { setOrderId(event.target.value); setConfirmed(false); }}>
+                <Field label={tx("Заказ клиента (необязательно)", "Auftrag des Patienten (optional)")}><NativeComboboxSelect aria-label={tx("Заказ клиента", "Auftrag des Patienten")} value={orderId} disabled={!patientId || saving || Boolean(documentId)} onChange={(event) => { setOrderId(event.target.value); setOrderServiceId(""); setConfirmed(false); }}>
                   <option value="">{tx("Без заказа", "Ohne Auftrag")}</option>
                   {orderId && !selectedOrder ? <option value={orderId} disabled>{tx("Заказ недоступен", "Auftrag nicht verfügbar")}</option> : null}
                   {patientOrders.map((order) => <option key={order.id} value={order.id}>{order.order_number}</option>)}
                 </NativeComboboxSelect></Field>
+                {serviceOptions.length > 0 ? <Field label={tx("Услуга заказа", "Leistung des Auftrags")}><NativeComboboxSelect aria-label={tx("Услуга заказа", "Leistung des Auftrags")} value={linkedOrderServiceId} disabled={saving} onChange={(event) => { setOrderServiceId(event.target.value); setConfirmed(false); }}>
+                  <option value="">{tx("Услуга не привязана", "Keine Leistung zugeordnet")}</option>
+                  {serviceOptions.map((service) => <option key={service.id} value={service.id}>{service.description}</option>)}
+                </NativeComboboxSelect></Field> : null}
                 {patientId && !orderId ? <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
                   <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">{tx("Без заказа", "Ohne Auftrag")}</Badge>
                   <p>{tx("Инвойс будет виден в «Счета → Входящие» и «Баланс компании → Поставщики» с привязкой к клиенту. В экономику заказов он не включается.", "Die Rechnung erscheint unter „Rechnungen → Eingangsrechnungen“ und „Unternehmenssaldo → Lieferanten“ mit Patientenzuordnung. Sie wird keinem Auftrag wirtschaftlich zugerechnet.")}</p>
