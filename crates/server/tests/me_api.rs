@@ -2281,6 +2281,33 @@ async fn portal_counts(app: &axum::Router, bearer: &str) -> Vec<(&'static str, u
     seen
 }
 
+/// The other portal reads the closed cabinet filters; each answers 200.
+async fn portal_reads(app: &axum::Router, bearer: &str) -> Value {
+    let mut seen = serde_json::Map::new();
+    for path in [
+        "/api/v1/me/clinical",
+        "/api/v1/me/account-statement",
+        "/api/v1/me/next-actions",
+        "/api/v1/me/document-alerts",
+        "/api/v1/me/documents/uploads",
+        "/api/v1/me/translation-requests",
+        "/api/v1/me/appointment-requests",
+        "/api/v1/me/concierge-services",
+        "/api/v1/me/followup-milestones",
+        "/api/v1/messages/allowed-peers",
+        "/api/v1/messages/unread-total",
+        "/api/v1/notifications/unread-count",
+    ] {
+        let (status, body) = json_request(app, "GET", path, bearer, None).await;
+        // A record without clinical data answers 404 open and closed alike.
+        if !(path == "/api/v1/me/clinical" && status == StatusCode::NOT_FOUND) {
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        }
+        seen.insert(path.to_string(), body);
+    }
+    Value::Object(seen)
+}
+
 /// Owner decision 2026-11-30: staff close the patient cabinet. The portal
 /// login then sees none of the patient's documents, invoices, tariffs,
 /// visits, recommendations, conversations or notifications — except the
@@ -2296,7 +2323,8 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     let login = seed_user(&pool, &tag, "patient").await;
     let manager = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
     let sales = seed_user(&pool, &format!("{tag}-sales"), "sales").await;
-    for user in [login, manager] {
+    let concierge = seed_user(&pool, &format!("{tag}-cc"), "concierge").await;
+    for user in [login, manager, concierge] {
         seed_patient_assignment(&pool, patient_id, user, admin_id).await;
     }
     let patient_bearer = auth_header_for(login, "patient");
@@ -2336,6 +2364,7 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .await
     .unwrap();
     seed_chat_message(&pool, manager, login, "Hallo").await;
+    seed_chat_message(&pool, concierge, login, "Guten Tag").await;
     sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, patient_id)
            VALUES ($1, 'document_shared', 'Neues Dokument', 'Neues Dokument', $2)"#,
@@ -2352,6 +2381,22 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
         assert!(*count > 0, "open cabinet shows {path}: {body}");
     }
     assert_eq!(open[0].1, 2, "{}", open[0].2);
+    assert_eq!(open[5].1, 2, "{}", open[5].2);
+    let open_reads = portal_reads(&app, &patient_bearer).await;
+    assert!(
+        open_reads["/api/v1/me/account-statement"]
+            .to_string()
+            .contains(&format!("INV-{tag}")),
+        "{}",
+        open_reads["/api/v1/me/account-statement"]
+    );
+    assert!(
+        open_reads["/api/v1/me/next-actions"]["total"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(open_reads["/api/v1/notifications/unread-count"]["count"], 1);
 
     // Only the CEO and patient managers switch it.
     let closure_path = format!("/api/v1/patients/{patient_id}/portal-closure");
@@ -2434,6 +2479,76 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
         assert_eq!(*count, 0, "closed cabinet hides {path}: {body}");
     }
     assert_eq!(closed[5].1, 1, "kept conversation: {}", closed[5].2);
+    assert_eq!(
+        closed[5].2[0]["user_id"],
+        manager.to_string(),
+        "{}",
+        closed[5].2
+    );
+    // The other reads answer with their normal empty states.
+    let closed_reads = portal_reads(&app, &patient_bearer).await;
+    assert!(
+        !closed_reads["/api/v1/me/account-statement"]
+            .to_string()
+            .contains(&format!("INV-{tag}")),
+        "{}",
+        closed_reads["/api/v1/me/account-statement"]
+    );
+    assert_eq!(closed_reads["/api/v1/me/next-actions"]["total"], 0);
+    assert_eq!(
+        closed_reads["/api/v1/notifications/unread-count"]["count"],
+        0
+    );
+    assert_eq!(
+        closed_reads["/api/v1/me/document-alerts"]["missing_count"],
+        0
+    );
+    let peers = ids_of(&closed_reads["/api/v1/messages/allowed-peers"]);
+    assert_eq!(peers, vec![manager.to_string()]);
+    let clinical = &closed_reads["/api/v1/me/clinical"];
+    if clinical.is_object() && clinical.get("diagnoses").is_some() {
+        assert_eq!(clinical["patient"], Value::Null, "{clinical}");
+    }
+    for path in [
+        format!("/api/v1/messages/{concierge}"),
+        format!("/api/v1/messages/{concierge}?limit=1"),
+    ] {
+        let (status, body) = json_request(&app, "GET", &path, &patient_bearer, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/messages/{concierge}"),
+        &patient_bearer,
+        Some(json!({ "message": "Hallo?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/messages/read-all",
+        &patient_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let concierge_unread: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM direct_messages WHERE from_user = $1 AND to_user = $2 AND NOT is_read",
+    )
+    .bind(concierge)
+    .bind(login)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        concierge_unread, 1,
+        "a hidden conversation is not marked read"
+    );
+    // A portal login reads no closure state, not even its own.
+    let (status, _) = json_request(&app, "GET", &closure_path, &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
         closed[6].1, 0,
         "notifications of the patient: {}",

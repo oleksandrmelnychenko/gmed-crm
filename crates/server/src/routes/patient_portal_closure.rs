@@ -458,9 +458,11 @@ async fn get_portal_closure(
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
 ) -> Response {
-    if !super::patients::has_patient_access(&state, &auth, patient_id)
-        .await
-        .unwrap_or(false)
+    // Staff only: a portal login is assigned to its patient too.
+    if auth.role == Role::Patient
+        || !super::patients::has_patient_access(&state, &auth, patient_id)
+            .await
+            .unwrap_or(false)
     {
         return coded(
             StatusCode::FORBIDDEN,

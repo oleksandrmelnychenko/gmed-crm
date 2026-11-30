@@ -518,6 +518,24 @@ async fn list_my_document_alerts(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    // A cabinet staff closed (owner decision 2026-11-30) says nothing about
+    // the patient's document pack: the state of a patient without rules.
+    match crate::routes::patient_portal_closure::gate_for(&state, patient_id).await {
+        Ok(gate) if gate.is_closed() => {
+            return Json(serde_json::json!({
+                "configured_rule_count": 0,
+                "document_pack_complete": true,
+                "stored_document_pack_complete": true,
+                "out_of_sync": false,
+                "required_documents": [],
+                "missing_documents": [],
+                "missing_count": 0,
+            }))
+            .into_response();
+        }
+        Ok(_) => {}
+        Err(resp) => return resp,
+    }
 
     let summary = match load_patient_document_alerts_summary(&state, patient_id).await {
         Ok(summary) => summary,
