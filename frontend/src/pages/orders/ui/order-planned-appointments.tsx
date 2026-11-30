@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Stethoscope, CalendarDays, Check, Clock3, Info, LayoutGrid, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Stethoscope, CalendarDays, Check, Clock3, EyeOff, Info, LayoutGrid, LoaderCircle, Pencil, Plus, TriangleAlert, X } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { buttonVariants } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-m
 import {
   groupAppointmentsByDay,
   groupAppointmentsByDoctor,
+  groupAppointmentsForDoctorView,
   isShownToPatient,
   planningDoctorsFromCareTeam,
   plannedDayLabel,
@@ -34,6 +35,10 @@ import { OrderVisitPlanner, type PlannerWorkType } from "./order-visit-planner";
 import { appDateKey } from "@/lib/app-time-zone";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { formatCount } from "@/lib/i18n/plural";
+import { cn } from "@/lib/utils";
+
+// The appointment page's editor: loaded once a visit is edited.
+const OrderVisitEditSheet = lazy(() => import("./order-visit-edit-sheet"));
 
 type OrderPlannedAppointmentsProps = {
   orderId: string;
@@ -63,9 +68,16 @@ type OrderPlannedAppointmentsProps = {
   onPortalStateChange?: (state: { unreleased: number; pendingDrafts: number }) => void;
   /** Opens inline creation of a non-medical appointment right inside the order. */
   onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
+  /** Opens a non-medical visit of the order in its own form, to change it. */
+  onEditNonMedical?: (appointmentId: string) => void;
+  /** The order's programme start (`date_from`): the grid opens there while it has no visit. */
+  programStart?: string | null;
 };
 
 type GroupBy = "grid" | "day" | "doctor";
+
+const rowIconButtonClassName =
+  "inline-flex size-6 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 type PlanReleaseButtonProps = {
   count: number;
@@ -198,8 +210,9 @@ export function HiddenFromPatientMarker({ lang }: { lang: string }) {
   return (
     <span
       data-testid="order-planned-appointment-hidden"
-      className="rounded-full border border-border/70 px-1.5 py-px text-[11px] font-medium text-muted-foreground"
+      className="inline-flex items-center gap-1 rounded-full border border-border/70 px-1.5 py-px text-[10px] font-medium text-muted-foreground"
     >
+      <EyeOff aria-hidden="true" className="size-3" />
       {lang === "de" ? "für Patienten nicht sichtbar" : "не видно пациенту"}
     </span>
   );
@@ -224,6 +237,8 @@ export function OrderPlannedAppointments({
   showReleaseButton = true,
   onPortalStateChange,
   onAddNonMedical,
+  onEditNonMedical,
+  programStart = null,
 }: OrderPlannedAppointmentsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -335,6 +350,26 @@ export function OrderPlannedAppointments({
   // «×» on a visit in the grid: cancel it after a question (owner 2026-11-30).
   const [cancelOneId, setCancelOneId] = useState<string | null>(null);
   const cancelOne = (appointments ?? []).find((item) => item.id === cancelOneId) ?? null;
+  // The pencil (grid card or list row) edits the visit right here instead of
+  // sending the planner to the calendar (owner 2026-11-30: «чому РЕДІРЕКТ?»).
+  const [editId, setEditId] = useState<string | null>(null);
+  const editableVisitIds = useMemo(
+    () =>
+      new Set(
+        (appointments ?? [])
+          .filter((item) => !item.is_blocked && item.status !== "completed" && item.status !== "cancelled")
+          .map((item) => item.id),
+      ),
+    [appointments],
+  );
+  const handleEditSaved = (notice: string) => {
+    setEditId(null);
+    setEntryNotice(notice);
+    if (onChanged) onChanged();
+    else setReleaseNonce((value) => value + 1);
+  };
+  // One add row open at a time, from its group's «+ Приём».
+  const [openEntryKey, setOpenEntryKey] = useState<string | null>(null);
   const cancelVisit = async (id: string) => {
     if (confirmingRef.current) return;
     confirmingRef.current = true;
@@ -386,17 +421,22 @@ export function OrderPlannedAppointments({
   const [requestedSpecialties, setRequestedSpecialties] = useState<{
     leadId: string;
     codes: string[];
+    programDateFrom: string | null;
   } | null>(null);
   useEffect(() => {
     if (!leadId || !(planning || drafting)) return;
     let cancelled = false;
-    apiFetch<{ requested_specialties?: unknown }>(`/leads/${leadId}`)
+    apiFetch<{ requested_specialties?: unknown; program_date_from?: unknown }>(`/leads/${leadId}`)
       .then((lead) => {
         if (cancelled) return;
         const codes = Array.isArray(lead?.requested_specialties)
           ? lead.requested_specialties.filter((code): code is string => typeof code === "string")
           : [];
-        setRequestedSpecialties({ leadId, codes });
+        const programDateFrom =
+          typeof lead?.program_date_from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(lead.program_date_from)
+            ? lead.program_date_from
+            : null;
+        setRequestedSpecialties({ leadId, codes, programDateFrom });
       })
       .catch(() => {
         // The picker then starts on every specialization.
@@ -436,6 +476,10 @@ export function OrderPlannedAppointments({
       ];
     });
   }, [appointments, careTeam, extraDoctors, gridShown]);
+  // The programme's first day: the order's period, else the request's wish.
+  const programFirstDay =
+    programStart ||
+    (requestedSpecialties && requestedSpecialties.leadId === leadId ? requestedSpecialties.programDateFrom : null);
   const gridFirstDay = useMemo(() => {
     const today = appDateKey();
     const next = (appointments ?? [])
@@ -443,8 +487,11 @@ export function OrderPlannedAppointments({
       .filter((appointment) => appointment.status !== "cancelled" && appointmentLastDay(appointment) >= today)
       .map((appointment) => (appointment.date < today ? today : appointment.date))
       .sort()[0];
-    return next ?? today;
-  }, [appointments]);
+    if (next) return next;
+    // No visit yet: the week the programme starts, not today (DEV walkthrough 2026-11-30).
+    const planned = (appointments ?? []).some((appointment) => appointment.status !== "cancelled");
+    return !planned && programFirstDay && programFirstDay > today ? programFirstDay : today;
+  }, [appointments, programFirstDay]);
   const addDoctor = (doctor: PlanningDoctor) =>
     setAddedDoctors((current) => ({
       orderId,
@@ -454,7 +501,7 @@ export function OrderPlannedAppointments({
   const groups = useMemo(() => {
     if (!appointments || effectiveGroupBy === "grid") return [];
     if (effectiveGroupBy === "day") return groupAppointmentsByDay(appointments);
-    return groupAppointmentsByDoctor(
+    return groupAppointmentsForDoctorView(
       appointments,
       planning ? [...planningDoctorsFromCareTeam(careTeam ?? []), ...extraDoctors] : [],
     );
@@ -469,10 +516,12 @@ export function OrderPlannedAppointments({
 
   const groupTitle = (group: (typeof groups)[number]) => {
     if (group.date) return plannedDayLabel(group.date, lang);
-    return group.doctorName ?? group.providerName ?? tx("Без врача", "Ohne Arzt");
+    if (group.nonMedical) return tx("Немедицинские", "Nicht-medizinisch");
+    return group.doctorName ?? tx("Без врача", "Ohne Arzt");
   };
+  // The doctor's clinic; a visit without a doctor stands under its clinic.
   const groupHint = (group: (typeof groups)[number]) =>
-    group.doctorName ? group.providerName : null;
+    group.date || group.nonMedical ? null : group.providerName;
 
   return (
     <div data-testid="order-planned-appointments" className="rounded-lg border border-border bg-card p-3">
@@ -610,6 +659,9 @@ export function OrderPlannedAppointments({
             confirmingVisitIds={confirming}
             onConfirmVisit={setConfirmOneId}
             onCancelVisit={setCancelOneId}
+            editableVisitIds={planning ? editableVisitIds : undefined}
+            onEditNonMedical={onEditNonMedical}
+            onVisitUpdated={() => handleCreated("")}
             onAddNonMedical={onAddNonMedical}
             reloadNonce={reloadNonce}
           />
@@ -634,7 +686,7 @@ export function OrderPlannedAppointments({
             }}
           />
         ) : null}
-        {gridShown ? (
+        {planning ? (
           <DirtyDismissConfirmDialog
             open={cancelOne !== null}
             title={tx("Отменить приём?", "Termin absagen?")}
@@ -659,83 +711,144 @@ export function OrderPlannedAppointments({
             {tx("В плане ещё нет приёмов.", "Im Plan sind noch keine Termine.")}
           </p>
         ) : null}
-        {groups.map((group) => (
-          <section key={group.key}>
-            <h3 className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
-              <StatusChip tone="info">{group.date ? <CalendarDays aria-hidden="true" /> : null}{groupTitle(group)}</StatusChip>
-              {groupHint(group) ? (
-                <span className="font-normal text-muted-foreground">{groupHint(group)}</span>
+        {groups.map((group) => {
+          const entryOpen = openEntryKey === group.key;
+          const canAddHere = entriesShown && Boolean(patientId) && Boolean(group.providerId);
+          return (
+          <section key={group.key} data-testid="order-planned-appointments-group">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
+                <StatusChip tone={group.nonMedical ? "neutral" : "info"}>{group.date ? <CalendarDays aria-hidden="true" /> : null}{groupTitle(group)}</StatusChip>
+                {groupHint(group) ? (
+                  <span className="font-normal text-muted-foreground">{groupHint(group)}</span>
+                ) : null}
+              </h3>
+              {group.appointments.length > 0 ? (
+                <span className="text-xs tabular-nums text-muted-foreground">{group.appointments.length}</span>
               ) : null}
-            </h3>
-            <div className="mt-2 overflow-hidden rounded-lg border border-border/60 bg-card">
+              {canAddHere && !entryOpen ? (
+                <button
+                  type="button"
+                  data-testid="order-planned-appointments-add-visit"
+                  onClick={() => setOpenEntryKey(group.key)}
+                  className="ml-auto inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Plus aria-hidden="true" className="size-3.5" />
+                  {tx("Приём", "Termin")}
+                </button>
+              ) : null}
+            </div>
+            {group.appointments.length > 0 || (canAddHere && entryOpen) ? (
+            <div className="mt-1.5 overflow-hidden rounded-lg border border-border/60 bg-card">
             {group.appointments.length > 0 ? (
             <ul className="divide-y divide-border/60">
               {group.appointments.map((appointment) => {
                 const status = ORDER_APPOINTMENT_STATUS[appointment.status];
                 const time = plannedTimeLabel(appointment);
+                const meta = [
+                  effectiveGroupBy === "day" ? appointment.doctor_name : null,
+                  effectiveGroupBy === "day" || group.nonMedical ? appointment.provider_name : null,
+                  appointment.interpreter_name
+                    ? `${tx("Переводчик", "Dolmetscher")}: ${appointment.interpreter_name}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                const canConfirm = planning && appointment.status === "planned" && !appointment.is_blocked;
+                const canChange = planning && editableVisitIds.has(appointment.id);
                 return (
                   <li
                     key={appointment.id}
-                    className="grid items-start gap-2 px-3 py-2 text-[13px] sm:grid-cols-[minmax(0,1fr)_auto]"
+                    data-testid="order-planned-appointment"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-[13px]"
                   >
-                    <div className="min-w-0">
+                    {time || effectiveGroupBy !== "day" ? (
+                      <StatusChip tone="info" className="shrink-0 tabular-nums">
+                        <Clock3 aria-hidden="true" />
+                        {[effectiveGroupBy !== "day" ? plannedDayLabel(appointment.date, lang) : null, time]
+                          .filter(Boolean)
+                          .join(" ")}
+                      </StatusChip>
+                    ) : null}
+                    <span className="min-w-0 flex-1 truncate">
                       <StaffLink
                         to={`${appointmentsHref}&appointment=${encodeURIComponent(appointment.id)}`}
                         className="font-semibold text-foreground hover:underline"
                       >
                         {appointment.title}
                       </StaffLink>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                        {time ? <StatusChip tone="info" className="tabular-nums"><Clock3 aria-hidden="true" />{time}</StatusChip> : null}
-                        <span>{[
-                          effectiveGroupBy === "doctor" ? plannedDayLabel(appointment.date, lang) : null,
-                          effectiveGroupBy === "day" ? appointment.doctor_name : null,
-                          effectiveGroupBy === "day" ? appointment.provider_name : null,
-                          appointment.interpreter_name
-                            ? `${tx("Переводчик", "Dolmetscher")}: ${appointment.interpreter_name}`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}</span>
-                      </div>
-                      {appointment.outside_signed_quote ? (
-                        <OutsideQuoteWarning
-                          lang={lang}
-                          compact={outsideQuoteCount >= 2}
-                          onAdd={onAddToEstimate ? () => onAddToEstimate(appointment) : undefined}
-                        />
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                      {meta ? <span className="text-xs text-muted-foreground"> · {meta}</span> : null}
+                    </span>
+                    <span className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {isShownToPatient(appointment) ? null : (
                         <HiddenFromPatientMarker lang={lang} />
                       )}
                       <StatusBadge tone={status?.tone ?? "neutral"}>
                         {status ? (de ? status.de : status.ru) : appointment.status}
                       </StatusBadge>
-                      {planning && appointment.status === "planned" && !appointment.is_blocked ? (
+                      {canChange ? (
+                        <button
+                          type="button"
+                          data-testid="order-planned-appointment-edit"
+                          aria-label={tx("Изменить приём", "Termin bearbeiten")}
+                          title={tx("Изменить приём", "Termin bearbeiten")}
+                          disabled={confirming !== null}
+                          onClick={() =>
+                            appointment.appointment_type === "non_medical" && onEditNonMedical
+                              ? onEditNonMedical(appointment.id)
+                              : setEditId(appointment.id)
+                          }
+                          className={rowIconButtonClassName}
+                        >
+                          <Pencil aria-hidden="true" className="size-3.5" />
+                        </button>
+                      ) : null}
+                      {canConfirm ? (
                         <button
                           type="button"
                           data-testid="order-planned-appointment-confirm"
+                          aria-label={tx("Подтвердить", "Bestätigen")}
+                          title={tx("Подтвердить", "Bestätigen")}
                           disabled={confirming !== null}
                           onClick={() => void confirmVisits([appointment.id])}
-                          data-slot="button" data-variant="default" data-size="sm" className={buttonVariants({ variant: "default", size: "sm" })}
+                          className={cn(rowIconButtonClassName, "border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300")}
                         >
                           {confirming?.includes(appointment.id) ? (
                             <LoaderCircle className="size-3.5 animate-spin" />
                           ) : (
                             <Check aria-hidden="true" className="size-3.5" />
                           )}
-                          {tx("Подтвердить", "Bestätigen")}
                         </button>
                       ) : null}
-                    </div>
+                      {canChange ? (
+                        <button
+                          type="button"
+                          data-testid="order-planned-appointment-cancel"
+                          aria-label={tx("Отменить приём", "Termin absagen")}
+                          title={tx("Отменить приём", "Termin absagen")}
+                          disabled={confirming !== null}
+                          onClick={() => setCancelOneId(appointment.id)}
+                          className={cn(rowIconButtonClassName, "border-destructive/50 text-destructive hover:bg-destructive/10")}
+                        >
+                          <X aria-hidden="true" className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </span>
+                    {appointment.outside_signed_quote ? (
+                      <div className="basis-full">
+                        <OutsideQuoteWarning
+                          lang={lang}
+                          compact={outsideQuoteCount >= 2}
+                          onAdd={onAddToEstimate ? () => onAddToEstimate(appointment) : undefined}
+                        />
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}
             </ul>
             ) : null}
-            {entriesShown && patientId && group.providerId ? (
+            {canAddHere && entryOpen && patientId && group.providerId ? (
               <div className={group.appointments.length > 0 ? "border-t border-border/60" : undefined}>
                 <AppointmentEntryRow
                   key={`${orderId}:${group.key}`}
@@ -750,18 +863,37 @@ export function OrderPlannedAppointments({
                     doctorName: group.doctorName,
                   }}
                   onCreated={handleCreated}
+                  onCancel={() => setOpenEntryKey(null)}
                 />
               </div>
             ) : null}
             </div>
+            ) : null}
           </section>
-        ))}
+          );
+        })}
         {entriesShown ? (
           <PlanningDoctorPicker
             lang={lang}
             onAdd={addDoctor}
             preferredSpecialtyCodes={preferredSpecialtyCodes}
+            quiet
           />
+        ) : null}
+        {editId ? (
+          <Suspense fallback={null}>
+            <OrderVisitEditSheet
+              key={editId}
+              appointmentId={editId}
+              lang={lang}
+              onClose={() => setEditId(null)}
+              onSaved={handleEditSaved}
+              onError={(message) => {
+                setEditId(null);
+                setActionError(message);
+              }}
+            />
+          </Suspense>
         ) : null}
       </div>
     </div>

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupAppointmentsByDay,
   groupAppointmentsByDoctor,
+  groupAppointmentsForDoctorView,
   isShownToPatient,
   planningDoctorsFromCareTeam,
   plannedDayLabel,
@@ -61,6 +62,29 @@ describe("order planned appointments", () => {
       ["none"],
     ]);
     expect(groups[2]).toMatchObject({ doctorName: null, providerName: "Klinik A" });
+  });
+
+  it("keeps non-medical visits out of the doctor groups, in one group at the end", () => {
+    const groups = groupAppointmentsForDoctorView(
+      [
+        appointment("dinner", {
+          appointment_type: "non_medical", provider_id: "bar", provider_name: "Bar", time_start: "19:00",
+        }),
+        appointment("transfer", {
+          appointment_type: "non_medical", provider_id: "car", provider_name: "Cars", time_start: "08:00",
+        }),
+        appointment("visit", {
+          provider_id: "klinik", provider_name: "Klinik A", doctor_id: "weber", doctor_name: "Dr. Weber",
+        }),
+      ],
+      [{ providerId: "klinik", providerName: "Klinik A", doctorId: "weber", doctorName: "Dr. Weber" }],
+    );
+
+    expect(groups.map((group) => [group.doctorName, group.nonMedical ?? false])).toEqual([
+      ["Dr. Weber", false],
+      [null, true],
+    ]);
+    expect(groups[1].appointments.map((item) => item.id)).toEqual(["transfer", "dinner"]);
   });
 
   it("groups by doctor id and adds the planned doctors without a visit yet", () => {

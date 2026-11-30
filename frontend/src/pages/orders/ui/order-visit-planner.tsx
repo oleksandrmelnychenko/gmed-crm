@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type SetStateAction } from "react";
 import { Check, ChevronLeft, ChevronRight, ClipboardList, LoaderCircle, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -81,6 +81,16 @@ import {
   readStoredPlannerDrafts,
   writeStoredPlannerDrafts,
 } from "../model/order-visit-planner";
+import { useScheduleWarnings } from "@/pages/appointments/model/schedule-warnings";
+import type { AppointmentDetail } from "@/pages/appointments/model/types";
+
+import {
+  confirmationResetNotice,
+  draftFromVisit,
+  saveVisitUpdate,
+  visitDraftKey,
+  visitUpdatePayload,
+} from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
 import { PlanningDoctorPicker } from "./order-appointment-entry";
 
@@ -140,6 +150,15 @@ type OrderVisitPlannerProps = {
   onConfirmVisit?: (appointmentId: string) => void;
   /** «×» on a visit of this order: asks, then cancels it (owner 2026-11-30). */
   onCancelVisit?: (appointmentId: string) => void;
+  /**
+   * The order's visits that can still be changed: a click on the card opens
+   * it in the visit editor (owner 2026-11-30).
+   */
+  editableVisitIds?: ReadonlySet<string>;
+  /** A click on a non-medical visit: its own form, in edit mode. */
+  onEditNonMedical?: (appointmentId: string) => void;
+  /** A visit was changed in the editor: the plan reloads. */
+  onVisitUpdated?: () => void;
   /** Opens inline creation of a non-medical appointment for the clicked slot. */
   onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
   /** External reload trigger so inline-created visits appear on the grid immediately. */
@@ -158,6 +177,8 @@ type DragPayload = { kind: "draft"; key: string };
 type Popover =
   | { kind: "slot"; date: string; start: number }
   | { kind: "draft"; key: string; day?: string }
+  /** An existing visit of the order, in the same editor. */
+  | { kind: "visit"; id: string; day?: string }
   | null;
 
 function failuresOf(error: unknown): BatchFailure[] | null {
@@ -190,6 +211,9 @@ export function OrderVisitPlanner({
   confirmingVisitIds,
   onConfirmVisit,
   onCancelVisit,
+  editableVisitIds,
+  onEditNonMedical,
+  onVisitUpdated,
   onAddNonMedical,
   reloadNonce = 0,
 }: OrderVisitPlannerProps) {
@@ -202,14 +226,27 @@ export function OrderVisitPlanner({
   const [restoredDrafts] = useState<DraftVisit[]>(() =>
     storageKey ? readStoredPlannerDrafts(browserPlannerStore(), storageKey) : [],
   );
-  const [startDay, setStartDay] = useState(
+  const [startDay, setStartDayState] = useState(
     () => restoredDrafts.map((draft) => draft.date).sort()[0] ?? firstDay ?? appDateKey(),
   );
+  // The grid follows its first day (the programme start can arrive later)
+  // until the planner moves it or lays out visits.
+  const followFirstDayRef = useRef(restoredDrafts.length === 0);
+  const setStartDay = (value: SetStateAction<string>) => {
+    followFirstDayRef.current = false;
+    setStartDayState(value);
+  };
   const [drafts, setDrafts] = useState<DraftVisit[]>(restoredDrafts);
   const [selectedEstimateKey, setSelectedEstimateKey] = useState<string | null>(null);
   // The contract budget after creating the grid visits (owner 2026-11-17).
   const budget = useOrderBudget(draftMode ? null : orderId);
   const [popover, setPopover] = useState<Popover>(null);
+  // An existing visit opened in the editor: as stored, and the edited copy.
+  const [editingVisit, setEditingVisit] = useState<{ detail: AppointmentDetail; draft: DraftVisit } | null>(null);
+  const [openingVisitId, setOpeningVisitId] = useState<string | null>(null);
+  const [visitSaving, setVisitSaving] = useState(false);
+  const [visitError, setVisitError] = useState<string | null>(null);
+  const { buildScheduleNotice, formatScheduleConflictError } = useScheduleWarnings();
 
   const estimateItems = useMemo(
     () =>
@@ -229,6 +266,7 @@ export function OrderVisitPlanner({
         : null,
     [estimateItems, selectedEstimateKey],
   );
+  const hasOrderVisits = existingAppointments.some((appointment) => appointment.status !== "cancelled");
   const pendingEstimateCount = useMemo(
     () => estimateItems.filter((item) => item.state === "pending").length,
     [estimateItems],
@@ -496,6 +534,7 @@ export function OrderVisitPlanner({
   ) => {
     if (!doctor || saving || savingRef.current) return;
     userEditedRef.current = true;
+    followFirstDayRef.current = false;
     const doctorKey = doctorKeyOf(doctor);
     if (!knownDoctorKeys.current.has(doctorKey)) {
       onAddDoctorRef.current(doctor);
@@ -531,6 +570,14 @@ export function OrderVisitPlanner({
     setPopover(null);
   };
   const updateDraft = (key: string, patch: Partial<DraftVisit>) => {
+    if (key === editingVisit?.draft.key) {
+      if (visitSaving) return;
+      setVisitError(null);
+      setEditingVisit((current) =>
+        current && current.draft.key === key ? { ...current, draft: { ...current.draft, ...patch } } : current,
+      );
+      return;
+    }
     if (saving || savingRef.current) return;
     userEditedRef.current = true;
     setDrafts((current) => current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
@@ -559,7 +606,11 @@ export function OrderVisitPlanner({
     updateDraft(draft.key, patch);
     if (!days.includes(patch.date)) {
       setStartDay(patch.date);
-      setPopover({ kind: "draft", key: draft.key });
+      setPopover(
+        popover?.kind === "visit" && draft.key === editingVisit?.draft.key
+          ? { kind: "visit", id: popover.id }
+          : { kind: "draft", key: draft.key },
+      );
     }
   };
   const changeDraftEnd = (draft: DraftVisit, endDate: string, timeEnd: string) => {
@@ -584,11 +635,77 @@ export function OrderVisitPlanner({
     updateDraft(draft.key, { duration: next.duration });
   };
   // Another visit's editor (or none) starts without the refusal of the last one.
-  const editedDraftKey = popover?.kind === "draft" ? popover.key : null;
+  const editedDraftKey =
+    popover?.kind === "draft" ? popover.key : popover?.kind === "visit" ? visitDraftKey(popover.id) : null;
   useEffect(() => {
     endDateRefusalRef.current.reset();
     setEndTimeError(null);
   }, [editedDraftKey]);
+  // Closed, the visit's editor forgets the unsaved change.
+  useEffect(() => {
+    if (popover?.kind !== "visit") {
+      setEditingVisit(null);
+      setVisitError(null);
+    }
+  }, [popover]);
+
+  const openVisit = (id: string, day: string) => {
+    if (saving || savingRef.current || openingVisitId || visitSaving) return;
+    followFirstDayRef.current = false;
+    setOpeningVisitId(id);
+    setError(null);
+    apiFetch<AppointmentDetail>(`/appointments/${encodeURIComponent(id)}`, { forceFresh: true })
+      .then((detail) => {
+        if (detail.type === "non_medical") {
+          setPopover(null);
+          onEditNonMedical?.(id);
+          return;
+        }
+        setEditingVisit({ detail, draft: draftFromVisit(detail) });
+        setVisitError(null);
+        setPopover({ kind: "visit", id, day });
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+      .finally(() => setOpeningVisitId(null));
+  };
+  const saveVisit = () => {
+    if (!editingVisit || visitSaving) return;
+    if (endDateRefusal.refused) {
+      endDateRefusal.show();
+      return;
+    }
+    if (endTimeError) return;
+    const { detail, draft } = editingVisit;
+    if (!draft.title.trim()) {
+      setVisitError(tx("Укажите название приёма", "Bezeichnung des Termins angeben"));
+      return;
+    }
+    setVisitSaving(true);
+    setVisitError(null);
+    saveVisitUpdate(detail, visitUpdatePayload(detail, draft))
+      .then(({ conflicts, confirmationReset }) => {
+        setPopover(null);
+        const text = [
+          confirmationReset ? confirmationResetNotice(lang) : "",
+          buildScheduleNotice(conflicts, []),
+        ]
+          .filter(Boolean)
+          .join(" ");
+        setNotice(text || null);
+        setBusyNonce((value) => value + 1);
+        onVisitUpdated?.();
+        notifyOrderBudgetChanged(orderId);
+      })
+      .catch((reason: unknown) =>
+        setVisitError(
+          formatScheduleConflictError(reason, tx("Не удалось сохранить приём", "Termin konnte nicht gespeichert werden")),
+        ),
+      )
+      .finally(() => setVisitSaving(false));
+  };
+  useEffect(() => {
+    if (followFirstDayRef.current && firstDay) setStartDayState(firstDay);
+  }, [firstDay]);
 
   useEffect(() => {
     if (!popover) return;
@@ -690,11 +807,23 @@ export function OrderVisitPlanner({
   ];
 
   const activeDraft =
-    popover?.kind === "draft" ? drafts.find((draft) => draft.key === popover.key) ?? null : null;
+    popover?.kind === "draft"
+      ? drafts.find((draft) => draft.key === popover.key) ?? null
+      : popover?.kind === "visit" && editingVisit?.draft.key === visitDraftKey(popover.id)
+        ? editingVisit.draft
+        : null;
   const activeSpan = activeDraft ? draftSpan(activeDraft) : null;
+  // The doctors the opened visit can move to: the grid's, with its own first.
+  const visitDoctorOptions =
+    popover?.kind === "visit" && activeDraft
+      ? [
+          activeDraft.doctor,
+          ...doctors.filter((doctor) => doctorKeyOf(doctor) !== doctorKeyOf(activeDraft.doctor)),
+        ]
+      : [];
   // The editor opens next to the clicked part of the visit, else at its first day on the grid.
   const activeAnchor = (() => {
-    if (!activeDraft || !activeSpan || popover?.kind !== "draft") return null;
+    if (!activeDraft || !activeSpan || (popover?.kind !== "draft" && popover?.kind !== "visit")) return null;
     const clicked = popover.day && days.includes(popover.day) ? [popover.day] : [];
     for (const day of [...clicked, ...days]) {
       const segment = gridDaySegment(activeSpan, day);
@@ -853,7 +982,26 @@ export function OrderVisitPlanner({
         style={{ top: Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX)) }}
       >
         <div>
-          <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
+          {popover.kind === "visit" ? (
+            <NativeComboboxSelect
+              aria-label={tx("Врач", "Arzt")}
+              data-testid="order-visit-planner-editor-doctor"
+              value={doctorKeyOf(activeDraft.doctor)}
+              onChange={(event) => {
+                const next = visitDoctorOptions.find((doctor) => doctorKeyOf(doctor) === event.target.value);
+                if (next) updateDraft(activeDraft.key, { doctor: next });
+              }}
+              className={cn(appointmentSelectControlClassName, "mb-1 font-semibold")}
+            >
+              {visitDoctorOptions.map((doctor) => (
+                <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
+                  {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
+                </option>
+              ))}
+            </NativeComboboxSelect>
+          ) : (
+            <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
+          )}
           <div className="text-xs text-muted-foreground tabular-nums">
             {activeEndDate ? (
               `${plannedDayLabel(activeDraft.date, lang)}, ${activeSpan.time_start} – ${plannedDayLabel(activeEndDate, lang)}, ${activeSpan.time_end}`
@@ -1035,6 +1183,38 @@ export function OrderVisitPlanner({
           onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
           className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-[13px]")}
         />
+        {popover.kind === "visit" ? (
+          <>
+            {visitError ? (
+              <p role="alert" data-testid="order-visit-planner-editor-error" className="text-xs text-rose-700 dark:text-rose-400">
+                {visitError}
+              </p>
+            ) : null}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={visitSaving}
+                onClick={() => setPopover(null)}
+              >
+                {tx("Отмена", "Abbrechen")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-7 gap-1"
+                data-testid="order-visit-planner-editor-save"
+                disabled={visitSaving}
+                onClick={saveVisit}
+              >
+                {visitSaving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+                {tx("Сохранить", "Speichern")}
+              </Button>
+            </div>
+          </>
+        ) : (
         <div className="flex items-center justify-between gap-2 pt-1">
           <Button
             type="button"
@@ -1060,6 +1240,7 @@ export function OrderVisitPlanner({
             {tx("Готово", "Fertig")}
           </Button>
         </div>
+        )}
       </div>
     );
   };
@@ -1456,13 +1637,40 @@ export function OrderVisitPlanner({
                     // confirmation is set on its card (owner 2026-11-28).
                     const visitId = slot.same_order && slot.id && plannedVisitIds?.has(slot.id) && onConfirmVisit ? slot.id : null;
                     const cancelId = slot.same_order && slot.id && onCancelVisit ? slot.id : null;
+                    // A click on the card opens the visit in the editor the grid
+                    // creates visits with (owner 2026-11-30).
+                    const editId =
+                      slot.same_order && slot.id && editableVisitIds?.has(slot.id) ? slot.id : null;
+                    const openThis = () => {
+                      if (editId) openVisit(editId, day);
+                    };
                     return (
                       <div
                         key={id}
                         data-testid="order-visit-planner-existing"
                         title={`${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""} ${who}`}
+                        role={editId ? "button" : undefined}
+                        tabIndex={editId ? 0 : undefined}
+                        aria-label={editId ? `${tx("Изменить приём", "Termin bearbeiten")}: ${range} ${slot.title ?? ""}` : undefined}
+                        onClick={editId ? openThis : undefined}
+                        onKeyDown={
+                          editId
+                            ? (event) => {
+                                if (event.target !== event.currentTarget) return;
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  openThis();
+                                }
+                              }
+                            : undefined
+                        }
                         className={cn(
-                          "pointer-events-none absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+                          "absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+                          editId
+                            ? "cursor-pointer hover:border-slate-400 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-700"
+                            : "pointer-events-none",
+                          popover?.kind === "visit" && popover.id === editId && "ring-2 ring-orange-500",
+                          openingVisitId === editId && editId && "opacity-60",
                           visitId ? "border-l-amber-500" : "border-l-slate-500",
                           visitId && cancelId ? "pr-11" : visitId || cancelId ? "pr-6" : undefined,
                         )}
@@ -1604,13 +1812,12 @@ export function OrderVisitPlanner({
         </div>
       </div>
 
+      {/* The list of visits not created yet; «План пуст» only without any visit. */}
+      {sortedDrafts.length === 0 && hasOrderVisits ? null : (
       <div data-testid="order-visit-planner-plan" className="overflow-hidden rounded-lg border border-border/70">
         {sortedDrafts.length === 0 ? (
           <p className="px-3 py-2.5 text-xs text-muted-foreground">
-            {tx(
-              "План пуст. Кликните свободное время в сетке, чтобы поставить первый приём.",
-              "Der Plan ist leer. Klicken Sie auf eine freie Uhrzeit im Raster, um den ersten Termin zu setzen.",
-            )}
+            {tx("План пуст", "Plan ist leer")}
           </p>
         ) : (
           <table className="w-full text-[13px]">
@@ -1659,6 +1866,7 @@ export function OrderVisitPlanner({
           </table>
         )}
       </div>
+      )}
 
       {error ? <Banner tone="error">{error}</Banner> : null}
       {notice ? (

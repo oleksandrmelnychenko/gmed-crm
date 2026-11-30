@@ -490,7 +490,10 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
   // A planner starts on the grid (plan stage 6); the rows stay under «По врачам».
   await plan.getByRole("button", {name: "По врачам"}).click();
   await expect(plan.getByRole("heading", {level: 3})).toHaveText([/Dr. Weber/, /Dr. Klein/]);
-  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(2);
+  // The add rows stay closed until «+ Приём» of a doctor opens one.
+  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(0);
+  await plan.getByTestId("order-planned-appointments-add-visit").first().click();
+  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(1);
 
   // Weber's row starts on his last visit day; Klein has no visit yet.
   const weberRow = plan.getByTestId("order-appointment-entry").first();
@@ -533,7 +536,9 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
   await chooseComboboxOption(page, picker.getByRole("combobox", {name: "Врач"}), "Dr. Roth");
   await picker.getByRole("button", {name: "Добавить"}).click();
   await expect(plan.getByRole("heading", {level: 3})).toHaveText([/Dr. Weber/, /Dr. Klein/, /Dr. Roth.*Labor Süd/]);
-  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(3);
+  // One add row at a time: Weber's stays open, Klein and Roth offer «+ Приём».
+  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(1);
+  await expect(plan.getByTestId("order-planned-appointments-add-visit")).toHaveCount(2);
 });
 
 test("planning lays doctors out on the grid and creates every visit at once (plan stage 6)", async ({page}) => {

@@ -1,0 +1,111 @@
+import { useEffect, useState } from "react";
+
+import { apiFetch, clearApiCache } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useLang } from "@/lib/i18n";
+import { useAppointmentsMetadata } from "@/pages/appointments/data/use-appointments-metadata";
+import {
+  appointmentPermissions,
+  appointmentRecordPermissions,
+} from "@/pages/appointments/model/selectors";
+import type { AppointmentDetail } from "@/pages/appointments/model/types";
+import { MemoizedEditAppointmentSection } from "@/pages/appointments/ui/sections/edit-appointment-section";
+
+import { confirmationResetNotice } from "../model/order-visit-update";
+
+type OrderVisitEditSheetProps = {
+  appointmentId: string;
+  lang: string;
+  onClose: () => void;
+  /** Saved: the notice to show (conflicts, a confirmation the move took back). */
+  onSaved: (notice: string) => void;
+  /** The visit could not be opened for editing. */
+  onError: (message: string) => void;
+};
+
+/**
+ * The appointment page's editor for a visit of the order, opened right in the
+ * order's «План и приёмы» (owner 2026-11-30: «чому РЕДІРЕКТ?»).
+ */
+export default function OrderVisitEditSheet({
+  appointmentId,
+  lang,
+  onClose,
+  onSaved,
+  onError,
+}: OrderVisitEditSheetProps) {
+  const de = lang === "de";
+  const tx = (ru: string, german: string) => (de ? german : ru);
+  const { t } = useLang();
+  const { user } = useAuth();
+  const { providers, taxonomyNodes, staff, interpreters, providersError } =
+    useAppointmentsMetadata({ failedLoadMessage: t.common_failed_load });
+  const [detail, setDetail] = useState<AppointmentDetail | null>(null);
+  const permissions = appointmentRecordPermissions(appointmentPermissions(user ?? undefined), detail);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<AppointmentDetail>(`/appointments/${encodeURIComponent(appointmentId)}`, {
+      forceFresh: true,
+    })
+      .then((loaded) => {
+        if (!cancelled) setDetail(loaded);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) onError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Loaded once per opened visit.
+  }, [appointmentId]);
+
+  useEffect(() => {
+    if (detail && !permissions.canEditSchedule) {
+      onError(tx("Этот приём нельзя изменить.", "Dieser Termin kann nicht geändert werden."));
+    }
+    // Checked once the visit is loaded.
+  }, [detail]);
+
+  if (!detail || !permissions.canEditSchedule) return null;
+
+  const handleSaved = async (notice: string) => {
+    clearApiCache("/appointments");
+    let reset = "";
+    // A confirmed visit moved to another day, time, clinic or doctor is
+    // planned again on the server (QA 2026-11-30 D-6): say so.
+    if (detail.status === "confirmed") {
+      try {
+        const fresh = await apiFetch<AppointmentDetail>(
+          `/appointments/${encodeURIComponent(detail.id)}`,
+          { forceFresh: true },
+        );
+        if (fresh.status === "planned") reset = confirmationResetNotice(lang);
+      } catch {
+        // The list reloads anyway and shows the status.
+      }
+    }
+    onSaved([reset, notice].filter(Boolean).join(" "));
+  };
+
+  return (
+    <MemoizedEditAppointmentSection
+      detail={detail}
+      appointments={[]}
+      providers={providers}
+      providersError={providersError}
+      taxonomyNodes={taxonomyNodes}
+      staff={staff}
+      interpreters={interpreters}
+      permissions={permissions}
+      currentUserId={user?.id}
+      currentUserRole={user?.role}
+      showSummary={false}
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      onSaved={(notice) => void handleSaved(notice)}
+    />
+  );
+}

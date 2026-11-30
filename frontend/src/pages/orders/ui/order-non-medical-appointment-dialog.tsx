@@ -42,11 +42,14 @@ import {
 } from "@/pages/appointments/model/time-autofill";
 import {
   assignableInterpreterOptions,
+  type AppointmentDetail,
   type ConflictSummary,
   type InterpreterOption,
   type ProviderSummary,
 } from "@/pages/appointments/model/types";
+import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
 
+import { confirmationResetNotice, saveVisitUpdate } from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
 
 const CATALOG_CACHE_TTL_MS = 120_000;
@@ -54,6 +57,8 @@ const CATALOG_CACHE_TTL_MS = 120_000;
 export type NonMedicalAppointmentSeed = {
   date?: string;
   timeStart?: string;
+  /** An existing non-medical visit of the order: the form changes it (owner 2026-11-30). */
+  appointmentId?: string;
 };
 
 type OrderNonMedicalAppointmentDialogProps = {
@@ -115,6 +120,39 @@ export function OrderNonMedicalAppointmentDialog({
 
   const seedDate = seed?.date ?? "";
   const seedTimeStart = seed?.timeStart ?? "";
+  const editId = seed?.appointmentId ?? "";
+  // The visit being changed, as stored; null while creating or loading.
+  const [editing, setEditing] = useState<AppointmentDetail | null>(null);
+
+  useEffect(() => {
+    if (!open || !editId) {
+      setEditing(null);
+      return;
+    }
+    let cancelled = false;
+    setEditing(null);
+    apiFetch<AppointmentDetail>(`/appointments/${encodeURIComponent(editId)}`, { forceFresh: true })
+      .then((detail) => {
+        if (cancelled) return;
+        setEditing(detail);
+        setTitle(detail.title);
+        setDate(detail.date);
+        setEndDate(detail.end_date && detail.end_date > detail.date ? detail.end_date : "");
+        setTimeStart(detail.time_start?.slice(0, 5) ?? "");
+        setTimeEnd(detail.time_end?.slice(0, 5) ?? "");
+        setProviderId(detail.provider_id ?? "");
+        setInterpreterId(detail.interpreter_id ?? "");
+        setLocation(detail.location ?? "");
+        setLocationTouched(true);
+        setNotes(detail.notes ?? "");
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editId]);
 
   useEffect(() => {
     if (!open) return;
@@ -193,6 +231,8 @@ export function OrderNonMedicalAppointmentDialog({
     const normalizedEndDate = normalizeAppointmentEndDate(date, endDate);
     if (normalizedEndDate) params.set("end_date", normalizedEndDate);
     if (interpreterId) params.set("interpreter_id", interpreterId);
+    // A visit being changed is no conflict with itself.
+    if (editId) params.set("appointment_id", editId);
     const timer = window.setTimeout(() => {
       apiFetch<ConflictSummary>(`/appointments/meta/conflicts?${params.toString()}`)
         .then((conflicts) => {
@@ -206,7 +246,7 @@ export function OrderNonMedicalAppointmentDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, patientId, date, endDate, timeStart, timeEnd, interpreterId, lang]);
+  }, [open, patientId, date, endDate, timeStart, timeEnd, interpreterId, lang, editId]);
 
   function handleProviderChange(nextProviderId: string) {
     setProviderId(nextProviderId);
@@ -272,10 +312,36 @@ export function OrderNonMedicalAppointmentDialog({
       return;
     }
 
+    if (editId && !editing) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
     try {
+      if (editing) {
+        const times = serializeAppointmentTimes(timeStart, timeEnd);
+        const { conflicts, confirmationReset } = await saveVisitUpdate(editing, {
+          provider_id: providerId || null,
+          doctor_id: null,
+          owner_user_id: editing.owner_user_id ?? null,
+          interpreter_id: interpreterId || null,
+          title: title.trim(),
+          date,
+          end_date: normalizeAppointmentEndDate(date, endDate),
+          time_start: times.timeStart,
+          time_end: times.timeEnd,
+          location: location.trim() || null,
+          category: editing.category ?? null,
+          notes: notes.trim() || null,
+          recurrence_scope: "single",
+        });
+        onCreated(
+          [confirmationReset ? confirmationResetNotice(lang) : "", buildScheduleNotice(conflicts, [])]
+            .filter(Boolean)
+            .join(" "),
+        );
+        onClose();
+        return;
+      }
       const result = await apiFetch<{ id: string; conflicts?: ConflictSummary }>(
         "/appointments",
         {
@@ -314,7 +380,9 @@ export function OrderNonMedicalAppointmentDialog({
         <DialogHeader>
           <DialogTitle>
             <SectionHeading icon={CalendarPlus}>
-              {tx("Новый немедицинский приём", "Neuer nicht-medizinischer Termin")}
+              {editId
+                ? tx("Немедицинский приём", "Nicht-medizinischer Termin")
+                : tx("Новый немедицинский приём", "Neuer nicht-medizinischer Termin")}
             </SectionHeading>
           </DialogTitle>
         </DialogHeader>

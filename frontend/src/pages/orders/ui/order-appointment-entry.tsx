@@ -46,6 +46,8 @@ type AppointmentEntryRowProps = {
   /** Day the row starts with: the doctor's last visit, else today. */
   defaultDate?: string;
   onCreated: (notice: string) => void;
+  /** Closes the row («Отмена» or Escape); without it the row stays open. */
+  onCancel?: () => void;
 };
 
 /**
@@ -60,6 +62,7 @@ export function AppointmentEntryRow({
   lang,
   defaultDate,
   onCreated,
+  onCancel,
 }: AppointmentEntryRowProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -176,14 +179,28 @@ export function AppointmentEntryRow({
   return (
     <form
       onSubmit={handleSubmit}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && onCancel && !event.defaultPrevented) {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
       data-testid="order-appointment-entry"
       className="@container bg-orange-50/50 px-3 py-2 dark:bg-orange-950/20"
     >
       {/* By the row's own width: one line when it fits, else the days and
           times above the title, stacked on a phone. */}
-      <div className="grid gap-2 @min-[34rem]:grid-cols-[9.5rem_6rem_6rem_minmax(9.5rem,1fr)] @min-[56rem]:grid-cols-[9.5rem_6rem_6rem_9.5rem_minmax(0,1fr)_auto]">
+      <div
+        className={cn(
+          "grid gap-2 @min-[34rem]:grid-cols-[9.5rem_6rem_6rem_minmax(9.5rem,1fr)]",
+          onCancel
+            ? "@min-[56rem]:grid-cols-[9.5rem_6rem_6rem_9.5rem_minmax(0,1fr)_auto_auto]"
+            : "@min-[56rem]:grid-cols-[9.5rem_6rem_6rem_9.5rem_minmax(0,1fr)_auto]",
+        )}
+      >
         <Input
           type="date"
+          autoFocus={Boolean(onCancel)}
           aria-label={t.appointments_date}
           value={date}
           onChange={(event) => {
@@ -241,6 +258,11 @@ export function AppointmentEntryRow({
           {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
           {tx("Добавить", "Hinzufügen")}
         </Button>
+        {onCancel ? (
+          <Button type="button" variant="ghost" size="sm" className="h-8 rounded-lg" onClick={onCancel}>
+            {tx("Отмена", "Abbrechen")}
+          </Button>
+        ) : null}
       </div>
       {endAutofill.isEndCapped(timeEnd, { date, endDate }) ? (
         <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
@@ -272,6 +294,8 @@ type PlanningDoctorPickerProps = {
    * the picker starts on the first of them and lists them first.
    */
   preferredSpecialtyCodes?: readonly string[];
+  /** The closed picker as a quiet text button (the planned visits list). */
+  quiet?: boolean;
 };
 
 type PickerProvider = Pick<ProviderSummary, "id" | "name" | "address_city">;
@@ -304,6 +328,7 @@ export function PlanningDoctorPicker({
   preferredSpecialtyCodes = [],
   inline = false,
   onChange,
+  quiet = false,
 }: PlanningDoctorPickerProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -408,9 +433,9 @@ export function PlanningDoctorPicker({
     return (
       <Button
         type="button"
-        variant="outline"
+        variant={quiet ? "ghost" : "outline"}
         size="sm"
-        className="h-8 gap-1.5 rounded-lg"
+        className={cn("h-8 gap-1.5 rounded-lg", quiet && "text-muted-foreground hover:text-foreground")}
         onClick={() => setOpen(true)}
       >
         <Plus className="size-3.5" />

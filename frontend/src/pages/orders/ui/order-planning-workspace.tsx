@@ -593,7 +593,16 @@ export function OrderPlanningWorkspace({
                     }
                   : undefined
               }
+              onEditNonMedical={
+                detailPatientId
+                  ? (appointmentId) => {
+                      setNonMedicalNotice("");
+                      setNonMedicalDialogSeed({ appointmentId });
+                    }
+                  : undefined
+              }
               onChanged={onReload}
+              programStart={orderDetail.date_from ?? null}
             />
           </div>
           {nonMedicalNotice ? <Banner tone="warning">{nonMedicalNotice}</Banner> : null}
