@@ -603,6 +603,11 @@ test("a supplier invoice of an order is linked to the pass-through service it pa
     { id: "00000000-0000-0000-0000-000000000503", description: "Storniertes Labor", status: "cancelled", is_cost_passthrough: true, quantity: 1, unit_price: 50 },
   ] });
   await selectClient(page, "Alpha", "O-101");
+  // The order has a pass-through line: «Услуга заказа» is mandatory (owner 2026-11-30).
+  await expect(dialog.getByLabel(/Номер инвойса|Rechnungsnummer/)).toHaveValue("R-42");
+  const confirmation = dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ });
+  await expect(confirmation).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ })).toBeDisabled();
   const service = dialog.getByRole("combobox", { name: /^(Услуга заказа|Leistung des Auftrags)$/ });
   await service.click();
   // Only services a supplier cost can belong to: no own service, no cancelled one.

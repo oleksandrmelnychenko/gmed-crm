@@ -263,6 +263,15 @@ export function supplierInvoiceServiceOptions(
   ));
 }
 
+/**
+ * A supplier invoice of an order with pass-through lines names the order
+ * service it pays (owner 2026-11-30); the server refuses it without one
+ * (422 `external_invoice_service_required`).
+ */
+export function supplierInvoiceServiceRequired(leistungen: readonly Leistung[] | undefined): boolean {
+  return (leistungen ?? []).some((line) => line.is_cost_passthrough && line.status !== "cancelled");
+}
+
 /** A tax profile an order position can carry (`GET /tax-profiles`). */
 export type PositionTaxProfile = {
   id: string;

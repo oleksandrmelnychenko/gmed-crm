@@ -644,16 +644,23 @@ async fn supplier_invoice_of_a_billed_service_is_a_gmed_cost_not_a_patient_recei
     assert_eq!(fx.provider_expenses().await, expenses_before);
 
     // A GMED-paid cost no billed service covers is re-billed at cost, as
-    // before: a taxi GMED paid, not attributed to any service.
+    // before: a taxi GMED paid, not attributed to any service. The order has
+    // a pass-through line, so a new supplier invoice must name a service
+    // (owner 2026-11-30); this one was filed before that rule.
     let taxi_invoice = fx
         .gmed_paid_supplier_invoice(
             taxi_id,
-            None,
+            Some(hotel),
             "TAXI",
             Decimal::new(5140, 2),
             Decimal::new(360, 2),
         )
         .await;
+    sqlx::query("UPDATE external_invoices SET order_leistung_id = NULL WHERE id = $1")
+        .bind(taxi_invoice)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
     let taxi_item = fx.order_external_invoice(taxi_invoice).await;
     assert_eq!(taxi_item["order_service_billed"], false);
     assert_eq!(money(&taxi_item["patient_receivable_gross"]), euros(55));
@@ -908,4 +915,90 @@ async fn a_waived_supplier_cost_stays_out_of_the_termination_settlement() {
         final_invoice["line_items"][0]["source_external_invoice_id"],
         partly_waived.to_string()
     );
+}
+
+/// Owner 2026-11-30: a supplier invoice of an order with pass-through lines
+/// names the order service it pays («Услуга заказа» is mandatory); an order
+/// without one (or with cancelled ones only) still takes an unlinked invoice.
+#[tokio::test]
+async fn supplier_invoice_of_an_order_with_pass_through_lines_names_its_service() {
+    let Some(fx) = fixture("pass-through-service-required").await else {
+        return;
+    };
+    let clinic_id = seed_provider(&fx.pool, &format!("Klinik {}", fx.tag), true).await;
+    let create = |service_id: Option<Uuid>, number: &str| {
+        let body = json!({
+            "provider_id": clinic_id,
+            "order_leistung_id": service_id,
+            "external_invoice_number": format!("{number}-{}", fx.tag),
+            "invoice_date": gmed_server::app_time::today().to_string(),
+            "amount_net": 100.0,
+            "amount_vat": 0.0,
+            "amount_gross": 100.0,
+            "currency": "EUR",
+            "status": "received",
+        });
+        let path = format!("/api/v1/orders/{}/external-invoices", fx.order_id);
+        let app = fx.app.clone();
+        let billing = fx.billing.clone();
+        async move { json_request(&app, "POST", &path, &billing, Some(body)).await }
+    };
+
+    // An own service and a cancelled pass-through line ask for no link.
+    seed_service(
+        &fx.pool,
+        fx.order_id,
+        fx.patient_id,
+        "Concierge-Begleitung",
+        euros(240),
+        false,
+        "planned",
+    )
+    .await;
+    seed_service(
+        &fx.pool,
+        fx.order_id,
+        fx.patient_id,
+        "Storniertes Labor",
+        euros(50),
+        true,
+        "cancelled",
+    )
+    .await;
+    let (status, body) = create(None, "OHNE").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let laboratory = seed_service(
+        &fx.pool,
+        fx.order_id,
+        fx.patient_id,
+        "Laboruntersuchung Klinik",
+        euros(100),
+        true,
+        "planned",
+    )
+    .await;
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM external_invoices WHERE order_id = $1")
+            .bind(fx.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap()
+    };
+    let before = count().await;
+    let (status, body) = create(None, "UNVERKNUEPFT").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "external_invoice_service_required", "{body}");
+    assert_eq!(body["field"], "order_leistung_id", "{body}");
+    assert_eq!(count().await, before);
+
+    let (status, body) = create(Some(laboratory), "LABOR").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let linked: Option<Uuid> =
+        sqlx::query_scalar("SELECT order_leistung_id FROM external_invoices WHERE id = $1::uuid")
+            .bind(body["id"].as_str().unwrap())
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(linked, Some(laboratory));
 }

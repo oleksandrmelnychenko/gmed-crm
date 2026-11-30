@@ -19,6 +19,7 @@ import {
   sumLeistungGross,
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
+  supplierInvoiceServiceRequired,
   sumLeistungTotals,
   withCostPassthrough,
   withTaxProfile,
@@ -279,6 +280,18 @@ describe("supplier invoice service options", () => {
     expect(supplierInvoiceServiceOptions(lines).map((item) => item.id)).toEqual(["passthrough", "clinic"]);
     // A line linked before stays selectable.
     expect(supplierInvoiceServiceOptions(lines, "own").map((item) => item.id)).toEqual(["own", "passthrough", "clinic"]);
+  });
+
+  it("is mandatory while the order has a pass-through line that is not cancelled (owner 2026-11-30)", () => {
+    const line = (id: string, extra: Partial<Leistung>) =>
+      ({ id, status: "planned", is_cost_passthrough: false, provider_id: null, agency_service_id: null, ...extra }) as Leistung;
+    expect(supplierInvoiceServiceRequired(undefined)).toBe(false);
+    expect(supplierInvoiceServiceRequired([
+      line("own", {}),
+      line("clinic", { provider_id: "clinic-1", planned_partner_cost_gross: "800" }),
+      line("cancelled", { is_cost_passthrough: true, status: "cancelled" }),
+    ])).toBe(false);
+    expect(supplierInvoiceServiceRequired([line("passthrough", { is_cost_passthrough: true, status: "delivered" })])).toBe(true);
   });
 });
 

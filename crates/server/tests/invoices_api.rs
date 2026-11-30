@@ -5213,7 +5213,7 @@ async fn paid_invoice_and_external_invoice_materialize_accounting_ledger_without
         "approved",
     )
     .await;
-    seed_order_leistung_finance(
+    let clinic_passthrough = seed_order_leistung_finance(
         &pool,
         order_id,
         "Clinic passthrough",
@@ -5263,6 +5263,7 @@ async fn paid_invoice_and_external_invoice_materialize_accounting_ledger_without
     .await;
     assert_eq!(status, StatusCode::OK, "invoice update body: {:?}", body);
 
+    // The clinic bill pays the pass-through line (mandatory since 2026-11-30).
     let (status, external_invoice_body) = json_request(
         &app,
         "POST",
@@ -5270,6 +5271,7 @@ async fn paid_invoice_and_external_invoice_materialize_accounting_ledger_without
         &billing_bearer,
         Some(json!({
             "provider_id": provider_id,
+            "order_leistung_id": clinic_passthrough,
             "external_invoice_number": external_invoice_number.clone(),
             "invoice_date": "2026-04-10",
             "due_date": "2026-04-25",

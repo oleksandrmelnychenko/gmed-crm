@@ -302,6 +302,7 @@ import {
   leistungVatLabel,
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
+  supplierInvoiceServiceRequired,
   useOrderLabels,
 } from "./model/order-model";
 import type {
@@ -3505,6 +3506,14 @@ function useOrdersPageContent() {
     }
     if (!externalInvoiceForm.externalInvoiceNumber.trim()) {
       setExternalInvoiceError(l("orders_error_external_invoice_number_required"));
+      return;
+    }
+    // An order with pass-through lines: the supplier invoice names the
+    // service it pays (owner 2026-11-30).
+    if (supplierInvoiceServiceRequired(orderDetail?.leistungen) && !externalInvoiceForm.orderLeistungId) {
+      setExternalInvoiceError(lang === "de"
+        ? "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."
+        : "Выберите услугу заказа, которую оплачивает этот счёт.");
       return;
     }
 
@@ -7198,6 +7207,7 @@ function useOrdersPageContent() {
                   <Field htmlFor="order-external-invoice-orderLeistungId"
                     label={lang === "de" ? "Zugeordnete Leistung" : "Связанная услуга"}
                     className="md:col-span-2"
+                    required={supplierInvoiceServiceRequired(orderDetail?.leistungen)}
                   >
                     <NativeComboboxSelect
                       id="order-external-invoice-orderLeistungId"

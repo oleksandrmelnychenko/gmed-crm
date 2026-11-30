@@ -21,7 +21,7 @@ import { StructuredInvoiceDetails } from "./structured-invoice-details";
 import { InvoiceSupplierField, type InvoiceSupplierProvider } from "./invoice-supplier-field";
 import { InvoiceImportAmounts } from "./invoice-import-amounts";
 import { fetchOrder } from "@/pages/orders/data/order-api";
-import { supplierInvoiceServiceOptions } from "@/pages/orders/model/order-model";
+import { supplierInvoiceServiceOptions, supplierInvoiceServiceRequired } from "@/pages/orders/model/order-model";
 import type { Leistung } from "@/pages/orders/model/types";
 import { defaultInvoiceVatCalculation, invoiceVatRate, validInvoiceVatRate } from "../model/import-amounts";
 
@@ -47,6 +47,8 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   // The order service the supplier cost belongs to (QA E-3 2026-11-30).
   const [orderServiceId, setOrderServiceId] = useState("");
   const [orderServices, setOrderServices] = useState<{ orderId: string; services: Leistung[] } | null>(null);
+  // Bumped when the server asks for a service the loaded list did not require.
+  const [orderServicesReload, setOrderServicesReload] = useState(0);
   const [fields, setFields] = useState(blankImportFields);
   const [vatCalculation, setVatCalculation] = useState(defaultInvoiceVatCalculation);
   const [systemSupplier, setSystemSupplier] = useState(false);
@@ -93,7 +95,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       .then((order) => { if (active) setOrderServices({ orderId, services: Array.isArray(order?.leistungen) ? order.leistungen : [] }); })
       .catch(() => { if (active) setOrderServices({ orderId, services: [] }); });
     return () => { active = false; };
-  }, [scope, orderId]);
+  }, [scope, orderId, orderServicesReload]);
 
   const patientMatch = useMemo(() => preview ? preview.structured
     ? matchInvoiceRecipient(preview.recipient?.name, patients) : matchInvoicePatient(preview.text, patients) : null, [preview, patients]);
@@ -110,11 +112,15 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     ? supplierInvoiceServiceOptions(orderServices.services)
     : [];
   const linkedOrderServiceId = serviceOptions.some((service) => service.id === orderServiceId) ? orderServiceId : "";
+  // «Услуга заказа» is mandatory while the order has pass-through lines
+  // (owner 2026-11-30); nothing is saved before the order's lines are known.
+  const orderServicesLoaded = Boolean(orderId) && orderServices?.orderId === orderId;
+  const orderServiceRequired = orderServicesLoaded && supplierInvoiceServiceRequired(orderServices?.services);
   const supplierRequired = scope === "company" || !orderId;
   const totalsValid = importTotalsMatch(fields);
   const contextReady = scope === "company"
     ? Boolean(fields.supplier_name.trim())
-    : Boolean(selectedPatient && (!orderId || selectedOrder));
+    : Boolean(selectedPatient && (!orderId || (selectedOrder && orderServicesLoaded && (!orderServiceRequired || linkedOrderServiceId))));
   const supplierReady = (!systemSupplier || Boolean(supplierProvider)) && (!supplierRequired || Boolean(fields.supplier_name.trim()));
   const vatRateValid = vatCalculation.selection === "manual" || validInvoiceVatRate(invoiceVatRate(vatCalculation));
   const ready = Boolean(invoiceSourceCanSave(file, preview) && contextReady && supplierReady && vatRateValid
@@ -256,7 +262,13 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       if (orphanedId) {
         await discardUncommittedSource(orphanedId);
       }
-      if (mounted.current) {
+      // The order got a pass-through line since its lines were loaded: load
+      // them again so the service can be chosen.
+      const serviceMissing = failure instanceof ApiRequestError && failure.code === "external_invoice_service_required";
+      if (mounted.current && serviceMissing) {
+        setOrderServicesReload((value) => value + 1);
+        setError(tx("Выберите услугу заказа, которую оплачивает этот счёт.", "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."));
+      } else if (mounted.current) {
         setError(failure instanceof ApiRequestError && failure.status === 409
           ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
           : scope === "company"
@@ -390,8 +402,8 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
                   {orderId && !selectedOrder ? <option value={orderId} disabled>{tx("Заказ недоступен", "Auftrag nicht verfügbar")}</option> : null}
                   {patientOrders.map((order) => <option key={order.id} value={order.id}>{order.order_number}</option>)}
                 </NativeComboboxSelect></Field>
-                {serviceOptions.length > 0 ? <Field label={tx("Услуга заказа", "Leistung des Auftrags")}><NativeComboboxSelect aria-label={tx("Услуга заказа", "Leistung des Auftrags")} value={linkedOrderServiceId} disabled={saving} onChange={(event) => { setOrderServiceId(event.target.value); setConfirmed(false); }}>
-                  <option value="">{tx("Услуга не привязана", "Keine Leistung zugeordnet")}</option>
+                {serviceOptions.length > 0 ? <Field label={tx("Услуга заказа", "Leistung des Auftrags")} required={orderServiceRequired}><NativeComboboxSelect aria-label={tx("Услуга заказа", "Leistung des Auftrags")} value={linkedOrderServiceId} disabled={saving} onChange={(event) => { setOrderServiceId(event.target.value); setConfirmed(false); }}>
+                  <option value="">{orderServiceRequired ? tx("Выберите услугу", "Leistung wählen") : tx("Услуга не привязана", "Keine Leistung zugeordnet")}</option>
                   {serviceOptions.map((service) => <option key={service.id} value={service.id}>{service.description}</option>)}
                 </NativeComboboxSelect></Field> : null}
                 {patientId && !orderId ? <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">

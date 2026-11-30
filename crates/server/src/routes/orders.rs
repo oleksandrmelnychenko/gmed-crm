@@ -10454,6 +10454,10 @@ async fn create_unassigned_external_invoice(
     }
 }
 
+/// Refusal of a supplier invoice of an order with pass-through lines that
+/// names no order service (owner 2026-11-30).
+pub(crate) const EXTERNAL_INVOICE_SERVICE_REQUIRED: &str = "external_invoice_service_required";
+
 async fn create_external_invoice(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -10579,7 +10583,13 @@ async fn create_external_invoice(
                   service.id AS service_id,
                   service.order_id AS service_order_id,
                   UPPER(service.currency) AS service_currency,
-                  service.provider_id AS service_provider_id
+                  service.provider_id AS service_provider_id,
+                  EXISTS (
+                      SELECT 1 FROM order_leistungen pass_through
+                      WHERE pass_through.order_id = order_row.id
+                        AND pass_through.is_cost_passthrough
+                        AND pass_through.status <> 'cancelled'
+                  ) AS has_pass_through
            FROM orders order_row
            LEFT JOIN order_leistungen service ON service.id = $2
            WHERE order_row.id = $1"#,
@@ -10635,6 +10645,25 @@ async fn create_external_invoice(
             StatusCode::UNPROCESSABLE_ENTITY,
             "External invoice service must belong to the same order and currency",
         );
+    }
+    // An order with pass-through lines: the supplier invoice names the
+    // service it pays (owner 2026-11-30), so the cost never becomes a second
+    // patient receivable next to the billed line.
+    if body.order_leistung_id.is_none()
+        && economics_context
+            .try_get::<bool, _>("has_pass_through")
+            .unwrap_or(false)
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "error": EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                "code": EXTERNAL_INVOICE_SERVICE_REQUIRED,
+                "field": "order_leistung_id",
+                "message": "Choose the order service this supplier invoice belongs to",
+            })),
+        )
+            .into_response();
     }
 
     if body
