@@ -20,9 +20,28 @@ type SigningDocument = Pick<DocumentItem,
   "generated_template_id" | "compliance_kind" | "art" | "mime_type" | "has_stored_file" | "file_deleted_at"
 > & Partial<Pick<DocumentItem, "lead_id" | "patient_id">>;
 
-// During lead intake the framework contract sends the whole onboarding package:
-// the order, the patient form and both consents are signed inside it, not one by one.
-const LEAD_INTAKE_PACKAGE_MEMBERS = new Set(["single_order", "confidentiality_release", "lead_self_disclosure"]);
+// During lead intake GMED sends the whole onboarding package for electronic
+// signature at once (owner 2026-11-30): the documents the server puts into it
+// (`document_signatures::package::signing_slots`, the cost estimate with its
+// order, `onboarding::slots`) are never sent one by one.
+const LEAD_INTAKE_PACKAGE_MEMBERS: ReadonlySet<string> = new Set([
+  "framework_contract",
+  "single_order",
+  "order_cost_estimate",
+  "lead_self_disclosure",
+  "confidentiality_release",
+  "privacy_consents",
+  "consent_data_release_child",
+  "consent_data_release_single",
+]);
+
+/** A lead's (not yet converted) document that goes into the lead's electronic signature package. */
+export function inLeadIntakeSigningPackage(
+  document: Pick<DocumentItem, "generated_template_id"> & Partial<Pick<DocumentItem, "lead_id" | "patient_id">>,
+): boolean {
+  const templateId = document.generated_template_id?.trim().toLowerCase();
+  return Boolean(templateId && document.lead_id && !document.patient_id && LEAD_INTAKE_PACKAGE_MEMBERS.has(templateId));
+}
 
 // "Signed" only with proof (owner decisions 2026-10-11); shared with the
 // documents page.
@@ -141,8 +160,7 @@ export function canSignWizardDocument(document: SigningDocument): boolean {
 
   const templateId = document.generated_template_id?.trim().toLowerCase();
   // A lead's documents belong to no patient until the lead is converted.
-  const leadIntake = Boolean(document.lead_id) && !document.patient_id;
-  if (templateId && leadIntake && LEAD_INTAKE_PACKAGE_MEMBERS.has(templateId)) return false;
+  if (inLeadIntakeSigningPackage(document)) return false;
   if (templateId) return SIGNABLE_DOCUMENT_TYPES.has(templateId);
 
   const art = document.art.trim().toLowerCase();

@@ -1,13 +1,16 @@
-import { FileKey2 } from "lucide-react";
+import { useState } from "react";
+import { FileKey2, Signature } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
+import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
 import { useLang } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
+import { isSignaturePending } from "@/pages/documents/data/document-signature-api";
 import { useSignatureSummary } from "@/pages/documents/data/use-signature-summary";
 import { SignatureProgressChips } from "@/pages/documents/ui/signature-progress-chips";
 import { OutdatedSignatureDocuments, signatureStatusText } from "@/pages/documents/ui/signature-status";
 import type { DocumentItem } from "@/pages/documents/model/types";
-import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
+import { DocumentSignatureAction, SIGNING_ROLES } from "@/pages/documents/ui/document-signature-action";
 
 /** Opens the current unsigned source, or signed history. The composer loads
  * actual candidates from the server; this summary must not promise a fixed
@@ -42,10 +45,7 @@ export function LeadSigningPackagePanel({
   const contractOutdated = contractDocument?.terms_current === false;
   const orderOutdated = orderDocument?.terms_current === false;
   const currentContractSigned = contractDocument ? Boolean(contractDocument.signed_at) && !contractOutdated : contractSigned;
-  const source = (contractDocument && !contractDocument.signed_at ? contractDocument : null)
-    ?? (orderDocument && !orderDocument.signed_at ? orderDocument : null)
-    ?? contractDocument
-    ?? orderDocument;
+  const source = leadSigningPackageSource(contractDocument, orderDocument);
   const sourceIsContract = Boolean(source && source.id === contractDocument?.id);
   const { user } = useAuth();
   const summary = useSignatureSummary(user && ["ceo", "patient_manager"].includes(user.role) ? user.id : undefined, source?.id);
@@ -117,5 +117,98 @@ export function LeadSigningPackagePanel({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** The document the lead's package is sent from: the unsigned contract, else the unsigned order, else the signed one for its history. */
+function leadSigningPackageSource(contractDocument: DocumentItem | null, orderDocument: DocumentItem | null): DocumentItem | null {
+  return (contractDocument && !contractDocument.signed_at ? contractDocument : null)
+    ?? (orderDocument && !orderDocument.signed_at ? orderDocument : null)
+    ?? contractDocument
+    ?? orderDocument;
+}
+
+/** «Отправить на электронную подпись» of the step-4 document set: the same package dialog as the panel. */
+export function LeadSigningPackageSendButton({
+  leadId,
+  contractDocument,
+  orderDocument,
+  disabledReason = null,
+  outdatedDocumentIds = [],
+  onDone,
+}: {
+  leadId: string;
+  contractDocument: DocumentItem | null;
+  orderDocument: DocumentItem | null;
+  /** Why the package cannot be sent now (e.g. the electronic signature is off); the button is off. */
+  disabledReason?: string | null;
+  outdatedDocumentIds?: readonly string[];
+  onDone: () => void;
+}) {
+  const { lang } = useLang();
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  if (!user || !SIGNING_ROLES.includes(user.role)) return null;
+  const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
+  const source = leadSigningPackageSource(contractDocument, orderDocument);
+  const label = tx("Отправить на электронную подпись", "Zur elektronischen Signatur senden");
+  const title = source?.original_filename || label;
+  return (
+    <>
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        className="h-8 rounded-lg text-xs"
+        data-testid="lead-wizard-pack-send-signature"
+        disabled={Boolean(disabledReason)}
+        title={disabledReason ?? undefined}
+        onClick={() => setOpen(true)}
+      >
+        <Signature aria-hidden="true" className="size-3.5" />
+        {label}
+      </Button>
+      <OutdatedSignatureDocuments.Provider value={outdatedDocumentIds}>
+        {source ? (
+          <DocumentSignatureAction documentId={source.id} title={title} signed={Boolean(source.signed_at)} hideTrigger open={open} onOpenChange={setOpen} onDone={onDone} />
+        ) : (
+          <DocumentSignatureAction scope={{ leadId }} title={title} hideTrigger open={open} onOpenChange={setOpen} onDone={onDone} />
+        )}
+      </OutdatedSignatureDocuments.Provider>
+    </>
+  );
+}
+
+/**
+ * The passive mark of a lead document that goes into the electronic signature
+ * package (owner 2026-11-30): the package is sent as a whole, so the row shows
+ * where the document stands instead of an own sending action.
+ */
+export function LeadPackageSignatureMark({ document }: { document: DocumentItem }) {
+  const { lang } = useLang();
+  const { user } = useAuth();
+  const summary = useSignatureSummary(user && SIGNING_ROLES.includes(user.role) ? user.id : undefined, document.id);
+  const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
+  const demo = summary?.test_mode ? "DEMO · " : "";
+  const mark = summary?.status === "completed"
+    ? { state: "signed", label: `${demo}${tx("Подписан электронно", "Elektronisch unterschrieben")}`, className: "text-emerald-600 dark:text-emerald-400" }
+    : (summary && isSignaturePending(summary.status)) || document.signature_state === "sent"
+      ? { state: "sent", label: `${demo}${tx("Отправлен на электронную подпись", "Zur elektronischen Signatur gesendet")}`, className: "text-amber-600 dark:text-amber-400" }
+      // Signed on paper: the row's paper signature status says so.
+      : document.signed_at
+        ? null
+        : { state: "pending", label: tx("Будет отправлен на электронную подпись", "Wird zur elektronischen Signatur gesendet"), className: "text-muted-foreground" };
+  if (!mark) return null;
+  return (
+    <span
+      role="img"
+      title={mark.label}
+      aria-label={mark.label}
+      data-testid={`lead-document-package-signature-${document.id}`}
+      data-package-signature={mark.state}
+      className={`inline-flex size-7 shrink-0 items-center justify-center ${mark.className}`}
+    >
+      <Signature aria-hidden="true" className="size-4" />
+    </span>
   );
 }

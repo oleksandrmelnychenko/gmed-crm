@@ -368,6 +368,7 @@ import { DocumentReviewStatus } from "@/pages/documents/ui/document-review-statu
 import { SignatureDocumentPreview } from "@/pages/documents/ui/signature-document-preview";
 import {
   canSignWizardDocument,
+  inLeadIntakeSigningPackage,
   documentSignedFor,
   documentVersionExistsErrorText,
   leadConsentFormTemplate,
@@ -537,7 +538,7 @@ import {
   withPatientDataPending,
 } from "../model/lead-portal-intake";
 import { LeadPayerPapersHint } from "./lead-payer-papers-hint";
-import { LeadSigningPackagePanel } from "./lead-signing-package-panel";
+import { LeadPackageSignatureMark, LeadSigningPackagePanel, LeadSigningPackageSendButton } from "./lead-signing-package-panel";
 import { narrativeForIntakeSave } from "./lead-wizard.clinical-state";
 import {
   WizardDocumentRowError,
@@ -3632,7 +3633,9 @@ function WizardDocumentRows({
           {!archived ? <WizardDocumentRowError documentId={document.id} /> : null}
         </div>
         <div className="col-start-2 flex items-center gap-1 sm:col-start-3 sm:row-start-1">
-          {!archived && canSignWizardDocument(document) && document.terms_current !== false ? (
+          {!archived && !putAside && inLeadIntakeSigningPackage(document) ? (
+            document.terms_current !== false ? <LeadPackageSignatureMark document={document} /> : null
+          ) : !archived && canSignWizardDocument(document) && document.terms_current !== false ? (
             <DocumentSignatureAction
               documentId={document.id}
               title={wizardDocumentFilename(document)}
@@ -12998,7 +13001,16 @@ ${serviceCommentLines.join("\n")}`
                       ),
                     });
 
-                    return <WizardDocumentsPackTable rows={packRows} tx={tx} />;
+                    return <WizardDocumentsPackTable rows={packRows} tx={tx} headerAccessory={leadId ? (
+                      <LeadSigningPackageSendButton
+                        leadId={leadId}
+                        contractDocument={inheritedContract ? null : sortWizardDocumentsNewestFirst(commercialDocuments.framework_contract)[0] ?? null}
+                        orderDocument={sortWizardDocumentsNewestFirst(commercialDocuments.single_order)[0] ?? null}
+                        disabledReason={signatureEnabled === false ? tx("Электронная подпись отключена — используйте бумажную подпись", "Elektronische Signatur ist deaktiviert – bitte die Unterschrift auf Papier verwenden") : null}
+                        outdatedDocumentIds={documents.filter((item) => item.terms_current === false).map((item) => item.id)}
+                        onDone={() => { void refreshDocumentsState(); }}
+                      />
+                    ) : undefined} />;
                   })()}
 
                   {leadId ? (

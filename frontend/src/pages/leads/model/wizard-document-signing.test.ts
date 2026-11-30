@@ -114,7 +114,9 @@ describe("electronic signing in the lead wizard", () => {
   });
   it("signs the order and the release inside the contract package during lead intake", () => {
     const intake = { lead_id: "lead", patient_id: null };
-    expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "framework_contract" })).toBe(true);
+    expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "framework_contract" })).toBe(false);
+    expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "order_cost_estimate" })).toBe(false);
+    expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "enhanced_due_diligence" })).toBe(true);
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "single_order" })).toBe(false);
     expect(canSignWizardDocument({ ...pdf, ...intake, generated_template_id: "confidentiality_release" })).toBe(false);
     // The lead's patient form travels in the same invitation.
