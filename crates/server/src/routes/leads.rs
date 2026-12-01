@@ -11441,6 +11441,23 @@ async fn convert_lead(
         return response;
     }
 
+    if let Err(error) = sqlx::query(
+        r#"UPDATE tasks
+           SET patient_id = $1,
+               updated_at = NOW()
+           WHERE lead_id = $2
+             AND patient_id IS NULL
+             AND deleted_at IS NULL"#,
+    )
+    .bind(patient_id)
+    .bind(lead_id)
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %error, lead_id = %lead_id, patient_id = %patient_id, "carry over lead tasks on conversion");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+
     if let Err(error) = tx.commit().await {
         tracing::error!(error = %error, lead_id = %lead_id, patient_id = %patient_id, "commit lead conversion");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");

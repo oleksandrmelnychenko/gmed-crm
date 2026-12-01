@@ -207,6 +207,9 @@ export type ConciergeTask = {
   /** Order the task belongs to, e.g. a generated order checklist task. */
   order_id?: string | null;
   order_number?: string | null;
+  /** Lead the task belongs to before (or across) conversion to a patient. */
+  lead_id?: string | null;
+  lead_name?: string | null;
   /** Order or patient checklist item this task carries out. */
   workflow_checklist_item_id?: string | null;
   workflow_checklist_scope_type?: "order" | "patient" | null;

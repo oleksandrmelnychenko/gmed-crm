@@ -94,6 +94,7 @@ import { ReadOnlyScope } from "@/components/read-only-scope";
 import { formatUiText, uiText, useLang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
+import { LinkedTasksSection } from "@/pages/concierge/linked-tasks-section";
 import type { CreateLeadBody, LeadDetail, LeadsStats } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 import {
@@ -476,7 +477,7 @@ function useLeadsPageContent() {
     () => Object.fromEntries(Object.values(leadColumnGroupLabels).map((label) => [label, label])),
     [leadColumnGroupLabels],
   );
-  const { staffGo } = useStaffNavigate();
+  const { staffGo, canStaffPath } = useStaffNavigate();
   const [existingParentPatientId, setExistingParentPatientId] = useState<string | null>(null);
   const [wizardLeadId, setWizardLeadId] = useState<string | null>(null);
   // A change the list skipped while the wizard was open (the wizard reloads only its own lead).
@@ -2272,6 +2273,15 @@ function useLeadsPageContent() {
                     ) : null}
                   </div>
                 </section>
+
+                {canStaffPath("/task-manager") ? (
+                  <LinkedTasksSection
+                    leadId={detail.id}
+                    patientId={detail.converted_patient_id ?? undefined}
+                    readOnly={!permissions.canEdit}
+                    className="border border-border/70"
+                  />
+                ) : null}
 
                 {detail.intake_source === "visitor_facade" || detail.intake_source === "website_contact" ? (
                   <section className={cardClass("p-4")}>

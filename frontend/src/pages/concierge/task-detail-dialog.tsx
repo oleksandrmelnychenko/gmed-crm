@@ -497,6 +497,7 @@ export function ConciergeTaskDetailDialog({
   const { user } = useAuth();
   // The order link only helps people who may open orders.
   const canOpenOrders = hasCapability(user, "orders.view");
+  const canOpenLeads = hasCapability(user, "leads.view");
   const canOpenServices = hasCapability(user, "services.view");
   const [detail, setDetail] = useState<ConciergeTaskDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1178,7 +1179,7 @@ export function ConciergeTaskDetailDialog({
                 </div>
               ) : null}
 
-              {(detail.item.concierge_service_id && canOpenServices) || (detail.item.patient_id && detail.item.patient_name) || (detail.item.order_id && canOpenOrders) || (detail.item.provider_id && detail.item.provider_name) || (detail.item.project_id && detail.item.project_name) || detail.item.task_audience === "external" ? (
+              {(detail.item.concierge_service_id && canOpenServices) || (detail.item.patient_id && detail.item.patient_name) || (detail.item.order_id && canOpenOrders) || (detail.item.lead_id && canOpenLeads) || (detail.item.provider_id && detail.item.provider_name) || (detail.item.project_id && detail.item.project_name) || detail.item.task_audience === "external" ? (
                 <TaskDetailSection icon={Link2} title={labels.links}>
                   <div className="divide-y divide-border/60">
                     {/* A service task links back to its concierge service (booking reference, budget, notes). */}
@@ -1194,6 +1195,13 @@ export function ConciergeTaskDetailDialog({
                       <StaffLink to={`/orders/${encodeURIComponent(detail.item.order_id)}`} data-testid="task-detail-order-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
                         <span className="flex shrink-0 items-center justify-center text-foreground"><ClipboardList className="size-5" /></span>
                         <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-muted-foreground">{labels.order}</span><strong className="block truncate text-sm">{detail.item.order_number || "—"}</strong></span>
+                        <ExternalLink className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-[var(--brand)]" />
+                      </StaffLink>
+                    ) : null}
+                    {detail.item.lead_id && canOpenLeads ? (
+                      <StaffLink to={`/leads?lead=${encodeURIComponent(detail.item.lead_id)}`} data-testid="task-detail-lead-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
+                        <span className="flex shrink-0 items-center justify-center text-foreground"><ClipboardList className="size-5" /></span>
+                        <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-muted-foreground">{lang === "de" ? "Lead" : "Лид"}</span><strong className="block truncate text-sm">{detail.item.lead_name || "—"}</strong></span>
                         <ExternalLink className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-[var(--brand)]" />
                       </StaffLink>
                     ) : null}

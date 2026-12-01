@@ -126,6 +126,7 @@ struct ListItemsQuery {
     audience: Option<String>,
     patient_id: Option<Uuid>,
     order_id: Option<Uuid>,
+    lead_id: Option<Uuid>,
     provider_id: Option<Uuid>,
     project_id: Option<Uuid>,
     archive: Option<String>,
@@ -163,6 +164,8 @@ struct CreateItemRequest {
     external_assignee_email: Option<String>,
     #[serde(default)]
     order_id: Option<Uuid>,
+    #[serde(default)]
+    lead_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -307,6 +310,7 @@ const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title, t.descrip
           t.created_at, t.updated_at, t.task_audience, t.patient_id, t.provider_id,
           t.project_id, project.name AS project_name,
           t.order_id, linked_order.order_number AS order_number,
+          t.lead_id, NULLIF(BTRIM(CONCAT_WS(' ', linked_lead.first_name, linked_lead.last_name)), '') AS lead_name,
           checklist_link.id AS workflow_checklist_item_id,
           checklist_link.scope_type AS workflow_checklist_scope_type,
           checklist_link.scope_id AS workflow_checklist_scope_id,
@@ -348,6 +352,7 @@ const OPERATIONAL_ITEM_RESPONSE_QUERY: &str = r#"SELECT t.id, t.title, t.descrip
    LEFT JOIN providers task_provider ON task_provider.id = t.provider_id
    LEFT JOIN crm_projects project ON project.id = t.project_id
    LEFT JOIN orders linked_order ON linked_order.id = t.order_id
+   LEFT JOIN leads linked_lead ON linked_lead.id = t.lead_id
    LEFT JOIN LATERAL (
        SELECT link.id, link.scope_type, link.scope_id
        FROM workflow_checklist_items link
@@ -475,6 +480,7 @@ async fn list_items(
                   t.created_at, t.updated_at, t.task_audience, t.patient_id, t.provider_id,
                   t.project_id, project.name AS project_name,
                   t.order_id, linked_order.order_number AS order_number,
+                  t.lead_id, NULLIF(BTRIM(CONCAT_WS(' ', linked_lead.first_name, linked_lead.last_name)), '') AS lead_name,
                   checklist_link.id AS workflow_checklist_item_id,
                   checklist_link.scope_type AS workflow_checklist_scope_type,
                   checklist_link.scope_id AS workflow_checklist_scope_id,
@@ -516,6 +522,7 @@ async fn list_items(
            LEFT JOIN providers task_provider ON task_provider.id = t.provider_id
            LEFT JOIN crm_projects project ON project.id = t.project_id
            LEFT JOIN orders linked_order ON linked_order.id = t.order_id
+           LEFT JOIN leads linked_lead ON linked_lead.id = t.lead_id
            LEFT JOIN LATERAL (
                SELECT link.id, link.scope_type, link.scope_id
                FROM workflow_checklist_items link
@@ -557,6 +564,7 @@ async fn list_items(
              AND ($4::text IS NULL OR t.task_audience = $4)
              AND ($5::uuid IS NULL OR t.patient_id = $5)
              AND ($11::uuid IS NULL OR t.order_id = $11)
+             AND ($12::uuid IS NULL OR t.lead_id = $12)
              AND ($6::uuid IS NULL OR t.provider_id = $6)
              AND ($7::uuid IS NULL OR t.project_id = $7)
              AND (
@@ -572,6 +580,7 @@ async fn list_items(
                  OR viewer_scope.project_access
                  OR ($10::text IN ('patient_manager', 'teamlead_interpreter')
                      AND viewer_scope.patient_access)
+                 OR ($10::text = 'patient_manager' AND t.lead_id IS NOT NULL)
                  OR ($10::text = 'teamlead_interpreter' AND assigner.role = 'interpreter')
              )
            ORDER BY
@@ -597,6 +606,7 @@ async fn list_items(
     .bind(auth.user_id)
     .bind(actor_role)
     .bind(query.order_id)
+    .bind(query.lead_id)
     .fetch_all(&state.db)
     .await
     {
@@ -1452,14 +1462,35 @@ async fn create_item(
         None
     };
 
+    let (validated_lead_id, effective_patient_id) = if let Some(lead_id) = body.lead_id {
+        let lead_row = sqlx::query("SELECT converted_patient_id FROM leads WHERE id = $1")
+            .bind(lead_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, %lead_id, "validate task lead_id");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+            });
+        let lead_row = match lead_row {
+            Ok(Some(row)) => row,
+            Ok(None) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Lead not found"),
+            Err(resp) => return resp,
+        };
+        let converted_patient_id: Option<Uuid> =
+            lead_row.try_get("converted_patient_id").unwrap_or_default();
+        (Some(lead_id), fields.patient_id.or(converted_patient_id))
+    } else {
+        (None, fields.patient_id)
+    };
+
     let item_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO tasks (
                title, description, assigned_to, assigned_by, due_date, priority,
                task_scope, task_kind, concierge_service_id, starts_at, ends_at, location,
                reminder_at, task_audience, patient_id, provider_id, external_assignee_type,
-               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id, order_id
+               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id, order_id, lead_id
            ) VALUES ($1, $2, $3, $4, $5, $6, 'general', $7, $8, $9, $10, $11, $12,
-                     $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+                     $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
            RETURNING id"#,
     )
     .bind(&fields.title)
@@ -1475,7 +1506,7 @@ async fn create_item(
     .bind(fields.location.as_deref())
     .bind(fields.reminder_at.as_ref())
     .bind(&fields.task_audience)
-    .bind(fields.patient_id)
+    .bind(effective_patient_id)
     .bind(fields.provider_id)
     .bind(fields.external_assignee_type.as_deref())
     .bind(fields.external_assignee_name.as_deref())
@@ -1484,6 +1515,7 @@ async fn create_item(
     .bind(fields.project_id)
     .bind(body.parent_task_id)
     .bind(validated_order_id)
+    .bind(validated_lead_id)
     .fetch_one(&mut *tx)
     .await
     {
@@ -5393,6 +5425,8 @@ fn build_item_json(
         "project_name": row.try_get::<Option<String>, _>("project_name").unwrap_or_default(),
         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
+        "lead_id": row.try_get::<Option<Uuid>, _>("lead_id").unwrap_or_default(),
+        "lead_name": row.try_get::<Option<String>, _>("lead_name").unwrap_or_default(),
         "workflow_checklist_item_id": row.try_get::<Option<Uuid>, _>("workflow_checklist_item_id").unwrap_or_default(),
         "workflow_checklist_scope_type": row.try_get::<Option<String>, _>("workflow_checklist_scope_type").unwrap_or_default(),
         "workflow_checklist_scope_id": row.try_get::<Option<Uuid>, _>("workflow_checklist_scope_id").unwrap_or_default(),

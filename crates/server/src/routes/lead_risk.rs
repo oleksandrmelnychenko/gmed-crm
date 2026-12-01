@@ -574,6 +574,110 @@ async fn respond_with_assessment(
     }
 }
 
+async fn sync_risk_decision_work_center_task(
+    db: &sqlx::PgPool,
+    lead_id: Uuid,
+    decision: &str,
+    reason: &str,
+    actor_id: Uuid,
+) {
+    const TITLE_PREFIX: &str = "Дозапрос по AML/риску:";
+    if matches!(decision, "release" | "reject") {
+        let _ = sqlx::query(
+            r#"UPDATE tasks
+               SET status = 'completed',
+                   completed_at = COALESCE(completed_at, NOW()),
+                   updated_at = NOW()
+               WHERE lead_id = $1
+                 AND deleted_at IS NULL
+                 AND status IN ('open', 'in_progress', 'on_hold', 'review')
+                 AND title LIKE 'Дозапрос по AML/риску:%'"#,
+        )
+        .bind(lead_id)
+        .execute(db)
+        .await;
+        return;
+    }
+    if decision != "request_more" {
+        return;
+    }
+    let Ok(Some(lead_row)) = sqlx::query(
+        r#"SELECT NULLIF(BTRIM(CONCAT_WS(' ', first_name, last_name)), '') AS lead_name,
+                  COALESCE(assigned_to, created_by) AS owner_id,
+                  converted_patient_id
+           FROM leads
+           WHERE id = $1"#,
+    )
+    .bind(lead_id)
+    .fetch_optional(db)
+    .await
+    else {
+        return;
+    };
+    let lead_name: String = lead_row
+        .try_get::<Option<String>, _>("lead_name")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Лид".to_string());
+    let assigned_to: Uuid = lead_row
+        .try_get::<Option<Uuid>, _>("owner_id")
+        .ok()
+        .flatten()
+        .unwrap_or(actor_id);
+    let patient_id: Option<Uuid> = lead_row
+        .try_get::<Option<Uuid>, _>("converted_patient_id")
+        .ok()
+        .flatten();
+    let title = format!("{TITLE_PREFIX} {lead_name}");
+
+    let existing_id = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM tasks
+           WHERE lead_id = $1
+             AND deleted_at IS NULL
+             AND status IN ('open', 'in_progress', 'on_hold', 'review')
+             AND title LIKE 'Дозапрос по AML/риску:%'
+           ORDER BY created_at DESC
+           LIMIT 1"#,
+    )
+    .bind(lead_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(task_id) = existing_id {
+        let _ = sqlx::query(
+            r#"UPDATE tasks
+               SET title = $2,
+                   description = $3,
+                   priority = 'high',
+                   updated_at = NOW()
+               WHERE id = $1"#,
+        )
+        .bind(task_id)
+        .bind(&title)
+        .bind(reason)
+        .execute(db)
+        .await;
+    } else {
+        let _ = sqlx::query(
+            r#"INSERT INTO tasks (
+                   title, description, assigned_to, assigned_by, priority,
+                   task_scope, task_kind, task_audience, lead_id, patient_id
+               ) VALUES ($1, $2, $3, $4, 'high', 'general', 'task', 'internal', $5, $6)"#,
+        )
+        .bind(&title)
+        .bind(reason)
+        .bind(assigned_to)
+        .bind(actor_id)
+        .bind(lead_id)
+        .bind(patient_id)
+        .execute(db)
+        .await;
+    }
+}
+
 /// `POST /leads/{id}/risk-assessment/decisions`.
 async fn post_decision(
     State(state): State<AppState>,
@@ -622,6 +726,14 @@ async fn post_decision(
     .await;
     match result {
         Ok(Ok(outcome)) => {
+            sync_risk_decision_work_center_task(
+                &state.db,
+                lead_id,
+                body.decision.trim(),
+                &reason,
+                auth.user_id,
+            )
+            .await;
             crate::realtime::publish_lead_event(
                 &state,
                 Some(auth.user_id),

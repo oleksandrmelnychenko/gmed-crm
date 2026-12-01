@@ -103,13 +103,16 @@ export function linkedTaskOpenCount(tasks: ConciergeTask[]) {
 export function linkedTasksRequestPath({
   patientId,
   providerId,
+  leadId,
 }: {
   patientId?: string;
   providerId?: string;
+  leadId?: string;
 }) {
   const params = new URLSearchParams();
   if (patientId) params.set("patient_id", patientId);
   if (providerId) params.set("provider_id", providerId);
+  if (leadId) params.set("lead_id", leadId);
   return `/concierge-operational-items?${params.toString()}`;
 }
 
@@ -156,12 +159,14 @@ export function LinkedTasksSection({
   patientId,
   patientName,
   providerId,
+  leadId,
   className,
   readOnly = false,
 }: {
   patientId?: string;
   patientName?: string;
   providerId?: string;
+  leadId?: string;
   className?: string;
   /** Lists and opens the tasks without the create action (CEO assistant). */
   readOnly?: boolean;
@@ -182,19 +187,19 @@ export function LinkedTasksSection({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const createRequestIdRef = useRef<string | null>(null);
   const requestPath = useMemo(
-    () => linkedTasksRequestPath({ patientId, providerId }),
-    [patientId, providerId],
+    () => linkedTasksRequestPath({ patientId, providerId, leadId }),
+    [leadId, patientId, providerId],
   );
 
   const refresh = useCallback(() => setVersion((current) => current + 1), []);
   useTaskRealtimeRefresh(refresh, { busy: submitting || loading });
 
   const openContextTaskCreator = useCallback(() => {
-    if (readOnly || (!patientId && !providerId)) return;
+    if (readOnly || (!patientId && !providerId && !leadId)) return;
     createRequestIdRef.current = crypto.randomUUID();
     setCreateError("");
     setCreateOpen(true);
-  }, [patientId, providerId, readOnly]);
+  }, [leadId, patientId, providerId, readOnly]);
 
   useEffect(() => {
     if (!patientId) return;
@@ -207,7 +212,7 @@ export function LinkedTasksSection({
   }, [openContextTaskCreator, patientId]);
 
   useEffect(() => {
-    if (!createOpen || (!patientId && !providerId)) return;
+    if (!createOpen || (!patientId && !providerId && !leadId)) return;
     let cancelled = false;
     void Promise.all([
       apiFetch<ConciergeAssignee[]>("/concierge-operational-items/assignees", { cacheTtlMs: 30_000 })
@@ -225,10 +230,10 @@ export function LinkedTasksSection({
       })).sort((left, right) => left.name.localeCompare(right.name)));
     });
     return () => { cancelled = true; };
-  }, [createOpen, patientId, providerId, user]);
+  }, [createOpen, leadId, patientId, providerId, user]);
 
   async function createContextTask(input: SaveConciergeOperationalItemInput): Promise<ConciergeTask> {
-    if ((!patientId && !providerId) || submitting) throw new Error(labels.loadFailed);
+    if ((!patientId && !providerId && !leadId) || submitting) throw new Error(labels.loadFailed);
     setSubmitting(true);
     setCreateError("");
     try {
@@ -242,6 +247,7 @@ export function LinkedTasksSection({
           ...fields,
           patient_id: patientId ?? fields.patient_id,
           provider_id: providerId ?? fields.provider_id,
+          lead_id: leadId ?? null,
           request_id: requestId,
         }),
       });

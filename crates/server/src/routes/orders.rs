@@ -10915,7 +10915,7 @@ async fn create_external_invoice(
     .bind(amount_net)
     .bind(amount_vat)
     .bind(amount_gross)
-    .bind(currency)
+    .bind(&currency)
     .bind(status)
     .bind(paid_by)
     .bind(service_delivered)
@@ -10988,6 +10988,21 @@ async fn create_external_invoice(
                     "Failed to create external invoice",
                 );
             }
+            if status != "paid" && paid_by == "unpaid" {
+                create_incoming_invoice_work_center_task(
+                    &state.db,
+                    order_id,
+                    Some(patient_id),
+                    body.provider_id,
+                    supplier_name,
+                    Some(external_invoice_number),
+                    &amount_gross.to_string(),
+                    &currency,
+                    due_date,
+                    auth.user_id,
+                )
+                .await;
+            }
             crate::realtime::publish_order_event(
                 &state,
                 Some(auth.user_id),
@@ -11028,6 +11043,65 @@ async fn create_external_invoice(
             )
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_incoming_invoice_work_center_task(
+    db: &sqlx::PgPool,
+    order_id: Uuid,
+    patient_id: Option<Uuid>,
+    provider_id: Option<Uuid>,
+    supplier_name: Option<&str>,
+    invoice_number: Option<&str>,
+    amount_gross: &str,
+    currency: &str,
+    due_date: Option<chrono::NaiveDate>,
+    actor_id: Uuid,
+) {
+    let assigned_to = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id
+           FROM users
+           WHERE is_active = true
+             AND role IN ('billing', 'ceo')
+           ORDER BY CASE role WHEN 'billing' THEN 0 ELSE 1 END, created_at ASC
+           LIMIT 1"#,
+    )
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(actor_id);
+
+    let label = match (
+        supplier_name.map(str::trim).filter(|s| !s.is_empty()),
+        invoice_number.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(supplier), Some(num)) => format!("{supplier} ({num})"),
+        (Some(supplier), None) => supplier.to_string(),
+        (None, Some(num)) => num.to_string(),
+        (None, None) => "счёт клиники/партнёра".to_string(),
+    };
+    let title = format!("Входящий счёт: {label}");
+    let description =
+        format!("Проверить и оплатить входящий счёт на сумму {amount_gross} {currency}.");
+    let due_at = due_date.and_then(|d| d.and_hms_opt(12, 0, 0).map(|dt| dt.and_utc()));
+
+    let _ = sqlx::query(
+        r#"INSERT INTO tasks (
+               title, description, assigned_to, assigned_by, due_date, priority,
+               task_scope, task_kind, task_audience, order_id, patient_id, provider_id
+           ) VALUES ($1, $2, $3, $4, $5, 'normal', 'general', 'task', 'internal', $6, $7, $8)"#,
+    )
+    .bind(&title)
+    .bind(&description)
+    .bind(assigned_to)
+    .bind(actor_id)
+    .bind(due_at)
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(provider_id)
+    .execute(db)
+    .await;
 }
 
 async fn update_external_invoice(
@@ -11398,7 +11472,7 @@ async fn update_external_invoice(
     .bind(amount_net)
     .bind(amount_vat)
     .bind(amount_gross)
-    .bind(currency)
+    .bind(&currency)
     .bind(status)
     .bind(paid_by)
     .bind(body.service_delivered)
