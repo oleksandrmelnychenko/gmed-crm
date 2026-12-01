@@ -343,6 +343,7 @@ pub(crate) fn manual_billing_move_allowed(from: &str, to: &str, service_status: 
             ("draft" | "ready", "waived") | ("ready", "billed") | ("billed", "settled")
         )
         || (from == "draft" && to == "ready" && service_status == "completed")
+        || (from == "waived" && to == "draft" && service_status != "cancelled")
 }
 
 pub(crate) fn manual_billing_refusal_message(from: &str, to: &str) -> String {
@@ -1171,7 +1172,8 @@ mod tests {
             "billed",
             "completed"
         ));
-        assert!(!manual_billing_move_allowed("waived", "draft", "planned"));
+        assert!(manual_billing_move_allowed("waived", "draft", "planned"));
+        assert!(!manual_billing_move_allowed("waived", "draft", "cancelled"));
         assert_eq!(
             allowed_billing_statuses(Role::Billing, "completed", "ready"),
             vec!["ready", "billed", "waived"]

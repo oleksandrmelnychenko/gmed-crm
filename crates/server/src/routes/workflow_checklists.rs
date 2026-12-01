@@ -284,11 +284,21 @@ pub(crate) async fn ensure_default_order_workflow(
         return Ok(());
     }
     let context = load_order_scope_context(state, order_id).await?;
+    let non_medical_required: bool = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT non_medical_required FROM order_planning_preparation WHERE order_id = $1), false)",
+    )
+    .bind(order_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(false);
     let current_rank = order_phase_rank(context.phase.as_deref().unwrap_or("discovery"));
     for item in ORDER_WORKFLOW_TEMPLATE {
         let Some(phase) = item.phase else {
             continue;
         };
+        if item.item_key == "concierge_handoff" && !non_medical_required {
+            continue;
+        }
         let rank = order_phase_rank(phase);
         if rank > current_rank {
             continue;

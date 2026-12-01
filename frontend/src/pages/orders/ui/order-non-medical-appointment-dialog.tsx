@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { CalendarPlus, LoaderCircle, TriangleAlert } from "lucide-react";
+import { CalendarPlus, ConciergeBell, LoaderCircle, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -13,10 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Field } from "@/components/ui-shell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import {
   appointmentSelectControlClassName,
   appointmentTextareaControlClassName,
@@ -48,17 +49,29 @@ import {
   type ProviderSummary,
 } from "@/pages/appointments/model/types";
 import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
+import { toRfc3339 } from "@/pages/appointments/model/workflow-helpers";
 
 import { confirmationResetNotice, saveVisitUpdate } from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
 
 const CATALOG_CACHE_TTL_MS = 120_000;
 
+export type NonMedicalAppointmentMode = "non_medical" | "concierge";
+export type ConciergeServiceKind = "transfer" | "hotel" | "other";
+export type ConciergeBillingChoice = "draft" | "waived";
+
 export type NonMedicalAppointmentSeed = {
+  mode?: NonMedicalAppointmentMode;
   date?: string;
   timeStart?: string;
   /** An existing non-medical visit of the order: the form changes it (owner 2026-11-30). */
   appointmentId?: string;
+};
+
+type ConciergeStaffOption = {
+  id: string;
+  name: string;
+  role: string;
 };
 
 type OrderNonMedicalAppointmentDialogProps = {
@@ -71,10 +84,19 @@ type OrderNonMedicalAppointmentDialogProps = {
   onCreated: (notice: string) => void;
 };
 
+function parseCostEstimate(raw: string): number | null | "invalid" {
+  const normalized = raw.trim().replace(",", ".");
+  if (!normalized) return null;
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return "invalid";
+  return value;
+}
+
 /**
- * Creates a non-medical appointment (`appointment_type: "non_medical"`) right
- * inside the order planning workspace so the coordinator never gets redirected
- * away to `/appointments` and never loses unsaved grid drafts.
+ * Creates a calendar-only non-medical appointment OR a concierge service
+ * (optionally linked to a non-medical calendar slot) right inside the order
+ * planning workspace so the coordinator never gets redirected away to
+ * `/appointments` or `/services` and never loses unsaved grid drafts.
  */
 export function OrderNonMedicalAppointmentDialog({
   open,
@@ -97,6 +119,7 @@ export function OrderNonMedicalAppointmentDialog({
     [user?.id, user?.role],
   );
 
+  const [mode, setMode] = useState<NonMedicalAppointmentMode>("non_medical");
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(() => appDateKey(new Date()));
   const [endDate, setEndDate] = useState("");
@@ -107,8 +130,16 @@ export function OrderNonMedicalAppointmentDialog({
   const [location, setLocation] = useState("");
   const [locationTouched, setLocationTouched] = useState(false);
   const [notes, setNotes] = useState("");
+  // Concierge-specific fields
+  const [serviceKind, setServiceKind] = useState<ConciergeServiceKind>("transfer");
+  const [assignedConciergeId, setAssignedConciergeId] = useState("");
+  const [billingStatus, setBillingStatus] = useState<ConciergeBillingChoice>("draft");
+  const [costEstimate, setCostEstimate] = useState("");
+  const [withoutCalendarSlot, setWithoutCalendarSlot] = useState(false);
+
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [interpreters, setInterpreters] = useState<InterpreterOption[]>([]);
+  const [conciergeStaff, setConciergeStaff] = useState<ConciergeStaffOption[]>([]);
   const [conflictLines, setConflictLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -118,11 +149,16 @@ export function OrderNonMedicalAppointmentDialog({
   const resetEndDateRefusalRef = useRef(endDateRefusal.reset);
   resetEndDateRefusalRef.current = endDateRefusal.reset;
 
+  const seedMode: NonMedicalAppointmentMode = seed?.mode ?? "non_medical";
   const seedDate = seed?.date ?? "";
   const seedTimeStart = seed?.timeStart ?? "";
   const editId = seed?.appointmentId ?? "";
   // The visit being changed, as stored; null while creating or loading.
   const [editing, setEditing] = useState<AppointmentDetail | null>(null);
+  const isConcierge = !editId && mode === "concierge";
+  const createsCalendarSlot = !isConcierge || !withoutCalendarSlot;
+  const canWaiveBilling = user?.role === "ceo" || user?.role === "patient_manager";
+  const effectiveBillingStatus: ConciergeBillingChoice = canWaiveBilling ? billingStatus : "draft";
 
   useEffect(() => {
     if (!open || !editId) {
@@ -161,6 +197,7 @@ export function OrderNonMedicalAppointmentDialog({
     const nextEnd = nextStart
       ? (addAppointmentDuration(nextStart, DEFAULT_APPOINTMENT_DURATION_MINUTES)?.timeEnd ?? "")
       : "";
+    setMode(seedMode);
     setTitle("");
     setDate(nextDate);
     setEndDate("");
@@ -171,10 +208,15 @@ export function OrderNonMedicalAppointmentDialog({
     setLocation("");
     setLocationTouched(false);
     setNotes("");
+    setServiceKind("transfer");
+    setAssignedConciergeId("");
+    setBillingStatus("draft");
+    setCostEstimate("");
+    setWithoutCalendarSlot(false);
     setConflictLines([]);
     setError("");
     resetEndDateRefusalRef.current();
-  }, [open, orderId, patientId, seedDate, seedTimeStart]);
+  }, [open, orderId, patientId, seedMode, seedDate, seedTimeStart]);
 
   useEffect(() => {
     if (!open) return;
@@ -201,6 +243,20 @@ export function OrderNonMedicalAppointmentDialog({
       .catch(() => {
         // Interpreter is optional.
       });
+    apiFetch<ConciergeStaffOption[]>("/appointments/meta/staff", {
+      cacheTtlMs: CATALOG_CACHE_TTL_MS,
+    })
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        setConciergeStaff(
+          rows
+            .filter((member) => member.role === "concierge")
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      })
+      .catch(() => {
+        // Concierge assignee is optional; backend falls back to patient's concierge.
+      });
     return () => {
       cancelled = true;
     };
@@ -213,7 +269,7 @@ export function OrderNonMedicalAppointmentDialog({
 
   // Live conflict check for patient and selected interpreter before saving.
   useEffect(() => {
-    if (!open || !patientId || !date || !timeStart || !timeEnd) {
+    if (!open || !createsCalendarSlot || !patientId || !date || !timeStart || !timeEnd) {
       setConflictLines([]);
       return;
     }
@@ -246,7 +302,7 @@ export function OrderNonMedicalAppointmentDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, patientId, date, endDate, timeStart, timeEnd, interpreterId, lang, editId]);
+  }, [open, createsCalendarSlot, patientId, date, endDate, timeStart, timeEnd, interpreterId, lang, editId]);
 
   function handleProviderChange(nextProviderId: string) {
     setProviderId(nextProviderId);
@@ -258,6 +314,90 @@ export function OrderNonMedicalAppointmentDialog({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busyRef.current) return;
+
+    const trimmedTitle = title.trim();
+    const parsedCost =
+      isConcierge && effectiveBillingStatus === "draft" ? parseCostEstimate(costEstimate) : null;
+    if (parsedCost === "invalid") {
+      setError(
+        tx(
+          "Укажите корректную оценку стоимости (число ≥ 0).",
+          "Bitte eine gültige Kostenschätzung (Zahl ≥ 0) angeben.",
+        ),
+      );
+      return;
+    }
+
+    const startsAtIso =
+      date && (timeStart || !createsCalendarSlot)
+        ? toRfc3339(`${date}T${timeStart || "09:00"}`) || null
+        : date
+          ? toRfc3339(`${date}T09:00`) || null
+          : null;
+    const effectiveEndDate = normalizeAppointmentEndDate(date, endDate) ?? date;
+    const endsAtIso =
+      date && timeStart && timeEnd && effectiveEndDate
+        ? toRfc3339(`${effectiveEndDate}T${timeEnd}`) || null
+        : null;
+
+    // Concierge service WITHOUT a calendar slot: POST /concierge-services directly with order_id.
+    if (isConcierge && withoutCalendarSlot) {
+      if (!trimmedTitle) {
+        setError(`${t.appointments_title_col}: ${t.cf_required}`);
+        return;
+      }
+      if (date && endDate) {
+        const endProblem = appointmentEndDateProblem(date, endDate);
+        if (endProblem) {
+          setError(
+            appointmentText(
+              endProblem === "span_too_long"
+                ? "appointments_end_date_too_far_error"
+                : "appointments_end_date_before_start_error",
+            ),
+          );
+          return;
+        }
+      }
+      if (date && timeStart && timeEnd && !hasValidAppointmentSpanTimes(date, endDate, timeStart, timeEnd)) {
+        setError(t.appointments_time_range_error);
+        return;
+      }
+      busyRef.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        await apiFetch("/concierge-services", {
+          method: "POST",
+          body: JSON.stringify({
+            patient_id: patientId,
+            order_id: orderId,
+            provider_id: providerId || null,
+            assigned_concierge_id: assignedConciergeId || null,
+            service_kind: serviceKind,
+            title: trimmedTitle,
+            billing_status: effectiveBillingStatus,
+            cost_estimate: parsedCost,
+            starts_at: startsAtIso,
+            ends_at: endsAtIso,
+            service_notes: notes.trim() || null,
+          }),
+        });
+        clearApiCache("/concierge-services");
+        onCreated("");
+        onClose();
+      } catch (submitError) {
+        setError(
+          submitError instanceof Error
+            ? submitError.message
+            : tx("Не удалось создать консьерж-услугу.", "Concierge-Service konnte nicht erstellt werden."),
+        );
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+      return;
+    }
 
     if (endDateRefusal.refused) {
       endDateRefusal.show();
@@ -353,9 +493,44 @@ export function OrderNonMedicalAppointmentDialog({
               validation.repeatCount,
             ),
             end_date: normalizeAppointmentEndDate(date, endDate),
+            skip_concierge_bootstrap: true,
           }),
         },
       );
+
+      if (isConcierge) {
+        try {
+          await apiFetch("/concierge-services", {
+            method: "POST",
+            body: JSON.stringify({
+              patient_id: patientId,
+              appointment_id: result.id,
+              provider_id: providerId || null,
+              assigned_concierge_id: assignedConciergeId || null,
+              service_kind: serviceKind,
+              title: trimmedTitle,
+              billing_status: effectiveBillingStatus,
+              cost_estimate: parsedCost,
+              starts_at: startsAtIso,
+              ends_at: endsAtIso,
+              service_notes: notes.trim() || null,
+            }),
+          });
+          clearApiCache("/concierge-services");
+        } catch (conciergeError) {
+          const detail =
+            conciergeError instanceof Error ? conciergeError.message : String(conciergeError);
+          setError(
+            tx(
+              `Слот в календаре создан, но консьерж-услуга не сохранилась: ${detail}`,
+              `Kalender-Slot wurde angelegt, aber der Concierge-Service konnte nicht gespeichert werden: ${detail}`,
+            ),
+          );
+          onCreated(buildScheduleNotice(result.conflicts, []));
+          return;
+        }
+      }
+
       onCreated(buildScheduleNotice(result.conflicts, []));
       onClose();
     } catch (submitError) {
@@ -379,15 +554,63 @@ export function OrderNonMedicalAppointmentDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            <SectionHeading icon={CalendarPlus}>
+            <SectionHeading icon={isConcierge ? ConciergeBell : CalendarPlus}>
               {editId
                 ? tx("Немедицинский приём", "Nicht-medizinischer Termin")
-                : tx("Новый немедицинский приём", "Neuer nicht-medizinischer Termin")}
+                : isConcierge
+                  ? tx("Новая консьерж-услуга", "Neuer Concierge-Service")
+                  : tx("Новый немедицинский приём", "Neuer nicht-medizinischer Termin")}
             </SectionHeading>
           </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-3">
+          {/* 2-mode switcher: calendar-only non-medical vs concierge service */}
+          {!editId ? (
+          <div
+            role="group"
+            aria-label={tx("Тип записи", "Eintragstyp")}
+            data-testid="order-non-medical-mode-toggle"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-border/70 bg-muted/30 p-0.5"
+          >
+            {(
+              [
+                {
+                  value: "non_medical" as const,
+                  label: tx("Немед. приём (только календарь)", "Nicht-med. Termin (nur Kalender)"),
+                },
+                {
+                  value: "concierge" as const,
+                  label: tx("Консьерж-услуга", "Concierge-Service"),
+                },
+              ] as const
+            ).map((option) => {
+              const active = mode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={active}
+                  data-testid={`order-non-medical-mode-${option.value}`}
+                  onClick={() => {
+                    setMode(option.value);
+                    setError("");
+                  }}
+                  className={cn(
+                    "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          ) : null}
+
           <Field
             htmlFor={`${idPrefix}-title`}
             label={`${t.appointments_title_col} *`}
@@ -406,8 +629,139 @@ export function OrderNonMedicalAppointmentDialog({
             />
           </Field>
 
+          {isConcierge ? (
+            <div className="space-y-2.5 rounded-lg border border-border/70 bg-muted/20 p-2.5">
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <Field
+                  htmlFor={`${idPrefix}-service-kind`}
+                  label={tx("Тип услуги", "Service-Art")}
+                >
+                  <NativeComboboxSelect
+                    id={`${idPrefix}-service-kind`}
+                    data-testid="order-concierge-service-kind"
+                    value={serviceKind}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setServiceKind(event.target.value as ConciergeServiceKind)
+                    }
+                    className={appointmentSelectControlClassName}
+                  >
+                    <option value="transfer">{tx("Трансфер", "Transfer")}</option>
+                    <option value="hotel">{tx("Отель", "Hotel")}</option>
+                    <option value="other">{tx("Прочее", "Sonstiges")}</option>
+                  </NativeComboboxSelect>
+                </Field>
+
+                <Field
+                  htmlFor={`${idPrefix}-concierge`}
+                  label={tx("Консьерж", "Concierge")}
+                >
+                  <NativeComboboxSelect
+                    id={`${idPrefix}-concierge`}
+                    data-testid="order-concierge-assignee"
+                    value={assignedConciergeId}
+                    disabled={busy}
+                    onChange={(event) => setAssignedConciergeId(event.target.value)}
+                    className={appointmentSelectControlClassName}
+                  >
+                    <option value="">
+                      {tx("По умолчанию (консьерж пациента)", "Standard (Patienten-Concierge)")}
+                    </option>
+                    {conciergeStaff.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name}
+                      </option>
+                    ))}
+                  </NativeComboboxSelect>
+                </Field>
+              </div>
+
+              <div className={cn("grid items-end gap-2.5", canWaiveBilling && "sm:grid-cols-2")}>
+                {canWaiveBilling ? (
+                  <div className="space-y-1">
+                    <span className="block text-xs font-medium text-muted-foreground">
+                      {tx("Учёт", "Abrechnung")}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={tx("Учёт", "Abrechnung")}
+                      data-testid="order-concierge-billing-toggle"
+                      className="grid grid-cols-2 gap-1 rounded-lg border border-border/70 bg-background p-0.5"
+                    >
+                      {(
+                        [
+                          { value: "draft" as const, label: tx("Бух (в счёт)", "Abrechnung") },
+                          { value: "waived" as const, label: tx("Не бух", "Ohne Abr.") },
+                        ] as const
+                      ).map((option) => {
+                        const active = effectiveBillingStatus === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={active}
+                            data-testid={`order-concierge-billing-${option.value}`}
+                            onClick={() => setBillingStatus(option.value)}
+                            className={cn(
+                              "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                              active
+                                ? "bg-foreground text-background"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {effectiveBillingStatus === "draft" ? (
+                  <Field
+                    htmlFor={`${idPrefix}-cost-estimate`}
+                    label={tx("Оценка стоимости (EUR)", "Kostenschätzung (EUR)")}
+                  >
+                    <Input
+                      id={`${idPrefix}-cost-estimate`}
+                      data-testid="order-concierge-cost-estimate"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={costEstimate}
+                      disabled={busy}
+                      placeholder={tx("Необязательно", "Optional")}
+                      onChange={(event) => setCostEstimate(event.target.value)}
+                    />
+                  </Field>
+                ) : (
+                  <div className="pb-1.5 text-[11px] text-muted-foreground">
+                    {tx("Не попадёт в счёт и очередь бухгалтерии.", "Wird nicht in Rechnung gestellt.")}
+                  </div>
+                )}
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground select-none">
+                <input
+                  type="checkbox"
+                  data-testid="order-concierge-without-slot"
+                  checked={withoutCalendarSlot}
+                  disabled={busy}
+                  onChange={(event) => setWithoutCalendarSlot(event.target.checked)}
+                />
+                <span>
+                  {tx("Без слота в календаре (только в списке консьержа)", "Ohne Kalender-Slot (nur in der Concierge-Liste)")}
+                </span>
+              </label>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <Field htmlFor={`${idPrefix}-date`} label={`${t.appointments_date} *`}>
+            <Field
+              htmlFor={`${idPrefix}-date`}
+              label={createsCalendarSlot ? `${t.appointments_date} *` : t.appointments_date}
+            >
               <Input
                 id={`${idPrefix}-date`}
                 data-testid="order-non-medical-date"
@@ -485,7 +839,7 @@ export function OrderNonMedicalAppointmentDialog({
             </p>
           ) : null}
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className={cn("grid gap-2.5", createsCalendarSlot && "sm:grid-cols-2")}>
             <Field
               htmlFor={`${idPrefix}-provider`}
               label={tx("Провайдер", "Anbieter")}
@@ -509,44 +863,48 @@ export function OrderNonMedicalAppointmentDialog({
               </NativeComboboxSelect>
             </Field>
 
-            <Field
-              htmlFor={`${idPrefix}-interpreter`}
-              label={tx("Переводчик", "Dolmetscher")}
-            >
-              <NativeComboboxSelect
-                id={`${idPrefix}-interpreter`}
-                data-testid="order-non-medical-interpreter"
-                value={interpreterId}
-                disabled={busy}
-                onChange={(event) => setInterpreterId(event.target.value)}
-                className={appointmentSelectControlClassName}
+            {createsCalendarSlot ? (
+              <Field
+                htmlFor={`${idPrefix}-interpreter`}
+                label={tx("Переводчик", "Dolmetscher")}
               >
-                <option value="">{tx("Не указано", "Nicht angegeben")}</option>
-                {assignableInterpreters.map((interpreter) => (
-                  <option key={interpreter.id} value={interpreter.id}>
-                    {interpreter.name}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </Field>
+                <NativeComboboxSelect
+                  id={`${idPrefix}-interpreter`}
+                  data-testid="order-non-medical-interpreter"
+                  value={interpreterId}
+                  disabled={busy}
+                  onChange={(event) => setInterpreterId(event.target.value)}
+                  className={appointmentSelectControlClassName}
+                >
+                  <option value="">{tx("Не указано", "Nicht angegeben")}</option>
+                  {assignableInterpreters.map((interpreter) => (
+                    <option key={interpreter.id} value={interpreter.id}>
+                      {interpreter.name}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
+            ) : null}
           </div>
 
-          <Field
-            htmlFor={`${idPrefix}-location`}
-            label={tx("Место", "Ort")}
-          >
-            <Input
-              id={`${idPrefix}-location`}
-              data-testid="order-non-medical-location"
-              value={location}
-              disabled={busy}
-              placeholder={tx("Локация или адрес", "Ort oder Adresse")}
-              onChange={(event) => {
-                setLocationTouched(true);
-                setLocation(event.target.value);
-              }}
-            />
-          </Field>
+          {createsCalendarSlot ? (
+            <Field
+              htmlFor={`${idPrefix}-location`}
+              label={tx("Место", "Ort")}
+            >
+              <Input
+                id={`${idPrefix}-location`}
+                data-testid="order-non-medical-location"
+                value={location}
+                disabled={busy}
+                placeholder={tx("Локация или адрес", "Ort oder Adresse")}
+                onChange={(event) => {
+                  setLocationTouched(true);
+                  setLocation(event.target.value);
+                }}
+              />
+            </Field>
+          ) : null}
 
           <Field
             htmlFor={`${idPrefix}-notes`}

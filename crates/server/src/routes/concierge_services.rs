@@ -144,6 +144,10 @@ struct CreateConciergeServiceRequest {
     /// The only staff text the patient portal shows.
     patient_visible_note: Option<String>,
     billing_notes: Option<String>,
+    /// Initial billing status: `"draft"` (default, billable) or `"waived"`
+    /// (non-accounting / «не бух», CEO and PatientManager only).
+    #[serde(default)]
+    billing_status: Option<String>,
     /// The own fields of the service kind (restaurant, transfer, tickets);
     /// schema in `details.rs`.
     #[serde(default)]
@@ -361,6 +365,8 @@ pub(crate) async fn bootstrap_default_service(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create concierge service")
     })?;
 
+    ensure_and_notify_service_task(state, service_id, created_by).await;
+
     crate::realtime::publish_concierge_service_event(
         state,
         Some(created_by),
@@ -383,7 +389,7 @@ pub(crate) async fn mark_services_ready_for_billing(
     created_by: Uuid,
     appointment_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    let Some(ctx) = load_non_medical_appointment_context(state, appointment_id).await? else {
+    let Some(_ctx) = load_non_medical_appointment_context(state, appointment_id).await? else {
         return Ok(());
     };
 
@@ -401,61 +407,6 @@ pub(crate) async fn mark_services_ready_for_billing(
             })?;
 
     if existing_count == 0 {
-        let assigned_concierge_id = load_first_assigned_concierge_id(state, ctx.patient_id).await?;
-        let taxonomy_node_id =
-            load_primary_provider_taxonomy_node_id(state, ctx.provider_id).await?;
-        let taxonomy_code = load_taxonomy_code(state, taxonomy_node_id).await;
-        let service_kind = derive_service_kind(
-            taxonomy_code.as_deref(),
-            ctx.category.as_deref(),
-            &ctx.title,
-        );
-        let service_id = sqlx::query_scalar::<_, Uuid>(
-            r#"INSERT INTO concierge_services (
-                    patient_id, appointment_id, provider_id, assigned_concierge_id, service_kind, taxonomy_node_id,
-                    title, status, starts_at, ends_at, billing_status, service_notes, completed_at,
-                    request_source, created_by
-               ) VALUES (
-                    $1, $2, $3, $4, $5, $6,
-                    $7, 'completed', $8, $9, 'ready', $10, now(), 'appointment_bootstrap', $11
-               )
-               RETURNING id"#,
-        )
-        .bind(ctx.patient_id)
-        .bind(appointment_id)
-        .bind(ctx.provider_id)
-        .bind(assigned_concierge_id)
-        .bind(service_kind.clone())
-        .bind(taxonomy_node_id)
-        .bind(ctx.title.clone())
-        .bind(ctx.starts_at)
-        .bind(ctx.ends_at)
-        .bind(Some("Automatisch beim Terminabschluss für die Abrechnung erstellt".to_string()))
-        .bind(created_by)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, appointment_id = %appointment_id, "Failed to create billing-ready concierge service");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to update concierge services",
-            )
-        })?;
-
-        crate::realtime::publish_concierge_service_event(
-            state,
-            Some(created_by),
-            "concierge_service.created",
-            service_id,
-            serde_json::json!({
-                "appointment_id": appointment_id,
-                "request_source": "appointment_bootstrap",
-                "service_kind": service_kind,
-                "status": "completed",
-                "billing_status": "ready",
-            }),
-        )
-        .await;
         return Ok(());
     }
 
@@ -516,6 +467,9 @@ pub(crate) async fn mark_services_ready_for_billing(
 
     for row in rows {
         if let Ok(service_id) = row.try_get::<Uuid, _>("id") {
+            let billing_status = row
+                .try_get::<String, _>("billing_status")
+                .unwrap_or_default();
             state.audit_sender.try_send(audit::domain_event(
                 "mark_concierge_service_ready_for_billing",
                 Some(created_by),
@@ -524,7 +478,7 @@ pub(crate) async fn mark_services_ready_for_billing(
                 serde_json::json!({
                     "appointment_id": appointment_id,
                     "status": row.try_get::<String, _>("status").unwrap_or_default(),
-                    "billing_status": row.try_get::<String, _>("billing_status").unwrap_or_default(),
+                    "billing_status": billing_status.clone(),
                     "reason": "appointment_completed",
                 }),
             ));
@@ -535,7 +489,7 @@ pub(crate) async fn mark_services_ready_for_billing(
                 service_id,
                 serde_json::json!({
                     "appointment_id": appointment_id,
-                    "billing_status": "ready",
+                    "billing_status": billing_status,
                 }),
             )
             .await;
@@ -800,6 +754,8 @@ async fn create_my_concierge_service(
             );
         }
     };
+
+    ensure_and_notify_service_task(&state, service_id, auth.user_id).await;
 
     state.audit_sender.try_send(audit::domain_event(
         "create_patient_portal_concierge_service",
@@ -1416,7 +1372,7 @@ async fn delete_concierge_service(
     let billing_status = existing
         .try_get::<String, _>("billing_status")
         .unwrap_or_else(|_| "draft".to_string());
-    if billing_status != "draft" {
+    if !matches!(billing_status.as_str(), "draft" | "waived") {
         return err(
             StatusCode::CONFLICT,
             "Concierge service with financial activity cannot be deleted",
@@ -4999,7 +4955,29 @@ async fn create_concierge_service(
             Err(resp) => return resp,
         },
         None if auth.role == Role::Concierge => Some(auth.user_id),
-        None => None,
+        None => match load_first_assigned_concierge_id(&state, body.patient_id).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        },
+    };
+
+    let billing_status = match body.billing_status.as_deref().map(str::trim) {
+        None | Some("") | Some("draft") => "draft",
+        Some("waived") => {
+            if !matches!(auth.role, Role::Ceo | Role::PatientManager) {
+                return err(
+                    StatusCode::FORBIDDEN,
+                    "Only CEO or PatientManager can create a non-billable concierge service",
+                );
+            }
+            "waived"
+        }
+        Some(_) => {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "billing_status at creation must be 'draft' or 'waived'",
+            );
+        }
     };
 
     let service_kind = match body.service_kind {
@@ -5120,7 +5098,7 @@ async fn create_concierge_service(
                 $1, $2, $3, $4, $5, $6, $7,
                 $8, 'planned', $9, $10, $11,
                 $12, $13, $14, $15, $16, $17, $18,
-                'draft', $19, $20, 'staff', $21,
+                $25, $19, $20, 'staff', $21,
                 $22, $23, $24
            ) RETURNING id"#,
     )
@@ -5150,6 +5128,7 @@ async fn create_concierge_service(
     ))
     .bind(body.order_id)
     .bind(service_details)
+    .bind(billing_status)
     .fetch_one(&state.db)
     .await
     {
@@ -5158,6 +5137,7 @@ async fn create_concierge_service(
                 Ok(value) => value,
                 Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
             };
+            ensure_and_notify_service_task(&state, service_id, auth.user_id).await;
             state.audit_sender.try_send(audit::domain_event(
                 "create_concierge_service",
                 Some(auth.user_id),
@@ -5170,6 +5150,7 @@ async fn create_concierge_service(
                     "provider_id": provider_id,
                     "provider_service_id": body.provider_service_id,
                     "assigned_concierge_id": assigned_concierge_id,
+                    "billing_status": billing_status,
                 }),
             ));
 
@@ -5788,16 +5769,18 @@ async fn update_concierge_service(
     let audit_assigned_concierge_id = resolved_assigned_concierge_id;
     let assignee_changed = resolved_assigned_concierge_id != existing_assignee;
 
-    let require_service_task = requested_status.is_some() && !standalone;
-    let task_id = if require_service_task {
-        match ensure_task_for_service(&state, service_id).await {
-            Ok(value) => Some(value),
+    let require_service_task = (requested_status.is_some()
+        || (assignee_changed && resolved_assigned_concierge_id.is_some()))
+        && !standalone;
+    let (task_id, newly_created_task) = if require_service_task {
+        match ensure_task_for_service_inner(&state, service_id).await {
+            Ok((value, created)) => (Some(value), created),
             Err(response) => return response,
         }
     } else if assignee_changed || billing_status_update.is_some() {
-        task_state.linked_task_id
+        (task_state.linked_task_id, false)
     } else {
-        None
+        (None, false)
     };
 
     let failed = |error: sqlx::Error| {
@@ -6065,6 +6048,28 @@ async fn update_concierge_service(
                 if let Some(change) = task_change.as_mut() {
                     change.1 = next_assignee;
                 }
+                if next_assignee != auth.user_id {
+                    let task_title = task.try_get::<String, _>("title").unwrap_or_default();
+                    match sqlx::query_scalar::<_, Uuid>(
+                        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+                           VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
+                           RETURNING id"#,
+                    )
+                    .bind(next_assignee)
+                    .bind(&task_title)
+                    .bind(linked_task_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    {
+                        Ok(notification_id) => {
+                            reassignment_notification =
+                                Some((notification_id, next_assignee, *linked_task_id));
+                        }
+                        Err(error) => return failed(error),
+                    }
+                }
+            } else if newly_created_task {
+                reassigned_task_event = Some((*linked_task_id, next_assignee, prev_assignee));
                 if next_assignee != auth.user_id {
                     let task_title = task.try_get::<String, _>("title").unwrap_or_default();
                     match sqlx::query_scalar::<_, Uuid>(
@@ -6718,6 +6723,94 @@ pub(crate) async fn ensure_task_for_service(
     state: &AppState,
     service_id: Uuid,
 ) -> Result<Uuid, axum::response::Response> {
+    ensure_task_for_service_inner(state, service_id)
+        .await
+        .map(|(task_id, _)| task_id)
+}
+
+/// Eagerly creates the canonical Work Center task for a newly created
+/// concierge service and notifies its assignee when someone else created it.
+/// Best-effort: logs any error so an already-persisted service is never lost.
+async fn ensure_and_notify_service_task(state: &AppState, service_id: Uuid, actor_id: Uuid) {
+    let (task_id, created) = match ensure_task_for_service_inner(state, service_id).await {
+        Ok(value) => value,
+        Err(resp) => {
+            tracing::error!(
+                service_id = %service_id,
+                status = ?resp.status(),
+                "eagerly ensure canonical task for new concierge service"
+            );
+            return;
+        }
+    };
+    if !created {
+        return;
+    }
+    let Ok(Some((assigned_to, title))) = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT assigned_to, title FROM tasks WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(task_id)
+    .fetch_optional(&state.db)
+    .await
+    else {
+        return;
+    };
+
+    crate::realtime::publish_concierge_operational_task_event(
+        state,
+        Some(actor_id),
+        "concierge_operational_item.created",
+        task_id,
+        assigned_to,
+        serde_json::json!({
+            "assigned_to": assigned_to,
+            "status": "open",
+            "concierge_service_id": service_id,
+        }),
+    )
+    .await;
+
+    if assigned_to != actor_id {
+        match sqlx::query_scalar::<_, Uuid>(
+            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+               VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
+               RETURNING id"#,
+        )
+        .bind(assigned_to)
+        .bind(&title)
+        .bind(task_id)
+        .fetch_one(&state.db)
+        .await
+        {
+            Ok(notification_id) => {
+                crate::realtime::publish_notification_event(
+                    state,
+                    assigned_to,
+                    "notification.created",
+                    Some(notification_id),
+                    serde_json::json!({
+                        "entity_type": "concierge_task",
+                        "entity_id": task_id,
+                    }),
+                )
+                .await;
+            }
+            Err(error) => {
+                tracing::error!(
+                    error = %error,
+                    service_id = %service_id,
+                    task_id = %task_id,
+                    "notify concierge of new service task"
+                );
+            }
+        }
+    }
+}
+
+async fn ensure_task_for_service_inner(
+    state: &AppState,
+    service_id: Uuid,
+) -> Result<(Uuid, bool), axum::response::Response> {
     let mut transaction = state.db.begin().await.map_err(|error| {
         tracing::error!(error = %error, service_id = %service_id, "begin service task resolution");
         err(
@@ -6766,7 +6859,7 @@ pub(crate) async fn ensure_task_for_service(
                 "Failed to resolve service task",
             )
         })?;
-        return Ok(task_id);
+        return Ok((task_id, false));
     }
 
     let task_id = sqlx::query_scalar::<_, Uuid>(
@@ -6882,7 +6975,7 @@ pub(crate) async fn ensure_task_for_service(
         tracing::error!(error = %error, service_id = %service_id, task_id = %task_id, "commit canonical service task");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to resolve service task")
     })?;
-    Ok(task_id)
+    Ok((task_id, true))
 }
 
 fn task_service_context(

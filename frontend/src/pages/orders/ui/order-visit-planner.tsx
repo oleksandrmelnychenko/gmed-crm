@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type SetStateAction } from "react";
-import { Check, ChevronLeft, ChevronRight, ClipboardList, LoaderCircle, Plus, Trash2, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardList, ConciergeBell, EyeOff, LoaderCircle, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 
+import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
@@ -23,7 +24,10 @@ import {
   type InterpreterOption,
 } from "@/pages/appointments/model/types";
 
-import type { OrderPipelineEstimateService } from "../model/order-pipeline";
+import type {
+  OrderPipelineAppointment,
+  OrderPipelineEstimateService,
+} from "../model/order-pipeline";
 import type { PlanningDoctor } from "../model/order-planned-appointments";
 import { plannedDayLabel } from "../model/order-planned-appointments";
 import {
@@ -141,8 +145,12 @@ type OrderVisitPlannerProps = {
   workTypes?: readonly PlannerWorkType[];
   /** Medical commercial lines from the order's estimate (`order_leistungen`). */
   estimateServices?: readonly OrderPipelineEstimateService[];
-  /** Existing appointments of this order, used to mark estimate items as scheduled. */
-  existingAppointments?: readonly PlannerEstimateAppointment[];
+  /** Existing appointments of this order, used to mark estimate items as scheduled and enrich grid cards. */
+  existingAppointments?: readonly (PlannerEstimateAppointment & Partial<OrderPipelineAppointment>)[];
+  /** Calendar URL for the order so same-order grid cards link directly to the appointment detail. */
+  appointmentsHref?: string;
+  /** «Добавить в смету» for an existing visit outside the signed quote. */
+  onAddToEstimate?: (appointment: OrderPipelineAppointment) => void;
   /** The order's visits still «Запланирован»: their card offers the confirmation. */
   plannedVisitIds?: ReadonlySet<string>;
   /** Visits being confirmed right now. */
@@ -160,8 +168,8 @@ type OrderVisitPlannerProps = {
   onEditNonMedical?: (appointmentId: string) => void;
   /** A visit was changed in the editor: the plan reloads. */
   onVisitUpdated?: () => void;
-  /** Opens inline creation of a non-medical appointment for the clicked slot. */
-  onAddNonMedical?: (seed: { date: string; timeStart: string }) => void;
+  /** Opens inline creation of a non-medical appointment or concierge service for the clicked slot. */
+  onAddNonMedical?: (seed: { mode: "non_medical" | "concierge"; date: string; timeStart: string }) => void;
   /** External reload trigger so inline-created visits appear on the grid immediately. */
   reloadNonce?: number;
 };
@@ -208,6 +216,8 @@ export function OrderVisitPlanner({
   workTypes = [],
   estimateServices = [],
   existingAppointments = [],
+  appointmentsHref,
+  onAddToEstimate,
   plannedVisitIds,
   confirmingVisitIds,
   onConfirmVisit,
@@ -218,6 +228,10 @@ export function OrderVisitPlanner({
   onAddNonMedical,
   reloadNonce = 0,
 }: OrderVisitPlannerProps) {
+  const existingById = useMemo(
+    () => new Map(existingAppointments.map((item) => [item.id, item])),
+    [existingAppointments],
+  );
   const draftMode = mode === "draft";
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -951,7 +965,7 @@ export function OrderVisitPlanner({
             }}
           />
           {!draftMode && onAddNonMedical ? (
-            <div className="border-t border-border/60 pt-2">
+            <div className="grid grid-cols-1 gap-1.5 border-t border-border/60 pt-2">
               <Button
                 type="button"
                 variant="outline"
@@ -959,13 +973,36 @@ export function OrderVisitPlanner({
                 data-testid="order-visit-planner-non-medical"
                 className="h-7 w-full justify-center gap-1.5 text-xs"
                 onClick={() => {
-                  const slot = { date: popover.date, timeStart: minutesToTime(popover.start) };
+                  const slot = {
+                    mode: "non_medical" as const,
+                    date: popover.date,
+                    timeStart: minutesToTime(popover.start),
+                  };
                   setPopover(null);
                   onAddNonMedical(slot);
                 }}
               >
                 <Plus aria-hidden="true" className="size-3.5" />
-                {tx("Немедицинский приём", "Nicht-medizinischer Termin")}
+                {tx("Немед. приём", "Nicht-med. Termin")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="order-visit-planner-concierge"
+                className="h-7 w-full justify-center gap-1.5 border-teal-300/80 text-xs text-teal-900 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
+                onClick={() => {
+                  const slot = {
+                    mode: "concierge" as const,
+                    date: popover.date,
+                    timeStart: minutesToTime(popover.start),
+                  };
+                  setPopover(null);
+                  onAddNonMedical(slot);
+                }}
+              >
+                <ConciergeBell aria-hidden="true" className="size-3.5" />
+                {tx("Консьерж-услуга", "Concierge-Service")}
               </Button>
             </div>
           ) : null}
@@ -1650,10 +1687,26 @@ export function OrderVisitPlanner({
                     const openThis = () => {
                       if (editId) openVisit(editId, day);
                     };
+                    const existing = slot.same_order && slot.id ? existingById.get(slot.id) : undefined;
+                    const isNonMedical = existing?.appointment_type === "non_medical";
+                    const outsideQuote = Boolean(
+                      existing?.outside_signed_quote && existing.status !== "cancelled",
+                    );
+                    const hiddenFromPatient = Boolean(
+                      existing &&
+                        existing.portal_released_at === null &&
+                        existing.appointment_type !== "internal",
+                    );
+                    const detailHref =
+                      !editId && appointmentsHref && slot.same_order && slot.id
+                        ? `${appointmentsHref}&appointment=${encodeURIComponent(slot.id)}`
+                        : null;
+                    const cardTitle = slot.title ?? tx("Приём пациента", "Termin des Patienten");
                     return (
                       <div
                         key={id}
                         data-testid="order-visit-planner-existing"
+                        data-appointment-type={existing?.appointment_type ?? undefined}
                         title={`${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""} ${who}`}
                         role={editId ? "button" : undefined}
                         tabIndex={editId ? 0 : undefined}
@@ -1671,13 +1724,22 @@ export function OrderVisitPlanner({
                             : undefined
                         }
                         className={cn(
-                          "absolute z-[2] overflow-hidden rounded border border-l-4 border-slate-300 bg-slate-100 px-1 text-[11px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+                          "absolute z-[2] overflow-hidden rounded border border-l-4 px-1 text-[11px] leading-4",
+                          isNonMedical
+                            ? "border-teal-300/80 bg-teal-50/90 text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
+                            : "border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
                           editId
-                            ? "cursor-pointer hover:border-slate-400 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-700"
+                            ? isNonMedical
+                              ? "cursor-pointer hover:border-teal-400 hover:bg-teal-100/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-teal-950/60"
+                              : "cursor-pointer hover:border-slate-400 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-700"
                             : "pointer-events-none",
                           popover?.kind === "visit" && popover.id === editId && "ring-2 ring-orange-500",
                           openingVisitId === editId && editId && "opacity-60",
-                          visitId ? "border-l-amber-500" : "border-l-slate-500",
+                          visitId
+                            ? "border-l-amber-500"
+                            : isNonMedical
+                              ? "border-l-teal-500"
+                              : "border-l-slate-500",
                           visitId && cancelId ? "pr-11" : visitId || cancelId ? "pr-6" : undefined,
                         )}
                         style={{
@@ -1687,10 +1749,61 @@ export function OrderVisitPlanner({
                         }}
                       >
                         <span className="font-semibold tabular-nums">{range}</span>{" "}
-                        {slot.title ?? tx("Приём пациента", "Termin des Patienten")}
-                        {who ? <span className="block truncate text-slate-600 dark:text-slate-300">{who}</span> : null}
-                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                          {tx("уже записан", "schon gebucht")}
+                        {detailHref ? (
+                          <StaffLink
+                            to={detailHref}
+                            data-testid="order-visit-planner-existing-link"
+                            className="pointer-events-auto font-medium hover:underline"
+                          >
+                            {cardTitle}
+                          </StaffLink>
+                        ) : (
+                          cardTitle
+                        )}
+                        {who ? (
+                          <span className="block truncate text-slate-600 dark:text-slate-300">
+                            {who}
+                          </span>
+                        ) : null}
+                        <span className="flex flex-wrap items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          {isNonMedical ? (
+                            <span className="rounded bg-teal-100 px-1 text-[9px] font-semibold text-teal-800 dark:bg-teal-900/60 dark:text-teal-200">
+                              {tx("немед.", "nicht-med.")}
+                            </span>
+                          ) : (
+                            <span>{tx("уже записан", "schon gebucht")}</span>
+                          )}
+                          {hiddenFromPatient ? (
+                            <span
+                              data-testid="order-visit-planner-existing-hidden"
+                              title={tx("Не видно пациенту", "Für Patienten nicht sichtbar")}
+                              aria-label={tx("Не видно пациенту", "Für Patienten nicht sichtbar")}
+                              className="inline-flex items-center text-muted-foreground"
+                            >
+                              <EyeOff aria-hidden="true" className="size-3" />
+                            </span>
+                          ) : null}
+                          {outsideQuote ? (
+                            <span
+                              data-testid="order-visit-planner-existing-outside-quote"
+                              className="inline-flex items-center gap-1 rounded bg-amber-100 px-1 text-[9px] font-semibold normal-case tracking-normal text-amber-900 dark:bg-amber-950/70 dark:text-amber-200"
+                            >
+                              {tx("вне сметы", "außerhalb KV")}
+                              {onAddToEstimate && existing && "date" in existing ? (
+                                <button
+                                  type="button"
+                                  data-testid="order-visit-planner-existing-add-to-estimate"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onAddToEstimate(existing as OrderPipelineAppointment);
+                                  }}
+                                  className="pointer-events-auto underline hover:text-amber-950 dark:hover:text-amber-100"
+                                >
+                                  {tx("+ В смету", "+ In KV")}
+                                </button>
+                              ) : null}
+                            </span>
+                          ) : null}
                         </span>
                         {visitId ? (
                           <button

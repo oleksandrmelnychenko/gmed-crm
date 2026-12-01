@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { isSecuredConciergeService, orderConciergeServices } from "./order-concierge-services";
+import {
+  isConciergeServiceNonAccounting,
+  isSecuredConciergeService,
+  orderConciergeServices,
+} from "./order-concierge-services";
 
 describe("order concierge services (concierge QA 2026-11-12 D-13)", () => {
   it("keeps the services of this order, soonest first", () => {
@@ -18,5 +22,12 @@ describe("order concierge services (concierge QA 2026-11-12 D-13)", () => {
     expect(isSecuredConciergeService({ status: "completed" })).toBe(true);
     expect(isSecuredConciergeService({ status: "booked" })).toBe(false);
     expect(isSecuredConciergeService({ status: "planned" })).toBe(false);
+  });
+
+  it("detects non-accounting («Не бух») services via waived billing_status", () => {
+    expect(isConciergeServiceNonAccounting({ billing_status: "waived" })).toBe(true);
+    expect(isConciergeServiceNonAccounting({ billing_status: "draft" })).toBe(false);
+    expect(isConciergeServiceNonAccounting({ billing_status: "ready" })).toBe(false);
+    expect(isConciergeServiceNonAccounting({ billing_status: null })).toBe(false);
   });
 });

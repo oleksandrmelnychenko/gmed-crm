@@ -6,7 +6,21 @@ export type OrderConciergeService = {
   status: string;
   order_id: string | null;
   starts_at: string | null;
+  billing_status?: string | null;
+  assigned_concierge_id?: string | null;
+  assigned_concierge_name?: string | null;
+  linked_task_id?: string | null;
+  linked_task_status?: string | null;
+  service_kind?: string | null;
+  appointment_id?: string | null;
 };
+
+/** Whether a concierge service is excluded from accounting («Не бух»). */
+export function isConciergeServiceNonAccounting(
+  service: Pick<OrderConciergeService, "billing_status">,
+): boolean {
+  return service.billing_status === "waived";
+}
 
 /** Services of this order (linked directly or through one of its appointments), soonest first. */
 export function orderConciergeServices<T extends Pick<OrderConciergeService, "order_id" | "starts_at">>(

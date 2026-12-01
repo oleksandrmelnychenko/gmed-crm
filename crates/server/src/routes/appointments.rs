@@ -213,6 +213,12 @@ struct CreateAppointment {
     recurrence_interval: Option<i32>,
     recurrence_count: Option<i32>,
     recurrence_until: Option<String>,
+    /// When `true` for a `non_medical` appointment, skip auto-bootstrapping
+    /// default concierge workflow tasks/reminders/services (used by the order
+    /// planner for calendar-only non-medical slots and for explicit
+    /// appointment + concierge_service pairs).
+    #[serde(default)]
+    skip_concierge_bootstrap: bool,
 }
 
 #[derive(Deserialize)]
@@ -3467,6 +3473,7 @@ async fn create_appointment(
         recurrence_interval: _,
         recurrence_count: _,
         recurrence_until: _,
+        skip_concierge_bootstrap,
     } = body;
     let title = normalized_title;
     if let Some(order_id) = order_id
@@ -3695,6 +3702,7 @@ async fn create_appointment(
 
     for (appointment_id, occurrence_date) in &created_appointments {
         if appointment_type == "non_medical"
+            && !skip_concierge_bootstrap
             && let Err(resp) = bootstrap_non_medical_artifacts(
                 &state,
                 auth.user_id,

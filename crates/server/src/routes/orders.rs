@@ -2637,7 +2637,10 @@ async fn load_order_planning_readiness(
     // A concierge service linked to the order directly (Services page or the
     // order's blocker) is a non-medical booking like a non-medical
     // appointment; a confirmed one clears the gate (QA 2026-11-11 L1). A
-    // service with an appointment is counted through that appointment.
+    // service with an appointment is counted in `non_medical_total` through
+    // that appointment, and if the service itself is confirmed while its
+    // linked non-medical appointment is still planned, count that appointment
+    // once as confirmed (deduped by appointment_id).
     let (linked_services_total, linked_services_confirmed): (i64, i64) = sqlx::query_as(
         r#"SELECT
                 COUNT(*) FILTER (WHERE status <> 'cancelled'),
@@ -2656,6 +2659,25 @@ async fn load_order_planning_readiness(
             "Failed to load order planning state",
         )
     })?;
+    let appointment_linked_services_confirmed: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(DISTINCT cs.appointment_id)
+           FROM concierge_services cs
+           JOIN appointments a ON a.id = cs.appointment_id
+           WHERE a.order_id = $1
+             AND a.appointment_type = 'non_medical'
+             AND a.status = 'planned'
+             AND cs.status IN ('confirmed', 'in_service', 'completed')"#,
+    )
+    .bind(order_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, order_id = %order_id, "load appointment-linked confirmed concierge services");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load order planning state",
+        )
+    })?;
     let non_medical_total: i64 = appointment_counts
         .try_get::<i64, _>("non_medical_total")
         .unwrap_or_default()
@@ -2663,7 +2685,8 @@ async fn load_order_planning_readiness(
     let non_medical_confirmed: i64 = appointment_counts
         .try_get::<i64, _>("non_medical_confirmed")
         .unwrap_or_default()
-        + linked_services_confirmed;
+        + linked_services_confirmed
+        + appointment_linked_services_confirmed;
     let interpreter_assigned: i64 = appointment_counts
         .try_get("interpreter_assigned")
         .unwrap_or_default();

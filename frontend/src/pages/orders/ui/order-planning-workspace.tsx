@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -54,13 +54,6 @@ import {
   OrderPlannedAppointments,
   PlanReleaseButton,
 } from "./order-planned-appointments";
-
-// The services page's create form: loaded once «Консьерж-услуга» is pressed.
-const CreateConciergeServiceDialog = lazy(() =>
-  import("@/pages/concierge/create-service-dialog").then((module) => ({
-    default: module.CreateConciergeServiceDialog,
-  })),
-);
 
 export type OrderPlanningWorkspaceProps = {
   orderDetail: OrderDetail;
@@ -159,7 +152,6 @@ export function OrderPlanningWorkspace({
     useState<NonMedicalAppointmentSeed | null>(null);
   const [nonMedicalNotice, setNonMedicalNotice] = useState("");
   const { user } = useAuth();
-  const [conciergeDialogOpen, setConciergeDialogOpen] = useState(false);
 
   useEffect(() => {
     setNonMedicalDialogSeed(null);
@@ -315,9 +307,9 @@ export function OrderPlanningWorkspace({
   const conciergeCreateHref = detailPatientId
     ? `/services?patient=${encodeURIComponent(detailPatientId)}&order=${encodeURIComponent(orderDetail.id)}`
     : "";
-  // «Консьерж-услуга» opens the services page's create form right here
-  // (owner 2026-11-30: «чому РЕДІРЕКТ?»).
-  const canCreateConciergeService = Boolean(detailPatientId) && servicesPermissions(user).canCreateService;
+  const canCreateConciergeService =
+    Boolean(detailPatientId && !orderStepsLocked) &&
+    (canCreateNonMedicalAppointment || servicesPermissions(user).canCreateService);
 
   return (
     <section
@@ -643,7 +635,9 @@ export function OrderPlanningWorkspace({
           ) : null}
 
           {detailPatientId &&
-          (planning.non_medical_required || planning.non_medical_total > 0) ? (
+          (Boolean(detailNewAppointmentHref) ||
+            planning.non_medical_required ||
+            planning.non_medical_total > 0) ? (
             <div
               id={PLANNING_ANCHOR_IDS.nonMedical}
               data-testid="order-planning-non-medical-card"
@@ -684,7 +678,7 @@ export function OrderPlanningWorkspace({
                       className="h-7 gap-1 text-xs"
                       onClick={() => {
                         setNonMedicalNotice("");
-                        setNonMedicalDialogSeed({});
+                        setNonMedicalDialogSeed({ mode: "non_medical" });
                       }}
                     >
                       <Plus className="size-3.5" />
@@ -694,10 +688,14 @@ export function OrderPlanningWorkspace({
                   {canCreateConciergeService ? (
                     <Button
                       type="button"
+                      variant="outline"
                       size="sm"
                       data-testid="order-planning-add-concierge-service"
-                      className="h-7 gap-1 text-xs"
-                      onClick={() => setConciergeDialogOpen(true)}
+                      className="h-7 gap-1 border-teal-300/80 bg-background text-xs text-teal-900 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
+                      onClick={() => {
+                        setNonMedicalNotice("");
+                        setNonMedicalDialogSeed({ mode: "concierge" });
+                      }}
                     >
                       <Plus className="size-3.5" />
                       {tx("Консьерж-услуга", "Concierge-Service")}
@@ -1040,19 +1038,6 @@ export function OrderPlanningWorkspace({
             onReload();
           }}
         />
-      ) : null}
-      {canCreateConciergeService && conciergeDialogOpen ? (
-        <Suspense fallback={null}>
-        <CreateConciergeServiceDialog
-          open={conciergeDialogOpen}
-          initial={{ patientId: detailPatientId ?? "", orderId: orderDetail.id }}
-          onClose={() => setConciergeDialogOpen(false)}
-          onCreated={() => {
-            setConciergeDialogOpen(false);
-            onReload();
-          }}
-        />
-        </Suspense>
       ) : null}
     </section>
   );

@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { HiddenFromPatientMarker, PlanReleaseButton } from "./order-planned-appointments";
+import {
+  HiddenFromPatientMarker,
+  OrderPlannedAppointments,
+  PlanReleaseButton,
+} from "./order-planned-appointments";
 
 describe("plan release controls", () => {
   it("offers the release with the count of hidden appointments", () => {
@@ -55,5 +59,36 @@ describe("plan release controls", () => {
     expect(renderToStaticMarkup(<HiddenFromPatientMarker lang="de" />)).toContain(
       "für Patienten nicht sichtbar",
     );
+  });
+
+  it("shows simplified 2-view switcher (Сетка | Список) when planning is allowed and omits По врачам", () => {
+    const html = renderToStaticMarkup(
+      <OrderPlannedAppointments
+        orderId="ord-1"
+        lang="ru"
+        reloadNonce={0}
+        appointmentsHref="/appointments?patient=p-1"
+        canPlan
+        patientId="p-1"
+      />,
+    );
+    expect(html).toContain("Сетка");
+    expect(html).toContain("Список");
+    expect(html).not.toContain("По врачам");
+    expect(html).not.toContain("По дням");
+
+    const deHtml = renderToStaticMarkup(
+      <OrderPlannedAppointments
+        orderId="ord-1"
+        lang="de"
+        reloadNonce={0}
+        appointmentsHref="/appointments?patient=p-1"
+        canPlan
+        patientId="p-1"
+      />,
+    );
+    expect(deHtml).toContain("Raster");
+    expect(deHtml).toContain("Liste");
+    expect(deHtml).not.toContain("Nach Ärzten");
   });
 });
