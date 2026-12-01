@@ -49,28 +49,29 @@ describe("OrderVisitPlanner grid", () => {
     // 20:00–24:00 fills the last eight rows: a block down to the grid's end, no edge marker.
     expect(tuesday).toContain('data-testid="order-visit-planner-draft"');
     expect(tuesday).not.toContain("data-edge");
-    expect(tuesday).toContain("top:729px;height:222px");
+    expect(tuesday).toContain("top:1121px;height:222px");
     expect(tuesday).not.toContain("с 20:00");
-    // The morning up to 10:00 is a block from the first row: six half hours high.
+    // The morning up to 10:00 is a block from the first row (00:00): twenty half hours high.
     expect(wednesday).toContain('data-testid="order-visit-planner-draft-part"');
     expect(wednesday).not.toContain("data-edge");
-    expect(wednesday).toContain("top:1px;height:166px");
+    expect(wednesday).toContain("top:1px;height:558px");
     expect(wednesday).toContain("01.12 20:00 – 02.12 10:00");
     expect(dayColumn(html, "2026-12-03")).not.toContain("order-visit-planner-draft");
     // The plan row names both days.
     expect(html.match(/01\.12 20:00 – 02\.12 10:00/g)!.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("draws a stay over several days in every column, a morning end as a marker at the top", () => {
+  it("draws a stay over several days in every column, the morning of the last day as a block from midnight", () => {
     // Tuesday 01.12 18:00 to Thursday 03.12 06:00.
     const html = render([{ ...newDraft("draft-1", mueller, "2026-12-01", 18 * 60), duration: 36 * 60 }], "de");
     expect(html.match(/data-testid="order-visit-planner-draft"/g)).toHaveLength(1);
     expect(dayColumn(html, "2026-12-01")).toContain('data-testid="order-visit-planner-draft"');
     // The day in between takes the whole column.
-    expect(dayColumn(html, "2026-12-02")).toContain("top:1px;height:950px");
+    expect(dayColumn(html, "2026-12-02")).toContain("top:1px;height:1342px");
     const thursday = dayColumn(html, "2026-12-03");
-    expect(thursday).toContain('data-edge="top"');
-    expect(thursday).toContain("bis 06:00");
+    expect(thursday).toContain('data-testid="order-visit-planner-draft-part"');
+    expect(thursday).not.toContain("data-edge");
+    expect(thursday).toContain("top:1px;height:334px");
     expect(dayColumn(html, "2026-12-04")).not.toContain("order-visit-planner-draft");
   });
 

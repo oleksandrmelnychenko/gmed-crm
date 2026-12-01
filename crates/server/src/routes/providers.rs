@@ -3865,7 +3865,14 @@ async fn list_provider_patients(
     Extension(auth): Extension<AuthUser>,
     Path(provider_id): Path<Uuid>,
 ) -> axum::response::Response {
+    // The patient list of a provider or doctor is patient data: providers.view
+    // alone (concierge, interpreters) does not open it.
     if let Err(e) = auth.require_capability(Capability::ProvidersView) {
+        return e;
+    }
+    if let Err(e) =
+        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing, Role::Sales])
+    {
         return e;
     }
     // The patient list of a provider or doctor is patient data.
@@ -4132,7 +4139,14 @@ async fn list_doctor_patients(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, doctor_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
+    // The patient list of a provider or doctor is patient data: providers.view
+    // alone (concierge, interpreters) does not open it.
     if let Err(e) = auth.require_capability(Capability::ProvidersView) {
+        return e;
+    }
+    if let Err(e) =
+        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing, Role::Sales])
+    {
         return e;
     }
     // The patient list of a provider or doctor is patient data.

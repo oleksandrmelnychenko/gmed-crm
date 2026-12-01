@@ -4870,7 +4870,6 @@ async fn ensure_service_assignment_in_transaction(
             "A task can only link a concierge service for a patient you have access to",
         ));
     }
-    ensure_task_patient_access(state, auth, service_patient_id).await?;
     if !service
         .try_get::<bool, _>("is_non_medical")
         .unwrap_or(false)
@@ -4883,6 +4882,11 @@ async fn ensure_service_assignment_in_transaction(
     let current_assignee = service
         .try_get::<Option<Uuid>, _>("assigned_concierge_id")
         .unwrap_or_default();
+    // The concierge the service is assigned to already works on it: a task on
+    // the own service names no patient the author could not see before.
+    if current_assignee != Some(auth.user_id) {
+        ensure_task_patient_access(state, auth, service_patient_id).await?;
+    }
     if current_assignee == Some(assigned_to) {
         return Ok(());
     }
