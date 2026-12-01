@@ -100,6 +100,8 @@ import { useEndDateRefusal } from "./end-date-refusal";
 import { PlanningDoctorPicker } from "./order-appointment-entry";
 
 const ROW_PX = 28;
+/** Initial vertical scroll position of the 24h grid: 08:00. */
+const DEFAULT_SCROLL_MINUTES = 8 * 60;
 /** An edge marker: a visit's part of the day outside the visible hours. */
 const EDGE_MARKER_PX = 16;
 /** Room the popover needs below its slot before it opens higher up. */
@@ -166,8 +168,10 @@ type OrderVisitPlannerProps = {
   editableVisitIds?: ReadonlySet<string>;
   /** A click on a non-medical visit: its own form, in edit mode. */
   onEditNonMedical?: (appointmentId: string) => void;
-  /** A visit was changed in the editor: the plan reloads. */
-  onVisitUpdated?: () => void;
+  /** A visit was changed in the editor: the plan reloads and surfaces any notice. */
+  onVisitUpdated?: (notice?: string) => void;
+  /** Reports whether a lead-order draft has unsaved edits. */
+  onDraftDirtyChange?: (dirty: boolean) => void;
   /** Opens inline creation of a non-medical appointment or concierge service for the clicked slot. */
   onAddNonMedical?: (seed: { mode: "non_medical" | "concierge"; date: string; timeStart: string }) => void;
   /** External reload trigger so inline-created visits appear on the grid immediately. */
@@ -225,6 +229,7 @@ export function OrderVisitPlanner({
   editableVisitIds,
   onEditNonMedical,
   onVisitUpdated,
+  onDraftDirtyChange,
   onAddNonMedical,
   reloadNonce = 0,
 }: OrderVisitPlannerProps) {
@@ -291,6 +296,12 @@ export function OrderVisitPlanner({
   const revealPopover = useCallback((element: HTMLDivElement | null) => {
     popoverElement.current = element;
     element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    el.scrollTop = ((DEFAULT_SCROLL_MINUTES - GRID_START_MINUTES) / GRID_STEP_MINUTES) * ROW_PX;
   }, []);
   const [busy, setBusy] = useState<BusySlot[]>([]);
   const [busyNonce, setBusyNonce] = useState(0);
@@ -489,7 +500,7 @@ export function OrderVisitPlanner({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [drafts, draftMode, orderId]);
+  }, [drafts, draftMode, orderId, busyNonce, reloadNonce]);
 
   const localConflicts = useMemo(() => draftConflicts(drafts, busy), [drafts, busy]);
   const failureByKey = useMemo(() => {
@@ -502,6 +513,11 @@ export function OrderVisitPlanner({
   }, [drafts, serverFailures]);
   const missingTitle = drafts.some((draft) => !draft.title.trim());
   const draftDirty = JSON.stringify(draftSavePayload(drafts)) !== savedDraft;
+  const onDraftDirtyChangeRef = useRef(onDraftDirtyChange);
+  onDraftDirtyChangeRef.current = onDraftDirtyChange;
+  useEffect(() => {
+    onDraftDirtyChangeRef.current?.(draftMode && draftDirty);
+  }, [draftMode, draftDirty]);
   const saveDraft = () => {
     if (!draftDirty || missingTitle || savingRef.current) return;
     savingRef.current = true;
@@ -666,6 +682,11 @@ export function OrderVisitPlanner({
 
   const openVisit = (id: string, day: string) => {
     if (saving || savingRef.current || openingVisitId || visitSaving) return;
+    if (existingById.get(id)?.appointment_type === "non_medical" && onEditNonMedical) {
+      setPopover(null);
+      onEditNonMedical(id);
+      return;
+    }
     followFirstDayRef.current = false;
     setOpeningVisitId(id);
     setError(null);
@@ -710,9 +731,12 @@ export function OrderVisitPlanner({
         ]
           .filter(Boolean)
           .join(" ");
-        setNotice(text || null);
+        if (onVisitUpdated) {
+          onVisitUpdated(text);
+        } else {
+          setNotice(text || null);
+        }
         setBusyNonce((value) => value + 1);
-        onVisitUpdated?.();
         notifyOrderBudgetChanged(orderId);
       })
       .catch((reason: unknown) =>
@@ -854,12 +878,16 @@ export function OrderVisitPlanner({
   const popoverDate = popover?.kind === "slot" ? popover.date : activeAnchor?.date ?? null;
   const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
   const interpreterOptions = assignableInterpreterOptions(interpreters, activeDraft?.interpreterId);
+  const interpreterNameById = useMemo(
+    () => new Map(interpreters.map((item) => [item.id, item.name])),
+    [interpreters],
+  );
 
   const renderPopover = (day: string, dayIndex: number) => {
     if (!popover || popoverDate !== day || popoverStart === null) return null;
     const top = Math.max(0, Math.min(topOf(popoverStart), totalHeight - POPOVER_HEIGHT_PX));
     const side = dayIndex < Math.ceil(days.length / 2) ? "left-full ml-1.5" : "right-full mr-1.5";
-    const editorSide = dayIndex < Math.floor(days.length / 2) ? "left-full ml-1.5" : "right-full mr-1.5";
+    const editorSide = side;
     const shell = cn(
       "absolute z-30 w-72 space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl",
       side,
@@ -1060,6 +1088,7 @@ export function OrderVisitPlanner({
           value={activeDraft.title}
           aria-label={tx("Название приёма", "Bezeichnung des Termins")}
           placeholder={tx("Название приёма", "Bezeichnung des Termins")}
+          aria-invalid={!activeDraft.title.trim() ? true : undefined}
           onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
           className="h-8 text-[13px]"
         />
@@ -1526,7 +1555,7 @@ export function OrderVisitPlanner({
         </div>
       ) : null}
 
-      <div className="max-h-[36rem] overflow-auto rounded-lg border border-border/70">
+      <div ref={gridScrollRef} className="max-h-[36rem] overflow-auto rounded-lg border border-border/70">
         <div
           className="grid min-w-[40rem]"
           style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(7rem, 1fr))` }}
@@ -1679,11 +1708,11 @@ export function OrderVisitPlanner({
                     // A visit of this order still «Запланирован»: the clinic's
                     // confirmation is set on its card (owner 2026-11-28).
                     const visitId = slot.same_order && slot.id && plannedVisitIds?.has(slot.id) && onConfirmVisit ? slot.id : null;
-                    const cancelId = slot.same_order && slot.id && onCancelVisit ? slot.id : null;
                     // A click on the card opens the visit in the editor the grid
                     // creates visits with (owner 2026-11-30).
                     const editId =
                       slot.same_order && slot.id && editableVisitIds?.has(slot.id) ? slot.id : null;
+                    const cancelId = editId && onCancelVisit ? editId : null;
                     const openThis = () => {
                       if (editId) openVisit(editId, day);
                     };
@@ -1967,7 +1996,12 @@ export function OrderVisitPlanner({
                     <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
                     <td className="px-3 py-1.5">{doctorName(draft.doctor)}</td>
                     <td className="px-3 py-1.5">{draft.title || "—"}</td>
-                    <td className="px-3 py-1.5">{draft.interpreterNeeded ? tx("нужен", "benötigt") : "—"}</td>
+                    <td className="px-3 py-1.5">
+                      {draft.interpreterNeeded
+                        ? (draft.interpreterId ? interpreterNameById.get(draft.interpreterId) : null) ||
+                          tx("нужен", "benötigt")
+                        : "—"}
+                    </td>
                     <td className="px-3 py-1.5 text-xs" title={problem?.title}>
                       {problem ? (
                         <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">

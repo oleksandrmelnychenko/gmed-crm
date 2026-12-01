@@ -87,10 +87,12 @@ export function PlanningDoctorPicker({
   useEffect(() => {
     if (!open || providers) return;
     let cancelled = false;
-    apiFetch<ProviderSummary[]>("/providers", { cacheTtlMs: PROVIDERS_CACHE_TTL_MS })
+    apiFetch<(ProviderSummary & { is_active?: boolean })[]>("/providers", { cacheTtlMs: PROVIDERS_CACHE_TTL_MS })
       .then((rows) => {
         if (!cancelled) {
-          setProviders(rows.filter((provider) => provider.provider_type !== "non_medical"));
+          setProviders(
+            rows.filter((provider) => provider.provider_type !== "non_medical" && provider.is_active !== false),
+          );
         }
       })
       .catch((reason: unknown) => {
@@ -148,8 +150,8 @@ export function PlanningDoctorPicker({
 
   useEffect(() => {
     setDoctorId("");
+    setDoctors([]);
     if (!providerId) {
-      setDoctors([]);
       return;
     }
     let cancelled = false;

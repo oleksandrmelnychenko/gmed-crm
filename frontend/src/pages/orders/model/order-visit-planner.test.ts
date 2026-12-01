@@ -515,6 +515,11 @@ describe("a visit that ends on a later day", () => {
       start: 12 * 60 + 15,
       duration: 60,
     });
+    // 23:59 is rejected for a single-day draft so it never silently flips overnight; 23:58 clamps to 1 min.
+    expect(draftForStartChange(single, "2026-11-24", "23:59")).toBeNull();
+    const lateSameDay = draftForStartChange(single, "2026-11-24", "23:58")!;
+    expect(lateSameDay).toEqual({ date: "2026-11-24", start: 23 * 60 + 58, duration: 1 });
+    expect(isMultiDayDraft(lateSameDay)).toBe(false);
     // Single-day end time adjusts duration directly and rejects an end at/before start.
     expect(draftDurationForEndTime(single, "13:45")).toEqual({ duration: 105, problem: null });
     expect(draftDurationForEndTime(single, "12:00")).toEqual({ duration: null, problem: "end_before_start" });

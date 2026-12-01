@@ -876,7 +876,8 @@ export function draftForStartChange(
   if (nextStart < 0 || nextStart >= MINUTES_PER_DAY) return null;
 
   if (!isMultiDayDraft(draft)) {
-    const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - nextStart);
+    if (nextStart >= SAME_DAY_END_MINUTES) return null;
+    const maxSameDay = SAME_DAY_END_MINUTES - nextStart;
     return {
       date: nextDate,
       start: nextStart,
@@ -905,10 +906,11 @@ export function draftForStartChange(
         duration: currentEndMinutes - nextStart,
       };
     }
-    const maxSameDay = Math.max(1, MINUTES_PER_DAY - 1 - nextStart);
+    if (nextStart >= SAME_DAY_END_MINUTES) return null;
+    const maxSameDay = SAME_DAY_END_MINUTES - nextStart;
     const sameDay = Math.min(
       maxSameDay,
-      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, SAME_DAY_END_MINUTES -nextStart)),
+      Math.max(GRID_STEP_MINUTES, Math.min(DEFAULT_VISIT_MINUTES, SAME_DAY_END_MINUTES - nextStart)),
     );
     return {
       date: nextDate,

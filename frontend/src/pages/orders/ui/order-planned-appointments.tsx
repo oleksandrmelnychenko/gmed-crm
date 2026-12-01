@@ -265,6 +265,8 @@ export function OrderPlannedAppointments({
   const [releaseNonce, setReleaseNonce] = useState(0);
   const [releasing, setReleasing] = useState(false);
   const [confirmRelease, setConfirmRelease] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [pendingViewSwitch, setPendingViewSwitch] = useState<GroupBy | null>(null);
   const releasingRef = useRef(false);
   // Grid visits of a patient order not created yet (kept in this browser).
   const [pending, setPending] = useState<{ orderId: string; count: number } | null>(null);
@@ -277,6 +279,8 @@ export function OrderPlannedAppointments({
   useEffect(() => {
     setActionError(null);
     setEntryNotice("");
+    setDraftDirty(false);
+    setPendingViewSwitch(null);
   }, [orderId]);
 
   const releasePlan = () => {
@@ -286,7 +290,10 @@ export function OrderPlannedAppointments({
     setReleasing(true);
     setActionError(null);
     apiFetch(`/orders/${orderId}/appointments/release-to-portal`, { method: "POST" })
-      .then(() => setReleaseNonce((value) => value + 1))
+      .then(() => {
+        setReleaseNonce((value) => value + 1);
+        onChanged?.();
+      })
       .catch((reason: unknown) => {
         setActionError(reason instanceof Error ? reason.message : String(reason));
       })
@@ -579,7 +586,13 @@ export function OrderPlannedAppointments({
                   key={value}
                   type="button"
                   aria-pressed={effectiveGroupBy === value}
-                  onClick={() => setGroupBy(value)}
+                  onClick={() => {
+                    if (effectiveGroupBy === "grid" && value !== "grid" && drafting && draftDirty) {
+                      setPendingViewSwitch(value);
+                      return;
+                    }
+                    setGroupBy(value);
+                  }}
                   data-workspace-tab
                   className="inline-flex h-[30px] items-center gap-1.5 rounded-md px-2.5 max-sm:h-10 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -649,12 +662,30 @@ export function OrderPlannedAppointments({
             onCancelVisit={setCancelOneId}
             editableVisitIds={planning ? editableVisitIds : undefined}
             onEditNonMedical={onEditNonMedical}
-            onVisitUpdated={() => handleCreated("")}
+            onVisitUpdated={(notice) => handleCreated(notice ?? "")}
+            onDraftDirtyChange={setDraftDirty}
             onAddNonMedical={onAddNonMedical}
             reloadNonce={reloadNonce}
           />
         ) : null}
-        {gridShown ? (
+        <DirtyDismissConfirmDialog
+          open={pendingViewSwitch !== null}
+          title={tx("Есть несохранённый черновик плана", "Ungespeicherter Planentwurf")}
+          message={tx(
+            "Переключение в список сбросит несохранённые изменения черновика. Сохраните черновик или подтвердите переход без сохранения.",
+            "Beim Wechsel in die Liste gehen ungespeicherte Entwurfsänderungen verloren. Speichern Sie den Entwurf oder wechseln Sie ohne Speichern.",
+          )}
+          cancelLabel={tx("Остаться в сетке", "Im Raster bleiben")}
+          confirmLabel={tx("Перейти без сохранения", "Ohne Speichern wechseln")}
+          onCancel={() => setPendingViewSwitch(null)}
+          onConfirm={() => {
+            const next = pendingViewSwitch;
+            setPendingViewSwitch(null);
+            setDraftDirty(false);
+            if (next) setGroupBy(next);
+          }}
+        />
+        {planning ? (
           <DirtyDismissConfirmDialog
             open={confirmOne !== null}
             title={tx("Клиника подтвердила приём?", "Hat die Klinik den Termin bestätigt?")}
@@ -778,7 +809,7 @@ export function OrderPlannedAppointments({
                           aria-label={tx("Подтвердить", "Bestätigen")}
                           title={tx("Подтвердить", "Bestätigen")}
                           disabled={confirming !== null}
-                          onClick={() => void confirmVisits([appointment.id])}
+                          onClick={() => setConfirmOneId(appointment.id)}
                           className={cn(rowIconButtonClassName, "border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300")}
                         >
                           {confirming?.includes(appointment.id) ? (
@@ -823,6 +854,7 @@ export function OrderPlannedAppointments({
           <Suspense fallback={null}>
             <OrderVisitEditSheet
               key={editId}
+              orderId={orderId}
               appointmentId={editId}
               lang={lang}
               onClose={() => setEditId(null)}

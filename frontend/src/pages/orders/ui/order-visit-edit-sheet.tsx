@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
+import { LoaderCircle } from "lucide-react";
 
+import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
@@ -14,6 +17,7 @@ import { MemoizedEditAppointmentSection } from "@/pages/appointments/ui/sections
 import { confirmationResetNotice } from "../model/order-visit-update";
 
 type OrderVisitEditSheetProps = {
+  orderId: string;
   appointmentId: string;
   lang: string;
   onClose: () => void;
@@ -28,6 +32,7 @@ type OrderVisitEditSheetProps = {
  * order's «План и приёмы» (owner 2026-11-30: «чому РЕДІРЕКТ?»).
  */
 export default function OrderVisitEditSheet({
+  orderId,
   appointmentId,
   lang,
   onClose,
@@ -68,7 +73,27 @@ export default function OrderVisitEditSheet({
   }, [detail]);
 
   // Opened with its lists loaded: the form is not changed after it opened.
-  if (!detail || metadataLoading || !permissions.canEditSchedule) return null;
+  if (!detail || metadataLoading) {
+    return (
+      <Sheet
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <SheetContent side="right" className="w-full sm:max-w-xl">
+          <SheetHeader>
+            <SheetTitle>{tx("Загрузка приёма…", "Termin wird geladen…")}</SheetTitle>
+          </SheetHeader>
+          <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted-foreground" role="status">
+            <LoaderCircle className="size-4 animate-spin" />
+            {tx("Загружаем данные приёма…", "Termindaten werden geladen…")}
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+  if (!permissions.canEditSchedule) return null;
 
   const handleSaved = async (notice: string) => {
     clearApiCache("/appointments");
@@ -86,6 +111,7 @@ export default function OrderVisitEditSheet({
         // The list reloads anyway and shows the status.
       }
     }
+    notifyOrderBudgetChanged(orderId);
     onSaved([reset, notice].filter(Boolean).join(" "));
   };
 
