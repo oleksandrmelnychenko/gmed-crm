@@ -4878,6 +4878,10 @@ function useOrdersPageContent() {
                     canEditAfterVisits={canReleaseOrderPlan}
                     canCompleteVisits={hasCapability(user, "appointments.status")}
                     orderStepsLocked={orderStepsLocked}
+                    phaseSaving={phaseSaving}
+                    nextPhase={nextLifecycleTransition?.phase ?? null}
+                    nextPhaseBlocked={Boolean(nextLifecycleTransition?.blocked)}
+                    nextPhaseBlockingReasons={nextLifecycleTransition?.reasons ?? []}
                     detailPatientId={detailPatientId}
                     detailAppointmentsHref={detailAppointmentsHref}
                     detailDocumentsHref={detailDocumentsHref}
@@ -4895,6 +4899,10 @@ function useOrdersPageContent() {
                     formatDateTimeLabel={formatDateTimeLabel}
                     onExecutionFormChange={setExecutionForm}
                     onSaveExecutionFlow={() => void handleSaveExecutionFlow()}
+                    onAdvancePhase={() => void handleAdvancePhase()}
+                    onOpenPlanning={() => syncQuery({ section: "planning", step: null })}
+                    onOpenOverview={() => syncQuery({ section: null })}
+                    onOpenExecutionChecklist={() => syncQuery({ section: "followup", sub: "tasks" })}
                     onReload={triggerReload}
                   />
                 ) : null}

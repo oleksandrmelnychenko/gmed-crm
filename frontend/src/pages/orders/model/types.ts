@@ -531,6 +531,7 @@ export type OrderExecutionFlow = {
   issue_status: ExecutionIssueStatus;
   deviation_note: string | null;
   execution_summary: string | null;
+  medical_required?: boolean;
   non_medical_required: boolean;
   interpreter_required: boolean;
   arrival_ready: boolean;
@@ -540,12 +541,15 @@ export type OrderExecutionFlow = {
   issue_ready: boolean;
   execution_checklist_ready: boolean;
   medical_completed: number;
+  medical_open?: number;
   non_medical_completed: number;
+  non_medical_open?: number;
   interpreter_completed: number;
   interpreter_confirmed_completed: number;
   approved_interpreter_reports: number;
   delivered_leistungen: number;
   concierge_completed: number;
+  concierge_open?: number;
   execution_documents: number;
   open_execution_checklist_count: number;
   arrival_recorded_at: string | null;

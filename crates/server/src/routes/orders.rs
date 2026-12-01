@@ -2878,6 +2878,7 @@ async fn load_order_execution_readiness(
                   oef.non_medical_completed_at,
                   oef.interpreter_completed_at,
                   oef.issues_resolved_at,
+                  COALESCE(opp.medical_required, true) AS medical_required,
                   COALESCE(opp.non_medical_required, false) AS non_medical_required,
                   COALESCE(opp.interpreter_required, false) AS interpreter_required
            FROM order_execution_flows oef
@@ -2906,13 +2907,25 @@ async fn load_order_execution_readiness(
                       AND status = 'completed'
                 ) AS medical_completed,
                 COUNT(*) FILTER (
+                    WHERE appointment_type = 'medical'
+                      AND status NOT IN ('completed', 'cancelled')
+                ) AS medical_open,
+                COUNT(*) FILTER (
                     WHERE appointment_type = 'non_medical'
                       AND status = 'completed'
                 ) AS non_medical_completed,
                 COUNT(*) FILTER (
+                    WHERE appointment_type = 'non_medical'
+                      AND status NOT IN ('completed', 'cancelled')
+                ) AS non_medical_open,
+                COUNT(*) FILTER (
                     WHERE interpreter_id IS NOT NULL
                       AND status = 'completed'
                 ) AS interpreter_completed,
+                COUNT(*) FILTER (
+                    WHERE interpreter_id IS NOT NULL
+                      AND status NOT IN ('completed', 'cancelled')
+                ) AS interpreter_open,
                 COUNT(*) FILTER (
                     WHERE interpreter_id IS NOT NULL
                       AND interpreter_response = 'accepted'
@@ -2949,17 +2962,24 @@ async fn load_order_execution_readiness(
         )
     })?;
 
-    let concierge_completed: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*)
+    let concierge_counts = sqlx::query(
+        r#"SELECT
+                COUNT(*) FILTER (WHERE cs.status = 'completed') AS concierge_completed,
+                COUNT(*) FILTER (WHERE cs.status NOT IN ('completed', 'cancelled')) AS concierge_open
            FROM concierge_services cs
            LEFT JOIN appointments a ON a.id = cs.appointment_id
-           WHERE (a.order_id = $1 OR (cs.appointment_id IS NULL AND cs.order_id = $1))
-             AND cs.status = 'completed'"#,
+           WHERE (a.order_id = $1 OR (cs.appointment_id IS NULL AND cs.order_id = $1))"#,
     )
     .bind(order_id)
     .fetch_one(&state.db)
-    .await
-    .unwrap_or_default();
+    .await;
+    let (concierge_completed, concierge_open): (i64, i64) = match concierge_counts {
+        Ok(row) => (
+            row.try_get("concierge_completed").unwrap_or_default(),
+            row.try_get("concierge_open").unwrap_or_default(),
+        ),
+        Err(_) => (0, 0),
+    };
 
     let approved_interpreter_reports: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*)
@@ -3030,6 +3050,7 @@ async fn load_order_execution_readiness(
     let issues_resolved_at: Option<chrono::DateTime<chrono::Utc>> = execution_row
         .try_get("issues_resolved_at")
         .unwrap_or_default();
+    let medical_required: bool = execution_row.try_get("medical_required").unwrap_or(true);
     let non_medical_required: bool = execution_row
         .try_get("non_medical_required")
         .unwrap_or(false);
@@ -3046,27 +3067,42 @@ async fn load_order_execution_readiness(
     let medical_completed: i64 = evidence_row
         .try_get("medical_completed")
         .unwrap_or_default();
+    let medical_open: i64 = evidence_row.try_get("medical_open").unwrap_or_default();
     let non_medical_completed: i64 = evidence_row
         .try_get("non_medical_completed")
         .unwrap_or_default();
+    let non_medical_open: i64 = evidence_row.try_get("non_medical_open").unwrap_or_default();
     let interpreter_completed: i64 = evidence_row
         .try_get("interpreter_completed")
         .unwrap_or_default();
+    let interpreter_open: i64 = evidence_row.try_get("interpreter_open").unwrap_or_default();
     let interpreter_confirmed_completed: i64 = evidence_row
         .try_get("interpreter_confirmed_completed")
         .unwrap_or_default();
 
-    let arrival_ready = arrival_status != "pending";
-    let medical_execution_ready = medical_execution_status == "not_required"
+    // Evidence-first readiness: completed visits, concierge services, and
+    // approved interpreter reports satisfy their gates automatically once no
+    // open items remain, while manual overrides remain supported.
+    let arrival_ready =
+        arrival_status != "pending" || medical_completed > 0 || non_medical_completed > 0;
+    let medical_execution_ready = !medical_required
+        || medical_execution_status == "not_required"
         || (medical_execution_status == "completed"
-            && (medical_completed > 0 || delivered_leistungen > 0));
+            && (medical_completed > 0 || delivered_leistungen > 0))
+        || (medical_completed > 0 && medical_open == 0);
     let non_medical_execution_ready = !non_medical_required
         || (non_medical_execution_status == "completed"
-            && (non_medical_completed > 0 || concierge_completed > 0));
+            && (non_medical_completed > 0 || concierge_completed > 0))
+        || ((non_medical_completed > 0 || concierge_completed > 0)
+            && non_medical_open == 0
+            && concierge_open == 0);
     let interpreter_execution_ready = !interpreter_required
         || (interpreter_service_status == "completed"
+            && (approved_interpreter_reports > 0 || interpreter_confirmed_completed > 0))
+        || (interpreter_open == 0
             && (approved_interpreter_reports > 0 || interpreter_confirmed_completed > 0));
-    let issue_ready = matches!(issue_status.as_str(), "resolved" | "not_required");
+    // Deviations only block closure when actively flagged for monitoring.
+    let issue_ready = issue_status != "monitoring";
     let execution_checklist_ready = open_execution_checklist_count == 0;
 
     let mut blocking_reasons = Vec::new();
@@ -3115,6 +3151,7 @@ async fn load_order_execution_readiness(
             "issue_status": issue_status,
             "deviation_note": deviation_note,
             "execution_summary": execution_summary,
+            "medical_required": medical_required,
             "non_medical_required": non_medical_required,
             "interpreter_required": interpreter_required,
             "arrival_ready": arrival_ready,
@@ -3124,12 +3161,15 @@ async fn load_order_execution_readiness(
             "issue_ready": issue_ready,
             "execution_checklist_ready": execution_checklist_ready,
             "medical_completed": medical_completed,
+            "medical_open": medical_open,
             "non_medical_completed": non_medical_completed,
+            "non_medical_open": non_medical_open,
             "interpreter_completed": interpreter_completed,
             "interpreter_confirmed_completed": interpreter_confirmed_completed,
             "approved_interpreter_reports": approved_interpreter_reports,
             "delivered_leistungen": delivered_leistungen,
             "concierge_completed": concierge_completed,
+            "concierge_open": concierge_open,
             "execution_documents": execution_documents,
             "open_execution_checklist_count": open_execution_checklist_count,
             "arrival_recorded_at": arrival_recorded_at.map(|value| value.to_rfc3339()),
