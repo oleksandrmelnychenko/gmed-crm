@@ -234,6 +234,8 @@ pub async fn update_setting(
     key: &str,
     value: &str,
     user_id: uuid::Uuid,
+    can_manage_ceo: bool,
+    can_manage_portal: bool,
 ) -> Result<(), UpdateError> {
     // Personnel file settings (deletion switch, TSA) belong to the CEO and are
     // changed through `/personnel/settings`, not the IT admin settings page.
@@ -331,12 +333,16 @@ pub async fn update_setting(
                    FROM users u
                    WHERE u.role = ANY($1::text[])
                      AND u.is_active
+                     AND ($2::bool OR u.role <> 'ceo')
+                     AND ($3::bool OR u.role <> 'patient')
                      AND NOT EXISTS (
                          SELECT 1 FROM user_totp t
                          WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL
                      )"#,
             )
             .bind(&role_list)
+            .bind(can_manage_ceo)
+            .bind(can_manage_portal)
             .fetch_all(&mut *tx)
             .await
             .map_err(|e| UpdateError::Db(e.to_string()))?;
@@ -877,6 +883,11 @@ fn validate_mfa_totp_required_roles_setting(value: &str) -> Result<Value, Update
         let role = gmed_domain::role::Role::parse(raw).ok_or_else(|| {
             UpdateError::InvalidValue(format!("Unknown role '{raw}' in mfa_totp_required_roles"))
         })?;
+        if role == gmed_domain::role::Role::Patient {
+            return Err(UpdateError::InvalidValue(
+                "Portal role 'patient' cannot be added to mfa_totp_required_roles".into(),
+            ));
+        }
         let canonical = role.as_str().to_string();
         if !roles.contains(&canonical) {
             roles.push(canonical);
@@ -1317,5 +1328,21 @@ mod tests {
                 DEFAULT_IDLE_LOGOUT_MINUTES
             );
         }
+    }
+
+    #[test]
+    fn mfa_totp_required_roles_rejects_portal_patient_role() {
+        assert!(matches!(
+            super::validate_mfa_totp_required_roles_setting(
+                r#"["ceo", "it_admin", "patient_manager", "patient"]"#
+            ),
+            Err(UpdateError::InvalidValue(_))
+        ));
+        assert!(
+            super::validate_mfa_totp_required_roles_setting(
+                r#"["ceo", "it_admin", "patient_manager", "billing"]"#
+            )
+            .is_ok()
+        );
     }
 }

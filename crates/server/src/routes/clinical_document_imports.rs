@@ -1213,6 +1213,24 @@ async fn ensure_write_access(
     }
 }
 
+async fn ensure_document_access(
+    state: &AppState,
+    auth: &AuthUser,
+    document_id: Uuid,
+    require_use: bool,
+) -> Result<(), axum::response::Response> {
+    let allowed = if require_use {
+        crate::routes::documents::current_user_can_use_document(state, auth, document_id).await?
+    } else {
+        crate::routes::documents::current_user_can_view_document(state, auth, document_id).await?
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    }
+}
+
 async fn medication_section_snapshot(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
@@ -2208,6 +2226,9 @@ async fn create_import(
             "Clinical import requires a medical document",
         );
     }
+    if let Err(response) = ensure_document_access(&state, &auth, body.document_id, true).await {
+        return response;
+    }
     let Some(storage_key) = document
         .try_get::<Option<String>, _>("storage_key")
         .unwrap_or_default()
@@ -2309,7 +2330,7 @@ async fn list_imports(
     if let Err(response) = ensure_access(&state, &auth, patient_id).await {
         return response;
     }
-    match sqlx::query(sqlx::AssertSqlSafe(format!(
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         "{} WHERE i.patient_id = $1 AND i.deleted_at IS NULL ORDER BY i.created_at DESC LIMIT 50",
         import_list_select()
     )))
@@ -2317,15 +2338,33 @@ async fn list_imports(
     .fetch_all(&state.db)
     .await
     {
-        Ok(rows) => Json(json!({
-            "items": rows.iter().map(import_summary_json).collect::<Vec<_>>()
-        }))
-        .into_response(),
+        Ok(rows) => rows,
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "list clinical document imports");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load imports")
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load imports");
+        }
+    };
+    let assignments = match crate::routes::documents::load_assignment_set(&state, &auth).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let document_id: Uuid = row.get("document_id");
+        match crate::routes::documents::caller_can_view_document(
+            &state,
+            &auth,
+            document_id,
+            &assignments,
+        )
+        .await
+        {
+            Ok(true) => items.push(import_summary_json(row)),
+            Ok(false) => {}
+            Err(response) => return response,
         }
     }
+    Json(json!({ "items": items })).into_response()
 }
 
 async fn get_import(
@@ -2337,7 +2376,13 @@ async fn get_import(
         return response;
     }
     match fetch_import(&state, patient_id, import_id).await {
-        Ok(Some(row)) => Json(import_json(&row)).into_response(),
+        Ok(Some(row)) => {
+            let document_id: Uuid = row.get("document_id");
+            if let Err(response) = ensure_document_access(&state, &auth, document_id, false).await {
+                return response;
+            }
+            Json(import_json(&row)).into_response()
+        }
         Ok(None) => err(StatusCode::NOT_FOUND, "Import not found"),
         Err(response) => response,
     }
@@ -2414,6 +2459,28 @@ async fn retry_import(
     Path((patient_id, import_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
     if let Err(response) = ensure_write_access(&state, &auth, patient_id).await {
+        return response;
+    }
+    let existing_document_id: Option<Uuid> = match sqlx::query_scalar(
+        r#"SELECT document_id
+           FROM clinical_document_imports
+           WHERE id = $1 AND patient_id = $2 AND deleted_at IS NULL"#,
+    )
+    .bind(import_id)
+    .bind(patient_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, import_id = %import_id, "load clinical document import for retry");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");
+        }
+    };
+    let Some(existing_document_id) = existing_document_id else {
+        return err(StatusCode::NOT_FOUND, "Import not found");
+    };
+    if let Err(response) = ensure_document_access(&state, &auth, existing_document_id, true).await {
         return response;
     }
     let row = match sqlx::query(
@@ -2622,6 +2689,9 @@ async fn rescan_import(
         );
     }
     let document_id: Uuid = source.get("document_id");
+    if let Err(response) = ensure_document_access(&state, &auth, document_id, true).await {
+        return response;
+    }
 
     // A rescan must never replay cached OCR/native text. Keep the cache
     // invalidation in the same transaction as queueing the extraction attempt.

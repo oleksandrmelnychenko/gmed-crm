@@ -491,16 +491,22 @@ async fn update_policy(
         Some(false) => {}
     }
 
+    let mut tx = state.db.begin().await.map_err(|e| {
+        tracing::error!(error = %e, "Failed to begin policy update transaction");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update policy")
+    })?;
+
     // The cell before the change, for the activity log ("old → new", QA
     // 2026-11-12 S3-3). A failed read only leaves the old side empty.
     let previous = sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT access_level, condition_type FROM field_access_policies
-         WHERE role = $1 AND entity_type = $2 AND field_name = $3",
+         WHERE role = $1 AND entity_type = $2 AND field_name = $3
+         FOR UPDATE",
     )
     .bind(&body.role)
     .bind(&body.entity_type)
     .bind(&body.field_name)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     .unwrap_or_else(|e| {
         tracing::warn!(error = %e, "Read the access policy before its update");
@@ -519,7 +525,7 @@ async fn update_policy(
         body.condition_type,
         auth.user_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, "Failed to update policy");
@@ -533,28 +539,39 @@ async fn update_policy(
         ));
     };
 
-    // Policy update captures an after-state only, so the new state is
-    // surfaced on the context blob rather than the dedicated new_value
-    // column. Equivalent information, same SQL row count.
-    state.audit_sender.try_send(audit::domain_event(
-        "update_access_policy",
-        Some(auth.user_id),
-        "field_access_policy",
-        Some(row.id),
-        serde_json::json!({
-            "new_value": {
-                "role": body.role,
-                "entity_type": body.entity_type,
-                "field_name": body.field_name,
-                "access_level": body.access_level,
-                "condition_type": body.condition_type,
-            },
-            "previous_value": previous.map(|(access_level, condition_type)| serde_json::json!({
-                "access_level": access_level,
-                "condition_type": condition_type,
-            })),
-        }),
-    ));
+    // Audit in the same transaction so the matrix never changes without its row.
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "update_access_policy",
+            Some(auth.user_id),
+            "field_access_policy",
+            Some(row.id),
+            serde_json::json!({
+                "new_value": {
+                    "role": body.role,
+                    "entity_type": body.entity_type,
+                    "field_name": body.field_name,
+                    "access_level": body.access_level,
+                    "condition_type": body.condition_type,
+                },
+                "previous_value": previous.map(|(access_level, condition_type)| serde_json::json!({
+                    "access_level": access_level,
+                    "condition_type": condition_type,
+                })),
+            }),
+        ),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "Failed to audit access policy update");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update policy")
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(error = %e, "Failed to commit policy update");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update policy")
+    })?;
 
     tracing::info!(
         by = %auth.user_id,

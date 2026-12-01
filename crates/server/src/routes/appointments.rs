@@ -6003,28 +6003,6 @@ async fn get_appointment(
                 Err(resp) => return resp,
             }
 
-            let recurrence_series_id: Option<Uuid> = match a.try_get("recurrence_series_id") {
-                Ok(value) => value,
-                Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
-            };
-            let recurring_scope_preview = match recurrence_series_id {
-                Some(series_id) => {
-                    match load_active_recurring_scope_preview(&state, series_id).await {
-                        Ok(value) => value,
-                        Err(resp) => return resp,
-                    }
-                }
-                None => Vec::new(),
-            };
-            let recurring_lineage_history = match recurrence_series_id {
-                Some(series_id) => {
-                    match load_recurring_series_lineage_history(&state, series_id).await {
-                        Ok(value) => value,
-                        Err(resp) => return resp,
-                    }
-                }
-                None => Vec::new(),
-            };
             // The detail tells the client whether the change actions will be
             // accepted, so it does not offer an edit the server refuses (the
             // team lead's team context is read-only).
@@ -6047,6 +6025,35 @@ async fn get_appointment(
                 }
             } else {
                 false
+            };
+
+            let recurrence_series_id: Option<Uuid> = match a.try_get("recurrence_series_id") {
+                Ok(value) => value,
+                Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
+            };
+            // An interpreter only sees its own booked occurrence, never sibling
+            // occurrences or split series of the patient; a team lead in
+            // read-only team context likewise does not see unbooked siblings.
+            let expose_series_siblings = !is_blocked_slot(&auth, &appointment_type)
+                && auth.role != Role::Interpreter
+                && (auth.role != Role::TeamleadInterpreter || can_edit);
+            let recurring_scope_preview = match (expose_series_siblings, recurrence_series_id) {
+                (true, Some(series_id)) => {
+                    match load_active_recurring_scope_preview(&state, series_id).await {
+                        Ok(value) => value,
+                        Err(resp) => return resp,
+                    }
+                }
+                _ => Vec::new(),
+            };
+            let recurring_lineage_history = match (expose_series_siblings, recurrence_series_id) {
+                (true, Some(series_id)) => {
+                    match load_recurring_series_lineage_history(&state, series_id).await {
+                        Ok(value) => value,
+                        Err(resp) => return resp,
+                    }
+                }
+                _ => Vec::new(),
             };
 
             // The team context shows visits of patients the caller cannot
@@ -6754,6 +6761,27 @@ async fn update_appointment(
     let current_owner_user_id: Option<Uuid> = current.try_get("owner_user_id").unwrap_or_default();
     let current_interpreter_id: Option<Uuid> =
         current.try_get("interpreter_id").unwrap_or_default();
+
+    // Authorize before validating order links or recurrence fields so callers
+    // without change access cannot probe arbitrary order IDs or billing links.
+    match can_change_appointment(
+        &state,
+        &auth,
+        apt_id,
+        Some(patient_id),
+        current_interpreter_id,
+        current_owner_user_id,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(resp) => return resp,
+    }
+    if is_blocked_slot(&auth, &current_type) {
+        return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+
     let current_interpreter_response: Option<String> =
         current.try_get("interpreter_response").unwrap_or_default();
     let current_title: String = current.try_get("title").unwrap_or_else(|_| String::new());
@@ -6867,21 +6895,6 @@ async fn update_appointment(
             StatusCode::UNPROCESSABLE_ENTITY,
             "recurrence rule updates require following or series scope",
         );
-    }
-
-    match can_change_appointment(
-        &state,
-        &auth,
-        apt_id,
-        Some(patient_id),
-        current_interpreter_id,
-        current_owner_user_id,
-    )
-    .await
-    {
-        Ok(true) => {}
-        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
-        Err(resp) => return resp,
     }
 
     let appointment_type = match body.appointment_type.clone() {
@@ -12861,7 +12874,12 @@ async fn approve_report(
         Ok(value) => value,
         Err(resp) => return resp,
     };
-    match can_access_appointment(&state, &auth, apt_id, None, None, None).await {
+    let in_scope = if auth.role == Role::PatientManager {
+        can_change_appointment(&state, &auth, apt_id, None, None, None).await
+    } else {
+        can_access_appointment(&state, &auth, apt_id, None, None, None).await
+    };
+    match in_scope {
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(resp) => return resp,
@@ -13041,7 +13059,12 @@ async fn reject_report(
     {
         return e;
     }
-    match can_access_appointment(&state, &auth, apt_id, None, None, None).await {
+    let in_scope = if auth.role == Role::PatientManager {
+        can_change_appointment(&state, &auth, apt_id, None, None, None).await
+    } else {
+        can_access_appointment(&state, &auth, apt_id, None, None, None).await
+    };
+    match in_scope {
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(resp) => return resp,
@@ -14092,7 +14115,14 @@ pub(crate) fn is_blocked_slot(auth: &AuthUser, appointment_type: &str) -> bool {
     auth.role == Role::Concierge && appointment_type == "medical"
 }
 
-fn can_view_conflict_row(auth: &AuthUser, row: &sqlx::postgres::PgRow) -> bool {
+fn can_view_conflict_row(
+    auth: &AuthUser,
+    row: &sqlx::postgres::PgRow,
+    patient_denied: bool,
+) -> bool {
+    if patient_denied {
+        return false;
+    }
     let scope = access::AppointmentScope::for_role(auth.role);
     match scope.admits_directly(
         auth.user_id,
@@ -14113,8 +14143,9 @@ fn build_conflict_item_json(
     row: &sqlx::postgres::PgRow,
     appointment_id: Uuid,
     patient_id: Uuid,
+    patient_denied: bool,
 ) -> serde_json::Value {
-    if can_view_conflict_row(auth, row) {
+    if can_view_conflict_row(auth, row, patient_denied) {
         let mut item = build_appointment_list_json(auth, row, appointment_id, patient_id);
         if let Some(object) = item.as_object_mut() {
             object.insert("is_redacted".to_string(), serde_json::json!(false));
@@ -14295,6 +14326,9 @@ fn build_appointment_detail_json(
         .try_get::<String, _>("appointment_type")
         .unwrap_or_default();
     let blocked = is_blocked_slot(auth, &appointment_type);
+    let hide_series_siblings = blocked
+        || auth.role == Role::Interpreter
+        || (auth.role == Role::TeamleadInterpreter && !can_edit);
     let can_assign_interpreter = caller_can_assign_interpreter(auth, &appointment_type, can_edit);
     let patient_name = format!(
         "{} {}",
@@ -14349,8 +14383,8 @@ fn build_appointment_detail_json(
         "recurrence_parent_series_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_parent_series_id").unwrap_or_default() },
         "recurrence_split_from_appointment_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("recurrence_split_from_appointment_id").unwrap_or_default() },
         "recurrence_split_from_index": if blocked { None::<i32> } else { row.try_get::<Option<i32>, _>("recurrence_split_from_index").unwrap_or_default() },
-        "recurring_scope_preview": if blocked { Vec::<serde_json::Value>::new() } else { recurring_scope_preview },
-        "recurring_lineage_history": if blocked { Vec::<serde_json::Value>::new() } else { recurring_lineage_history },
+        "recurring_scope_preview": if hide_series_siblings { Vec::<serde_json::Value>::new() } else { recurring_scope_preview },
+        "recurring_lineage_history": if hide_series_siblings { Vec::<serde_json::Value>::new() } else { recurring_lineage_history },
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
         "is_blocked": blocked,
         "visibility_mode": if blocked { "blocked" } else { "full" },
@@ -14827,6 +14861,80 @@ async fn acquire_appointment_schedule_locks(
     Ok(())
 }
 
+async fn patient_denied_by_explicit_rule_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    if matches!(auth.role, Role::Ceo | Role::Patient) {
+        return Ok(false);
+    }
+    let effect: Option<String> = sqlx::query_scalar(
+        r#"WITH candidates AS (
+               SELECT direct.effect,
+                      2::int AS source_priority,
+                      CASE direct.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+               FROM staff_user_access_rules direct
+               WHERE direct.user_id = $1
+                 AND direct.granted_for_role = $2
+                 AND direct.resource_type = 'patient'
+                 AND direct.capability = 'view'
+                 AND direct.revoked_at IS NULL
+                 AND direct.valid_from <= now()
+                 AND (direct.valid_until IS NULL OR direct.valid_until > now())
+                 AND (
+                      direct.scope_type = 'all'
+                      OR (direct.scope_type = 'record' AND direct.resource_id = $3)
+                 )
+
+               UNION ALL
+
+               SELECT rule.effect,
+                      1::int AS source_priority,
+                      CASE rule.scope_type WHEN 'record' THEN 2 ELSE 1 END AS specificity
+               FROM staff_access_profile_assignments assignment
+               JOIN staff_access_profiles profile
+                 ON profile.id = assignment.profile_id
+                AND profile.is_active = true
+               JOIN staff_access_profile_roles profile_role
+                 ON profile_role.profile_id = profile.id
+                AND profile_role.role = $2
+               JOIN staff_access_profile_rules rule
+                 ON rule.profile_id = profile.id
+               WHERE assignment.user_id = $1
+                 AND assignment.assigned_for_role = $2
+                 AND assignment.revoked_at IS NULL
+                 AND assignment.valid_from <= now()
+                 AND (assignment.valid_until IS NULL OR assignment.valid_until > now())
+                 AND rule.resource_type = 'patient'
+                 AND rule.capability = 'view'
+                 AND (
+                      rule.scope_type = 'all'
+                      OR (rule.scope_type = 'record' AND rule.resource_id = $3)
+                 )
+           )
+           SELECT effect
+           FROM candidates
+           ORDER BY source_priority DESC,
+                    specificity DESC,
+                    CASE effect WHEN 'deny' THEN 1 ELSE 0 END DESC
+           LIMIT 1"#,
+    )
+    .bind(auth.user_id)
+    .bind(auth.role.as_str())
+    .bind(patient_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, user_id = %auth.user_id, patient_id = %patient_id, "evaluate explicit patient deny rule in tx");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate patient access",
+        )
+    })?;
+    Ok(effect.as_deref() == Some("deny"))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn ensure_no_overlapping_appointments_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -14943,8 +15051,15 @@ async fn ensure_no_overlapping_appointments_in_tx(
         let existing_patient_id = row
             .try_get::<Uuid, _>("patient_id")
             .unwrap_or_else(|_| Uuid::nil());
-        let conflict_item =
-            build_conflict_item_json(auth, &row, appointment_id, existing_patient_id);
+        let patient_denied =
+            patient_denied_by_explicit_rule_in_tx(tx, auth, existing_patient_id).await?;
+        let conflict_item = build_conflict_item_json(
+            auth,
+            &row,
+            appointment_id,
+            existing_patient_id,
+            patient_denied,
+        );
         let conflict_title = conflict_item["title"]
             .as_str()
             .filter(|value| !value.trim().is_empty())
@@ -15071,6 +15186,7 @@ async fn load_conflicts_for_scope(
         )
     })?;
 
+    let view_rule_scope = super::patients::load_patient_view_rule_scope(state, auth).await?;
     let mut conflicts = Vec::with_capacity(rows.len());
     for row in rows {
         if !appointment_span_from_row(&row).is_some_and(|other| span.overlaps(&other)) {
@@ -15089,12 +15205,15 @@ async fn load_conflicts_for_scope(
                 "Failed to decode conflict patient",
             )
         })?;
+        let patient_denied =
+            auth.role != Role::Ceo && view_rule_scope.decision(patient_id) == Some(false);
 
         conflicts.push(build_conflict_item_json(
             auth,
             &row,
             appointment_id,
             patient_id,
+            patient_denied,
         ));
     }
 

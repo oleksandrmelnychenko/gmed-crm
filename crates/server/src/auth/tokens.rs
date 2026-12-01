@@ -783,45 +783,38 @@ pub async fn revoke_other_families(
 
 /// Revoke all sessions for ALL users (admin force-logout-all). With
 /// `include_ceo = false` (a caller without `users.manage_ceo`) the sessions
-/// of CEO accounts stay, like every other change to a CEO account.
-pub async fn revoke_all_users(pool: &PgPool, admin_id: Uuid, reason: &str, include_ceo: bool) {
+/// of CEO accounts stay, like every other change to a CEO account. With
+/// `include_portal = false` (a caller without portal-account management)
+/// patient/lead portal sessions stay untouched as well.
+pub async fn revoke_all_users(
+    pool: &PgPool,
+    admin_id: Uuid,
+    reason: &str,
+    include_ceo: bool,
+    include_portal: bool,
+) {
     let Ok(mut tx) = pool.begin().await else {
         tracing::error!("Failed to begin tx to revoke all user sessions");
         return;
     };
 
-    let families: Vec<Uuid> = if include_ceo {
-        match sqlx::query_scalar::<_, Uuid>(
-            "UPDATE token_families SET is_revoked = true, revoked_reason = $1
-             WHERE NOT is_revoked
-             RETURNING id",
-        )
-        .bind(reason)
-        .fetch_all(&mut *tx)
-        .await
-        {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::error!(error = %e, "Failed to revoke all user sessions");
-                return;
-            }
-        }
-    } else {
-        match sqlx::query_scalar::<_, Uuid>(
-            "UPDATE token_families tf SET is_revoked = true, revoked_reason = $1
-             WHERE NOT tf.is_revoked
-               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tf.user_id AND u.role = 'ceo')
-             RETURNING tf.id",
-        )
-        .bind(reason)
-        .fetch_all(&mut *tx)
-        .await
-        {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::error!(error = %e, "Failed to revoke all non-CEO user sessions");
-                return;
-            }
+    let families: Vec<Uuid> = match sqlx::query_scalar::<_, Uuid>(
+        "UPDATE token_families tf SET is_revoked = true, revoked_reason = $1
+         WHERE NOT tf.is_revoked
+           AND ($2::bool OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tf.user_id AND u.role = 'ceo'))
+           AND ($3::bool OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = tf.user_id AND u.role = 'patient'))
+         RETURNING tf.id",
+    )
+    .bind(reason)
+    .bind(include_ceo)
+    .bind(include_portal)
+    .fetch_all(&mut *tx)
+    .await
+    {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to revoke user sessions");
+            return;
         }
     };
 
@@ -832,19 +825,16 @@ pub async fn revoke_all_users(pool: &PgPool, admin_id: Uuid, reason: &str, inclu
         }
     }
 
-    let challenge_clear = if include_ceo {
-        sqlx::query("DELETE FROM totp_login_challenges WHERE consumed_at IS NULL")
-            .execute(&mut *tx)
-            .await
-    } else {
-        sqlx::query(
-            "DELETE FROM totp_login_challenges c
-             WHERE c.consumed_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'ceo')",
-        )
-        .execute(&mut *tx)
-        .await
-    };
+    let challenge_clear = sqlx::query(
+        "DELETE FROM totp_login_challenges c
+         WHERE c.consumed_at IS NULL
+           AND ($1::bool OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'ceo'))
+           AND ($2::bool OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = c.user_id AND u.role = 'patient'))",
+    )
+    .bind(include_ceo)
+    .bind(include_portal)
+    .execute(&mut *tx)
+    .await;
     if let Err(e) = challenge_clear {
         tracing::error!(error = %e, "Failed to clear TOTP challenges during force logout all");
         return;
@@ -854,7 +844,11 @@ pub async fn revoke_all_users(pool: &PgPool, admin_id: Uuid, reason: &str, inclu
         "INSERT INTO audit_log (user_id, action, entity_type, context)
          VALUES ($1, 'revoke_all_users_sessions', 'token_family', $2)",
         admin_id,
-        serde_json::json!({ "reason": reason, "ceo_sessions_included": include_ceo })
+        serde_json::json!({
+            "reason": reason,
+            "ceo_sessions_included": include_ceo,
+            "portal_sessions_included": include_portal,
+        })
     )
     .execute(&mut *tx)
     .await

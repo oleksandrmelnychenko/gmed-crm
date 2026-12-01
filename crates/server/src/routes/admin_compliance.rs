@@ -2024,6 +2024,16 @@ async fn lift_processing_restriction(
     }
 
     let lifted_at = Utc::now();
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, "begin lift processing restriction tx");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to lift processing restriction",
+            );
+        }
+    };
     let lifted = sqlx::query_scalar::<_, Uuid>(
         r#"UPDATE patients
            SET legal_status = legal_status || $2,
@@ -2038,7 +2048,7 @@ async fn lift_processing_restriction(
         "processing_restriction_lifted_at": lifted_at.to_rfc3339(),
         "processing_restriction_lifted_by": auth.user_id.to_string(),
     }))
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await;
 
     match lifted {
@@ -2053,16 +2063,35 @@ async fn lift_processing_restriction(
         }
     }
 
-    state.audit_sender.try_send(audit::domain_event(
-        "processing_restriction_lifted",
-        Some(auth.user_id),
-        "patient",
-        Some(patient_id),
-        json!({
-            "reason": reason,
-            "lifted_at": lifted_at.to_rfc3339(),
-        }),
-    ));
+    if let Err(e) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "processing_restriction_lifted",
+            Some(auth.user_id),
+            "patient",
+            Some(patient_id),
+            json!({
+                "reason": reason,
+                "lifted_at": lifted_at.to_rfc3339(),
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %e, patient_id = %patient_id, "audit lift processing restriction");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to lift processing restriction",
+        );
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, "commit lift processing restriction");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to lift processing restriction",
+        );
+    }
 
     Json(json!({
         "ok": true,
@@ -4117,6 +4146,18 @@ async fn complete_privacy_request_execution(
         ));
     }
 
+    for event in &outcome.post_commit_audit_events {
+        audit::write_in_transaction(&mut tx, event)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, request_id = %request_id, "write privacy execution audit");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to finalize privacy request",
+                )
+            })?;
+    }
+
     tx.commit().await.map_err(|e| {
         tracing::error!(error = %e, request_id = %request_id, "commit privacy request execution");
         err(
@@ -4136,9 +4177,6 @@ async fn complete_privacy_request_execution(
     }
     for storage_key in &outcome.post_commit_cleanup_files {
         super::documents::remove_document_blob(storage_key).await;
-    }
-    for event in outcome.post_commit_audit_events {
-        state.audit_sender.try_send(event);
     }
     for (event_type, payload) in outcome.post_commit_patient_events {
         crate::realtime::publish_patient_event(

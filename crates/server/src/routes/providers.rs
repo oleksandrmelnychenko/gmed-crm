@@ -576,6 +576,11 @@ pub(crate) async fn ensure_provider_access(
     if auth.role == Role::Ceo {
         return Ok(());
     }
+    auth.require_capability(if require_edit {
+        Capability::ProvidersEdit
+    } else {
+        Capability::ProvidersView
+    })?;
 
     let provider_type = load_provider_type(state, provider_id).await?;
     let capability_count = if require_edit { 2 } else { 1 };
@@ -3860,9 +3865,7 @@ async fn list_provider_patients(
     Extension(auth): Extension<AuthUser>,
     Path(provider_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing, Role::Sales])
-    {
+    if let Err(e) = auth.require_capability(Capability::ProvidersView) {
         return e;
     }
     // The patient list of a provider or doctor is patient data.
@@ -4129,9 +4132,7 @@ async fn list_doctor_patients(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, doctor_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing, Role::Sales])
-    {
+    if let Err(e) = auth.require_capability(Capability::ProvidersView) {
         return e;
     }
     // The patient list of a provider or doctor is patient data.

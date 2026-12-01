@@ -54,6 +54,7 @@ async fn list_provider_people(
 ) -> axum::response::Response {
     if let Err(e) = auth.require_any_role(&[
         Role::Ceo,
+        Role::CeoAssistant,
         Role::PatientManager,
         Role::Concierge,
         Role::Billing,

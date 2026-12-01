@@ -650,7 +650,7 @@ function useAdminSecurityPageContent() {
     try {
       await saveAdminMaintenance({
         enabled,
-        message: maintDraftMsg.trim() || null,
+        message: maintDraftMsg.trim(),
       });
       closeMaintenanceSheet(false);
       setFlash({ tone: "success", text: t.settings_updated });

@@ -19,9 +19,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use crate::{
-    access::role_db_name, audit::AuditContext, auth::middleware::AuthUser, state::AppState,
-};
+use crate::{access::role_db_name, audit, auth::middleware::AuthUser, state::AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -435,7 +433,6 @@ async fn get_profile(
 async fn create_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Extension(audit): Extension<AuditContext>,
     Json(body): Json<CreateProfileRequest>,
 ) -> Response {
     if let Err(response) = auth.require_exact_role(&[Role::Ceo]) {
@@ -492,22 +489,27 @@ async fn create_profile(
         return database_error("Failed to create access profile rules", error);
     }
 
-    let audit_value = serde_json::json!({
+    let mut audit_event = audit::domain_event(
+        "create_staff_access_profile",
+        Some(auth.user_id),
+        "staff_access_profile",
+        Some(profile_id),
+        serde_json::json!({"source": "staff_access_api"}),
+    );
+    audit_event.new_value = Some(serde_json::json!({
         "name": name,
         "description": description,
         "is_active": body.is_active,
         "roles": body.roles,
         "rules": body.rules,
         "version": 1,
-    });
+    }));
+    if let Err(error) = audit::write_in_transaction(&mut tx, &audit_event).await {
+        return database_error("Failed to audit access profile creation", error);
+    }
     if let Err(error) = tx.commit().await {
         return database_error("Failed to commit access profile creation", error);
     }
-
-    audit.set_entity("staff_access_profile", profile_id);
-    audit.set_action("create_staff_access_profile");
-    audit.set_context(serde_json::json!({"source": "staff_access_api"}));
-    audit.set_new_value(audit_value);
 
     match load_profile(&state.db, profile_id).await {
         Ok(Some(profile)) => (StatusCode::CREATED, Json(profile)).into_response(),
@@ -522,7 +524,6 @@ async fn create_profile(
 async fn update_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Extension(audit): Extension<AuditContext>,
     Path(profile_id): Path<Uuid>,
     Json(body): Json<UpdateProfileRequest>,
 ) -> Response {
@@ -688,15 +689,21 @@ async fn update_profile(
         "rules": body.rules,
         "version": new_version,
     });
+    let mut audit_event = audit::domain_diff_event(
+        "update_staff_access_profile",
+        Some(auth.user_id),
+        "staff_access_profile",
+        Some(profile_id),
+        old_value,
+        new_value,
+    );
+    audit_event.context = serde_json::json!({"source": "staff_access_api"});
+    if let Err(error) = audit::write_in_transaction(&mut tx, &audit_event).await {
+        return database_error("Failed to audit access profile update", error);
+    }
     if let Err(error) = tx.commit().await {
         return database_error("Failed to commit access profile update", error);
     }
-
-    audit.set_entity("staff_access_profile", profile_id);
-    audit.set_action("update_staff_access_profile");
-    audit.set_context(serde_json::json!({"source": "staff_access_api"}));
-    audit.set_old_value(old_value);
-    audit.set_new_value(new_value);
 
     match load_profile(&state.db, profile_id).await {
         Ok(Some(profile)) => Json(profile).into_response(),
@@ -711,7 +718,6 @@ async fn update_profile(
 async fn clone_profile(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Extension(audit): Extension<AuditContext>,
     Path(profile_id): Path<Uuid>,
     Json(body): Json<CloneProfileRequest>,
 ) -> Response {
@@ -802,19 +808,24 @@ async fn clone_profile(
         return database_error("Failed to clone access profile rules", error);
     }
 
-    let audit_value = serde_json::json!({
+    let mut audit_event = audit::domain_event(
+        "clone_staff_access_profile",
+        Some(auth.user_id),
+        "staff_access_profile",
+        Some(cloned_id),
+        serde_json::json!({"source": "staff_access_api"}),
+    );
+    audit_event.new_value = Some(serde_json::json!({
         "source_profile_id": profile_id,
         "name": name,
         "description": description,
-    });
+    }));
+    if let Err(error) = audit::write_in_transaction(&mut tx, &audit_event).await {
+        return database_error("Failed to audit access profile clone", error);
+    }
     if let Err(error) = tx.commit().await {
         return database_error("Failed to commit access profile clone", error);
     }
-
-    audit.set_entity("staff_access_profile", cloned_id);
-    audit.set_action("clone_staff_access_profile");
-    audit.set_context(serde_json::json!({"source": "staff_access_api"}));
-    audit.set_new_value(audit_value);
 
     match load_profile(&state.db, cloned_id).await {
         Ok(Some(profile)) => (StatusCode::CREATED, Json(profile)).into_response(),
@@ -856,7 +867,6 @@ async fn get_user_access(
 async fn update_user_access(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-    Extension(audit): Extension<AuditContext>,
     Path(user_id): Path<Uuid>,
     Json(body): Json<UpdateUserAccessRequest>,
 ) -> Response {
@@ -1076,16 +1086,22 @@ async fn update_user_access(
         "profile_valid_until": body.profile_valid_until,
         "direct_rules": body.direct_rules,
     });
+    let mut audit_event = audit::domain_diff_event(
+        "update_staff_user_access",
+        Some(auth.user_id),
+        "user",
+        Some(user_id),
+        audit_old_value,
+        audit_new_value,
+    );
+    audit_event.context = serde_json::json!({"source": "staff_access_api"});
+    if let Err(error) = audit::write_in_transaction(&mut tx, &audit_event).await {
+        return database_error("Failed to audit user access update", error);
+    }
 
     if let Err(error) = tx.commit().await {
         return database_error("Failed to commit user access update", error);
     }
-
-    audit.set_entity("user", user_id);
-    audit.set_action("update_staff_user_access");
-    audit.set_context(serde_json::json!({"source": "staff_access_api"}));
-    audit.set_old_value(audit_old_value);
-    audit.set_new_value(audit_new_value);
 
     match load_user_row(&state.db, user_id).await {
         Ok(Some(user)) => match load_user_access(&state.db, user).await {

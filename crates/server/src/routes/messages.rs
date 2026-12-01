@@ -254,16 +254,32 @@ async fn handle_messages_ws(
         {
             break;
         }
-        // A cabinet staff closed hears only of the kept conversations.
+        // A cabinet staff closed hears only of the kept conversations, and a
+        // multi-patient guardian hears only of the selected child's events.
         if auth.role == Role::Patient {
             let peer = event
                 .get("peer_id")
                 .and_then(Value::as_str)
                 .and_then(|value| value.parse::<Uuid>().ok());
-            match super::patient_portal_closure::gate_for_request(&state, &auth).await {
+            let event_patient_id = event
+                .get("patient_id")
+                .and_then(Value::as_str)
+                .and_then(|value| value.parse::<Uuid>().ok());
+            if let (Some(selected), Some(event_pid)) = (auth.selected_patient_id, event_patient_id)
+                && selected != event_pid
+            {
+                continue;
+            }
+            let gate = if let Some(event_pid) = event_patient_id {
+                super::patient_portal_closure::gate_for(&state, event_pid).await
+            } else {
+                super::patient_portal_closure::gate_for_request(&state, &auth).await
+            };
+            match gate {
                 Ok(gate) if !gate.is_closed() => {}
                 Ok(gate) if peer.is_some_and(|peer| gate.allows_id("chat", peer)) => {}
                 Ok(_) => continue,
+                Err(_) if auth.selected_patient_id.is_none() => continue,
                 Err(_) => break,
             }
         }
@@ -285,12 +301,14 @@ fn publish_message_event(
     peer_id: Uuid,
     event_type: &str,
     message_id: Option<Uuid>,
+    patient_id: Option<Uuid>,
 ) {
     let _ = state.message_events.send(json!({
         "type": event_type,
         "user_id": user_id,
         "peer_id": peer_id,
         "message_id": message_id,
+        "patient_id": patient_id,
     }));
 }
 
@@ -430,7 +448,7 @@ async fn write_message_peer_audit(
 /// sweeper; foreground reads pass a user id for low-latency cleanup.
 pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid>) -> u64 {
     let rows = match sqlx::query(
-        r#"SELECT id, from_user, to_user, attachment_key
+        r#"SELECT id, from_user, to_user, patient_id, attachment_key
              FROM direct_messages
             WHERE ($1::uuid IS NULL OR from_user = $1 OR to_user = $1)
               AND deleted_at IS NULL
@@ -459,6 +477,7 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
         let to_user = row
             .try_get::<Uuid, _>("to_user")
             .unwrap_or_else(|_| Uuid::nil());
+        let patient_id = row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten();
         let attachment_key = row
             .try_get::<Option<String>, _>("attachment_key")
             .ok()
@@ -547,6 +566,7 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
                     to_user,
                     "message_deleted",
                     Some(message_id),
+                    patient_id,
                 );
                 publish_message_event(
                     state,
@@ -554,6 +574,7 @@ pub async fn purge_expired_messages_batch(state: &AppState, user_id: Option<Uuid
                     from_user,
                     "message_deleted",
                     Some(message_id),
+                    patient_id,
                 );
             }
             Ok(_) => {}
@@ -1866,8 +1887,22 @@ async fn send_message(
         .increment(1);
         create_message_notification(&state, id, auth.user_id, user_id, false, chat_patient_id)
             .await;
-        publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
-        publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
+        publish_message_event(
+            &state,
+            auth.user_id,
+            user_id,
+            "message_created",
+            Some(id),
+            chat_patient_id,
+        );
+        publish_message_event(
+            &state,
+            user_id,
+            auth.user_id,
+            "message_created",
+            Some(id),
+            chat_patient_id,
+        );
     }
     Json(serde_json::json!({
         "ok": true,
@@ -1908,7 +1943,7 @@ async fn delete_message(
     };
     let row = match sqlx::query(
         r#"WITH target AS (
-               SELECT id, attachment_key
+               SELECT id, attachment_key, patient_id
                  FROM direct_messages
                 WHERE id = $3
                   AND from_user = $1
@@ -1944,7 +1979,7 @@ async fn delete_message(
                 WHERE dm.id = target.id
                RETURNING dm.id
            )
-           SELECT updated.id, target.attachment_key
+           SELECT updated.id, target.attachment_key, target.patient_id
              FROM updated
              JOIN target ON true"#,
     )
@@ -2035,12 +2070,14 @@ async fn delete_message(
         )
         .await;
     }
+    let deleted_patient_id = row.try_get::<Option<Uuid>, _>("patient_id").ok().flatten();
     publish_message_event(
         &state,
         auth.user_id,
         user_id,
         "message_deleted",
         Some(message_id),
+        deleted_patient_id,
     );
     publish_message_event(
         &state,
@@ -2048,6 +2085,7 @@ async fn delete_message(
         auth.user_id,
         "message_deleted",
         Some(message_id),
+        deleted_patient_id,
     );
 
     Json(json!({ "ok": true, "id": message_id })).into_response()
@@ -2330,6 +2368,7 @@ async fn convert_message_from_e2e(
         peer_id,
         "message_updated",
         Some(message_id),
+        None,
     );
     publish_message_event(
         &state,
@@ -2337,6 +2376,7 @@ async fn convert_message_from_e2e(
         auth.user_id,
         "message_updated",
         Some(message_id),
+        None,
     );
 
     Json(json!({
@@ -2718,6 +2758,7 @@ async fn convert_attachment_from_e2e(
         peer_id,
         "message_updated",
         Some(message_id),
+        None,
     );
     publish_message_event(
         &state,
@@ -2725,6 +2766,7 @@ async fn convert_attachment_from_e2e(
         auth.user_id,
         "message_updated",
         Some(message_id),
+        None,
     );
 
     Json(json!({
@@ -3154,8 +3196,22 @@ async fn upload_file(
     .increment(1);
 
     create_message_notification(&state, id, auth.user_id, user_id, true, chat_patient_id).await;
-    publish_message_event(&state, auth.user_id, user_id, "message_created", Some(id));
-    publish_message_event(&state, user_id, auth.user_id, "message_created", Some(id));
+    publish_message_event(
+        &state,
+        auth.user_id,
+        user_id,
+        "message_created",
+        Some(id),
+        chat_patient_id,
+    );
+    publish_message_event(
+        &state,
+        user_id,
+        auth.user_id,
+        "message_created",
+        Some(id),
+        chat_patient_id,
+    );
     Json(serde_json::json!({
         "ok": true, "id": id, "patient_id": chat_patient_id, "created_at": created_at.to_rfc3339(),
         "expires_at": expires_at.map(|value| value.to_rfc3339()),
@@ -3450,8 +3506,25 @@ async fn mark_conversation_read(
         )
         .await;
     }
-    publish_message_event(&state, auth.user_id, user_id, "conversation_read", None);
-    publish_message_event(&state, user_id, auth.user_id, "conversation_read", None);
+    let event_patient_id = allowed_patient_ids
+        .as_ref()
+        .and_then(|ids| (ids.len() == 1).then_some(ids[0]));
+    publish_message_event(
+        &state,
+        auth.user_id,
+        user_id,
+        "conversation_read",
+        None,
+        event_patient_id,
+    );
+    publish_message_event(
+        &state,
+        user_id,
+        auth.user_id,
+        "conversation_read",
+        None,
+        event_patient_id,
+    );
     write_message_peer_audit(
         &state,
         auth.user_id,
@@ -3474,79 +3547,217 @@ async fn mark_all_conversations_read(
     if let Err(resp) = ensure_chat_workspace_role(&auth) {
         return resp;
     }
-    let patient_scope = if auth.role == Role::Patient {
-        match resolve_self_patient_id(&state, &auth).await {
-            Ok(pid) => Some(pid),
-            Err(resp) => return resp,
-        }
-    } else {
-        None
-    };
 
-    let mut tx = match state.db.begin().await {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::error!(error = %error, user_id = %auth.user_id, "begin mark all conversations read");
+    let (marked_read_count, notifications_marked_read) = if auth.role == Role::Patient {
+        let patient_scope = match resolve_self_patient_id(&state, &auth).await {
+            Ok(pid) => pid,
+            Err(resp) => return resp,
+        };
+        let mut tx = match state.db.begin().await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, user_id = %auth.user_id, "begin mark all conversations read");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        let marked_read_count = match sqlx::query(
+            r#"UPDATE direct_messages
+               SET is_read = true,
+                   read_at = COALESCE(read_at, now())
+               WHERE to_user = $1
+                 AND (patient_id IS NULL OR patient_id = $2)
+                 AND portal_item_visible($2, 'chat', from_user::text)
+                 AND NOT is_read
+                 AND deleted_at IS NULL
+                 AND redacted_at IS NULL
+                 AND (expires_at IS NULL OR expires_at > now())"#,
+        )
+        .bind(auth.user_id)
+        .bind(patient_scope)
+        .execute(&mut *tx)
+        .await
+        {
+            Ok(result) => result.rows_affected(),
+            Err(error) => {
+                tracing::error!(error = %error, user_id = %auth.user_id, "mark all direct messages read");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        let notifications_marked_read = match sqlx::query(
+            r#"UPDATE user_notifications n
+               SET is_read = true
+               WHERE n.user_id = $1
+                 AND n.entity_type = 'message_peer'
+                 AND portal_item_visible($2, 'chat', n.entity_id::text)
+                 AND n.kind IN ('direct_message', 'direct_message_attachment')
+                 AND NOT n.is_read
+                 AND (
+                     COALESCE(
+                         n.patient_id,
+                         (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                     ) IS NULL
+                     OR COALESCE(
+                         n.patient_id,
+                         (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                     ) = $2
+                 )"#,
+        )
+        .bind(auth.user_id)
+        .bind(patient_scope)
+        .execute(&mut *tx)
+        .await
+        {
+            Ok(result) => result.rows_affected(),
+            Err(error) => {
+                tracing::error!(error = %error, user_id = %auth.user_id, "mark all message notifications read");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        if let Err(error) = tx.commit().await {
+            tracing::error!(error = %error, user_id = %auth.user_id, "commit mark all conversations read");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
-    };
-    let marked_read_count = match sqlx::query(
-        r#"UPDATE direct_messages
-           SET is_read = true,
-               read_at = COALESCE(read_at, now())
-           WHERE to_user = $1
-             AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
-             AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', from_user::text))
-             AND NOT is_read
-             AND deleted_at IS NULL
-             AND (expires_at IS NULL OR expires_at > now())"#,
-    )
-    .bind(auth.user_id)
-    .bind(patient_scope)
-    .execute(&mut *tx)
-    .await
-    {
-        Ok(result) => result.rows_affected(),
-        Err(error) => {
-            tracing::error!(error = %error, user_id = %auth.user_id, "mark all direct messages read");
+        (marked_read_count, notifications_marked_read)
+    } else {
+        // Scope staff read-all to currently accessible peers and their shared
+        // active patients (matching `unread_total`), so revoked assignments,
+        // explicit DENY rules, expired 14-day interpreter links, 18+ guardian
+        // cutoffs, and redacted messages are never mutated.
+        let candidate_peers = match sqlx::query(
+            r#"SELECT DISTINCT peer.id AS peer_id, peer.role AS peer_role
+               FROM (
+                   SELECT from_user AS peer_id
+                   FROM direct_messages
+                   WHERE to_user = $1
+                     AND NOT is_read
+                     AND deleted_at IS NULL
+                     AND redacted_at IS NULL
+                     AND (expires_at IS NULL OR expires_at > now())
+                   UNION
+                   SELECT entity_id AS peer_id
+                   FROM user_notifications
+                   WHERE user_id = $1
+                     AND entity_type = 'message_peer'
+                     AND kind IN ('direct_message', 'direct_message_attachment')
+                     AND NOT is_read
+               ) unread_peers
+               JOIN users peer
+                 ON peer.id = unread_peers.peer_id
+                AND peer.is_active = true"#,
+        )
+        .bind(auth.user_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::error!(error = %error, user_id = %auth.user_id, "load unread peers for mark all read");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+
+        let mut scoped_peers: Vec<(Uuid, Option<Vec<Uuid>>)> = Vec::new();
+        for row in candidate_peers {
+            let Ok(peer_id) = row.try_get::<Uuid, _>("peer_id") else {
+                continue;
+            };
+            let peer_role_name = row.try_get::<String, _>("peer_role").unwrap_or_default();
+            let Some(peer_role) = parse_role_name(&peer_role_name) else {
+                continue;
+            };
+            if peer_role == Role::Patient {
+                if !can_have_patient_chat(auth.role) {
+                    continue;
+                }
+                let shared =
+                    match load_shared_active_patients_for_staff_and_portal(&state, &auth, peer_id)
+                        .await
+                    {
+                        Ok(items) => items,
+                        Err(resp) => return resp,
+                    };
+                if shared.is_empty() {
+                    continue;
+                }
+                scoped_peers.push((peer_id, Some(shared.into_iter().map(|p| p.id).collect())));
+            } else if staff_roles_may_chat(auth.role, peer_role) {
+                scoped_peers.push((peer_id, None));
+            }
+        }
+
+        let mut tx = match state.db.begin().await {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, user_id = %auth.user_id, "begin mark all conversations read");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        let mut marked_read_count = 0_u64;
+        let mut notifications_marked_read = 0_u64;
+        for (peer_id, allowed_patient_ids) in &scoped_peers {
+            match sqlx::query(
+                r#"UPDATE direct_messages
+                   SET is_read = true,
+                       read_at = COALESCE(read_at, now())
+                   WHERE from_user = $2
+                     AND to_user = $1
+                     AND ($3::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($3))
+                     AND NOT is_read
+                     AND deleted_at IS NULL
+                     AND redacted_at IS NULL
+                     AND (expires_at IS NULL OR expires_at > now())"#,
+            )
+            .bind(auth.user_id)
+            .bind(peer_id)
+            .bind(allowed_patient_ids.as_deref())
+            .execute(&mut *tx)
+            .await
+            {
+                Ok(result) => marked_read_count += result.rows_affected(),
+                Err(error) => {
+                    tracing::error!(error = %error, user_id = %auth.user_id, peer_id = %peer_id, "mark direct messages read");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+            match sqlx::query(
+                r#"UPDATE user_notifications n
+                   SET is_read = true
+                   WHERE n.user_id = $1
+                     AND n.entity_type = 'message_peer'
+                     AND n.entity_id = $2
+                     AND n.kind IN ('direct_message', 'direct_message_attachment')
+                     AND NOT n.is_read
+                     AND (
+                         $3::uuid[] IS NULL
+                         OR COALESCE(
+                             n.patient_id,
+                             (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                         ) IS NULL
+                         OR COALESCE(
+                             n.patient_id,
+                             (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
+                         ) = ANY($3)
+                     )"#,
+            )
+            .bind(auth.user_id)
+            .bind(peer_id)
+            .bind(allowed_patient_ids.as_deref())
+            .execute(&mut *tx)
+            .await
+            {
+                Ok(result) => notifications_marked_read += result.rows_affected(),
+                Err(error) => {
+                    tracing::error!(error = %error, user_id = %auth.user_id, peer_id = %peer_id, "mark message notifications read");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        }
+        if let Err(error) = tx.commit().await {
+            tracing::error!(error = %error, user_id = %auth.user_id, "commit mark all conversations read");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
+        (marked_read_count, notifications_marked_read)
     };
-    let notifications_marked_read = match sqlx::query(
-        r#"UPDATE user_notifications n
-           SET is_read = true
-           WHERE n.user_id = $1
-             AND n.entity_type = 'message_peer'
-             AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', n.entity_id::text))
-             AND n.kind IN ('direct_message', 'direct_message_attachment')
-             AND NOT n.is_read
-             AND (
-                 $2::uuid IS NULL
-                 OR COALESCE(
-                     n.patient_id,
-                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
-                 ) IS NULL
-                 OR COALESCE(
-                     n.patient_id,
-                     (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id)
-                 ) = $2
-             )"#,
-    )
-    .bind(auth.user_id)
-    .bind(patient_scope)
-    .execute(&mut *tx)
-    .await
-    {
-        Ok(result) => result.rows_affected(),
-        Err(error) => {
-            tracing::error!(error = %error, user_id = %auth.user_id, "mark all message notifications read");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-        }
-    };
-    if let Err(error) = tx.commit().await {
-        tracing::error!(error = %error, user_id = %auth.user_id, "commit mark all conversations read");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-    }
 
     crate::realtime::publish_notification_event(
         &state,

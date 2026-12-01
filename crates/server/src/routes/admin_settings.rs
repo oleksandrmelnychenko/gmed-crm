@@ -103,7 +103,16 @@ async fn update_setting(
             .into_response();
     }
 
-    match settings::update_setting(&state.db, &key, &body.value, auth.user_id).await {
+    match settings::update_setting(
+        &state.db,
+        &key,
+        &body.value,
+        auth.user_id,
+        auth.can(Capability::UsersManageCeo),
+        super::users::can_manage_portal_accounts(&auth),
+    )
+    .await
+    {
         Ok(()) => {
             // Reload cached settings
             state.settings.reload(&state.db).await;
@@ -302,17 +311,25 @@ async fn revoke_all_sessions(
     }
 
     // CEO sessions end only for a caller who may manage CEO accounts
-    // (`users.manage_ceo`); the technical admin ends everyone else's.
+    // (`users.manage_ceo`); portal sessions end only for a caller who may
+    // manage portal accounts (CEO).
     let include_ceo = auth.can(Capability::UsersManageCeo);
+    let include_portal = super::users::can_manage_portal_accounts(&auth);
     tokens::revoke_all_users(
         &state.db,
         auth.user_id,
         &format!("admin_global_logout_by_{}", auth.user_id),
         include_ceo,
+        include_portal,
     )
     .await;
 
-    tracing::warn!(admin = %auth.user_id, include_ceo, "Admin force-logout ALL users");
+    tracing::warn!(
+        admin = %auth.user_id,
+        include_ceo,
+        include_portal,
+        "Admin force-logout ALL users"
+    );
     crate::realtime::publish_admin_event(
         &state,
         Some(auth.user_id),
@@ -323,7 +340,12 @@ async fn revoke_all_sessions(
     )
     .await;
 
-    Json(serde_json::json!({ "ok": true, "ceo_sessions_kept": !include_ceo })).into_response()
+    Json(serde_json::json!({
+        "ok": true,
+        "ceo_sessions_kept": !include_ceo,
+        "portal_sessions_kept": !include_portal,
+    }))
+    .into_response()
 }
 
 // ── Activity / audit log ─────────────────────────────────────

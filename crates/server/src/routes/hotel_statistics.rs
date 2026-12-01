@@ -114,11 +114,48 @@ async fn directory(
     if let Err(response) = allowed(&auth) {
         return response;
     }
+    let scope = match crate::routes::providers::load_provider_rule_scope(
+        &state,
+        &auth,
+        gmed_domain::access::resource_access::AccessCapability::View,
+    )
+    .await
+    {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let result = sqlx::query_scalar::<_, Value>(include_str!("hotel_directory.sql"))
         .fetch_all(&state.db)
         .await;
     match result {
-        Ok(rows) => Json(rows).into_response(),
+        Ok(rows) => {
+            let mut visible = Vec::with_capacity(rows.len());
+            for row in rows {
+                let provider_id = row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| Uuid::parse_str(raw).ok());
+                if let Some(pid) = provider_id {
+                    match crate::routes::providers::can_access_provider_with_scope(
+                        &state,
+                        &auth,
+                        pid,
+                        "non_medical",
+                        gmed_domain::access::resource_access::AccessCapability::View,
+                        &scope,
+                    )
+                    .await
+                    {
+                        Ok(true) => visible.push(row),
+                        Ok(false) => {}
+                        Err(response) => return response,
+                    }
+                } else {
+                    visible.push(row);
+                }
+            }
+            Json(visible).into_response()
+        }
         Err(cause) => {
             tracing::error!(error = %cause, "load hotel directory");
             error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load hotels")
@@ -140,6 +177,16 @@ async fn workspace(
             "Choose a valid period of at most three years",
         );
     }
+    let scope = match crate::routes::providers::load_provider_rule_scope(
+        &state,
+        &auth,
+        gmed_domain::access::resource_access::AccessCapability::View,
+    )
+    .await
+    {
+        Ok(scope) => scope,
+        Err(response) => return response,
+    };
     let result = sqlx::query_scalar::<_, Value>(include_str!("hotel_statistics.sql"))
         .bind(period.from)
         .bind(period.to)
@@ -148,10 +195,40 @@ async fn workspace(
         .fetch_all(&state.db)
         .await;
     match result {
-        Ok(rows) => Json(json!({ "rows": rows, "from": period.from.to_string(), "to": period.to.to_string(), "timezone": "Europe/Berlin", "generated_at": Utc::now().to_rfc3339() })).into_response(),
+        Ok(rows) => {
+            let mut visible = Vec::with_capacity(rows.len());
+            for row in rows {
+                let provider_id = row
+                    .get("provider_id")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| Uuid::parse_str(raw).ok());
+                if let Some(pid) = provider_id {
+                    match crate::routes::providers::can_access_provider_with_scope(
+                        &state,
+                        &auth,
+                        pid,
+                        "non_medical",
+                        gmed_domain::access::resource_access::AccessCapability::View,
+                        &scope,
+                    )
+                    .await
+                    {
+                        Ok(true) => visible.push(row),
+                        Ok(false) => {}
+                        Err(response) => return response,
+                    }
+                } else {
+                    visible.push(row);
+                }
+            }
+            Json(json!({ "rows": visible, "from": period.from.to_string(), "to": period.to.to_string(), "timezone": "Europe/Berlin", "generated_at": Utc::now().to_rfc3339() })).into_response()
+        }
         Err(cause) => {
             tracing::error!(error = %cause, "load hotel statistics");
-            error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load hotel statistics")
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load hotel statistics",
+            )
         }
     }
 }

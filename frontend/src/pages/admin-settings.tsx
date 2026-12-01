@@ -675,23 +675,36 @@ function useAdminSettingsPageContent() {
 
     setSheetState({ saving: true, error: "", warning: "" });
     setFlash(null);
-    try {
-      await Promise.all(
-        changedFields.map((field) =>
-          saveAdminSetting(field.key, editValues[field.key] ?? ""),
-        ),
+    const results = await Promise.allSettled(
+      changedFields.map((field) =>
+        saveAdminSetting(field.key, editValues[field.key] ?? ""),
+      ),
+    );
+    const failed = results
+      .map((result, index) => ({ result, field: changedFields[index] }))
+      .filter(
+        (entry): entry is { result: PromiseRejectedResult; field: SettingFieldMeta } =>
+          entry.result.status === "rejected",
       );
-      setFlash({ tone: "success", text: t.settings_updated });
-      setSelectedGroupId(null);
-      await load();
-    } catch (saveError) {
+    if (failed.length > 0) {
+      const succeededCount = results.length - failed.length;
+      if (succeededCount > 0) {
+        const failedDrafts = Object.fromEntries(
+          failed.map(({ field }) => [field.key, editValues[field.key] ?? ""]),
+        );
+        await load();
+        setEditValues((current) => ({ ...current, ...failedDrafts }));
+      }
       setSheetState({
         saving: false,
-        error: describeSettingError(saveError, t),
+        error: describeSettingError(failed[0].result.reason, t),
         warning: "",
       });
       return;
     }
+    setFlash({ tone: "success", text: t.settings_updated });
+    setSelectedGroupId(null);
+    await load();
     setSheetState({ saving: false, error: "", warning: "" });
   }
 

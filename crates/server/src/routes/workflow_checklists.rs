@@ -522,6 +522,13 @@ async fn list_order_workflow_checklist(
         }
     };
     if patient_id.is_none() {
+        match crate::routes::orders::can_access_order_preparation(&state, &auth, order_id, None)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+            Err(resp) => return resp,
+        }
         return Json(json!({
             "scope_type": WorkflowScope::Order.as_str(),
             "scope_id": order_id,

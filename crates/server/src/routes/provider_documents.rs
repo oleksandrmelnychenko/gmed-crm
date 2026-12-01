@@ -115,15 +115,42 @@ async fn list_provider_documents(
     };
     let mut visible_rows = Vec::with_capacity(rows.len());
     for row in rows {
+        let Ok(document_id) = row.try_get::<Uuid, _>("id") else {
+            continue;
+        };
         let record_bound = row.try_get::<bool, _>("record_bound").unwrap_or(true);
         if record_bound {
-            let Ok(document_id) = row.try_get::<Uuid, _>("id") else {
-                continue;
-            };
             match caller_can_view_document(&state, &auth, document_id, &assignments).await {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(response) => return response,
+            }
+        } else if auth.role != Role::Ceo {
+            match crate::access::resolve_explicit_resource_access(
+                &state.db,
+                auth.user_id,
+                auth.role,
+                gmed_domain::access::resource_access::ResourceAccessRequest {
+                    resource_type: gmed_domain::access::resource_access::ResourceType::Document,
+                    resource_id: document_id,
+                    capability: gmed_domain::access::resource_access::AccessCapability::View,
+                    is_medical: false,
+                },
+            )
+            .await
+            {
+                Ok(
+                    gmed_domain::access::resource_access::ResourceAccessDecision::Deny(_)
+                    | gmed_domain::access::resource_access::ResourceAccessDecision::DenySystemBoundary,
+                ) => continue,
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!(error = %error, document_id = %document_id, "resolve provider document ACL");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load provider documents",
+                    );
+                }
             }
         }
         visible_rows.push(row);
@@ -393,12 +420,8 @@ fn require_provider_document_view_role(auth: &AuthUser) -> Result<(), axum::resp
 
 #[allow(clippy::result_large_err)]
 fn require_provider_document_upload_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::PatientManager,
-        Role::ItAdmin,
-        Role::Concierge,
-    ])
+    // IT Admin has no documents or providers capabilities (RBAC-03 / TOM).
+    auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
 }
 
 fn provider_document_upload_scope_allowed(
@@ -409,8 +432,7 @@ fn provider_document_upload_scope_allowed(
 ) -> bool {
     match role {
         Role::Concierge => is_hotel && patient_id.is_none() && !is_medical,
-        // IT Admin holds no patient data (RBAC matrix): general files only.
-        Role::ItAdmin => patient_id.is_none() && !is_medical,
+        Role::ItAdmin => false,
         _ => true,
     }
 }
@@ -450,20 +472,16 @@ mod hotel_access_tests {
             Some(Uuid::nil()),
             true
         ));
-        assert!(provider_document_upload_scope_allowed(
-            Role::ItAdmin,
-            false,
-            None,
-            false
-        ));
-        for (patient, medical) in [
-            (Some(Uuid::nil()), false),
-            (None, true),
-            (Some(Uuid::nil()), true),
+        // IT Admin must never upload provider documents (RBAC-03 / TOM).
+        for (hotel, patient, medical) in [
+            (false, None, false),
+            (true, None, false),
+            (false, Some(Uuid::nil()), false),
+            (false, None, true),
         ] {
             assert!(!provider_document_upload_scope_allowed(
                 Role::ItAdmin,
-                false,
+                hotel,
                 patient,
                 medical
             ));

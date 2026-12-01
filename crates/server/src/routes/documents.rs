@@ -6143,6 +6143,42 @@ mod gwg_identity_copy_tests {
         }
         assert!(!funds_evidence_closed_to_role(Role::Billing, None));
     }
+
+    #[test]
+    fn concierge_does_not_open_asset_origin_evidence_or_aml_papers() {
+        use super::{funds_evidence_closed_to_role, is_aml_paper_parts};
+        for art in [
+            "self_funds_proof",
+            "payer_funds_proof",
+            "aml_asset_origin_evidence",
+        ] {
+            assert!(
+                funds_evidence_closed_to_role(Role::Concierge, Some(art)),
+                "{art}"
+            );
+        }
+        assert!(is_aml_paper_parts(
+            Some("compliance_aml"),
+            Some("enhanced_due_diligence"),
+            None
+        ));
+        assert!(is_aml_paper_parts(
+            Some("compliance_aml"),
+            Some("aml_asset_origin_evidence"),
+            None
+        ));
+        assert!(is_aml_paper_parts(None, Some("gwg_legal_entity"), None));
+        assert!(is_aml_paper_parts(
+            None,
+            Some("document"),
+            Some("enhanced_due_diligence")
+        ));
+        assert!(!is_aml_paper_parts(
+            Some("identity"),
+            Some("passport_scan"),
+            None
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -15179,6 +15215,18 @@ pub(crate) async fn signature_document_access(
             return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
         }
     }
+    if write
+        && let Some(patient_id) = row
+            .try_get::<Option<Uuid>, _>("patient_id")
+            .unwrap_or_default()
+    {
+        super::patients::ensure_patient_processing_allows(
+            state,
+            patient_id,
+            "signing or updating signature status of a document",
+        )
+        .await?;
+    }
     Ok(row)
 }
 
@@ -16265,7 +16313,7 @@ fn is_gwg_statement_row(row: &sqlx::postgres::PgRow) -> bool {
 pub(crate) fn consent_document_closed_to_role(role: Role, row: &sqlx::postgres::PgRow) -> bool {
     let art = row.try_get::<Option<String>, _>("art").unwrap_or_default();
     (matches!(role, Role::Concierge | Role::Billing)
-        && (is_consent_document_row(row) || is_gwg_statement_row(row)))
+        && (is_consent_document_row(row) || is_gwg_statement_row(row) || is_aml_paper(row)))
         || gwg_identity_copy_closed_to_role(role, art.as_deref())
         || funds_evidence_closed_to_role(role, art.as_deref())
 }
@@ -16273,11 +16321,12 @@ pub(crate) fn consent_document_closed_to_role(role: Role, row: &sqlx::postgres::
 /// The evidence of where a lead's or a payer's money comes from
 /// ([`AML_ASSET_ORIGIN_EVIDENCE_ARTS`]: the lead's own proof, the payer's
 /// proof, staff's upload in the due-diligence form) is GwG evidence, although
-/// it is filed under "finance". Billing has no GwG data: it neither lists,
-/// opens nor downloads these papers (owner 2026-11-10, QA D-15). The identity
-/// scans stay open to Billing (owner 2026-10-06).
+/// it is filed under "finance" or "compliance_aml". Billing and Concierge have
+/// no GwG data: they neither list, open nor download these papers (owner
+/// 2026-11-10, QA D-15). The identity scans stay open to Billing (owner
+/// 2026-10-06).
 pub(crate) fn funds_evidence_closed_to_role(role: Role, art: Option<&str>) -> bool {
-    role == Role::Billing
+    matches!(role, Role::Billing | Role::Concierge)
         && art
             .map(str::trim)
             .is_some_and(|art| AML_ASSET_ORIGIN_EVIDENCE_ARTS.contains(&art))
@@ -16595,16 +16644,24 @@ const AML_PAPER_SQL: &str = "(COALESCE(d.category, '') = 'compliance_aml'
     OR COALESCE(d.generated_template_id, '') LIKE 'gwg\\_%'
     OR COALESCE(d.generated_template_id, '') = 'enhanced_due_diligence')";
 
+fn is_aml_paper_parts(
+    category: Option<&str>,
+    art: Option<&str>,
+    generated_template_id: Option<&str>,
+) -> bool {
+    let norm = |value: Option<&str>| value.unwrap_or_default().trim().to_lowercase();
+    let aml = |value: String| value.starts_with("gwg_") || value == "enhanced_due_diligence";
+    norm(category) == "compliance_aml" || aml(norm(art)) || aml(norm(generated_template_id))
+}
+
 /// As [`AML_PAPER_SQL`].
 fn is_aml_paper(row: &sqlx::postgres::PgRow) -> bool {
-    let code = |column: &str| {
-        row.try_get::<Option<String>, _>(column)
-            .unwrap_or_default()
-            .map(|value| value.trim().to_lowercase())
-            .unwrap_or_default()
-    };
-    let aml = |value: String| value.starts_with("gwg_") || value == "enhanced_due_diligence";
-    code("category") == "compliance_aml" || aml(code("art")) || aml(code("generated_template_id"))
+    let col = |column: &str| row.try_get::<Option<String>, _>(column).unwrap_or_default();
+    is_aml_paper_parts(
+        col("category").as_deref(),
+        col("art").as_deref(),
+        col("generated_template_id").as_deref(),
+    )
 }
 
 /// An AML paper goes to an interpreter or a team lead only by an explicit
@@ -16781,6 +16838,25 @@ pub(crate) async fn current_user_can_view_document(
     let assignment_set = load_assignment_set(state, auth).await?;
     let baseline_view = can_view_document_row(auth, &row, &assignment_set);
     document_row_capability_allowed(state, auth, &row, AccessCapability::View, baseline_view).await
+}
+
+pub(crate) async fn current_user_can_use_document(
+    state: &AppState,
+    auth: &AuthUser,
+    document_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    let Some(row) = fetch_document_row(state, document_id, auth.user_id).await? else {
+        return Ok(false);
+    };
+    let assignment_set = load_assignment_set(state, auth).await?;
+    let baseline_view = can_view_document_row(auth, &row, &assignment_set);
+    let can_view =
+        document_row_capability_allowed(state, auth, &row, AccessCapability::View, baseline_view)
+            .await?;
+    let can_use =
+        document_row_capability_allowed(state, auth, &row, AccessCapability::Use, baseline_view)
+            .await?;
+    Ok(can_view && can_use)
 }
 
 fn can_view_general_provider_document(role: Role, general: bool, hotel: bool) -> bool {
@@ -35010,6 +35086,19 @@ async fn run_document_text_extraction(
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
 
+    if let Some(patient_id) = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+        && let Err(resp) = super::patients::ensure_patient_processing_allows(
+            &state,
+            patient_id,
+            "extracting text from the document",
+        )
+        .await
+    {
+        return resp;
+    }
+
     let Some(storage_key) = row
         .try_get::<Option<String>, _>("storage_key")
         .unwrap_or_default()
@@ -35608,6 +35697,19 @@ async fn create_document_translation_request(
     };
     if !can_view || !can_use {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+
+    if let Some(patient_id) = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+        && let Err(resp) = super::patients::ensure_patient_processing_allows(
+            &state,
+            patient_id,
+            "creating a translation request",
+        )
+        .await
+    {
+        return resp;
     }
 
     let Some(patient_id) = row
@@ -36435,6 +36537,19 @@ async fn create_document_translation_machine_draft(
             Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
             Err(response) => return response,
         }
+    }
+
+    if let Some(patient_id) = document_row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+        && let Err(resp) = super::patients::ensure_patient_processing_allows(
+            &state,
+            patient_id,
+            "creating a machine translation draft",
+        )
+        .await
+    {
+        return resp;
     }
 
     let status = request_row
@@ -39550,6 +39665,14 @@ async fn upload_document_with_mode(
             "Invalid document visibility",
         );
     }
+    if is_aml_paper_parts(category.as_deref(), Some(art.as_str()), None)
+        && visibility.trim() != "internal"
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "AML compliance documents must remain internal",
+        );
+    }
 
     let (patient_id, lead_id, order_id, appointment_id) = match validate_document_context(
         &state,
@@ -40494,6 +40617,22 @@ async fn update_document(
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Invalid document visibility",
+        );
+    }
+    let current_template_id = current
+        .try_get::<Option<String>, _>("generated_template_id")
+        .unwrap_or_default();
+    if (is_aml_paper(&current)
+        || is_aml_paper_parts(
+            category.as_deref(),
+            Some(art.as_str()),
+            current_template_id.as_deref(),
+        ))
+        && visibility.trim() != "internal"
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "AML compliance documents must remain internal",
         );
     }
 

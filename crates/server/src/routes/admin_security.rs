@@ -126,9 +126,17 @@ async fn delete_ip(
         return e;
     }
 
-    let _ = sqlx::query!("DELETE FROM ip_whitelist WHERE id = $1", id)
+    match sqlx::query!("DELETE FROM ip_whitelist WHERE id = $1", id)
         .execute(&state.db)
-        .await;
+        .await
+    {
+        Ok(result) if result.rows_affected() > 0 => {}
+        Ok(_) => return err(StatusCode::NOT_FOUND, "IP whitelist entry not found"),
+        Err(e) => {
+            tracing::error!(error = %e, id = %id, "delete ip");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    }
     state.audit_sender.try_send(audit::domain_event(
         "delete_ip_whitelist",
         Some(auth.user_id),
@@ -163,18 +171,25 @@ async fn unlock_user(
         return e;
     }
 
-    let _ = sqlx::query!(
-        "UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1",
-        user_id
+    match sqlx::query(
+        "UPDATE users
+         SET failed_login_attempts = 0,
+             locked_until = NULL,
+             totp_failed_attempts = 0,
+             totp_lock_level = 0
+         WHERE id = $1",
     )
+    .bind(user_id)
     .execute(&state.db)
-    .await;
-    // The authenticator-code lock and its escalation level end with the unlock.
-    let _ =
-        sqlx::query("UPDATE users SET totp_failed_attempts = 0, totp_lock_level = 0 WHERE id = $1")
-            .bind(user_id)
-            .execute(&state.db)
-            .await;
+    .await
+    {
+        Ok(result) if result.rows_affected() > 0 => {}
+        Ok(_) => return err(StatusCode::NOT_FOUND, "User not found"),
+        Err(e) => {
+            tracing::error!(error = %e, target = %user_id, "unlock user");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    }
     super::users::clear_login_holds(&state, user_id).await;
 
     state.audit_sender.try_send(audit::domain_event(
@@ -294,7 +309,17 @@ async fn force_password_reset(
 #[derive(Deserialize)]
 struct MaintenanceReq {
     enabled: bool,
-    message: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable_string")]
+    message: Option<Option<String>>,
+}
+
+fn deserialize_optional_nullable_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
 }
 
 async fn toggle_maintenance(
@@ -306,18 +331,49 @@ async fn toggle_maintenance(
         return e;
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "begin toggle maintenance tx");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+
     let val = serde_json::Value::from(body.enabled);
-    let _ = sqlx::query!(
+    if let Err(e) = sqlx::query!(
         "UPDATE system_settings SET value = $1::JSONB, updated_by = $2, updated_at = now() WHERE key = 'maintenance_mode'",
         val, auth.user_id
-    ).execute(&state.db).await;
+    )
+    .execute(&mut *tx)
+    .await
+    {
+        tracing::error!(error = %e, "update maintenance_mode");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
 
-    if let Some(msg) = &body.message {
+    let updated_message = body.message.as_ref().map(|opt| {
+        opt.as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    });
+    if let Some(msg) = &updated_message {
         let msg_val = serde_json::Value::String(msg.clone());
-        let _ = sqlx::query!(
+        if let Err(e) = sqlx::query!(
             "UPDATE system_settings SET value = $1::JSONB, updated_by = $2, updated_at = now() WHERE key = 'maintenance_message'",
             msg_val, auth.user_id
-        ).execute(&state.db).await;
+        )
+        .execute(&mut *tx)
+        .await
+        {
+            tracing::error!(error = %e, "update maintenance_message");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    }
+
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, "commit toggle maintenance");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
 
     state.settings.reload(&state.db).await;
@@ -327,7 +383,7 @@ async fn toggle_maintenance(
         Some(auth.user_id),
         "system",
         None,
-        serde_json::json!({ "enabled": body.enabled, "message": body.message }),
+        serde_json::json!({ "enabled": body.enabled, "message": updated_message }),
     ));
 
     tracing::warn!(admin = %auth.user_id, maintenance = body.enabled, "Maintenance mode toggled");
@@ -1240,5 +1296,19 @@ mod medication_ai_health_tests {
             medication_ai_operational_status(&provider("ready", true), &clean, false),
             "blocked"
         );
+    }
+
+    #[test]
+    fn maintenance_request_distinguishes_omitted_vs_cleared_message() {
+        let omitted: MaintenanceReq = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
+        assert_eq!(omitted.message, None);
+
+        let nulled: MaintenanceReq =
+            serde_json::from_str(r#"{"enabled": false, "message": null}"#).unwrap();
+        assert_eq!(nulled.message, Some(None));
+
+        let empty: MaintenanceReq =
+            serde_json::from_str(r#"{"enabled": false, "message": ""}"#).unwrap();
+        assert_eq!(empty.message, Some(Some(String::new())));
     }
 }

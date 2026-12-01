@@ -48,6 +48,11 @@ pub(super) async fn get(
     if let Err(response) = super::allowed(&auth) {
         return response;
     }
+    if let Err(response) =
+        crate::routes::providers::ensure_provider_access(&state, &auth, id, false).await
+    {
+        return response;
+    }
     let result = sqlx::query_scalar::<_, Value>(
         r#"SELECT COALESCE(provider.taxonomy_attributes->'hotel_breakfast_terms', '{}'::jsonb)
         FROM providers provider WHERE provider.id = $1 AND provider.provider_type = 'non_medical'
@@ -69,6 +74,11 @@ pub(super) async fn save(
 ) -> Response {
     if let Err(response) =
         auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
+    {
+        return response;
+    }
+    if let Err(response) =
+        crate::routes::providers::ensure_provider_access(&state, &auth, id, true).await
     {
         return response;
     }

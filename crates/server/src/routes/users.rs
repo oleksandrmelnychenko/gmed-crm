@@ -537,9 +537,6 @@ fn validate_create(req: &CreateUserRequest) -> Result<(), &'static str> {
     if req.name.trim().is_empty() || req.name.len() > 200 {
         return Err("Name must be 1-200 characters");
     }
-    if let Some(password) = req.password.as_deref() {
-        password_policy::validate_password_policy(password)?;
-    }
     if !VALID_ROLES.contains(&req.role.as_str()) {
         return Err("Invalid role");
     }
@@ -760,6 +757,15 @@ async fn create_user(
     body.email = body.email.trim().to_string();
     if let Err(msg) = validate_create(&body) {
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, msg));
+    }
+    if let Some(password) = body.password.as_deref() {
+        let rules = match state.db.acquire().await {
+            Ok(mut conn) => password_policy::load_password_policy_rules(&mut conn).await,
+            Err(_) => password_policy::PasswordPolicyRules::default(),
+        };
+        if let Err(msg) = password_policy::validate_password_policy_with_rules(password, rules) {
+            return Err(err(StatusCode::UNPROCESSABLE_ENTITY, msg));
+        }
     }
 
     if email_is_blocked_external_staff(&state.db, &body.email).await {
@@ -1091,11 +1097,6 @@ async fn update_user(
     // the list endpoint refreshes it.
     let response = user_response_from_row(&row);
 
-    tx.commit().await.map_err(|e| {
-        tracing::error!(error = %e, user_id = %user_id, "Failed to commit user update");
-        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
-    })?;
-
     let audit_action = if role_changed {
         "revoke_user_resource_access_on_role_change"
     } else {
@@ -1103,26 +1104,39 @@ async fn update_user(
     };
     let should_notify_ceo =
         (role_changed || email_changed) && account_change_needs_ceo_notice(&auth, &response.role);
-    state.audit_sender.try_send(audit::domain_diff_event(
-        audit_action,
-        Some(auth.user_id),
-        "user",
-        Some(user_id),
-        serde_json::json!({
-            "name": current_name,
-            "role": current_role,
-            "email": current_email,
-        }),
-        serde_json::json!({
-            "name": response.name,
-            "role": response.role,
-            "email": response.email,
-            "revoked_profile_assignments": revoked_profile_assignments,
-            "revoked_direct_rules": revoked_direct_rules,
-            "revoked_patient_assignments": revoked_patient_assignments,
-            "ceo_notified": should_notify_ceo,
-        }),
-    ));
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_diff_event(
+            audit_action,
+            Some(auth.user_id),
+            "user",
+            Some(user_id),
+            serde_json::json!({
+                "name": current_name,
+                "role": current_role,
+                "email": current_email,
+            }),
+            serde_json::json!({
+                "name": response.name,
+                "role": response.role,
+                "email": response.email,
+                "revoked_profile_assignments": revoked_profile_assignments,
+                "revoked_direct_rules": revoked_direct_rules,
+                "revoked_patient_assignments": revoked_patient_assignments,
+                "ceo_notified": should_notify_ceo,
+            }),
+        ),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, user_id = %user_id, "Failed to audit user update");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        tracing::error!(error = %e, user_id = %user_id, "Failed to commit user update");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update user")
+    })?;
     crate::realtime::publish_admin_event(
         &state,
         Some(auth.user_id),
@@ -1337,21 +1351,26 @@ async fn deactivate_user(
         })
     })
     .collect::<Vec<_>>();
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "deactivate_user",
+            Some(auth.user_id),
+            "user",
+            Some(user_id),
+            serde_json::json!({
+                "sessions_revoked": true,
+                "revoked_patient_assignments": revoked_patient_ids.len(),
+                "open_tasks": open_tasks.len(),
+                "owned_open_appointments": owned_appointments.len(),
+            }),
+        ),
+    )
+    .await
+    .map_err(failed)?;
     tx.commit().await.map_err(failed)?;
 
     tracing::info!(by = %auth.user_id, target = %user_id, "User deactivated");
-    state.audit_sender.try_send(audit::domain_event(
-        "deactivate_user",
-        Some(auth.user_id),
-        "user",
-        Some(user_id),
-        serde_json::json!({
-            "sessions_revoked": true,
-            "revoked_patient_assignments": revoked_patient_ids.len(),
-            "open_tasks": open_tasks.len(),
-            "owned_open_appointments": owned_appointments.len(),
-        }),
-    ));
     crate::realtime::publish_admin_event(
         &state,
         Some(auth.user_id),
@@ -1532,6 +1551,12 @@ async fn reset_password(
     Path(user_id): Path<Uuid>,
     Json(body): Json<ResetPasswordRequest>,
 ) -> impl IntoResponse {
+    if user_id == auth.user_id {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "You cannot reset your own password through the admin endpoint",
+        ));
+    }
     ensure_can_manage_target(&state, &auth, user_id).await?;
 
     // An administrator reset always hands over a temporary password: the

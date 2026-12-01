@@ -1336,9 +1336,12 @@ async fn create_item(
     }
     if let Some(service_id) = fields.concierge_service_id {
         if let Err(response) = ensure_service_assignment_in_transaction(
+            &state,
             &mut tx,
+            &auth,
             service_id,
             assigned_to,
+            fields.patient_id,
             auth.role == Role::Ceo,
         )
         .await
@@ -1706,9 +1709,12 @@ async fn update_item(
     };
     if let Some(service_id) = fields.concierge_service_id {
         if let Err(response) = ensure_service_assignment_in_transaction(
+            &state,
             &mut tx,
+            &auth,
             service_id,
             assigned_to,
+            fields.patient_id,
             existing_service_id == Some(service_id),
         )
         .await
@@ -1757,6 +1763,12 @@ async fn update_item(
         return response;
     }
 
+    if existing_status != body.status
+        && matches!(body.status.as_str(), "completed" | "cancelled")
+        && let Err(response) = ensure_no_open_translation_request_in_tx(&mut tx, item_id).await
+    {
+        return response;
+    }
     if let Err(response) =
         ensure_billed_service_stays_completed(&mut tx, item_id, &existing_status, &body.status)
             .await
@@ -2167,34 +2179,10 @@ pub(crate) async fn update_item_status(
     // A portal translation request task must be fulfilled or cancelled via
     // `/documents/translation-requests`, never closed directly in Work Center
     // while the linked translation request is still open.
-    if matches!(body.status.as_str(), "completed" | "cancelled") {
-        let open_translation_request: bool = match sqlx::query_scalar(
-            r#"SELECT EXISTS (
-                   SELECT 1
-                   FROM tasks t
-                   JOIN document_translation_requests dtr
-                     ON dtr.id = t.source_translation_request_id
-                   WHERE t.id = $1
-                     AND dtr.status IN ('pending', 'in_progress')
-               )"#,
-        )
-        .bind(item_id)
-        .fetch_one(&mut *tx)
-        .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                tracing::error!(error = %error, item_id = %item_id, "check linked translation request status");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-            }
-        };
-        if open_translation_request {
-            return err_with_code(
-                StatusCode::CONFLICT,
-                "translation_request_open",
-                "Complete or cancel the linked translation request under /documents/translation-requests instead of closing this task directly",
-            );
-        }
+    if matches!(body.status.as_str(), "completed" | "cancelled")
+        && let Err(response) = ensure_no_open_translation_request_in_tx(&mut tx, item_id).await
+    {
+        return response;
     }
     // A billed service stays completed (concierge QA B S2-2).
     if let Err(response) =
@@ -2403,9 +2391,11 @@ async fn close_children(
            WHERE task.id = $1
              AND task.task_scope IN ('general', 'concierge_operational')
              AND task.deleted_at IS NULL
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_optional(&mut *tx)
     .await
     {
@@ -2456,10 +2446,12 @@ async fn close_children(
            WHERE task.id <> $1
              AND task.archived_at IS NULL
              AND task.status NOT IN ('completed', 'cancelled')
+             AND (task.source_recommendation_id IS NULL OR $2::bool)
            ORDER BY task.created_at, task.id
            FOR UPDATE OF task"#,
     )
     .bind(item_id)
+    .bind(can_access_recommendation_tasks(auth.role))
     .fetch_all(&mut *tx)
     .await
     {
@@ -2507,6 +2499,9 @@ async fn close_children(
     let mut notifications = Vec::new();
     let mut services_before = Vec::new();
     for child in &open_children {
+        if let Err(response) = ensure_no_open_translation_request_in_tx(&mut tx, child.id).await {
+            return response;
+        }
         if let Err(response) = crate::services::concierge_service_tasks::prepare_task_status_change(
             &mut tx,
             child.id,
@@ -2539,6 +2534,14 @@ async fn close_children(
         .execute(&mut *tx)
         .await
         {
+            if let Some(response) = recommendation_task_conflict_response(&error) {
+                return response;
+            }
+            if let Some(response) =
+                crate::services::concierge_service_tasks::service_state_error_response(&error)
+            {
+                return response;
+            }
             tracing::error!(error = %error, item_id = %child.id, "close sub-task");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
@@ -4776,14 +4779,60 @@ async fn validate_active_operational_assignee_in_transaction(
     Ok(())
 }
 
-async fn ensure_service_assignment_in_transaction(
+fn can_link_concierge_service(role: Role) -> bool {
+    matches!(role, Role::Ceo | Role::PatientManager | Role::Concierge)
+}
+
+async fn ensure_no_open_translation_request_in_tx(
     tx: &mut Transaction<'_, Postgres>,
+    item_id: Uuid,
+) -> Result<(), axum::response::Response> {
+    let open_translation_request: bool = sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM tasks t
+               JOIN document_translation_requests dtr
+                 ON dtr.id = t.source_translation_request_id
+               WHERE t.id = $1
+                 AND dtr.status IN ('pending', 'in_progress')
+           )"#,
+    )
+    .bind(item_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, item_id = %item_id, "check linked translation request status");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    if open_translation_request {
+        return Err(err_with_code(
+            StatusCode::CONFLICT,
+            "translation_request_open",
+            "Complete or cancel the linked translation request under /documents/translation-requests instead of closing this task directly",
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ensure_service_assignment_in_transaction(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    auth: &AuthUser,
     service_id: Uuid,
     assigned_to: Uuid,
+    requested_patient_id: Option<Uuid>,
     allow_reassignment: bool,
 ) -> Result<(), axum::response::Response> {
+    if !can_link_concierge_service(auth.role) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "Your role cannot link tasks to concierge services",
+        ));
+    }
     let service = sqlx::query(
-        r#"SELECT cs.assigned_concierge_id,
+        r#"SELECT cs.patient_id,
+                  cs.assigned_concierge_id,
                   (cs.provider_id IS NULL OR p.provider_type = 'non_medical')
                   AND (cs.appointment_id IS NULL OR a.appointment_type = 'non_medical')
                       AS is_non_medical
@@ -4806,6 +4855,22 @@ async fn ensure_service_assignment_in_transaction(
             "concierge_service_id must reference an assigned non-medical service",
         ));
     };
+    let service_patient_id = service
+        .try_get::<Uuid, _>("patient_id")
+        .unwrap_or_else(|_| Uuid::nil());
+    if requested_patient_id.is_some_and(|patient_id| patient_id != service_patient_id) {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "concierge_service_id does not belong to the selected patient",
+        ));
+    }
+    if is_patient_explicitly_denied(&mut **tx, auth, Some(service_patient_id)).await? {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "A task can only link a concierge service for a patient you have access to",
+        ));
+    }
+    ensure_task_patient_access(state, auth, service_patient_id).await?;
     if !service
         .try_get::<bool, _>("is_non_medical")
         .unwrap_or(false)
@@ -6968,6 +7033,24 @@ mod work_center_tests {
                 "concierge",
                 denied_scope,
             ));
+        }
+    }
+
+    #[test]
+    fn only_concierge_service_roles_can_link_tasks_to_services() {
+        for role in [Role::Ceo, Role::PatientManager, Role::Concierge] {
+            assert!(can_link_concierge_service(role));
+        }
+        for role in [
+            Role::CeoAssistant,
+            Role::Billing,
+            Role::Sales,
+            Role::TeamleadInterpreter,
+            Role::Interpreter,
+            Role::ItAdmin,
+            Role::Patient,
+        ] {
+            assert!(!can_link_concierge_service(role));
         }
     }
 }
