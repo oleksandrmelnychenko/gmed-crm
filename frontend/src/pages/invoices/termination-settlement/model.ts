@@ -177,7 +177,20 @@ export function settlementActionErrorMessage(error: unknown, lang: Lang, fallbac
         : "Расчёт ещё не сведён: остаток и невыставленная сумма должны быть равны 0.";
     }
     if (error.status === 409) {
-      return de ? "Die Abrechnung ist bereits abgeschlossen." : "Расчёт уже закрыт.";
+      const serverMessage = (
+        typeof error.body?.message === "string" ? error.body.message : error.message
+      ).toLowerCase();
+      if (serverMessage.includes("already closed")) {
+        return de ? "Die Abrechnung ist bereits abgeschlossen." : "Расчёт уже закрыт.";
+      }
+      if (serverMessage.includes("third-party invoice")) {
+        return de
+          ? "Eine Fremdrechnung ist bereits in einem anderen Entwurf enthalten. Bitte neu laden und erneut versuchen."
+          : "Входящий счёт уже включён в другой черновик. Обновите страницу и повторите.";
+      }
+      return de
+        ? "Die Daten des Auftrags oder der Rechnungen haben sich geändert. Bitte neu laden und erneut versuchen."
+        : "Данные заказа или счетов изменились. Обновите страницу и повторите.";
     }
     if (error.status === 403) {
       return de ? "Keine Berechtigung für diese Aktion." : "Нет прав на это действие.";

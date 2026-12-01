@@ -48,6 +48,25 @@ fn decimal_to_string(value: Decimal) -> String {
     crate::money::money_string(value)
 }
 
+fn calculated_net_position(
+    patient_receivables: Decimal,
+    payer_receivables: Decimal,
+    patient_credits: Decimal,
+    payer_credits: Decimal,
+    provider_payables: Decimal,
+) -> Decimal {
+    (patient_receivables + payer_receivables - patient_credits - payer_credits - provider_payables)
+        .round_cents()
+}
+
+/// Intrinsic cash side of a non-credit-transfer accounting entry.
+/// Mirrors `entry.direction = 'income' AND entry.entry_kind <> 'invoice_refund'`
+/// in `cash_summary` / `cash_movements`, so reversals net against their own side.
+#[cfg(test)]
+fn is_cash_inflow_side(direction: &str, entry_kind: &str) -> bool {
+    direction == "income" && entry_kind != "invoice_refund"
+}
+
 #[derive(Default)]
 struct ProviderPositionAccumulator {
     provider_id: Option<Uuid>,
@@ -204,11 +223,31 @@ const PATIENT_POSITIONS_SQL: &str = r#"WITH source_allocations AS (
                               ELSE 0
                           END
                       ), 0) AS available_prepayment,
+                      COALESCE(SUM(
+                          CASE
+                              WHEN invoice.invoice_type = 'advance'
+                               AND invoice.status NOT IN ('draft', 'cancelled')
+                               AND payer.third_party
+                                  THEN GREATEST(
+                                      LEAST(
+                                          invoice.paid_amount,
+                                          GREATEST(invoice.total_gross - invoice.credited_amount, 0)
+                                      ) - COALESCE(source.allocated, 0),
+                                      0
+                                  )
+                              ELSE 0
+                          END
+                      ), 0) AS payer_available_prepayment,
                       COALESCE(SUM(CASE WHEN invoice.status NOT IN ('draft', 'cancelled')
                                          AND NOT payer.third_party
                           THEN GREATEST(invoice.paid_amount + invoice.prepayment_applied_amount
                               - (invoice.total_gross - invoice.credited_amount), 0)
                           ELSE 0 END), 0) AS invoice_cash_credit,
+                      COALESCE(SUM(CASE WHEN invoice.status NOT IN ('draft', 'cancelled')
+                                         AND payer.third_party
+                          THEN GREATEST(invoice.paid_amount + invoice.prepayment_applied_amount
+                              - (invoice.total_gross - invoice.credited_amount), 0)
+                          ELSE 0 END), 0) AS payer_cash_credit,
                       COUNT(*) FILTER (
                           WHERE invoice.invoice_type <> 'advance'
                             AND invoice.status NOT IN ('draft', 'cancelled')
@@ -270,7 +309,9 @@ const PATIENT_POSITIONS_SQL: &str = r#"WITH source_allocations AS (
                   COALESCE(invoice.payer_due, 0) AS payer_due,
                   invoice.payer_names,
                   COALESCE(invoice.available_prepayment, 0) AS available_prepayment,
+                  COALESCE(invoice.payer_available_prepayment, 0) AS payer_available_prepayment,
                   COALESCE(invoice.invoice_cash_credit, 0) AS invoice_cash_credit,
+                  COALESCE(invoice.payer_cash_credit, 0) AS payer_cash_credit,
                   COALESCE(invoice.released_invoice_count, 0) AS released_invoice_count,
                   COALESCE(external.external_receivable, 0) AS external_receivable,
                   COALESCE(manual.manual_balance, 0) AS manual_balance
@@ -289,6 +330,9 @@ struct PatientBalance {
     /// Open on invoices a third party pays: the payer's debt, not in
     /// `calculated_balance`.
     payer_due: Decimal,
+    /// Unallocated advances and overpayments from third-party payers: GMED's
+    /// liability back to the payer, kept out of the patient's own balance.
+    payer_credits: Decimal,
     available_prepayment: Decimal,
     external_receivable: Decimal,
     manual_balance: Decimal,
@@ -302,6 +346,8 @@ impl PatientBalance {
         let amount = |column: &str| row.try_get::<Decimal, _>(column).unwrap_or(Decimal::ZERO);
         let invoice_due = amount("invoice_due");
         let payer_due = amount("payer_due");
+        let payer_credits =
+            (amount("payer_available_prepayment") + amount("payer_cash_credit")).round_cents();
         let available_prepayment = amount("available_prepayment");
         let external_receivable = amount("external_receivable");
         let manual_balance = amount("manual_balance");
@@ -314,6 +360,7 @@ impl PatientBalance {
         Self {
             invoice_due,
             payer_due,
+            payer_credits,
             available_prepayment,
             external_receivable,
             manual_balance,
@@ -474,6 +521,7 @@ async fn get_company_financial_position(
     let mut patient_receivables = Decimal::ZERO;
     let mut payer_receivables = Decimal::ZERO;
     let mut patient_credits = Decimal::ZERO;
+    let mut payer_credits = Decimal::ZERO;
     let mut unreconciled_external_receivables = Decimal::ZERO;
     let mut reconciliation_count = 0_u64;
     let mut patient_positions = Vec::new();
@@ -481,6 +529,7 @@ async fn get_company_financial_position(
         let PatientBalance {
             invoice_due,
             payer_due,
+            payer_credits: row_payer_credits,
             available_prepayment,
             external_receivable,
             manual_balance,
@@ -494,12 +543,14 @@ async fn get_company_financial_position(
             patient_credits += -calculated_balance;
         }
         payer_receivables += payer_due;
+        payer_credits += row_payer_credits;
         if reconciliation_required {
             reconciliation_count += 1;
             unreconciled_external_receivables += external_receivable;
         }
         if calculated_balance == Decimal::ZERO
             && payer_due == Decimal::ZERO
+            && row_payer_credits == Decimal::ZERO
             && !reconciliation_required
         {
             continue;
@@ -521,6 +572,7 @@ async fn get_company_financial_position(
             "is_active": row.try_get::<bool, _>("is_active").unwrap_or(false),
             "invoice_due": decimal_to_string(invoice_due),
             "payer_due": decimal_to_string(payer_due),
+            "payer_credits": decimal_to_string(row_payer_credits),
             "payer_names": row.try_get::<Option<String>, _>("payer_names").unwrap_or_default(),
             "external_receivable": decimal_to_string(external_receivable),
             "manual_balance": decimal_to_string(manual_balance),
@@ -731,12 +783,20 @@ async fn get_company_financial_position(
     // refund leg and a payment leg without any money moving: it is not a
     // cash movement and stays out of the receipts, payouts and the movement
     // list; it is reported separately as a non-cash offset.
+    // Reversals keep their original direction with a negated amount_gross, so
+    // each non-cash-excluded entry belongs to one intrinsic side:
+    //   - inflow side: `direction = 'income' AND entry_kind <> 'invoice_refund'`
+    //     (payment receipts and payment reversals net against `cash_inflow`),
+    //   - outflow side: `direction <> 'income' OR entry_kind = 'invoice_refund'`
+    //     (refunds, provider payouts and their reversals net against `cash_outflow`).
     let cash_summary = match sqlx::query(
         r#"WITH movements AS (
                SELECT CASE
                           WHEN entry.direction = 'income' THEN entry.amount_gross
                           ELSE -entry.amount_gross
                       END AS signed_amount,
+                      (entry.direction = 'income' AND entry.entry_kind <> 'invoice_refund')
+                          AS is_inflow_side,
                       COALESCE(entry.metadata ->> 'payment_method', '') = 'credit_transfer'
                           AS non_cash,
                       entry.entry_kind
@@ -745,9 +805,9 @@ async fn get_company_financial_position(
                  AND entry.entry_date <= $2
                  AND UPPER(entry.currency) = $3
            )
-           SELECT COALESCE(SUM(GREATEST(signed_amount, 0)) FILTER (WHERE NOT non_cash), 0)
+           SELECT COALESCE(SUM(signed_amount) FILTER (WHERE NOT non_cash AND is_inflow_side), 0)
                       AS cash_inflow,
-                  COALESCE(SUM(GREATEST(-signed_amount, 0)) FILTER (WHERE NOT non_cash), 0)
+                  COALESCE(SUM(-signed_amount) FILTER (WHERE NOT non_cash AND NOT is_inflow_side), 0)
                       AS cash_outflow,
                   COALESCE(SUM(signed_amount) FILTER (WHERE NOT non_cash), 0) AS net_cash_flow,
                   -- The payment legs net of their reversals: the amount moved
@@ -793,6 +853,8 @@ async fn get_company_financial_position(
                           WHEN entry.direction = 'income' THEN entry.amount_gross
                           ELSE -entry.amount_gross
                       END AS signed_amount,
+                      (entry.direction = 'income' AND entry.entry_kind <> 'invoice_refund')
+                          AS is_inflow_side,
                       invoice.id AS invoice_id, invoice.invoice_number,
                        external.id AS external_invoice_id,
                        external.external_invoice_number,
@@ -818,8 +880,8 @@ async fn get_company_financial_position(
                FROM movements
                WHERE (
                         ($4 = 'all')
-                     OR ($4 = 'inflow' AND signed_amount > 0)
-                     OR ($4 = 'outflow' AND signed_amount < 0)
+                     OR ($4 = 'inflow' AND is_inflow_side)
+                     OR ($4 = 'outflow' AND NOT is_inflow_side)
                )
                  AND (
                         $5::text IS NULL
@@ -860,6 +922,9 @@ async fn get_company_financial_position(
             let signed_amount = row
                 .try_get::<Decimal, _>("signed_amount")
                 .unwrap_or(Decimal::ZERO);
+            let is_inflow_side = row
+                .try_get::<bool, _>("is_inflow_side")
+                .unwrap_or(signed_amount >= Decimal::ZERO);
             let patient_name = [
                 row.try_get::<Option<String>, _>("first_name")
                     .unwrap_or_default(),
@@ -873,7 +938,7 @@ async fn get_company_financial_position(
             json!({
                 "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                 "entry_date": row.try_get::<NaiveDate, _>("entry_date").map(|value| value.to_string()).unwrap_or_default(),
-                "movement": if signed_amount >= Decimal::ZERO { "inflow" } else { "outflow" },
+                "movement": if is_inflow_side { "inflow" } else { "outflow" },
                 "category": row.try_get::<String, _>("category").unwrap_or_default(),
                 "description": row.try_get::<String, _>("description").unwrap_or_default(),
                 "amount_net": decimal_to_string(row.try_get::<Decimal, _>("amount_net").unwrap_or(Decimal::ZERO).abs()),
@@ -909,12 +974,17 @@ async fn get_company_financial_position(
     patient_receivables = patient_receivables.round_cents();
     payer_receivables = payer_receivables.round_cents();
     patient_credits = patient_credits.round_cents();
+    payer_credits = payer_credits.round_cents();
     provider_payables = provider_payables.round_cents();
     expected_provider_costs = expected_provider_costs.round_cents();
     unreconciled_external_receivables = unreconciled_external_receivables.round_cents();
-    let calculated_net_position =
-        (patient_receivables + payer_receivables - patient_credits - provider_payables)
-            .round_cents();
+    let calculated_net_position = calculated_net_position(
+        patient_receivables,
+        payer_receivables,
+        patient_credits,
+        payer_credits,
+        provider_payables,
+    );
     let reconciliation_required = reconciliation_count > 0;
 
     Json(json!({
@@ -929,6 +999,7 @@ async fn get_company_financial_position(
             "patient_receivables_calculated": decimal_to_string(patient_receivables),
             "payer_receivables_calculated": decimal_to_string(payer_receivables),
             "patient_credits": decimal_to_string(patient_credits),
+            "payer_credits": decimal_to_string(payer_credits),
             "provider_payables": decimal_to_string(provider_payables),
             "expected_provider_costs": decimal_to_string(expected_provider_costs),
             "unreconciled_external_receivables": decimal_to_string(unreconciled_external_receivables),
@@ -997,5 +1068,64 @@ mod provider_group_tests {
             provider_position_key(Some(id), Some("Telekom")),
             provider_position_key(Some(Uuid::new_v4()), Some("Telekom"))
         );
+    }
+
+    #[test]
+    fn net_position_subtracts_third_party_payer_credits() {
+        let net = calculated_net_position(
+            Decimal::new(1000_00, 2),
+            Decimal::new(500_00, 2),
+            Decimal::new(200_00, 2),
+            Decimal::new(350_00, 2),
+            Decimal::new(100_00, 2),
+        );
+        assert_eq!(net, Decimal::new(850_00, 2));
+    }
+
+    #[test]
+    fn reversals_net_against_their_own_cash_side() {
+        let entries = [
+            // Payment 1000 + reversal -1000 -> net inflow 0, outflow 0
+            ("income", "invoice_payment", Decimal::new(1000_00, 2)),
+            ("income", "invoice_payment", Decimal::new(-1000_00, 2)),
+            // Refund -250 + refund reversal +250 -> net outflow 0, inflow 0
+            ("income", "invoice_refund", Decimal::new(-250_00, 2)),
+            ("income", "invoice_refund", Decimal::new(250_00, 2)),
+            // Provider payout 400 + reversal -400 -> net outflow 0, inflow 0
+            (
+                "expense",
+                "external_invoice_payment",
+                Decimal::new(400_00, 2),
+            ),
+            (
+                "expense",
+                "external_invoice_payment",
+                Decimal::new(-400_00, 2),
+            ),
+            // Real payment 300, real refund -50, real provider payout 120
+            ("income", "invoice_payment", Decimal::new(300_00, 2)),
+            ("income", "invoice_refund", Decimal::new(-50_00, 2)),
+            (
+                "expense",
+                "external_invoice_payment",
+                Decimal::new(120_00, 2),
+            ),
+        ];
+        let mut cash_inflow = Decimal::ZERO;
+        let mut cash_outflow = Decimal::ZERO;
+        let mut net_cash_flow = Decimal::ZERO;
+        for (direction, kind, gross) in entries {
+            let signed = if direction == "income" { gross } else { -gross };
+            net_cash_flow += signed;
+            if is_cash_inflow_side(direction, kind) {
+                cash_inflow += signed;
+            } else {
+                cash_outflow += -signed;
+            }
+        }
+        assert_eq!(cash_inflow, Decimal::new(300_00, 2));
+        assert_eq!(cash_outflow, Decimal::new(170_00, 2));
+        assert_eq!(net_cash_flow, Decimal::new(130_00, 2));
+        assert_eq!(cash_inflow - cash_outflow, net_cash_flow);
     }
 }

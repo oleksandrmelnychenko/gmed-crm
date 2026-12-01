@@ -116,6 +116,7 @@ import { canReadConciergeBillingQueue, conciergeQueueBadge } from "./concierge-b
 import { PaymentEditForm } from "./ui/payment-edit-form";
 import { PaymentCategorySplit } from "./ui/payment-category-split";
 import {
+  categoriesForPaymentCorrection,
   paymentSplitOffered,
   paymentSplitPayload,
   paymentSplitProblem,
@@ -1152,8 +1153,10 @@ function useStaffInvoicesPageContent() {
   const [prepaymentAmount, setPrepaymentAmount] = useState("");
   const [prepaymentRequestId, setPrepaymentRequestId] = useState(() => crypto.randomUUID());
   const [prepaymentBusy, setPrepaymentBusy] = useState(false);
+  const prepaymentInFlight = useRef(false);
   const [prepaymentError, setPrepaymentError] = useState<string | null>(null);
   const [advanceRestBusy, setAdvanceRestBusy] = useState(false);
+  const advanceRestInFlight = useRef(false);
   const [advanceRestError, setAdvanceRestError] = useState<string | null>(null);
   // What the page prefilled for the prepayment; only a change away from it is user input.
   const [prepaymentBaseline, setPrepaymentBaseline] = useState<InvoicePrepaymentDraft>({
@@ -1202,6 +1205,7 @@ function useStaffInvoicesPageContent() {
     [detail?.creditable_lines, creditNoteSelection, creditNoteLimitGross, creditNoteVatRatio],
   );
   const [creditNoteBusy, setCreditNoteBusy] = useState(false);
+  const creditNoteInFlight = useRef(false);
   const [creditNoteError, setCreditNoteError] = useState<string | null>(null);
   const [creditNoteNotice, setCreditNoteNotice] = useState<string | null>(null);
   const [reversingCreditNoteId, setReversingCreditNoteId] = useState("");
@@ -1209,6 +1213,7 @@ function useStaffInvoicesPageContent() {
   const [refundDraft, setRefundForm, resetRefundForm] = useDraftWithBaseline(() => newRefundDraft());
   const refundForm = refundDraft.draft;
   const [refundBusy, setRefundBusy] = useState(false);
+  const refundInFlight = useRef(false);
   const [refundError, setRefundError] = useState<string | null>(null);
   // An internal note typed in the detail sheet but not saved yet.
   const [internalNoteDirty, setInternalNoteDirty] = useState(false);
@@ -2230,9 +2235,11 @@ function useStaffInvoicesPageContent() {
 
   async function handleApplyPrepayment() {
     if (!detail || !prepaymentInvoiceId || !(parseMoneyInput(prepaymentAmount) > 0)) return;
+    if (prepaymentBusy || prepaymentInFlight.current) return;
     // Another person's advance is never credited (owner decision
     // 2026-11-12): only the offered advances of the same recipient person.
     if (!creditablePrepayments(detail.available_prepayments).some((item) => item.invoice_id === prepaymentInvoiceId)) return;
+    prepaymentInFlight.current = true;
     setPrepaymentBusy(true);
     setPrepaymentError(null);
     try {
@@ -2247,12 +2254,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setPrepaymentError(localizeInvoiceError(error, lang, t.common_error));
     } finally {
+      prepaymentInFlight.current = false;
       setPrepaymentBusy(false);
     }
   }
 
   async function handleCloseAdvanceRest() {
-    if (!detail) return;
+    if (!detail || advanceRestBusy || advanceRestInFlight.current) return;
+    advanceRestInFlight.current = true;
     setAdvanceRestBusy(true);
     setAdvanceRestError(null);
     try {
@@ -2261,6 +2270,7 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setAdvanceRestError(localizeInvoiceError(error, lang, t.common_error));
     } finally {
+      advanceRestInFlight.current = false;
       setAdvanceRestBusy(false);
     }
   }
@@ -2324,7 +2334,8 @@ function useStaffInvoicesPageContent() {
   }
 
   async function handleReversePayment(paymentId: string) {
-    if (!detail || !reversalNote.trim()) return;
+    if (!detail || !reversalNote.trim() || paymentBusy || paymentInFlight.current) return;
+    paymentInFlight.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
     try {
@@ -2339,6 +2350,7 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      paymentInFlight.current = false;
       setPaymentBusy(false);
     }
   }
@@ -2347,7 +2359,8 @@ function useStaffInvoicesPageContent() {
     paymentId: string,
     payload: ReturnType<typeof buildPaymentCorrectionPayload>,
   ) {
-    if (!detail) return;
+    if (!detail || paymentBusy || paymentInFlight.current) return;
+    paymentInFlight.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
     try {
@@ -2357,12 +2370,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      paymentInFlight.current = false;
       setPaymentBusy(false);
     }
   }
 
   async function handleCreateCreditNote() {
-    if (!detail || creditNotePreview.error || !creditNoteForm.reason.trim()) return;
+    if (!detail || creditNotePreview.error || !creditNoteForm.reason.trim() || creditNoteBusy || creditNoteInFlight.current) return;
+    creditNoteInFlight.current = true;
     setCreditNoteBusy(true);
     setCreditNoteError(null);
     setCreditNoteNotice(null);
@@ -2393,12 +2408,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      creditNoteInFlight.current = false;
       setCreditNoteBusy(false);
     }
   }
 
   async function handleReverseCreditNote(creditNoteId: string) {
-    if (!detail || !creditNoteReversalReason.trim()) return;
+    if (!detail || !creditNoteReversalReason.trim() || creditNoteBusy || creditNoteInFlight.current) return;
+    creditNoteInFlight.current = true;
     setCreditNoteBusy(true);
     setCreditNoteError(null);
     try {
@@ -2412,12 +2429,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      creditNoteInFlight.current = false;
       setCreditNoteBusy(false);
     }
   }
 
   async function handleRecordRefund() {
-    if (!detail || !(parseMoneyInput(refundForm.amountGross) > 0) || !refundForm.reason.trim()) return;
+    if (!detail || !(parseMoneyInput(refundForm.amountGross) > 0) || !refundForm.reason.trim() || refundBusy || refundInFlight.current) return;
+    refundInFlight.current = true;
     setRefundBusy(true);
     setRefundError(null);
     try {
@@ -2435,12 +2454,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      refundInFlight.current = false;
       setRefundBusy(false);
     }
   }
 
   async function handleReverseRefund(refundId: string) {
-    if (!detail || !refundReversalReason.trim()) return;
+    if (!detail || !refundReversalReason.trim() || refundBusy || refundInFlight.current) return;
+    refundInFlight.current = true;
     setRefundBusy(true);
     setRefundError(null);
     try {
@@ -2456,12 +2477,14 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      refundInFlight.current = false;
       setRefundBusy(false);
     }
   }
 
   async function handleReleasePrepayment(allocationId: string) {
-    if (!detail) return;
+    if (!detail || prepaymentBusy || prepaymentInFlight.current) return;
+    prepaymentInFlight.current = true;
     setPrepaymentBusy(true);
     setPrepaymentError(null);
     try {
@@ -2471,6 +2494,7 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setPrepaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
     } finally {
+      prepaymentInFlight.current = false;
       setPrepaymentBusy(false);
     }
   }
@@ -4096,8 +4120,8 @@ function useStaffInvoicesPageContent() {
                                   onDirtyChange={setPaymentCorrectionDirty}
                                   splitCategories={
                                     detail.invoice_type === "advance" && detail.advance_categories && !detail.advance_categories.split_frozen
-                                      // The server checks the open amounts after reversing this receipt.
-                                      ? detail.advance_categories.categories.map((category) => ({ ...category, open_gross: category.gross }))
+                                      // Only the edited receipt is reversed; other active receipts keep their category allocations.
+                                      ? categoriesForPaymentCorrection(detail.advance_categories.categories, payment, paymentTransactions)
                                       : null
                                   }
                                   onSubmit={(payload) => void handleCorrectPayment(payment.id, payload)}

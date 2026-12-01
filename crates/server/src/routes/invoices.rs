@@ -498,6 +498,7 @@ fn parse_payment_category_split(
 /// Validates a requested split of a payment on an advance inside the
 /// payment transaction: only an advance, only before its money is deducted
 /// on a settlement invoice, never with an overpayment.
+#[allow(clippy::too_many_arguments)]
 async fn checked_payment_category_split(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
@@ -505,6 +506,7 @@ async fn checked_payment_category_split(
     amount_gross: Decimal,
     overpayment_gross: Decimal,
     parts: &[PaymentCategorySplitPart],
+    exclude_payment_id: Option<Uuid>,
 ) -> Result<Vec<document::VatBreakdownRow>, axum::response::Response> {
     if invoice_type != "advance" {
         return Err(err(
@@ -542,9 +544,10 @@ async fn checked_payment_category_split(
             json!({}),
         ));
     }
-    let (rows, paid) = advance_rows::advance_paid(transaction, invoice_id)
-        .await
-        .map_err(failed)?;
+    let (rows, paid) =
+        advance_rows::advance_paid_excluding(transaction, invoice_id, exclude_payment_id)
+            .await
+            .map_err(failed)?;
     advance_rows::validate_payment_split(&rows, &paid, amount_gross, &parts)
         .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))
 }
@@ -554,17 +557,19 @@ async fn store_payment_category_split(
     invoice_id: Uuid,
     payment_id: Uuid,
     rows: &[document::VatBreakdownRow],
+    manual: bool,
     actor_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO invoice_payment_category_splits (
-                payment_transaction_id, invoice_id, rows, created_by
-           ) VALUES ($1, $2, $3, $4)"#,
+                payment_transaction_id, invoice_id, rows, created_by, manual
+           ) VALUES ($1, $2, $3, $4, $5)"#,
     )
     .bind(payment_id)
     .bind(invoice_id)
     .bind(advance_rows::rows_to_json(rows))
     .bind(actor_id)
+    .bind(manual)
     .execute(&mut **transaction)
     .await?;
     Ok(())
@@ -5793,7 +5798,8 @@ async fn build_invoice_snapshot_with_approved_package_overages_on(
              AND (spc.invoice_id IS NULL OR spc.invoice_id = $3::uuid)
              AND spc.overage_quantity > 0
              AND spc.approval_status = 'approved'
-           ORDER BY spc.created_at, spc.id"#,
+           ORDER BY spc.created_at, spc.id
+           FOR UPDATE OF spc"#,
     )
     .bind(patient_id)
     .bind(order_id)
@@ -6146,15 +6152,20 @@ async fn validate_invoice_creation_for_quote(
 
 /// Links the exact package consumptions captured in an invoice snapshot to the
 /// invoice that bills their overage; cancelling the invoice clears the link.
-async fn link_package_consumptions_tx(
+/// Refuses with 409 Conflict if any overage was claimed by another invoice or
+/// unapproved concurrently, so the caller's transaction rolls back cleanly.
+pub(super) async fn link_package_consumptions_tx(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
     consumption_ids: &[Uuid],
-) -> Result<(), sqlx::Error> {
+) -> Result<(), axum::response::Response> {
     if consumption_ids.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    let mut unique_ids = consumption_ids.to_vec();
+    unique_ids.sort_unstable();
+    unique_ids.dedup();
+    let result = sqlx::query(
         r#"UPDATE service_package_consumptions
            SET invoice_id = $1
            WHERE id = ANY($2)
@@ -6163,10 +6174,23 @@ async fn link_package_consumptions_tx(
              AND overage_quantity > 0"#,
     )
     .bind(invoice_id)
-    .bind(consumption_ids)
+    .bind(&unique_ids)
     .execute(&mut **transaction)
     .await
-    .map(|_| ())
+    .map_err(|error| {
+        tracing::error!(%error, %invoice_id, "link package consumption to invoice");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to link package consumption to invoice",
+        )
+    })?;
+    if result.rows_affected() as usize != unique_ids.len() {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Package overage was already billed by another invoice or changed; reload and try again",
+        ));
+    }
+    Ok(())
 }
 
 fn invoice_snapshot_has_package_overage(snapshot: &InvoiceCreationSnapshot) -> bool {
@@ -10517,15 +10541,11 @@ async fn create_patient_billing_invoice(
     // The draft reserves its services through the allocations; they become
     // `invoiced` when the invoice is released.
     if !snapshot.consumption_ids.is_empty()
-        && let Err(error) =
+        && let Err(response) =
             link_package_consumptions_tx(&mut transaction, invoice_id, &snapshot.consumption_ids)
                 .await
     {
-        tracing::error!(%error, %invoice_id, "link patient billing package consumption");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to create invoice",
-        );
+        return response;
     }
     if let Err(error) = sqlx::query(
         r#"INSERT INTO patient_billing_invoice_requests (request_id, patient_id, invoice_id, created_by)
@@ -10994,18 +11014,14 @@ async fn create_invoice_from_quote(
             // The draft reserves its services through the allocations; they
             // become `invoiced` when the invoice is released.
             if !invoice_snapshot.consumption_ids.is_empty()
-                && let Err(e) = link_package_consumptions_tx(
+                && let Err(response) = link_package_consumptions_tx(
                     &mut transaction,
                     invoice_id,
                     &invoice_snapshot.consumption_ids,
                 )
                 .await
             {
-                tracing::error!(error = %e, invoice_id = %invoice_id, order_id = %ctx.order_id, "link package consumption to invoice");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to link package consumption to invoice",
-                );
+                return response;
             }
 
             if let Err(e) = write_invoice_audit_tx(
@@ -12582,6 +12598,7 @@ async fn record_invoice_payment_tx(
                 amount_gross,
                 overpayment_gross,
                 parts,
+                None,
             )
             .await?,
         ),
@@ -12633,7 +12650,8 @@ async fn record_invoice_payment_tx(
     };
     if let Some(rows) = category_split.as_deref()
         && let Err(e) =
-            store_payment_category_split(transaction, invoice_id, payment_id, rows, actor_id).await
+            store_payment_category_split(transaction, invoice_id, payment_id, rows, true, actor_id)
+                .await
     {
         tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "store payment VAT split");
         return Err(failed());
@@ -13891,6 +13909,90 @@ async fn correct_invoice_payment(
         );
     }
 
+    // The VAT split of the corrected receipt (owner 2026-11-15), validated
+    // excluding the original payment being replaced. When `category_split` is
+    // omitted on a metadata-only correction (`amount_gross == original_amount`),
+    // carry forward the original payment's split (rows + manual flag) instead
+    // of silently dropping it to pro rata or refusing a metadata edit on a
+    // deducted advance.
+    let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
+    let category_split: Option<(Vec<document::VatBreakdownRow>, bool)> = match body
+        .category_split
+        .as_deref()
+    {
+        Some(parts) => match checked_payment_category_split(
+            &mut transaction,
+            invoice_id,
+            &invoice_type,
+            amount_gross,
+            corrected_overpayment,
+            parts,
+            Some(payment_id),
+        )
+        .await
+        {
+            Ok(rows) => Some((rows, true)),
+            Err(response) => return response,
+        },
+        None => {
+            let existing_split = match sqlx::query(
+                r#"SELECT rows, manual
+                       FROM invoice_payment_category_splits
+                       WHERE payment_transaction_id = $1"#,
+            )
+            .bind(payment_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            {
+                Ok(row) => row,
+                Err(e) => {
+                    tracing::error!(error = %e, invoice_id = %invoice_id, "load original payment split");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+                }
+            };
+            if let Some(split_row) = existing_split {
+                let orig_manual = split_row.try_get::<bool, _>("manual").unwrap_or(false);
+                let orig_rows = split_row
+                    .try_get::<Value, _>("rows")
+                    .ok()
+                    .and_then(|value| advance_rows::rows_from_json(&value));
+                if amount_gross == original_amount {
+                    orig_rows.map(|rows| (rows, orig_manual))
+                } else if orig_manual {
+                    let deducted: bool = match sqlx::query_scalar(
+                            "SELECT EXISTS (SELECT 1 FROM invoice_prepayment_allocations WHERE advance_invoice_id = $1)",
+                        )
+                        .bind(invoice_id)
+                        .fetch_one(&mut *transaction)
+                        .await
+                        {
+                            Ok(value) => value,
+                            Err(e) => {
+                                tracing::error!(error = %e, invoice_id = %invoice_id, "check frozen payment split");
+                                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+                            }
+                        };
+                    if deducted {
+                        return coded_err(
+                            StatusCode::CONFLICT,
+                            "advance_split_frozen",
+                            "The advance is already deducted on a final invoice; its split is fixed",
+                            json!({}),
+                        );
+                    }
+                    return err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "A manual VAT split must be updated when the payment amount changes",
+                    );
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+    };
+
     // A lower corrected receipt takes money back out of the account: a cash
     // account (Kasse) that spent it cannot go below zero.
     let cash_guard = match lock_invoice_cash_accounts(&mut transaction, &context, Some(payment_id))
@@ -13899,6 +14001,42 @@ async fn correct_invoice_payment(
         Ok(guard) => guard,
         Err(e) => {
             tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "lock payment correction cash accounts");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
+    // Insert the corrected payment BEFORE the reversal of the original payment:
+    // `validate_invoice_payment_transaction` checks that `current_cash_paid -
+    // original.amount_gross >= current_cash_refunded` on the reversal, so
+    // appending the replacement first allows correcting a payment on an
+    // invoice that already has a refund (as long as `cash_after >=
+    // cash_refunded`, verified above).
+    let corrected_id = match sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO invoice_payment_transactions (
+                invoice_id, transaction_type, request_id, corrects_transaction_id,
+                amount_gross, payment_method, payment_reference, received_on, note, created_by,
+                payer_name
+           ) VALUES ($1, 'payment', $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING id"#,
+    )
+    .bind(invoice_id)
+    .bind(body.request_id)
+    .bind(payment_id)
+    .bind(amount_gross)
+    .bind(payment_method)
+    .bind(payment_reference.clone())
+    .bind(received_on)
+    .bind(note.clone())
+    .bind(auth.user_id)
+    .bind(payer_name.clone())
+    .fetch_one(&mut *transaction)
+    .await
+    {
+        Ok(corrected_id) => corrected_id,
+        Err(sqlx::Error::Database(db_error)) if db_error.code().as_deref() == Some("P0001") => {
+            return err(StatusCode::CONFLICT, db_error.message());
+        }
+        Err(e) => {
+            tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "insert corrected payment");
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
@@ -13928,16 +14066,37 @@ async fn correct_invoice_payment(
             return err(StatusCode::CONFLICT, "Payment was already reversed");
         }
         Err(sqlx::Error::Database(db_error)) if db_error.code().as_deref() == Some("P0001") => {
-            return err(
-                StatusCode::CONFLICT,
-                "Applied advances must be released before this payment can be corrected",
-            );
+            let msg = db_error.message();
+            let user_message = if msg.to_ascii_lowercase().contains("refund") {
+                "Refunds must be reversed before this payment can be reduced"
+            } else if msg.to_ascii_lowercase().contains("advance")
+                || msg.to_ascii_lowercase().contains("prepayment")
+            {
+                "Applied advances must be released before this payment can be corrected"
+            } else {
+                msg
+            };
+            return err(StatusCode::CONFLICT, user_message);
         }
         Err(e) => {
             tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "insert correction reversal");
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
+    if let Some((rows, manual)) = category_split.as_ref()
+        && let Err(e) = store_payment_category_split(
+            &mut transaction,
+            invoice_id,
+            corrected_id,
+            rows,
+            *manual,
+            auth.user_id,
+        )
+        .await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %corrected_id, "store corrected payment VAT split");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+    }
     if let Err(e) = insert_invoice_payment_accounting_entries(
         &mut transaction,
         &context,
@@ -13952,95 +14111,6 @@ async fn correct_invoice_payment(
     .await
     {
         tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "insert correction reversal accounting entries");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-    }
-    // The VAT split of the corrected receipt (owner 2026-11-15), checked
-    // after the original is reversed so its split no longer counts. A split
-    // payment of an advance already deducted on a final invoice stays as is.
-    let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
-    let category_split = match body.category_split.as_deref() {
-        Some(parts) => match checked_payment_category_split(
-            &mut transaction,
-            invoice_id,
-            &invoice_type,
-            amount_gross,
-            corrected_overpayment,
-            parts,
-        )
-        .await
-        {
-            Ok(rows) => Some(rows),
-            Err(response) => return response,
-        },
-        None => {
-            let frozen = sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS (SELECT 1 FROM invoice_payment_category_splits
-                                  WHERE payment_transaction_id = $1 AND manual)
-                      AND EXISTS (SELECT 1 FROM invoice_prepayment_allocations
-                                  WHERE advance_invoice_id = $2)"#,
-            )
-            .bind(payment_id)
-            .bind(invoice_id)
-            .fetch_one(&mut *transaction)
-            .await;
-            match frozen {
-                Ok(false) => None,
-                Ok(true) => {
-                    return coded_err(
-                        StatusCode::CONFLICT,
-                        "advance_split_frozen",
-                        "The advance is already deducted on a final invoice; its split is fixed",
-                        json!({}),
-                    );
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, invoice_id = %invoice_id, "check frozen payment split");
-                    return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-                }
-            }
-        }
-    };
-    let corrected_id = match sqlx::query_scalar::<_, Uuid>(
-        r#"INSERT INTO invoice_payment_transactions (
-                invoice_id, transaction_type, request_id, corrects_transaction_id,
-                amount_gross, payment_method, payment_reference, received_on, note, created_by,
-                payer_name
-           ) VALUES ($1, 'payment', $2, $3, $4, $5, $6, $7, $8, $9, $10)
-           RETURNING id"#,
-    )
-    .bind(invoice_id)
-    .bind(body.request_id)
-    .bind(payment_id)
-    .bind(amount_gross)
-    .bind(payment_method)
-    .bind(payment_reference.clone())
-    .bind(received_on)
-    .bind(note.clone())
-    .bind(auth.user_id)
-    .bind(payer_name.clone())
-    .fetch_one(&mut *transaction)
-    .await
-    {
-        Ok(corrected_id) => corrected_id,
-        Err(sqlx::Error::Database(db_error)) if db_error.code().as_deref() == Some("P0001") => {
-            return err(StatusCode::CONFLICT, "Payment exceeds invoice balance");
-        }
-        Err(e) => {
-            tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "insert corrected payment");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-        }
-    };
-    if let Some(rows) = category_split.as_deref()
-        && let Err(e) = store_payment_category_split(
-            &mut transaction,
-            invoice_id,
-            corrected_id,
-            rows,
-            auth.user_id,
-        )
-        .await
-    {
-        tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %corrected_id, "store corrected payment VAT split");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
     if let Err(e) = insert_invoice_payment_accounting_entries(
@@ -14110,7 +14180,9 @@ async fn correct_invoice_payment(
                 "payment_method": payment_method,
                 "payment_reference": payment_reference,
                 "received_on": received_on.to_string(),
-                "category_split": category_split.as_deref().map(advance_rows::rows_to_json),
+                "category_split": category_split
+                    .as_ref()
+                    .map(|(rows, _)| advance_rows::rows_to_json(rows)),
             },
             "patient_id": patient_id,
         }),
@@ -15242,6 +15314,34 @@ async fn reverse_credit_note_tx(
             }
         }
     }
+    // If this invoice bills F-C8 concierge services that were reopened by a
+    // 100% credit note, lock them and refuse the reversal if any were
+    // cancelled, waived, or re-billed (at sale price or via their receipt).
+    match concierge_lines::conflicting_services_for_credit_note_reversal(transaction, invoice_id)
+        .await
+    {
+        Ok(blocked) if blocked.is_empty() => {}
+        Ok(blocked) => {
+            return Err(coded_err(
+                StatusCode::CONFLICT,
+                concierge_lines::CREDIT_NOTE_CONCIERGE_REBILLED,
+                "A concierge service released by this credit note was already re-billed, waived, or cancelled",
+                json!({ "services_label": blocked.join(", ") }),
+            ));
+        }
+        Err(error) => {
+            tracing::error!(
+                %error,
+                invoice_id = %invoice_id,
+                credit_note_id = %credit_note_id,
+                "check concierge services for credit-note reversal"
+            );
+            return Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to reverse credit note",
+            ));
+        }
+    }
     let amount_net = row
         .try_get::<Decimal, _>("amount_net")
         .unwrap_or(Decimal::ZERO);
@@ -15331,6 +15431,33 @@ async fn reverse_credit_note_tx(
     };
     if let Err(e) = recompute_invoice_settlement_status(transaction, invoice_id).await {
         tracing::error!(error = %e, invoice_id = %invoice_id, "recompute invoice after credit-note reversal");
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse credit note",
+        ));
+    }
+    // If reversing this credit note brings the invoice back below 100%
+    // credited, restore any F-C8 concierge services it bills from `ready`
+    // back to `billed` (mirroring `store_credit_note_tx` on full credit).
+    let still_fully_credited: bool = sqlx::query_scalar(
+        "SELECT total_gross > 0 AND COALESCE(credited_amount, 0) >= total_gross
+         FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "check full credit after credit-note reversal");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse credit note",
+        )
+    })?
+    .unwrap_or(false);
+    if !still_fully_credited
+        && let Err(e) = concierge_lines::mark_billed(transaction, invoice_id, actor_id).await
+    {
+        tracing::error!(error = %e, invoice_id = %invoice_id, "restore concierge services after credit-note reversal");
         return Err(err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to reverse credit note",

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseMoneyInput } from "@/lib/money";
 
 import {
+  categoriesForPaymentCorrection,
   paymentSplitOffered,
   paymentSplitPayload,
   paymentSplitProblem,
@@ -95,5 +96,50 @@ describe("payment split of an advance (owner 2026-11-15)", () => {
       { kind: "zero_rated", vat_rate: "0", amount_gross: "550.00" },
       { kind: "passthrough", vat_rate: "0", amount_gross: "0.00" },
     ]);
+  });
+
+  it("excludes only the edited payment when computing open capacity on a multi-payment advance", () => {
+    // Payment 1 paid all 500 EUR of 19% VAT; Payment 2 paid 200 EUR of 0% passthrough.
+    const advance: AdvanceCategory[] = [
+      { kind: "taxed", vat_rate: "19", gross: "500.00", paid_gross: "500.00", open_gross: "0.00" },
+      { kind: "passthrough", vat_rate: "0", gross: "500.00", paid_gross: "200.00", open_gross: "300.00" },
+    ];
+    const p1 = {
+      id: "p1",
+      transaction_type: "payment",
+      is_reversed: false,
+      amount_gross: "500.00",
+      category_split: [{ kind: "taxed", vat_rate: "19", amount_gross: "500.00" }],
+    };
+    const p2ProRata = {
+      id: "p2",
+      transaction_type: "payment",
+      is_reversed: false,
+      amount_gross: "200.00",
+      category_split: null,
+    };
+
+    // Editing p2 (pro-rata): p1 still occupies 19% VAT, so only passthrough (500 EUR) is open.
+    const forP2 = categoriesForPaymentCorrection(advance, p2ProRata, [p1, p2ProRata]);
+    expect(forP2.map((c) => c.open_gross)).toEqual(["0.00", "500.00"]);
+    expect(paymentSplitOffered(forP2, 200)).toBe(false);
+
+    // Editing a payment with an explicit manual split restores only its own split parts.
+    const partialAdvance: AdvanceCategory[] = [
+      { kind: "taxed", vat_rate: "19", gross: "500.00", paid_gross: "400.00", open_gross: "100.00" },
+      { kind: "passthrough", vat_rate: "0", gross: "500.00", paid_gross: "300.00", open_gross: "200.00" },
+    ];
+    const p2Manual = {
+      id: "p2",
+      amount_gross: "200.00",
+      category_split: [
+        { kind: "taxed", vat_rate: "19", amount_gross: "100.00" },
+        { kind: "passthrough", vat_rate: "0", amount_gross: "100.00" },
+      ],
+    };
+    const forP2Manual = categoriesForPaymentCorrection(partialAdvance, p2Manual);
+    expect(forP2Manual.map((c) => c.open_gross)).toEqual(["200.00", "300.00"]);
+    expect(paymentSplitProblem(forP2Manual, 200, { "taxed:19": "250", "passthrough:0": "-50" }, "de")).not.toBeNull();
+    expect(paymentSplitProblem(forP2Manual, 200, { "taxed:19": "200", "passthrough:0": "0" }, "de")).toBeNull();
   });
 });

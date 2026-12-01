@@ -10438,6 +10438,16 @@ async fn create_unassigned_external_invoice(
         );
     }
 
+    let mut transaction = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, "begin create company external invoice transaction");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create company invoice",
+            );
+        }
+    };
     match sqlx::query(
         r#"INSERT INTO external_invoices (
                invoice_scope, source_document_id, supplier_name,
@@ -10468,31 +10478,49 @@ async fn create_unassigned_external_invoice(
     .bind(invoice_scope)
     .bind(status)
     .bind(patient_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *transaction)
     .await
     {
         Ok(row) => {
             let id = row.try_get::<Uuid, _>("id").unwrap_or_default();
-            state.audit_sender.try_send(audit::domain_event(
-                if patient_id.is_some() {
-                    "create_patient_external_invoice"
-                } else {
-                    "create_company_external_invoice"
-                },
-                Some(auth.user_id),
-                "external_invoice",
-                Some(id),
-                serde_json::json!({
-                    "patient_id": patient_id,
-                    "invoice_scope": invoice_scope,
-                    "source_document_id": source_document_id,
-                    "supplier_name": supplier_name,
-                    "provider_id": body.provider_id,
-                    "external_invoice_number": external_invoice_number,
-                    "amount_gross": amount_gross.to_string(),
-                    "currency": currency,
-                }),
-            ));
+            if let Err(error) = audit::write_in_transaction(
+                &mut transaction,
+                &audit::domain_event(
+                    if patient_id.is_some() {
+                        "create_patient_external_invoice"
+                    } else {
+                        "create_company_external_invoice"
+                    },
+                    Some(auth.user_id),
+                    "external_invoice",
+                    Some(id),
+                    serde_json::json!({
+                        "patient_id": patient_id,
+                        "invoice_scope": invoice_scope,
+                        "source_document_id": source_document_id,
+                        "supplier_name": supplier_name,
+                        "provider_id": body.provider_id,
+                        "external_invoice_number": external_invoice_number,
+                        "amount_gross": amount_gross.to_string(),
+                        "currency": currency,
+                    }),
+                ),
+            )
+            .await
+            {
+                tracing::error!(error = %error, external_invoice_id = %id, "audit company external invoice create");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create company invoice",
+                );
+            }
+            if let Err(error) = transaction.commit().await {
+                tracing::error!(error = %error, external_invoice_id = %id, "commit company external invoice create");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create company invoice",
+                );
+            }
             crate::realtime::publish_company_finance_event(
                 &state,
                 Some(auth.user_id),

@@ -124,8 +124,20 @@ describe("termination settlement model", () => {
     expect(settlementActionErrorMessage(notBalanced, "ru", "fallback")).toContain("не сведён");
     const nothing = new ApiRequestError("x", { status: 422, body: { error: "nothing_to_invoice" } });
     expect(settlementActionErrorMessage(nothing, "de", "fallback")).toContain("nicht berechneten");
-    const settled = new ApiRequestError("x", { status: 409, body: { error: "conflict" } });
+    const settled = new ApiRequestError("The termination settlement is already closed", {
+      status: 409,
+      body: { error: "conflict" },
+    });
     expect(settlementActionErrorMessage(settled, "ru", "fallback")).toBe("Расчёт уже закрыт.");
+    const draftConflict = new ApiRequestError(
+      "A third-party invoice was billed by another draft; reload and try again",
+      { status: 409 },
+    );
+    expect(settlementActionErrorMessage(draftConflict, "ru", "fallback")).toContain("другой черновик");
+    expect(settlementActionErrorMessage(draftConflict, "de", "fallback")).toContain("anderen Entwurf");
+    const staleConflict = new ApiRequestError("Quote changed; reload and try again", { status: 409 });
+    expect(settlementActionErrorMessage(staleConflict, "ru", "fallback")).toContain("изменились");
+    expect(settlementActionErrorMessage(staleConflict, "de", "fallback")).toContain("geändert");
     expect(settlementActionErrorMessage(new Error("boom"), "ru", "fallback")).toBe("fallback");
   });
 

@@ -123,6 +123,107 @@ export function paymentSplitPayload(categories: AdvanceCategory[] | undefined, v
 /** A VAT split staff set by hand on a recorded payment, as the server lists it. */
 export type PaymentCategorySplitPart = { kind: string; vat_rate: string; amount_gross: string };
 
+/**
+ * Per-category open capacity when correcting one payment of an advance:
+ * only the edited payment is reversed, so other active payments still keep
+ * their category allocations (matching `checked_payment_category_split` on the server).
+ */
+export function categoriesForPaymentCorrection(
+  categories: readonly AdvanceCategory[],
+  editedPayment: {
+    id: string;
+    amount_gross?: unknown;
+    category_split?: readonly PaymentCategorySplitPart[] | null;
+  },
+  allPayments?: ReadonlyArray<{
+    id: string;
+    transaction_type: string;
+    is_reversed: boolean;
+    amount_gross?: unknown;
+    category_split?: readonly PaymentCategorySplitPart[] | null;
+  }>,
+): AdvanceCategory[] {
+  // When the edited payment carries an explicit split, add only its own parts back to open_gross.
+  if (editedPayment.category_split?.length) {
+    const editedByKey = new Map<string, number>();
+    for (const part of editedPayment.category_split) {
+      const key = categoryKey({
+        kind: part.kind as AdvanceCategory["kind"],
+        vat_rate: part.vat_rate,
+      });
+      editedByKey.set(key, (editedByKey.get(key) ?? 0) + Math.max(0, toCents(Number(part.amount_gross))));
+    }
+    return categories.map((category) => {
+      const key = categoryKey(category);
+      const grossCents = Math.max(0, toCents(Number(category.gross)));
+      const openCents = Math.max(0, toCents(Number(category.open_gross)));
+      const restored = Math.min(grossCents, openCents + (editedByKey.get(key) ?? 0));
+      return {
+        ...category,
+        paid_gross: ((grossCents - restored) / 100).toFixed(2),
+        open_gross: (restored / 100).toFixed(2),
+      };
+    });
+  }
+
+  // Otherwise the edited payment was split pro rata: subtract every OTHER active payment
+  // (manual splits first, then pro-rata over the remaining pool) from category.gross.
+  const otherPayments = (allPayments ?? []).filter(
+    (item) => item.id !== editedPayment.id && item.transaction_type === "payment" && !item.is_reversed,
+  );
+  if (otherPayments.length === 0) {
+    return categories.map((category) => ({
+      ...category,
+      paid_gross: "0.00",
+      open_gross: (Math.max(0, toCents(Number(category.gross))) / 100).toFixed(2),
+    }));
+  }
+
+  const manualByKey = new Map<string, number>();
+  let otherProRataCents = 0;
+  for (const item of otherPayments) {
+    if (item.category_split?.length) {
+      for (const part of item.category_split) {
+        const key = categoryKey({
+          kind: part.kind as AdvanceCategory["kind"],
+          vat_rate: part.vat_rate,
+        });
+        manualByKey.set(key, (manualByKey.get(key) ?? 0) + Math.max(0, toCents(Number(part.amount_gross))));
+      }
+    } else {
+      otherProRataCents += Math.max(0, toCents(Number(item.amount_gross ?? 0)));
+    }
+  }
+
+  const afterManual: AdvanceCategory[] = categories.map((category) => {
+    const grossCents = Math.max(0, toCents(Number(category.gross)));
+    const manualCents = Math.min(grossCents, manualByKey.get(categoryKey(category)) ?? 0);
+    const openCents = grossCents - manualCents;
+    return {
+      ...category,
+      paid_gross: (manualCents / 100).toFixed(2),
+      open_gross: (openCents / 100).toFixed(2),
+    };
+  });
+
+  if (otherProRataCents <= 0) {
+    return afterManual;
+  }
+
+  const proRata = proRataSplit(afterManual, otherProRataCents / 100);
+  return afterManual.map((category) => {
+    const grossCents = Math.max(0, toCents(Number(category.gross)));
+    const openBefore = Math.max(0, toCents(Number(category.open_gross)));
+    const proRataPart = toCents(parseMoneyInput(proRata[categoryKey(category)] ?? "0") || 0);
+    const openAfter = Math.max(0, openBefore - proRataPart);
+    return {
+      ...category,
+      paid_gross: ((grossCents - openAfter) / 100).toFixed(2),
+      open_gross: (openAfter / 100).toFixed(2),
+    };
+  });
+}
+
 /** The split of a recorded payment in one short line: «19 % 50,00 € · 0 % 150,00 €». */
 export function paymentSplitSummary(
   split: PaymentCategorySplitPart[] | null | undefined,

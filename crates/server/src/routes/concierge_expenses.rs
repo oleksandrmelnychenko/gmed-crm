@@ -1783,6 +1783,38 @@ async fn submit_expense_for_scope(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "submit_concierge_expense_receipt",
+            Some(auth.user_id),
+            "concierge_expense",
+            Some(expense_id),
+            json!({
+                "concierge_service_id": scope.service_id(),
+                "task_id": task_id,
+                "patient_id": patient_id,
+                "order_id": input.order_id,
+                "receipt_document_id": document_id,
+                "document_missing": document_missing,
+                "amount_gross": amount_gross.to_string(),
+                "currency": currency,
+                "paid_by": paid_by,
+                "status": "pending_review",
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, expense_id = %expense_id, "audit concierge expense submission");
+        if let Some(storage_key) = stored_blob_key.as_deref() {
+            remove_document_blob(storage_key).await;
+        }
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to submit expense",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, expense_id = %expense_id, "commit concierge expense submission");
         if let Some(storage_key) = stored_blob_key.as_deref() {
@@ -1793,25 +1825,6 @@ async fn submit_expense_for_scope(
             "Failed to submit expense",
         );
     }
-
-    state.audit_sender.try_send(audit::domain_event(
-        "submit_concierge_expense_receipt",
-        Some(auth.user_id),
-        "concierge_expense",
-        Some(expense_id),
-        json!({
-            "concierge_service_id": scope.service_id(),
-            "task_id": task_id,
-            "patient_id": patient_id,
-            "order_id": input.order_id,
-            "receipt_document_id": document_id,
-            "document_missing": document_missing,
-            "amount_gross": amount_gross.to_string(),
-            "currency": currency,
-            "paid_by": paid_by,
-            "status": "pending_review",
-        }),
-    ));
     match scope {
         ExpenseScope::Service(service_id) => {
             crate::realtime::publish_concierge_service_event(
@@ -3149,6 +3162,32 @@ async fn post_expense_for_scope(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "post_concierge_expense",
+            Some(auth.user_id),
+            "concierge_expense",
+            Some(expense_id),
+            json!({
+                "concierge_service_id": scope.service_id(),
+                "task_id": scope.task_id(),
+                "review_event_id": review_event_id,
+                "external_invoice_id": external_invoice_id,
+                "provider_payment_transaction_id": provider_payment_transaction_id,
+                "patient_id": expense.patient_id,
+                "order_id": body.order_id,
+                "amount_gross": expense.amount_gross.to_string(),
+                "currency": expense.currency,
+                "paid_by": expense.paid_by,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, expense_id = %expense_id, "audit Concierge expense post");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
+    }
     if let Err(error) = transaction.commit().await {
         if let Some(response) =
             crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
@@ -3160,25 +3199,6 @@ async fn post_expense_for_scope(
         tracing::error!(error = %error, expense_id = %expense_id, "commit Concierge expense post");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
     }
-
-    state.audit_sender.try_send(audit::domain_event(
-        "post_concierge_expense",
-        Some(auth.user_id),
-        "concierge_expense",
-        Some(expense_id),
-        json!({
-            "concierge_service_id": scope.service_id(),
-            "task_id": scope.task_id(),
-            "review_event_id": review_event_id,
-            "external_invoice_id": external_invoice_id,
-            "provider_payment_transaction_id": provider_payment_transaction_id,
-            "patient_id": expense.patient_id,
-            "order_id": body.order_id,
-            "amount_gross": expense.amount_gross.to_string(),
-            "currency": expense.currency,
-            "paid_by": expense.paid_by,
-        }),
-    ));
     match scope {
         ExpenseScope::Service(service_id) => {
             crate::realtime::publish_concierge_service_event(
@@ -3358,6 +3378,29 @@ async fn reject_expense_for_scope(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "reject_concierge_expense",
+            Some(auth.user_id),
+            "concierge_expense",
+            Some(expense_id),
+            json!({
+                "concierge_service_id": scope.service_id(),
+                "task_id": scope.task_id(),
+                "review_event_id": event_id,
+                "reason": reason,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, expense_id = %expense_id, "audit Concierge expense rejection");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reject expense",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, expense_id = %expense_id, "commit Concierge expense rejection");
         return err(
@@ -3365,18 +3408,6 @@ async fn reject_expense_for_scope(
             "Failed to reject expense",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "reject_concierge_expense",
-        Some(auth.user_id),
-        "concierge_expense",
-        Some(expense_id),
-        json!({
-            "concierge_service_id": scope.service_id(),
-            "task_id": scope.task_id(),
-            "review_event_id": event_id,
-            "reason": reason,
-        }),
-    ));
     match scope {
         ExpenseScope::Service(service_id) => {
             crate::realtime::publish_concierge_service_event(
@@ -3747,6 +3778,33 @@ async fn reverse_expense_for_scope(
 
     let mut provider_reversal_id = None;
     if let Some(payment_id) = provider_payment_id.filter(|_| net_provider_paid > Decimal::ZERO) {
+        let original_already_reversed = match sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(
+                   SELECT 1
+                   FROM external_invoice_provider_payment_transactions reversal
+                   WHERE reversal.reverses_transaction_id = $1
+                     AND reversal.transaction_type = 'reversal'
+               )"#,
+        )
+        .bind(payment_id)
+        .fetch_one(&mut *transaction)
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(error = %error, payment_id = %payment_id, "check Concierge provider payment reversal state");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to reverse expense",
+                );
+            }
+        };
+        if original_already_reversed {
+            return err(
+                StatusCode::CONFLICT,
+                "Provider settlement changed; reverse it through the provider payment journal first",
+            );
+        }
         let payment = match sqlx::query(
             r#"SELECT financial_account_id, amount_gross, currency, paid_on,
                       payment_method, reference
@@ -3935,6 +3993,33 @@ async fn reverse_expense_for_scope(
             );
         }
     };
+    if let Err(error) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "reverse_concierge_expense",
+            Some(auth.user_id),
+            "concierge_expense",
+            Some(expense_id),
+            json!({
+                "concierge_service_id": scope.service_id(),
+                "task_id": scope.task_id(),
+                "review_event_id": reversal_event_id,
+                "reverses_review_event_id": posted_event_id,
+                "external_invoice_id": external_invoice_id,
+                "provider_payment_reversal_id": provider_reversal_id,
+                "reason": reason,
+                "reversed_on": body.reversed_on,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(error = %error, expense_id = %expense_id, "audit Concierge expense reversal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reverse expense",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         if let Some(response) =
             crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
@@ -3949,22 +4034,6 @@ async fn reverse_expense_for_scope(
             "Failed to reverse expense",
         );
     }
-    state.audit_sender.try_send(audit::domain_event(
-        "reverse_concierge_expense",
-        Some(auth.user_id),
-        "concierge_expense",
-        Some(expense_id),
-        json!({
-            "concierge_service_id": scope.service_id(),
-            "task_id": scope.task_id(),
-            "review_event_id": reversal_event_id,
-            "reverses_review_event_id": posted_event_id,
-            "external_invoice_id": external_invoice_id,
-            "provider_payment_reversal_id": provider_reversal_id,
-            "reason": reason,
-            "reversed_on": body.reversed_on,
-        }),
-    ));
     match scope {
         ExpenseScope::Service(service_id) => {
             crate::realtime::publish_concierge_service_event(

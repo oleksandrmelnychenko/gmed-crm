@@ -397,6 +397,23 @@ fn money_value(value: Decimal) -> String {
     money::money_string(value)
 }
 
+/// Sums per-line net and gross of concierge services using the same rounding
+/// model as `invoices/concierge_lines.rs` (VAT rounded per line, not on the
+/// aggregate net).
+fn concierge_planned_amounts(lines: &[(Decimal, Decimal)], vat_rate: Decimal) -> Amounts {
+    let mut total = Amounts::default();
+    for &(quantity, unit_price) in lines {
+        let amounts = money::line_amounts(
+            quantity.round_commercial(2),
+            unit_price.round_cents(),
+            vat_rate,
+            Decimal::ZERO,
+        );
+        total.add(Amounts::of(amounts));
+    }
+    total
+}
+
 fn fail(error: sqlx::Error, order_id: Uuid, what: &str) -> axum::response::Response {
     tracing::error!(error = %error, order_id = %order_id, what, "load order budget");
     super::err(
@@ -641,15 +658,25 @@ async fn get_order_budget(
         .collect::<Vec<_>>();
 
     // Concierge services at their sale price, VAT of GMED's default tax
-    // profile like their invoice lines (`invoices/concierge_lines.rs`).
-    let concierge = match sqlx::query(
-        r#"SELECT
-               COALESCE(SUM(ROUND(service.quantity * service.unit_price, 2)), 0) AS net,
-               (SELECT vat_rate FROM tax_profiles
-                 WHERE is_default AND is_active
-                   AND valid_from <= CURRENT_DATE
-                   AND (valid_to IS NULL OR valid_to >= CURRENT_DATE)
-                 ORDER BY valid_from DESC LIMIT 1) AS vat_rate
+    // profile per line like their invoice lines (`invoices/concierge_lines.rs`).
+    // Services billed via a linked supplier receipt at cost are excluded
+    // (one billing path per concierge cost, QA D-02).
+    let concierge_vat_rate = match sqlx::query_scalar::<_, Decimal>(
+        r#"SELECT vat_rate FROM tax_profiles
+           WHERE is_default AND is_active
+             AND valid_from <= CURRENT_DATE
+             AND (valid_to IS NULL OR valid_to >= CURRENT_DATE)
+           ORDER BY valid_from DESC
+           LIMIT 1"#,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(rate) => rate.unwrap_or(Decimal::ZERO).round_commercial(2),
+        Err(error) => return fail(error, order_id, "concierge vat rate"),
+    };
+    let concierge_rows = match sqlx::query_as::<_, (Decimal, Decimal)>(
+        r#"SELECT service.quantity, service.unit_price
            FROM concierge_services service
            LEFT JOIN appointments appointment ON appointment.id = service.appointment_id
            WHERE COALESCE(service.order_id, appointment.order_id) = $1
@@ -658,27 +685,32 @@ async fn get_order_budget(
              AND service.unit_price IS NOT NULL
              AND service.unit_price > 0
              AND service.quantity > 0
-             AND UPPER(service.currency) = $2"#,
+             AND UPPER(service.currency) = $2
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM concierge_receipt_services receipt_service
+                 JOIN external_invoices external
+                   ON external.id = receipt_service.external_invoice_id
+                  AND external.status <> 'cancelled'
+                 JOIN external_invoice_patient_invoice_allocations allocation
+                   ON allocation.external_invoice_id = receipt_service.external_invoice_id
+                  AND allocation.reversed_at IS NULL
+                 JOIN invoices rebilling ON rebilling.id = allocation.patient_invoice_id
+                 WHERE receipt_service.concierge_service_id = service.id
+                   AND rebilling.status <> 'cancelled'
+                   AND NOT (rebilling.total_gross > 0
+                            AND COALESCE(rebilling.credited_amount, 0) >= rebilling.total_gross)
+             )"#,
     )
     .bind(order_id)
     .bind(&currency)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await
     {
-        Ok(row) => row,
+        Ok(rows) => rows,
         Err(error) => return fail(error, order_id, "concierge"),
     };
-    let concierge_vat_rate = concierge
-        .try_get::<Option<Decimal>, _>("vat_rate")
-        .unwrap_or_default()
-        .unwrap_or(Decimal::ZERO);
-    let concierge_net = concierge
-        .try_get::<Decimal, _>("net")
-        .unwrap_or(Decimal::ZERO);
-    let concierge_amounts = Amounts {
-        net: concierge_net,
-        gross: concierge_net + money::vat_amount(concierge_net, concierge_vat_rate),
-    };
+    let concierge_amounts = concierge_planned_amounts(&concierge_rows, concierge_vat_rate);
 
     // Medical visits add a treatment-organisation line when completed, unless
     // a line of the order already has a unit for them (`appointments.rs`).
@@ -1517,5 +1549,21 @@ mod tests {
         );
         assert_eq!(none["contract_own_services_gross"], Value::Null);
         assert_eq!(none["remaining_gross"], Value::Null);
+    }
+
+    #[test]
+    fn concierge_planned_amounts_rounds_vat_per_line() {
+        // Two 0.5h services at 95 EUR with 19% VAT:
+        // Each line: net 47.50, VAT round(9.025) = 9.03, gross 56.53.
+        // Per-line sum: net 95.00, gross 113.06 (aggregate VAT would give 113.05).
+        let total = concierge_planned_amounts(
+            &[
+                (Decimal::new(5, 1), Decimal::from(95)),
+                (Decimal::new(5, 1), Decimal::from(95)),
+            ],
+            Decimal::from(19),
+        );
+        assert_eq!(total.net, Decimal::from(95));
+        assert_eq!(total.gross, Decimal::new(11306, 2));
     }
 }

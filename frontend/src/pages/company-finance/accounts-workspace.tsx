@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeftRight,
   CornerUpLeft,
@@ -240,6 +240,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
   const errorText = (error: unknown) => localizeCompanyFinanceError(error, lang, text.failed, currency);
   const [createOpen, setCreateOpen] = useState(false);
   const [createBusy, setCreateBusy] = useState(false);
+  const createInFlight = useRef(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createForm, setCreateForm] = useState({
     name: "",
@@ -466,6 +467,8 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
+    if (createBusy || createInFlight.current) return;
+    createInFlight.current = true;
     setCreateBusy(true);
     setCreateError(null);
     try {
@@ -483,6 +486,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
     } catch (error) {
       setCreateError(errorText(error));
     } finally {
+      createInFlight.current = false;
       setCreateBusy(false);
     }
   }

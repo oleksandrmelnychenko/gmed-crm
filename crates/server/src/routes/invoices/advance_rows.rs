@@ -848,9 +848,25 @@ pub(super) async fn advance_paid(
     conn: &mut PgConnection,
     advance_id: Uuid,
 ) -> Result<(Vec<VatBreakdownRow>, Vec<VatBreakdownRow>), sqlx::Error> {
+    advance_paid_excluding(conn, advance_id, None).await
+}
+
+/// What the advance's retained cash paid per category, optionally excluding
+/// one payment that is being replaced by a correction.
+pub(super) async fn advance_paid_excluding(
+    conn: &mut PgConnection,
+    advance_id: Uuid,
+    exclude_payment_id: Option<Uuid>,
+) -> Result<(Vec<VatBreakdownRow>, Vec<VatBreakdownRow>), sqlx::Error> {
     let rows = advance_rows(conn, advance_id).await?;
-    let (cash, capacity) = advance_cash(conn, advance_id).await?;
-    let payments = advance_payments(conn, advance_id).await?;
+    let (mut cash, capacity) = advance_cash(conn, advance_id).await?;
+    let mut payments = advance_payments(conn, advance_id).await?;
+    if let Some(excluded_id) = exclude_payment_id
+        && let Some(pos) = payments.iter().position(|p| p.id == excluded_id)
+    {
+        let excluded = payments.remove(pos);
+        cash -= excluded.amount;
+    }
     let paid = paid_rows(&rows, &payments, capped_cash(cash, capacity));
     Ok((rows, paid))
 }

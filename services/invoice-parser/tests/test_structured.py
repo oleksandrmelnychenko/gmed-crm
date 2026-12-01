@@ -92,8 +92,19 @@ def test_reverse_charge_uses_explicit_xml_amounts():
 
 def test_credit_note_is_previewable_but_not_imported_as_a_positive_bill():
     result = parse_xml_invoice(CII.replace(b">380<", b">381<"))
+    assert result["document_kind"] == "credit_note"
     assert result["structured"]["import_allowed"] is False
     assert "unsupported_document_type" in result["warnings"]
+    ubl_credit = UBL.replace(
+        b"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2",
+        b"urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2",
+    ).replace(b"<ubl:Invoice", b"<ubl:CreditNote").replace(b"</ubl:Invoice>", b"</ubl:CreditNote>").replace(
+        b"cac:InvoiceLine", b"cac:CreditNoteLine"
+    ).replace(b"cbc:InvoicedQuantity", b"cbc:CreditedQuantity")
+    ubl_result = parse_xml_invoice(ubl_credit)
+    assert ubl_result["document_kind"] == "credit_note"
+    assert ubl_result["structured"]["document_type"] == "381"
+    assert ubl_result["structured"]["import_allowed"] is False
 
 
 @pytest.mark.parametrize("bad", [

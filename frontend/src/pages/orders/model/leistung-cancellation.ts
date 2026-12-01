@@ -1,4 +1,5 @@
 import { ApiRequestError } from "@/lib/api";
+import { BILLING_API_ERROR_KEYS } from "@/lib/billing-api-errors";
 import {
   billingReversalBlockedMessage,
   billingReversalFinanceHint,
@@ -71,6 +72,23 @@ export function isStaleLeistungCancelError(error: unknown) {
 
 export function leistungCancelErrorMessage(error: unknown, tx: Bilingual) {
   if (error instanceof ApiRequestError) {
+    const code = typeof error.body?.code === "string" ? error.body.code : "";
+    const creditCode = typeof error.body?.error === "string" ? error.body.error : "";
+    if (creditCode === "credit_note_balance_rules") {
+      return tx(
+        "Кредит-нота превышает сумму, которую можно скорректировать по счёту. Обновите данные и проверьте счёт.",
+        "Die Gutschrift übersteigt den korrigierbaren Betrag der Rechnung. Bitte neu laden und die Rechnung prüfen.",
+      );
+    }
+    if (creditCode === "credit_note_below_applied_advance") {
+      return tx(
+        "Аванс уже зачтён в финальный счёт: сначала скорректируйте финальный счёт.",
+        "Die Anzahlung ist in die Schlussrechnung eingerechnet: zuerst die Schlussrechnung korrigieren.",
+      );
+    }
+    if (creditCode && creditCode in BILLING_API_ERROR_KEYS && error.message.trim()) {
+      return error.message;
+    }
     switch (error.status) {
       case 409: {
         const specific = billingReversalErrorMessageIfKnown(error, tx);
@@ -81,9 +99,12 @@ export function leistungCancelErrorMessage(error: unknown, tx: Bilingual) {
         );
       }
       case 422:
-        return leistungCancelReasonHint(tx);
+        if (!creditCode || code === "order_service_cancel_reason") {
+          return leistungCancelReasonHint(tx);
+        }
+        break;
       case 403:
-        if (error.body?.code === "order_service_reversal_requires_finance") {
+        if (code === "order_service_reversal_requires_finance") {
           return billingReversalFinanceHint(tx);
         }
         return tx(

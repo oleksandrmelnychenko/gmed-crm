@@ -114,6 +114,25 @@ describe("billing reversal texts", () => {
     expect(billingReversalErrorMessage(new ApiRequestError("x", { status: 422 }), de)).toContain(
       "3–1000",
     );
+    expect(
+      billingReversalErrorMessage(
+        new ApiRequestError("Steuernummer oder USt-IdNr. von GMED fehlt.", {
+          status: 422,
+          code: "issuer_tax_registration_missing",
+          body: { error: "issuer_tax_registration_missing" },
+        }),
+        de,
+      ),
+    ).toBe("Steuernummer oder USt-IdNr. von GMED fehlt.");
+    expect(
+      billingReversalErrorMessage(
+        new ApiRequestError("server text", {
+          status: 409,
+          body: { error: "credit_note_balance_rules" },
+        }),
+        ru,
+      ),
+    ).toContain("Кредит-нота превышает сумму");
     expect(billingReversalErrorMessage(new Error("boom"), ru)).toBe("Не удалось выполнить отмену.");
   });
 });

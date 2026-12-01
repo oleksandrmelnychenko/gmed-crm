@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Ban, LoaderCircle, Save } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -75,6 +75,7 @@ export function UnassignedInvoiceCorrection({
   });
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<"save" | "cancel" | null>(null);
+  const actionInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const netProblem = moneyInputProblem(form.net, { allowZero: true });
@@ -88,6 +89,7 @@ export function UnassignedInvoiceCorrection({
 
   async function handleSave(event: FormEvent) {
     event.preventDefault();
+    if (busy !== null || actionInFlight.current) return;
     if (amountValidation.kind === "invalid") {
       setError(moneyInputMessage(amountValidation.problem, lang));
       return;
@@ -103,6 +105,7 @@ export function UnassignedInvoiceCorrection({
       amounts: amountValidation,
       expectedUpdatedAt: updatedAt ?? liability.updated_at ?? null,
     });
+    actionInFlight.current = true;
     setBusy("save");
     setError(null);
     try {
@@ -112,12 +115,14 @@ export function UnassignedInvoiceCorrection({
     } catch (saveError) {
       setError(localizeCompanyFinanceError(saveError, lang, text.saveFailed, currency));
     } finally {
+      actionInFlight.current = false;
       setBusy(null);
     }
   }
 
   async function handleCancel() {
-    if (reason.trim().length < 3) return;
+    if (busy !== null || actionInFlight.current || reason.trim().length < 3) return;
+    actionInFlight.current = true;
     setBusy("cancel");
     setError(null);
     try {
@@ -127,6 +132,7 @@ export function UnassignedInvoiceCorrection({
     } catch (cancelError) {
       setError(localizeCompanyFinanceError(cancelError, lang, text.cancelFailed, currency));
     } finally {
+      actionInFlight.current = false;
       setBusy(null);
     }
   }

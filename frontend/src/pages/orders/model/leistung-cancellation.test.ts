@@ -72,6 +72,28 @@ describe("leistungCancelErrorMessage", () => {
     expect(leistungCancelErrorMessage(apiError(422), ru)).toBe(
       "Укажите причину отмены (3–1000 символов).",
     );
+    expect(
+      leistungCancelErrorMessage(
+        apiError(422, "issuer_tax_registration_missing", "В настройках не указан налоговый номер GMED.", {
+          error: "issuer_tax_registration_missing",
+        }),
+        ru,
+      ),
+    ).toBe("В настройках не указан налоговый номер GMED.");
+    expect(
+      leistungCancelErrorMessage(
+        apiError(409, "credit_note_balance_rules", "server text", { error: "credit_note_balance_rules" }),
+        de,
+      ),
+    ).toContain("korrigierbaren Betrag");
+    expect(
+      leistungCancelErrorMessage(
+        apiError(409, "credit_note_below_applied_advance", "server text", {
+          error: "credit_note_below_applied_advance",
+        }),
+        ru,
+      ),
+    ).toContain("Аванс уже зачтён");
     expect(leistungCancelErrorMessage(apiError(403), de)).toContain("Keine Berechtigung");
     expect(leistungCancelErrorMessage(apiError(404), ru)).toContain("не найдена");
   });

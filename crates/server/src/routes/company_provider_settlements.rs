@@ -439,6 +439,36 @@ async fn get_provider_statement(
                  ON account.id = payment_tx.financial_account_id
                WHERE external.provider_id = $1
                  AND UPPER(payment_tx.currency) = $2
+
+               UNION ALL
+
+               -- Legacy invoices marked paid by agency before the settlement
+               -- journal existed (matches `external_invoice_provider_settlement_balances`).
+               SELECT external.id AS movement_id,
+                      COALESCE(external.paid_at::date, external.invoice_date, external.created_at::date)
+                          AS movement_date,
+                      'payment'::text AS movement_type,
+                      external.id AS external_invoice_id,
+                      external.external_invoice_number,
+                      0::numeric AS amount_charged,
+                      external.amount_gross AS amount_paid,
+                      orders.id AS order_id, orders.order_number,
+                      patient.id AS patient_id, patient.patient_id AS patient_pid,
+                      concat_ws(' ', patient.first_name, patient.last_name) AS patient_name,
+                      NULL::text AS financial_account_name,
+                      NULL::text AS reference
+               FROM external_invoices external
+               LEFT JOIN orders ON orders.id = external.order_id
+               LEFT JOIN patients patient ON patient.id = external.patient_id
+               WHERE external.provider_id = $1
+                 AND UPPER(external.currency) = $2
+                 AND external.status = 'paid'
+                 AND external.paid_by = 'agency'
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM external_invoice_provider_payment_transactions payment_tx
+                     WHERE payment_tx.external_invoice_id = external.id
+                 )
            )
            SELECT movement_id, movement_date, movement_type,
                   external_invoice_id, external_invoice_number,

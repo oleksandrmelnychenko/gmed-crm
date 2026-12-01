@@ -2127,7 +2127,11 @@ async fn load_billing_kpis(state: &AppState) -> Result<Value, sqlx::Error> {
                         0
                     ) AS cost_passthrough_gross
                 FROM order_leistungen ol
+                JOIN orders o ON o.id = ol.order_id
                 WHERE ol.status IN ('approved', 'delivered', 'invoiced')
+                  AND UPPER(ol.currency) = 'EUR'
+                  AND o.status <> 'cancelled'
+                  AND o.intake_state <> 'draft'
            ),
            invoice_patient_mix AS (
                 SELECT
@@ -5669,6 +5673,7 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
                     ) AS service_gross
                 FROM order_leistungen ol
                 WHERE ol.status IN ('delivered', 'approved', 'invoiced')
+                  AND UPPER(ol.currency) = 'EUR'
                 GROUP BY ol.order_id
             ),
             invoice_stats AS (
@@ -5697,6 +5702,7 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
                 FROM invoices i
                 -- A draft is not issued yet: it is neither billed nor owed.
                 WHERE i.status <> 'draft'
+                  AND UPPER(i.currency) = 'EUR'
                 GROUP BY i.order_id
             )
             SELECT

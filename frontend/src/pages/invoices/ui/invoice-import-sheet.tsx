@@ -310,9 +310,13 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
               ? tx("Выберите клиента", "Patient auswählen")
               : scope === "patient_order" && orderId && !selectedOrder
                 ? tx("Выберите доступный заказ или сохраните без заказа", "Verfügbaren Auftrag auswählen oder ohne Auftrag speichern")
-                : !confirmed
-                  ? tx("Подтвердите проверку реквизитов", "Prüfung der Angaben bestätigen")
-                  : tx("Инвойс готов к сохранению", "Rechnung kann gespeichert werden");
+                : scope === "patient_order" && orderId && selectedOrder && !orderServicesLoaded
+                  ? tx("Загрузка позиций заказа…", "Auftragspositionen werden geladen…")
+                  : scope === "patient_order" && orderId && selectedOrder && orderServiceRequired && !linkedOrderServiceId
+                    ? tx("Выберите услугу заказа, которую оплачивает этот счёт", "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt")
+                    : !confirmed
+                      ? tx("Подтвердите проверку реквизитов", "Prüfung der Angaben bestätigen")
+                      : tx("Инвойс готов к сохранению", "Rechnung kann gespeichert werden");
   const recognitionMessage = preview?.warnings.includes("no_readable_text")
     ? tx("Не удалось прочитать текст документа. Заполните поля по оригиналу.", "Der Dokumenttext konnte nicht gelesen werden. Angaben aus dem Original eintragen.")
     : !preview?.extraction_complete

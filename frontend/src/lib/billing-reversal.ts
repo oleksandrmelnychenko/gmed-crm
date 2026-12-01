@@ -1,4 +1,5 @@
 import { ApiRequestError } from "@/lib/api";
+import { BILLING_API_ERROR_KEYS } from "@/lib/billing-api-errors";
 import { formatMoneyAmount } from "@/lib/money";
 
 /**
@@ -217,7 +218,17 @@ export function billingReversalErrorMessage(error: unknown, tx: Bilingual): stri
         "Die Anzahlung ist in die Schlussrechnung eingerechnet: zuerst die Schlussrechnung korrigieren.",
       );
     }
-    if (error.status === 422) return billingReversalReasonHint(tx);
+    if (creditCode && creditCode in BILLING_API_ERROR_KEYS && error.message.trim()) {
+      return error.message;
+    }
+    if (
+      error.status === 422 &&
+      (!creditCode ||
+        code === "order_service_cancel_reason" ||
+        code === "appointment_billing_reversal_reason")
+    ) {
+      return billingReversalReasonHint(tx);
+    }
     if (error.status === 403) {
       return tx("Недостаточно прав для этой отмены.", "Keine Berechtigung für diese Stornierung.");
     }

@@ -44,6 +44,9 @@ pub(super) const RELEASE_BILLED_TWICE: &str = "invoice_bills_concierge_service_t
 pub(super) const BILLED_ONCE_CONSTRAINT: &str = "concierge_service_billed_once";
 /// The release is refused: a billed service changed after the draft was made.
 pub(super) const RELEASE_BLOCKED: &str = "invoice_bills_changed_concierge_service";
+/// Reversing a credit note is refused: a concierge service it freed was
+/// cancelled, waived, or already re-billed (at sale price or via its receipt).
+pub(super) const CREDIT_NOTE_CONCIERGE_REBILLED: &str = "credit_note_concierge_service_rebilled";
 
 /// One concierge line of a new draft, stored after the invoice row exists.
 pub(super) struct ConciergeLink {
@@ -499,6 +502,72 @@ pub(super) async fn changed_services_on_draft(
         .filter(|(_, changed)| *changed)
         .map(|(title, _)| title)
         .collect())
+}
+
+/// Locks every concierge service linked to `invoice_id` and returns the titles
+/// of any that can no longer be billed by this invoice (cancelled, waived, or
+/// already billed by another live invoice at sale price or via its supplier
+/// receipt). Used before reversing a credit note so reactivating an invoice
+/// cannot double-bill a concierge service that a 100% credit note freed.
+pub(super) async fn conflicting_services_for_credit_note_reversal(
+    conn: &mut PgConnection,
+    invoice_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let locked: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        r#"SELECT service.id, service.title, service.status, service.billing_status
+           FROM concierge_services service
+           WHERE service.id IN (
+               SELECT link.concierge_service_id
+               FROM invoice_concierge_service_lines link
+               WHERE link.invoice_id = $1
+           )
+           ORDER BY service.id
+           FOR UPDATE OF service"#,
+    )
+    .bind(invoice_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut blocked = Vec::new();
+    for (service_id, title, status, billing_status) in locked {
+        if status == "cancelled" || matches!(billing_status.as_str(), "waived" | "reversed") {
+            blocked.push(title);
+            continue;
+        }
+        let billed_elsewhere: bool = sqlx::query_scalar(
+            r#"SELECT EXISTS (
+                   SELECT 1
+                   FROM invoice_concierge_service_lines other_link
+                   JOIN invoices other_invoice ON other_invoice.id = other_link.invoice_id
+                   WHERE other_link.concierge_service_id = $1
+                     AND other_link.invoice_id <> $2
+                     AND other_invoice.status <> 'cancelled'
+                     AND NOT (other_invoice.total_gross > 0
+                              AND COALESCE(other_invoice.credited_amount, 0) >= other_invoice.total_gross)
+               ) OR EXISTS (
+                   SELECT 1
+                   FROM concierge_receipt_services receipt_service
+                   JOIN external_invoices external
+                     ON external.id = receipt_service.external_invoice_id
+                    AND external.status <> 'cancelled'
+                   JOIN external_invoice_patient_invoice_allocations allocation
+                     ON allocation.external_invoice_id = receipt_service.external_invoice_id
+                    AND allocation.reversed_at IS NULL
+                   JOIN invoices rebilling ON rebilling.id = allocation.patient_invoice_id
+                   WHERE receipt_service.concierge_service_id = $1
+                     AND rebilling.status <> 'cancelled'
+                     AND NOT (rebilling.total_gross > 0
+                              AND COALESCE(rebilling.credited_amount, 0) >= rebilling.total_gross)
+               )"#,
+        )
+        .bind(service_id)
+        .bind(invoice_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if billed_elsewhere {
+            blocked.push(title);
+        }
+    }
+    Ok(blocked)
 }
 
 /// The release bills the draft's concierge services: `ready` → `billed`.

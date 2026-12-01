@@ -1137,12 +1137,11 @@ pub(super) async fn update_invoice_draft(
     if let Some((snapshot, kind)) = &rebuilt
         && *kind == "quote_positions"
         && !snapshot.consumption_ids.is_empty()
-        && let Err(error) =
+        && let Err(response) =
             link_package_consumptions_tx(&mut transaction, invoice_id, &snapshot.consumption_ids)
                 .await
     {
-        tracing::error!(%error, %invoice_id, "link package consumption to the rebuilt draft");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        return response;
     }
 
     if let Err(error) = sqlx::query(
