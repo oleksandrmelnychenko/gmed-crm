@@ -1,6 +1,6 @@
 import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { startTransition, useEffect, useMemo, useReducer, type FormEvent } from "react";
+import { startTransition, useEffect, useMemo, useReducer, useRef, type FormEvent } from "react";
 import { Download, History, LoaderCircle, RefreshCw, Shield } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -195,9 +195,13 @@ export function PatientPrivacyPage() {
     [requests],
   );
 
+  const submitInFlightRef = useRef(false);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting || submitInFlightRef.current) return;
     if (!requestType) return;
+    submitInFlightRef.current = true;
     dispatchPrivacyState({ submitting: true, notice: "", error: "" });
 
     try {
@@ -218,6 +222,8 @@ export function PatientPrivacyPage() {
         error: err instanceof Error ? err.message : t.portal_privacy_failed_to_submit_request,
         submitting: false,
       });
+    } finally {
+      submitInFlightRef.current = false;
     }
   }
 

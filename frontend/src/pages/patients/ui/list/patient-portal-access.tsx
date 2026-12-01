@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CalendarDays, KeyRound, LoaderCircle, Mail } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -94,6 +94,9 @@ export function PatientPortalAccessDetail({
   const [emailConfirmOpen, setEmailConfirmOpen] = useState(false);
   const [emailLanguage, setEmailLanguage] = useState<PatientMessageLanguage | null>(null);
   const [emailNotice, setEmailNotice] = useState("");
+  // `busy` reaches the button a render later: a double click would issue two
+  // passwords, invalidating the first one before it is emailed or copied.
+  const issuingRef = useRef(false);
 
   const loginEmail = account?.email ?? patient.email ?? null;
   const minor = isMinor(patient.birth_date ?? "", new Date());
@@ -124,6 +127,8 @@ export function PatientPortalAccessDetail({
     emailLanguage ?? emailInfo?.default_language ?? emailInfo?.lead_language ?? "de";
 
   async function issue() {
+    if (issuingRef.current) return;
+    issuingRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -135,12 +140,15 @@ export function PatientPortalAccessDetail({
     } catch (nextError) {
       setError(errorText(nextError));
     } finally {
+      issuingRef.current = false;
       setBusy(false);
     }
   }
 
   /** New password and e-mail in one step: the stored hash cannot be sent. */
   async function issueAndEmail() {
+    if (issuingRef.current) return;
+    issuingRef.current = true;
     setBusy(true);
     setError("");
     setEmailNotice("");
@@ -177,6 +185,7 @@ export function PatientPortalAccessDetail({
         setError(reason);
       }
     } finally {
+      issuingRef.current = false;
       setBusy(false);
       if (result) onChanged?.();
     }

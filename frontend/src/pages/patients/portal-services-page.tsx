@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type Dispatch,
   type FormEvent,
@@ -537,8 +538,11 @@ export function PatientServicesPage() {
     () => services.filter((item) => item.status === "completed"),
     [services],
   );
+  const submitInFlightRef = useRef(false);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (requestBusy || submitInFlightRef.current) return;
     // Said in the portal's language before sending; the server refuses the
     // same with a code (global QA 2026-11-10: "ends_at must be later …").
     // A start on a day that has passed was taken and planned (QA 2026-11-11 V-17); today counts.
@@ -556,6 +560,7 @@ export function PatientServicesPage() {
       dispatchPageState({ requestError: detailsError, notice: "" });
       return;
     }
+    submitInFlightRef.current = true;
     dispatchPageState({
       requestBusy: true,
       requestError: "",
@@ -591,6 +596,8 @@ export function PatientServicesPage() {
         requestError: err instanceof Error ? err.message : t.services_error_create,
         requestBusy: false,
       });
+    } finally {
+      submitInFlightRef.current = false;
     }
   }
 

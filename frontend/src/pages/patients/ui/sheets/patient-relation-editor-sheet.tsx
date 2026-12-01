@@ -7,6 +7,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   type FormEvent,
 } from "react";
 
@@ -164,6 +165,7 @@ function PatientRelationEditorSheet({
     createRelationEditorState,
   );
   const { form, busy, patientSearch, error } = relationState;
+  const submitInFlightRef = useRef(false);
   const deferredPatientSearch = useDeferredValue(patientSearch);
   const { patientOptions, patientOptionsLoading } = usePatientLookupOptions({
     enabled: open && canManageRelations,
@@ -217,6 +219,7 @@ function PatientRelationEditorSheet({
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+      if (busy || submitInFlightRef.current) return;
       if (!patientId) {
         dispatchRelationState({ error: dictionary.common_failed_create });
         return;
@@ -237,6 +240,7 @@ function PatientRelationEditorSheet({
         return;
       }
 
+      submitInFlightRef.current = true;
       dispatchRelationState({ busy: true, error: "" });
       onError("");
       try {
@@ -256,20 +260,26 @@ function PatientRelationEditorSheet({
               : dictionary.common_failed_update,
         });
       } finally {
+        submitInFlightRef.current = false;
         dispatchRelationState({ busy: false });
       }
     },
     [
+      busy,
       dictionary.common_active,
       dictionary.common_failed_create,
       dictionary.common_failed_update,
       editingRelation?.id,
       form,
+      lang,
       onError,
       onOpenChange,
       onSaved,
       patientId,
       selectedRelatedPatient,
+      t.cf_required,
+      t.login_error_email_invalid,
+      t.patient_relation_name,
     ],
   );
 

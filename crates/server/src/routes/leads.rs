@@ -5753,63 +5753,105 @@ async fn get_lead(
         }
     };
 
-    let attachments = match sqlx::query(
-        r#"SELECT attachment.id, attachment.file_name, attachment.content_type,
-                  attachment.size_bytes, attachment.uploaded_at,
-                  attachment.imported_document_id, attachment.imported_at,
-                  attachment.import_refused_at, attachment.import_refusal_code,
-                  imported.category, imported.art, imported.generated_template_id,
-                  imported.compliance_kind
-           FROM lead_attachments attachment
-           LEFT JOIN documents imported ON imported.id = attachment.imported_document_id
-           WHERE attachment.lead_id = $1
-           ORDER BY attachment.uploaded_at ASC"#,
-    )
-    .bind(lead_id)
-    .fetch_all(&state.db)
-    .await
-    {
-        Ok(rows) => rows
-            .into_iter()
-            // The central consent rule (documents.rs): Concierge and Billing
-            // get no consent document, also not as the questionnaire upload
-            // it was imported from.
-            .filter(|r| {
-                !crate::routes::documents::consent_document_closed_to_role(auth.role, r)
-            })
-            .map(|r| {
-                json!({
-                    "id": r.try_get::<Uuid, _>("id").unwrap_or_default(),
-                    "file_name": r.try_get::<String, _>("file_name").unwrap_or_default(),
-                    "content_type": r.try_get::<Option<String>, _>("content_type").unwrap_or_default(),
-                    "size_bytes": r.try_get::<i64, _>("size_bytes").unwrap_or(0),
-                    "uploaded_at": r
-                        .try_get::<chrono::DateTime<chrono::Utc>, _>("uploaded_at")
-                        .map(|v| v.to_rfc3339())
-                        .unwrap_or_default(),
-                    "imported_document_id": r
-                        .try_get::<Option<Uuid>, _>("imported_document_id")
-                        .unwrap_or_default(),
-                    "imported_at": r
-                        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("imported_at")
-                        .unwrap_or_default()
-                        .map(|value| value.to_rfc3339()),
-                    // A file the import refused for its content (QA
-                    // 2026-10-25): staff see which one and why, instead of a
-                    // questionnaire upload that never becomes a document.
-                    "import_refused_at": r
-                        .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("import_refused_at")
-                        .unwrap_or_default()
-                        .map(|value| value.to_rfc3339()),
-                    "import_refusal_code": r
-                        .try_get::<Option<String>, _>("import_refusal_code")
-                        .unwrap_or_default(),
-                })
-            })
-            .collect::<Vec<_>>(),
-        Err(e) => {
-            tracing::error!(error = %e, "load lead attachments");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    let converted_patient_id: Option<Uuid> = row
+        .try_get::<Option<Uuid>, _>("converted_patient_id")
+        .ok()
+        .flatten();
+    let converted_patient_accessible = match converted_patient_id {
+        Some(patient_id) => {
+            match super::patients::has_patient_access(&state, &auth, patient_id).await {
+                Ok(allowed) => allowed,
+                Err(response) => return response,
+            }
+        }
+        None => true,
+    };
+
+    let attachments = if !converted_patient_accessible {
+        Vec::new()
+    } else {
+        match sqlx::query(
+            r#"SELECT attachment.id, attachment.file_name, attachment.content_type,
+                      attachment.size_bytes, attachment.uploaded_at,
+                      attachment.imported_document_id, attachment.imported_at,
+                      attachment.import_refused_at, attachment.import_refusal_code,
+                      imported.category, imported.art, imported.generated_template_id,
+                      imported.compliance_kind, imported.patient_id AS imported_patient_id,
+                      COALESCE(imported.is_medical, false) AS imported_is_medical
+               FROM lead_attachments attachment
+               LEFT JOIN documents imported ON imported.id = attachment.imported_document_id
+               WHERE attachment.lead_id = $1
+               ORDER BY attachment.uploaded_at ASC"#,
+        )
+        .bind(lead_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(rows) => {
+                let mut visible = Vec::with_capacity(rows.len());
+                for r in rows {
+                    // The central consent rule (documents.rs): Concierge and Billing
+                    // get no consent document, also not as the questionnaire upload
+                    // it was imported from.
+                    if crate::routes::documents::consent_document_closed_to_role(auth.role, &r) {
+                        continue;
+                    }
+                    let imported_patient_id: Option<Uuid> =
+                        r.try_get("imported_patient_id").ok().flatten();
+                    if let Some(patient_id) = imported_patient_id
+                        && Some(patient_id) != converted_patient_id
+                    {
+                        match super::patients::has_patient_access(&state, &auth, patient_id).await {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(response) => return response,
+                        }
+                    }
+                    let imported_id: Option<Uuid> =
+                        r.try_get("imported_document_id").ok().flatten();
+                    if let Some(doc_id) = imported_id {
+                        let is_medical =
+                            r.try_get::<bool, _>("imported_is_medical").unwrap_or(false);
+                        match lead_attachment_document_denied(&state, &auth, doc_id, is_medical)
+                            .await
+                        {
+                            Ok(true) => continue,
+                            Ok(false) => {}
+                            Err(response) => return response,
+                        }
+                    }
+                    visible.push(json!({
+                        "id": r.try_get::<Uuid, _>("id").unwrap_or_default(),
+                        "file_name": r.try_get::<String, _>("file_name").unwrap_or_default(),
+                        "content_type": r.try_get::<Option<String>, _>("content_type").unwrap_or_default(),
+                        "size_bytes": r.try_get::<i64, _>("size_bytes").unwrap_or(0),
+                        "uploaded_at": r
+                            .try_get::<chrono::DateTime<chrono::Utc>, _>("uploaded_at")
+                            .map(|v| v.to_rfc3339())
+                            .unwrap_or_default(),
+                        "imported_document_id": imported_id,
+                        "imported_at": r
+                            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("imported_at")
+                            .unwrap_or_default()
+                            .map(|value| value.to_rfc3339()),
+                        // A file the import refused for its content (QA
+                        // 2026-10-25): staff see which one and why, instead of a
+                        // questionnaire upload that never becomes a document.
+                        "import_refused_at": r
+                            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("import_refused_at")
+                            .unwrap_or_default()
+                            .map(|value| value.to_rfc3339()),
+                        "import_refusal_code": r
+                            .try_get::<Option<String>, _>("import_refusal_code")
+                            .unwrap_or_default(),
+                    }));
+                }
+                visible
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "load lead attachments");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
         }
     };
 
@@ -7201,6 +7243,36 @@ async fn update_lead(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    let locked_lead = match sqlx::query(
+        "SELECT qualification_status, converted_patient_id FROM leads WHERE id = $1 FOR UPDATE",
+    )
+    .bind(lead_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Lead not found"),
+        Err(e) => {
+            tracing::error!(error = %e, lead_id = %lead_id, "lock lead for update");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    if locked_lead
+        .try_get::<String, _>("qualification_status")
+        .is_ok_and(|status| status == "deleted")
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "A deleted lead is anonymised and cannot be edited",
+        );
+    }
+    if let Some(patient_id) = locked_lead
+        .try_get::<Option<Uuid>, _>("converted_patient_id")
+        .ok()
+        .flatten()
+    {
+        return lead_converted_response(patient_id);
+    }
     // The parents, their order and e-mail addresses decide the Auftraggeber
     // while nobody pays (owner 2026-11-18): documents naming another one are
     // signed again.
@@ -7386,7 +7458,7 @@ async fn update_lead(
                    WHEN $47::text IS NULL THEN services_internal_note
                    ELSE NULLIF($47::text, '')
                END
-           WHERE id = $1 AND qualification_status <> 'deleted'"#,
+           WHERE id = $1 AND qualification_status <> 'deleted' AND converted_patient_id IS NULL"#,
     )
     .bind(lead_id)
     .bind(email_sent.as_deref())
@@ -7884,7 +7956,9 @@ async fn promote_lead_to_console(
                    console_promoted_by = COALESCE(console_promoted_by, $2),
                    created_by = COALESCE(created_by, $2),
                    updated_at = now()
-               WHERE id = $1"#,
+               WHERE id = $1
+                 AND converted_patient_id IS NULL
+                 AND failed_outcome_status <> 'delete_anonymized'"#,
         )
         .bind(lead_id)
         .bind(auth.user_id)
@@ -9045,20 +9119,43 @@ async fn create_prospect_patient(
     };
 
     if let Some(attach_id) = body.attach_patient_id {
+        let lead_email = lead
+            .try_get::<Option<String>, _>("email")
+            .ok()
+            .flatten()
+            .filter(|value| !value.trim().is_empty());
+        let lead_phone_digits = lead
+            .try_get::<Option<String>, _>("phone")
+            .ok()
+            .flatten()
+            .map(|value| {
+                value
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect::<String>()
+            })
+            .filter(|digits| !digits.is_empty());
         let attachable = match sqlx::query(
             r#"SELECT patient_id, lifecycle_status
                FROM patients
                WHERE id = $1
                  AND lifecycle_status IN ('active', 'inactive')
-                 AND lower(btrim(first_name)) = lower(btrim($2))
-                 AND lower(btrim(last_name)) = lower(btrim($3))
-                 AND birth_date = $4
+                 AND (
+                   (lower(btrim(first_name)) = lower(btrim($2))
+                    AND lower(btrim(last_name)) = lower(btrim($3))
+                    AND birth_date = $4)
+                   OR ($5::text IS NOT NULL AND lower(btrim(email)) = lower(btrim($5)))
+                   OR ($6::text IS NOT NULL AND length($6) >= 6
+                       AND phone_digits(phone_primary) LIKE '%' || $6 || '%')
+                 )
                FOR UPDATE"#,
         )
         .bind(attach_id)
         .bind(&first_name)
         .bind(&last_name)
         .bind(birth_date)
+        .bind(lead_email)
+        .bind(lead_phone_digits)
         .fetch_optional(&mut *tx)
         .await
         {
@@ -11760,6 +11857,43 @@ async fn resolve_failed_lead(
     }
 }
 
+async fn lead_attachment_document_denied(
+    state: &AppState,
+    auth: &AuthUser,
+    document_id: Uuid,
+    is_medical: bool,
+) -> Result<bool, axum::response::Response> {
+    if auth.role == Role::Ceo {
+        return Ok(false);
+    }
+    let decision = crate::access::resolve_explicit_resource_access(
+        &state.db,
+        auth.user_id,
+        auth.role,
+        gmed_domain::access::resource_access::ResourceAccessRequest {
+            resource_type: gmed_domain::access::resource_access::ResourceType::Document,
+            resource_id: document_id,
+            capability: gmed_domain::access::resource_access::AccessCapability::View,
+            is_medical,
+        },
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(
+            error = %error,
+            user_id = %auth.user_id,
+            document_id = %document_id,
+            "resolve explicit document access for lead attachment"
+        );
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    Ok(matches!(
+        decision,
+        gmed_domain::access::resource_access::ResourceAccessDecision::DenySystemBoundary
+            | gmed_domain::access::resource_access::ResourceAccessDecision::Deny(_)
+    ))
+}
+
 async fn download_attachment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -11775,13 +11909,17 @@ async fn download_attachment(
 
     match sqlx::query(
         r#"SELECT attachment.file_name, attachment.content_type, attachment.data,
+                  l.converted_patient_id,
                   imported.category, imported.art, imported.generated_template_id,
                   imported.compliance_kind,
                   imported.id AS imported_id,
+                  imported.patient_id AS imported_patient_id,
+                  COALESCE(imported.is_medical, false) AS imported_is_medical,
                   CASE WHEN imported.file_deleted_at IS NULL
                        THEN imported.storage_key END AS imported_storage_key,
                   imported.mime_type AS imported_mime_type
            FROM lead_attachments attachment
+           JOIN leads l ON l.id = attachment.lead_id
            LEFT JOIN documents imported ON imported.id = attachment.imported_document_id
            WHERE attachment.id = $1 AND attachment.lead_id = $2"#,
     )
@@ -11798,6 +11936,30 @@ async fn download_attachment(
             err(StatusCode::FORBIDDEN, "Insufficient permissions")
         }
         Ok(Some(row)) => {
+            let converted_patient_id: Option<Uuid> =
+                row.try_get("converted_patient_id").ok().flatten();
+            let imported_patient_id: Option<Uuid> =
+                row.try_get("imported_patient_id").ok().flatten();
+            let target_patient_id = imported_patient_id.or(converted_patient_id);
+            if let Some(patient_id) = target_patient_id {
+                match super::patients::has_patient_access(&state, &auth, patient_id).await {
+                    Ok(true) => {}
+                    Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+                    Err(response) => return response,
+                }
+            }
+            let imported_id: Option<Uuid> = row.try_get("imported_id").ok().flatten();
+            if let Some(doc_id) = imported_id {
+                let is_medical = row
+                    .try_get::<bool, _>("imported_is_medical")
+                    .unwrap_or(false);
+                match lead_attachment_document_denied(&state, &auth, doc_id, is_medical).await {
+                    Ok(true) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+                    Ok(false) => {}
+                    Err(response) => return response,
+                }
+            }
+
             let file_name: String = row.try_get("file_name").unwrap_or_default();
             let mut content_type: Option<String> = row.try_get("content_type").ok().flatten();
             let raw_data: Vec<u8> = row.try_get("data").unwrap_or_default();
@@ -11829,11 +11991,7 @@ async fn download_attachment(
             {
                 let imported_mime: Option<String> =
                     row.try_get("imported_mime_type").ok().flatten();
-                let document_id = row
-                    .try_get::<Option<Uuid>, _>("imported_id")
-                    .ok()
-                    .flatten()
-                    .unwrap_or(attachment_id);
+                let document_id = imported_id.unwrap_or(attachment_id);
                 match crate::routes::documents::read_document_storage_bytes(
                     document_id,
                     &storage_key,
@@ -11858,6 +12016,19 @@ async fn download_attachment(
 
             let mime = content_type.unwrap_or_else(|| "application/octet-stream".to_string());
             let disposition = crate::content_disposition::attachment(&file_name);
+
+            state.audit_sender.try_send(audit::domain_event(
+                "download_lead_attachment",
+                Some(auth.user_id),
+                "lead",
+                Some(lead_id),
+                json!({
+                    "attachment_id": attachment_id,
+                    "imported_document_id": imported_id,
+                    "patient_id": target_patient_id,
+                    "downloaded_by": "staff",
+                }),
+            ));
 
             match axum::response::Response::builder()
                 .header("content-type", mime)

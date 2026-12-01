@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CalendarDays, CalendarPlus, LoaderCircle, MapPin, NotebookPen } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -612,8 +612,11 @@ function PatientAppointmentSheetContent({
     };
   }, [form.providerId]);
 
+  const submitInFlightRef = useRef(false);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || submitInFlightRef.current) return;
     if (!form.title.trim()) {
       toast.error(l("patients_title_required"));
       return;
@@ -630,6 +633,7 @@ function PatientAppointmentSheetContent({
       toast.error(l("appointments_medical_provider_required"));
       return;
     }
+    submitInFlightRef.current = true;
     setBusy(true);
     try {
       await apiFetch("/appointments", {
@@ -667,6 +671,7 @@ function PatientAppointmentSheetContent({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t.common_failed_create);
     } finally {
+      submitInFlightRef.current = false;
       setBusy(false);
     }
   }

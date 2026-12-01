@@ -100,6 +100,7 @@ async fn load_recommendation_actions(
            FROM patient_recommendations
            WHERE patient_id = $1
              AND portal_visible = true
+             AND portal_item_visible(patient_id, 'recommendation', id::text)
              AND status = 'active'
              -- A decided one is not a next action (QA 2026-11-01, Z2).
              AND patient_decision IS NULL
@@ -153,6 +154,7 @@ async fn load_appointment_actions(
              AND appointment_type <> 'internal'
              -- Only the plan released to the patient (owner decision 2026-11-02).
              AND portal_released_at IS NOT NULL
+             AND portal_item_visible(patient_id, 'appointment', id::text)
              AND status IN ('planned', 'confirmed', 'in_progress')
              -- A visit of today is ahead until its end (else its start) has
              -- passed; a running one and one without a time stay for the day
@@ -242,6 +244,7 @@ async fn load_document_actions(
            WHERE d.patient_id = $1
              AND d.visibility = 'patient_visible'
              AND {}
+             AND portal_item_visible(d.patient_id, 'document', d.id::text)
              AND ds.requires_confirmation = true
              AND ds.confirmed = false
            ORDER BY ds.shared_at ASC
@@ -301,6 +304,7 @@ async fn load_invoice_actions(
            LEFT JOIN orders o ON o.id = i.order_id
            WHERE i.patient_id = $1
              AND i.portal_visible = true
+             AND portal_item_visible(i.patient_id, 'invoice', i.id::text)
              AND i.hide_amounts_from_patient = false
              AND i.status IN ('sent', 'partially_paid', 'overdue')
              AND (i.total_gross - i.credited_amount - i.paid_amount - i.prepayment_applied_amount) > 0

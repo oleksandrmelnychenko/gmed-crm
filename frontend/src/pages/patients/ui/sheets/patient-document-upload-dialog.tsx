@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ChangeEvent,
   type Dispatch,
@@ -124,6 +125,7 @@ function PatientDocumentUploadDialog({
 }: PatientDocumentUploadDialogProps) {
   const [form, setForm] = useState<DocumentUploadFormState>(() => initialForm ?? blankDocumentUploadForm());
   const [busy, setBusy] = useState(false);
+  const submitInFlightRef = useRef(false);
   const recognitionCopy = documentRecognitionCopy(lang);
   const replacing = Boolean(form.replacesDocumentId);
 
@@ -146,11 +148,13 @@ function PatientDocumentUploadDialog({
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+      if (busy || submitInFlightRef.current) return;
       if (!patientId || !form.file) {
         onError(dictionary.common_failed_create);
         return;
       }
 
+      submitInFlightRef.current = true;
       setBusy(true);
       onError("");
       try {
@@ -165,10 +169,12 @@ function PatientDocumentUploadDialog({
           error instanceof Error ? error.message : dictionary.common_failed_create
         );
       } finally {
+        submitInFlightRef.current = false;
         setBusy(false);
       }
     },
     [
+      busy,
       dictionary.common_active,
       dictionary.common_failed_create,
       form,

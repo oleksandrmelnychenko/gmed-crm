@@ -120,14 +120,19 @@ async fn record(
             .bind(acknowledged && sent.as_ref().is_some_and(|r| r.get::<bool,_>("test_mode")))
             .execute(&mut *tx).await.map_err(db_error)?;
     }
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "document_review_recorded",
+            Some(auth.user_id),
+            "document",
+            Some(id),
+            json!({"kind":body.kind,"sent_event_id":body.sent_event_id,"source":"manager"}),
+        ),
+    )
+    .await
+    .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-    state.audit_sender.try_send(audit::domain_event(
-        "document_review_recorded",
-        Some(auth.user_id),
-        "document",
-        Some(id),
-        json!({"kind":body.kind,"sent_event_id":body.sent_event_id,"source":"manager"}),
-    ));
     Ok(Json(latest(&state, id).await?))
 }
 

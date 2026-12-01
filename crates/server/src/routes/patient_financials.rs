@@ -12,11 +12,11 @@ use serde_json::Value;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::CommercialRounding;
 use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
-use crate::{access, audit};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
@@ -197,28 +197,31 @@ fn can_manage_patient_balance(role: Role) -> bool {
     role.can(Capability::InvoicesFinance)
 }
 
-/// Access to a patient's financials: the CEO, the CEO Assistant and Billing
-/// see every patient; everybody else needs an active assignment (403 without
-/// one). Shared with the patient card's payer summary.
+/// Access to a patient's financials: delegates to `patients::has_patient_access`
+/// so explicit per-user/profile `DENY` (and `ALLOW`) rules are always honored
+/// alongside role and assignment baselines. Shared with the patient card's payer
+/// summary.
 pub(crate) async fn ensure_patient_access(
     state: &AppState,
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
-        return Ok(());
+    if crate::routes::patients::has_patient_access(state, auth, patient_id).await? {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
     }
+}
 
-    match access::has_active_patient_assignment(&state.db, patient_id, auth.user_id).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
-        Err(e) => {
-            tracing::error!(error = %e, patient_id = %patient_id, "validate patient financial access");
-            Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
-            ))
-        }
+async fn ensure_patient_edit_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<(), axum::response::Response> {
+    if crate::routes::patients::has_patient_edit_access(state, auth, patient_id).await? {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
     }
 }
 
@@ -2948,7 +2951,7 @@ async fn create_patient_balance_adjustment(
     if !can_manage_patient_balance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_patient_edit_access(&state, &auth, patient_id).await {
         return resp;
     }
     let body = match read_body(body) {
@@ -3211,7 +3214,7 @@ async fn reverse_patient_balance_adjustment(
     if !can_manage_patient_balance(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_patient_edit_access(&state, &auth, patient_id).await {
         return resp;
     }
     let body = match read_body(body) {

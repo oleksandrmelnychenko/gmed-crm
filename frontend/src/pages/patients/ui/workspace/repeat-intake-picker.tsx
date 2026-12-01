@@ -87,7 +87,18 @@ export function RepeatIntakePicker({ patientId, lang, onPick, onClose }: {
               setDeleteTarget(item);
             }}
           ><Trash2 aria-hidden="true" />{tx("Удалить", "Löschen")}</Button><Button size="sm" onClick={() => onPick(item.id)}>{tx("Продолжить", "Fortsetzen")}</Button></div></td></tr>)}</tbody></table></div>}
-        <DialogFooter><Button variant="outline" onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button></DialogFooter>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
+          {drafts && drafts.length === 0 ? (
+            <Button
+              type="button"
+              onClick={() => onPick(null, repeatCreationKey(patientId))}
+              data-testid="repeat-intake-start-new"
+            >
+              {tx("Начать новое обращение", "Neue Anfrage starten")}
+            </Button>
+          ) : null}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
 

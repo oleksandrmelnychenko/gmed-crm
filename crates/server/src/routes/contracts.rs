@@ -1768,8 +1768,8 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         .into_response()
 }
 
-async fn audit(
-    state: &AppState,
+async fn audit_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
     action: &str,
     entity_type: &str,
@@ -1780,14 +1780,17 @@ async fn audit(
         Some(value) => serde_json::json!({ "new_value": value }),
         None => serde_json::json!({}),
     };
-    state.audit_sender.try_send(audit::domain_event(
-        action.to_string(),
-        Some(user_id),
-        entity_type.to_string(),
-        entity_id,
-        context,
-    ));
-    Ok(())
+    audit::write_in_transaction(
+        tx,
+        &audit::domain_event(
+            action.to_string(),
+            Some(user_id),
+            entity_type.to_string(),
+            entity_id,
+            context,
+        ),
+    )
+    .await
 }
 
 fn can_read_contracts(role: Role) -> bool {
@@ -1978,6 +1981,17 @@ async fn create_agency_service(
         .service_key
         .unwrap_or_else(|| generate_agency_service_key(&payload.service_name));
 
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(%error, "begin agency service creation");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create agency service",
+            );
+        }
+    };
+
     match sqlx::query(
         r#"WITH inserted AS (
              INSERT INTO agency_service_catalog (
@@ -2014,20 +2028,34 @@ async fn create_agency_service(
     .bind(payload.due_in_full_on_termination)
     .bind(payload.name_ru.flatten())
     .bind(payload.description_ru.flatten())
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
         Ok(row) => {
             let service_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
-            let _ = audit(
-                &state,
+            if let Err(error) = audit_in_tx(
+                &mut tx,
                 auth.user_id,
                 "create_agency_service",
                 "agency_service_catalog",
                 Some(service_id),
                 Some(json!({ "service_id": service_id })),
             )
-            .await;
+            .await
+            {
+                tracing::error!(%error, %service_id, "audit agency service creation");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create agency service",
+                );
+            }
+            if let Err(error) = tx.commit().await {
+                tracing::error!(%error, %service_id, "commit agency service creation");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to create agency service",
+                );
+            }
             (
                 StatusCode::CREATED,
                 Json(json!({
@@ -2277,6 +2305,23 @@ async fn update_agency_service(
         );
     }
 
+    if let Err(error) = audit_in_tx(
+        &mut tx,
+        auth.user_id,
+        "update_agency_service",
+        "agency_service_catalog",
+        Some(service_id),
+        Some(json!({ "service_id": service_id })),
+    )
+    .await
+    {
+        tracing::error!(%error, %service_id, "audit agency service update");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update agency service",
+        );
+    }
+
     if let Err(error) = tx.commit().await {
         tracing::error!(%error, %service_id, "commit agency service update");
         return err(
@@ -2285,15 +2330,6 @@ async fn update_agency_service(
         );
     }
 
-    let _ = audit(
-        &state,
-        auth.user_id,
-        "update_agency_service",
-        "agency_service_catalog",
-        Some(service_id),
-        Some(json!({ "service_id": service_id })),
-    )
-    .await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -2517,6 +2553,27 @@ async fn save_agency_service_price_version(
         tracing::error!(%error, %service_id, "sync agency service current price");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save price version");
     }
+    let action = if price_version_id.is_some() {
+        "update_agency_service_price_version"
+    } else {
+        "create_agency_service_price_version"
+    };
+    if let Err(error) = audit_in_tx(
+        &mut tx,
+        auth.user_id,
+        action,
+        "agency_service_price_versions",
+        Some(saved_id),
+        Some(json!({ "service_id": service_id, "price_version_id": saved_id })),
+    )
+    .await
+    {
+        tracing::error!(%error, %service_id, "audit agency service price version save");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to save price version",
+        );
+    }
     if let Err(error) = tx.commit().await {
         tracing::error!(%error, %service_id, "commit agency service price version save");
         return err(
@@ -2524,20 +2581,6 @@ async fn save_agency_service_price_version(
             "Failed to save price version",
         );
     }
-    let action = if price_version_id.is_some() {
-        "update_agency_service_price_version"
-    } else {
-        "create_agency_service_price_version"
-    };
-    let _ = audit(
-        state,
-        auth.user_id,
-        action,
-        "agency_service_price_versions",
-        Some(saved_id),
-        Some(json!({ "service_id": service_id, "price_version_id": saved_id })),
-    )
-    .await;
     Json(json!({ "id": saved_id, "ok": true })).into_response()
 }
 
@@ -2713,6 +2756,22 @@ async fn delete_agency_service_price_version(
         tracing::error!(%error, %service_id, "sync agency service current price after delete");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete price version");
     }
+    if let Err(error) = audit_in_tx(
+        &mut tx,
+        auth.user_id,
+        "delete_agency_service_price_version",
+        "agency_service_price_versions",
+        Some(price_version_id),
+        Some(json!({ "service_id": service_id, "price_version_id": price_version_id })),
+    )
+    .await
+    {
+        tracing::error!(%error, %service_id, "audit agency service price version delete");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete price version",
+        );
+    }
     if let Err(error) = tx.commit().await {
         tracing::error!(%error, %service_id, "commit agency service price version delete");
         return err(
@@ -2720,15 +2779,6 @@ async fn delete_agency_service_price_version(
             "Failed to delete price version",
         );
     }
-    let _ = audit(
-        &state,
-        auth.user_id,
-        "delete_agency_service_price_version",
-        "agency_service_price_versions",
-        Some(price_version_id),
-        Some(json!({ "service_id": service_id, "price_version_id": price_version_id })),
-    )
-    .await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -2823,6 +2873,24 @@ async fn reorder_agency_services(
         }
     };
 
+    if changed > 0
+        && let Err(error) = audit_in_tx(
+            &mut tx,
+            auth.user_id,
+            "reorder_agency_services",
+            "agency_service_catalog",
+            None,
+            Some(json!({ "service_ids": service_ids, "changed": changed })),
+        )
+        .await
+    {
+        tracing::error!(%error, "audit agency service reorder");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to reorder agency services",
+        );
+    }
+
     if let Err(error) = tx.commit().await {
         tracing::error!(%error, "commit agency service reorder");
         return err(
@@ -2831,17 +2899,6 @@ async fn reorder_agency_services(
         );
     }
 
-    if changed > 0 {
-        let _ = audit(
-            &state,
-            auth.user_id,
-            "reorder_agency_services",
-            "agency_service_catalog",
-            None,
-            Some(json!({ "service_ids": service_ids, "changed": changed })),
-        )
-        .await;
-    }
     Json(json!({ "ok": true, "changed": changed })).into_response()
 }
 
@@ -2949,16 +3006,8 @@ async fn delete_agency_service(
         }
     };
 
-    if let Err(error) = tx.commit().await {
-        tracing::error!(%error, %service_id, "commit agency service removal");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to remove agency service",
-        );
-    }
-
-    let _ = audit(
-        &state,
+    if let Err(error) = audit_in_tx(
+        &mut tx,
         auth.user_id,
         if action == "archived" {
             "archive_agency_service"
@@ -2973,7 +3022,22 @@ async fn delete_agency_service(
             "usage_count": usage_count,
         })),
     )
-    .await;
+    .await
+    {
+        tracing::error!(%error, %service_id, "audit agency service removal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to remove agency service",
+        );
+    }
+
+    if let Err(error) = tx.commit().await {
+        tracing::error!(%error, %service_id, "commit agency service removal");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to remove agency service",
+        );
+    }
 
     Json(json!({
         "ok": true,
@@ -5447,6 +5511,21 @@ async fn create_order_quote(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create quote");
         }
     };
+    // Serialize quote creation and quote validity reopening on the order row
+    // itself: `lock_open_order_quotes_tx` locks zero rows when no open quote
+    // exists yet (first quote on a lead order, or after expiry/rejection).
+    match sqlx::query_scalar::<_, Uuid>("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => {
+            tracing::error!(%error, %order_id, "lock order for quote creation");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to prepare quote");
+        }
+    }
     let intake = match sqlx::query_scalar::<_, Uuid>(
         "SELECT order_id FROM order_intakes WHERE order_id=$1 FOR UPDATE",
     )
@@ -6008,19 +6087,6 @@ async fn delete_quote(
         );
     }
 
-    if let Err(error) = sqlx::query("DELETE FROM quotes WHERE id = $1")
-        .bind(quote_id)
-        .execute(&mut *tx)
-        .await
-    {
-        tracing::error!(%error, %quote_id, "delete quote");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
-    }
-    if let Err(error) = tx.commit().await {
-        tracing::error!(%error, %quote_id, "commit quote deletion");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
-    }
-
     let order_id = quote.try_get::<Uuid, _>("order_id").unwrap_or_default();
     let quote_number = quote
         .try_get::<String, _>("quote_number")
@@ -6031,17 +6097,39 @@ async fn delete_quote(
     let quote_patient_id = quote
         .try_get::<Option<Uuid>, _>("patient_id")
         .unwrap_or_default();
-    state.audit_sender.try_send(audit::domain_event(
-        "delete_quote",
-        Some(auth.user_id),
-        "quote",
-        Some(quote_id),
-        json!({
-            "order_id": order_id,
-            "quote_number": quote_number,
-            "status": status,
-        }),
-    ));
+
+    if let Err(error) = sqlx::query("DELETE FROM quotes WHERE id = $1")
+        .bind(quote_id)
+        .execute(&mut *tx)
+        .await
+    {
+        tracing::error!(%error, %quote_id, "delete quote");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "delete_quote",
+            Some(auth.user_id),
+            "quote",
+            Some(quote_id),
+            json!({
+                "order_id": order_id,
+                "quote_number": quote_number,
+                "status": status,
+            }),
+        ),
+    )
+    .await
+    {
+        tracing::error!(%error, %quote_id, "audit quote deletion");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(%error, %quote_id, "commit quote deletion");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete quote");
+    }
+
     crate::realtime::publish_deleted_quote_event(
         &state,
         Some(auth.user_id),
@@ -6654,6 +6742,21 @@ async fn extend_estimate_quote_validity(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update quote");
         }
     };
+    // Serialize against concurrent quote creation on the same order before
+    // locking open quotes (an expired quote is not locked by
+    // `lock_open_order_quotes_tx`).
+    match sqlx::query_scalar::<_, Uuid>("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => {
+            tracing::error!(%error, %order_id, "lock order for quote validity");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to update quote");
+        }
+    }
     // Only the order's current quote (the one a new version of the estimate
     // prints) is redated: an older one stays closed, and the new version of
     // the estimate simply takes the current quote and its date.

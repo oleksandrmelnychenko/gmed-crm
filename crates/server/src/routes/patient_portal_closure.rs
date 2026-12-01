@@ -506,7 +506,15 @@ async fn get_portal_closure(
             return internal();
         }
     };
-    let manages = super::lead_portal_account::may_issue_portal_password(auth.role);
+    let manages = if super::lead_portal_account::may_issue_portal_password(auth.role) {
+        match super::patients::has_patient_edit_access(&state, &auth, patient_id).await {
+            Ok(allowed) => allowed,
+            Err(response) if response.status() == StatusCode::LOCKED => false,
+            Err(response) => return response,
+        }
+    } else {
+        false
+    };
     let items = if manages {
         match visible_portal_items(&state, patient_id).await {
             Ok(items) => Value::Array(items),

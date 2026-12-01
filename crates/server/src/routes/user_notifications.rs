@@ -133,7 +133,7 @@ async fn list_notifications(
                           'patient', 'recommendation', 'appointment', 'appointment_request',
                           'document', 'invoice', 'order', 'case', 'concierge_service',
                           'privacy_request', 'feedback', 'translation_request',
-                          'patient_service_package', 'service_package'
+                          'patient_service_package', 'service_package', 'message_peer'
                       )
                   )
                   OR COALESCE(
@@ -207,7 +207,7 @@ async fn unread_count(
                           'patient', 'recommendation', 'appointment', 'appointment_request',
                           'document', 'invoice', 'order', 'case', 'concierge_service',
                           'privacy_request', 'feedback', 'translation_request',
-                          'patient_service_package', 'service_package'
+                          'patient_service_package', 'service_package', 'message_peer'
                       )
                   )
                   OR COALESCE(
@@ -261,7 +261,7 @@ async fn mark_read(
                           'patient', 'recommendation', 'appointment', 'appointment_request',
                           'document', 'invoice', 'order', 'case', 'concierge_service',
                           'privacy_request', 'feedback', 'translation_request',
-                          'patient_service_package', 'service_package'
+                          'patient_service_package', 'service_package', 'message_peer'
                       )
                   )
                   OR COALESCE(
@@ -326,7 +326,7 @@ async fn mark_all_read(
                           'patient', 'recommendation', 'appointment', 'appointment_request',
                           'document', 'invoice', 'order', 'case', 'concierge_service',
                           'privacy_request', 'feedback', 'translation_request',
-                          'patient_service_package', 'service_package'
+                          'patient_service_package', 'service_package', 'message_peer'
                       )
                   )
                   OR COALESCE(

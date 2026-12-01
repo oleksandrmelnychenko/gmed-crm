@@ -40,6 +40,7 @@ export function PatientPortalClosureControl({
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const saveInFlightRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +70,8 @@ export function PatientPortalClosureControl({
   if (!closure?.can_manage) return null;
 
   async function save(closed: boolean, keepVisible: PortalClosureItem[]) {
+    if (busy || saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -91,6 +94,7 @@ export function PatientPortalClosureControl({
           : tx("Не удалось сохранить.", "Speichern fehlgeschlagen."),
       );
     } finally {
+      saveInFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -150,6 +154,7 @@ export function PatientPortalClosureControl({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || saveInFlightRef.current) return;
     void save(
       true,
       items.filter((item) => !hidden.has(portalClosureItemKey(item))),

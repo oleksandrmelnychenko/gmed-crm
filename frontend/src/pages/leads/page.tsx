@@ -655,8 +655,12 @@ function useLeadsPageContent() {
   ) => dispatchUiState(createLeadsUiFieldPatch(field, value));
   const setSuccessMessage = (value: SetStateAction<string>) =>
     setLeadUiField("successMessage", value);
-  const setPendingConvertLead = (value: SetStateAction<LeadListItem | null>) =>
+  const [convertError, setConvertError] = useState("");
+  const convertInFlightRef = useRef(false);
+  const setPendingConvertLead = (value: SetStateAction<LeadListItem | null>) => {
+    setConvertError("");
     setLeadUiField("pendingConvertLead", value);
+  };
   const setCreateOpen = (value: SetStateAction<boolean>) =>
     setLeadUiField("createOpen", value);
   const setCreateBusy = (value: SetStateAction<boolean>) =>
@@ -1554,8 +1558,11 @@ function useLeadsPageContent() {
   }
 
   async function confirmConvertLead(leadId: string) {
+    if (convertInFlightRef.current || Boolean(actionBusy)) return;
+    convertInFlightRef.current = true;
     setActionBusy(`convert:${leadId}`);
     setError("");
+    setConvertError("");
     setSuccessMessage("");
     try {
       const result = await convertLead(leadId);
@@ -1574,9 +1581,11 @@ function useLeadsPageContent() {
       }, 400);
     } catch (actionError) {
       const message = localizeLeadError(actionError, t.common_failed_update);
+      setConvertError(message);
       setError(message);
       setDetailError(message);
     } finally {
+      convertInFlightRef.current = false;
       setActionBusy(null);
     }
   }
@@ -3852,6 +3861,11 @@ function useLeadsPageContent() {
               ) : null}
             </DialogDescription>
           </DialogHeader>
+          {convertError ? (
+            <div data-testid="lead-convert-dialog-error">
+              <Banner tone="error">{convertError}</Banner>
+            </div>
+          ) : null}
           <DialogFooter>
             <DialogClose
               render={

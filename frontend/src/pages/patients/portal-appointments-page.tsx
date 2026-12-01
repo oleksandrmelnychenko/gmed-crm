@@ -6,6 +6,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type Dispatch,
   type FormEvent,
@@ -387,8 +388,11 @@ function usePatientAppointmentsPageContent() {
     [upcomingAppointments],
   );
 
+  const submitRequestInFlightRef = useRef(false);
+
   async function handleSubmitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (requestBusy || submitRequestInFlightRef.current) return;
     // Said in the portal's language before sending; the server refuses the
     // same with a code (global QA 2026-11-10: past dates were accepted, an
     // inverted period came back as an English sentence).
@@ -401,6 +405,7 @@ function usePatientAppointmentsPageContent() {
       dispatchPageState({ requestError: uiText(PORTAL_REQUEST_DATE_PROBLEM_KEYS[dateProblem], lang) });
       return;
     }
+    submitRequestInFlightRef.current = true;
     dispatchPageState({
       requestBusy: true,
       requestError: "",
@@ -438,6 +443,8 @@ function usePatientAppointmentsPageContent() {
             : t.portal_appointments_failed_to_send_appointment_request,
         requestBusy: false,
       });
+    } finally {
+      submitRequestInFlightRef.current = false;
     }
   }
 

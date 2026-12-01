@@ -2512,6 +2512,9 @@ async fn list_patients(
         auth.role,
         Role::Ceo | Role::CeoAssistant | Role::PatientManager | Role::Billing
     );
+    let policies = load_patient_field_policies(&state, &auth).await?;
+    let (search_fields_sql, search_phone_allowed) =
+        patient_list_search_fields_sql(&policies, auth.role.has_full_access());
     let view_rule_scope = load_patient_view_rule_scope(&state, &auth).await?;
     let requires_patient_assignment = access::requires_patient_assignment(auth.role);
     let baseline_patient_ids = if requires_patient_assignment {
@@ -2760,15 +2763,12 @@ async fn list_patients(
              )
              AND ($2::text = '%%'
                   -- Every word of the query, in any order ("Anna Muster",
-                  -- "Muster Anna"; QA 2026-10-12, A2-05).
-                  OR search_tokens_match(concat_ws(' ',
-                       p.first_name, p.last_name, p.patient_id,
-                       p.email, p.phone_primary, p.phone_secondary,
-                       p.insurance_provider, p.insurance_number,
-                       p.nationality, p.residence_country,
-                       array_to_string(p.languages, ' ')
-                     ), $12)
-                  OR (length(regexp_replace($2, '\D', '', 'g')) >= 3
+                  -- "Muster Anna"; QA 2026-10-12, A2-05). Only columns
+                  -- visible under `field_access_policies` are searched so
+                  -- hidden/masked fields cannot be probed as an oracle.
+                  OR search_tokens_match(concat_ws(' ', {search_fields_sql}), $12)
+                  OR ($17::bool
+                      AND length(regexp_replace($2, '\D', '', 'g')) >= 3
                       -- A phone-like query only (QA 2026-11-12, B S3-6).
                       AND $2 !~ '[[:alpha:]]'
                       AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($2, '\D', '', 'g') || '%'))
@@ -2854,6 +2854,7 @@ async fn list_patients(
            ORDER BY p.created_at DESC
            LIMIT 100"#,
         login_sql = crate::routes::patient_portal_access::PATIENT_PORTAL_LOGIN_SQL,
+        search_fields_sql = search_fields_sql,
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe::<&str>(&list_sql))
         .bind(active_only)
@@ -2872,12 +2873,12 @@ async fn list_patients(
         .bind(auth.role == Role::Concierge)
         .bind(auth.role == Role::Interpreter)
         .bind(auth.user_id)
+        .bind(search_phone_allowed)
         .fetch_all(&state.db)
         .await;
 
     match rows {
         Ok(rows) => {
-            let policies = load_patient_field_policies(&state, &auth).await?;
             let mut patients = Vec::with_capacity(rows.len());
             let mut with_ledger: Vec<(usize, Uuid, Option<String>)> = Vec::new();
             for r in rows {
@@ -8454,6 +8455,9 @@ async fn list_assignments(
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
 
+    let can_view_staff_emails = auth.can(Capability::UsersView);
+    // Staff curators only: exclude patient/guardian portal accounts so portal
+    // emails cannot leak around `field_access_policies`.
     let rows = sqlx::query(
         r#"SELECT pa.user_id, pa.assigned_at, pa.revoked_at, pa.source,
                   u.name AS user_name, u.email AS user_email, u.role AS user_role, u.is_active,
@@ -8462,6 +8466,7 @@ async fn list_assignments(
            JOIN users u ON u.id = pa.user_id
            LEFT JOIN users assigned_by_user ON assigned_by_user.id = pa.assigned_by
            WHERE pa.patient_id = $1
+             AND u.role <> 'patient'
            ORDER BY pa.revoked_at NULLS FIRST, pa.assigned_at DESC"#,
     )
     .bind(patient_uuid)
@@ -8477,10 +8482,18 @@ async fn list_assignments(
 
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
+        let row_user_id = row
+            .try_get::<Uuid, _>("user_id")
+            .unwrap_or_else(|_| Uuid::nil());
+        let user_email = if can_view_staff_emails || row_user_id == auth.user_id {
+            row.try_get::<String, _>("user_email").unwrap_or_default()
+        } else {
+            String::new()
+        };
         items.push(serde_json::json!({
-            "user_id": row.try_get::<Uuid, _>("user_id").unwrap_or_else(|_| Uuid::nil()),
+            "user_id": row_user_id,
             "user_name": row.try_get::<String, _>("user_name").unwrap_or_default(),
-            "user_email": row.try_get::<String, _>("user_email").unwrap_or_default(),
+            "user_email": user_email,
             "user_role": row.try_get::<String, _>("user_role").unwrap_or_default(),
             "user_active": row.try_get::<bool, _>("is_active").unwrap_or(false),
             "source": row.try_get::<String, _>("source").unwrap_or_else(|_| "manual".to_string()),
@@ -11440,6 +11453,30 @@ async fn get_patient_timeline(
     // `/orders/{id}`: no tasks, relations or service groups, the orders by
     // number and of the services only the interpreter hours.
     let interpreter_team_scope = auth.role == Role::TeamleadInterpreter;
+    let linked_patient_view_rules = load_patient_view_rule_scope(&state, &auth).await?;
+    let linked_patient_requires_assignment = access::requires_patient_assignment(auth.role);
+    let linked_patient_baseline_ids = if linked_patient_requires_assignment {
+        access::load_active_patient_assignment_set(&state.db, auth.user_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, user_id = %auth.user_id, "Failed to load timeline linked patient scope");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to validate patient access",
+                )
+            })?
+            .into_iter()
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let linked_allowed_record_ids = linked_patient_view_rules
+        .allowed_record_ids()
+        .collect::<Vec<_>>();
+    let linked_record_rule_ids = linked_patient_view_rules
+        .record_rule_ids()
+        .collect::<Vec<_>>();
+    let linked_all_view_decision = linked_patient_view_rules.all_decision();
 
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0).max(0);
@@ -11636,7 +11673,24 @@ async fn get_patient_timeline(
             SELECT 'relation'::text AS entity_type,
                    relation.id AS entity_id,
                    COALESCE(
-                       NULLIF(concat_ws(' ', related_patient.first_name, related_patient.last_name), ''),
+                       CASE
+                           WHEN relation.related_patient_id IS NOT NULL
+                            AND (
+                                relation.related_patient_id = ANY($19::uuid[])
+                                OR (
+                                    NOT (relation.related_patient_id = ANY($20::uuid[]))
+                                    AND (
+                                        $21::boolean = true
+                                        OR (
+                                            $21::boolean IS NULL
+                                            AND ($17::boolean = false OR relation.related_patient_id = ANY($18::uuid[]))
+                                        )
+                                    )
+                                )
+                            )
+                           THEN NULLIF(concat_ws(' ', related_patient.first_name, related_patient.last_name), '')
+                           ELSE NULL
+                       END,
                        relation.related_name,
                        'Related person'
                    ) AS title,
@@ -12611,6 +12665,11 @@ async fn get_patient_timeline(
         .bind(visible_document_ids.as_deref())
         .bind(auth.user_id)
         .bind(auth.role == Role::Billing)
+        .bind(linked_patient_requires_assignment)
+        .bind(&linked_patient_baseline_ids)
+        .bind(&linked_allowed_record_ids)
+        .bind(&linked_record_rule_ids)
+        .bind(linked_all_view_decision)
         .fetch_one(&state.db)
         .await
         .map_err(|e| {
@@ -13767,7 +13826,7 @@ fn build_patient_detail_json(
                         .unwrap_or(Value::Null),
                 );
                 map.insert("lead_snapshot".to_string(), patient.lead_snapshot);
-                insert_optional_string(map, "notes", patient.notes);
+                insert_internal_notes_field(map, auth, policies, patient.notes);
             }
             insert_insurance_fields(
                 map,
@@ -13842,6 +13901,11 @@ fn patient_detail_hidden_fields(
         ]);
     } else if auth.role == Role::Concierge {
         hidden.extend(["intake_profile", "notes"]);
+    } else if matches!(
+        field_access(policies, "internal_notes", full_access),
+        Some(FieldAccess::Hidden) | None
+    ) {
+        hidden.push("notes");
     }
     hidden
 }
@@ -14088,6 +14152,64 @@ fn insert_optional_string(data: &mut Map<String, Value>, key: &str, value: Optio
     }
 }
 
+fn insert_internal_notes_field(
+    data: &mut Map<String, Value>,
+    auth: &AuthUser,
+    policies: &HashMap<String, FieldPolicy>,
+    notes: Option<String>,
+) {
+    match field_access(policies, "internal_notes", auth.role.has_full_access()) {
+        Some(FieldAccess::Visible) => insert_optional_string(data, "notes", notes),
+        Some(FieldAccess::Masked) => {
+            if let Some(value) = notes {
+                data.insert("notes".to_string(), Value::String(mask_text(&value)));
+            }
+        }
+        Some(FieldAccess::Hidden) | None => {}
+    }
+}
+
+/// Builds the comma-separated SQL column list for `list_patients` token search
+/// and reports whether digit-only phone search is permitted under the caller's
+/// `field_access_policies`. Only `FieldAccess::Visible` fields are searchable so
+/// hidden/masked fields cannot be probed via `?search=`.
+fn patient_list_search_fields_sql(
+    policies: &HashMap<String, FieldPolicy>,
+    is_full_access: bool,
+) -> (String, bool) {
+    let is_visible = |field: &str| {
+        matches!(
+            field_access(policies, field, is_full_access),
+            Some(FieldAccess::Visible)
+        )
+    };
+    let mut columns: Vec<&'static str> = vec!["p.patient_id"];
+    if is_visible("name") {
+        columns.push("p.first_name");
+        columns.push("p.last_name");
+    }
+    if is_visible("email") {
+        columns.push("p.email");
+    }
+    let phone_visible = is_visible("phone");
+    if phone_visible {
+        columns.push("p.phone_primary");
+        columns.push("p.phone_secondary");
+    }
+    if is_visible("insurance") {
+        columns.push("p.insurance_provider");
+        columns.push("p.insurance_number");
+    }
+    if is_visible("nationality") {
+        columns.push("p.nationality");
+        columns.push("p.residence_country");
+    }
+    if is_visible("languages") {
+        columns.push("array_to_string(p.languages, ' ')");
+    }
+    (columns.join(", "), phone_visible)
+}
+
 fn insert_clinical_warnings_field(
     data: &mut Map<String, Value>,
     auth: &AuthUser,
@@ -14217,6 +14339,46 @@ async fn revoke_assignment(
             Ok(context) => context,
             Err(response) => return response,
         };
+    let target = match sqlx::query(
+        r#"SELECT u.role, pa.source
+           FROM patient_assignments pa
+           JOIN users u ON u.id = pa.user_id
+           WHERE pa.patient_id = $1 AND pa.user_id = $2 AND pa.revoked_at IS NULL"#,
+    )
+    .bind(patient_id)
+    .bind(body.user_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                "Assignment not found or already revoked",
+            );
+        }
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, target_user = %body.user_id, "Failed to load target assignment for revoke");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to revoke assignment",
+            );
+        }
+    };
+    let target_role = target.try_get::<String, _>("role").unwrap_or_default();
+    let target_source = target.try_get::<String, _>("source").unwrap_or_default();
+    if target_role == "patient" || target_source == "lead_guardian" {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Portal accounts cannot be revoked through staff assignments",
+        );
+    }
+    if !assignment_allowed(auth.role, &target_role) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "This role cannot revoke the selected user role",
+        );
+    }
     // The manual revocation is remembered (manually_revoked_at = revoked_at):
     // an interpreter booking does not grant the link back; only a new
     // assignment does.
@@ -19350,5 +19512,111 @@ mod required_document_rule_tests {
         .unwrap_or_else(|_| panic!("rule parses"));
         assert!(!rules[0].signed);
         assert_eq!(rules[0].art, vec!["reise_pass".to_string()]);
+    }
+
+    #[test]
+    fn patient_list_search_fields_exclude_hidden_and_masked_policies() {
+        use super::{FieldPolicy, patient_list_search_fields_sql};
+        use std::collections::HashMap;
+
+        let mut policies = HashMap::new();
+        policies.insert(
+            "name".to_string(),
+            FieldPolicy {
+                access_level: "full".to_string(),
+                condition_type: None,
+            },
+        );
+        policies.insert(
+            "email".to_string(),
+            FieldPolicy {
+                access_level: "masked".to_string(),
+                condition_type: None,
+            },
+        );
+        policies.insert(
+            "phone".to_string(),
+            FieldPolicy {
+                access_level: "hidden".to_string(),
+                condition_type: None,
+            },
+        );
+        policies.insert(
+            "insurance".to_string(),
+            FieldPolicy {
+                access_level: "hidden".to_string(),
+                condition_type: None,
+            },
+        );
+        policies.insert(
+            "languages".to_string(),
+            FieldPolicy {
+                access_level: "full".to_string(),
+                condition_type: None,
+            },
+        );
+
+        let (sql, phone_allowed) = patient_list_search_fields_sql(&policies, false);
+        assert!(sql.contains("p.patient_id"));
+        assert!(sql.contains("p.first_name"));
+        assert!(sql.contains("array_to_string(p.languages, ' ')"));
+        assert!(!sql.contains("p.email"));
+        assert!(!sql.contains("p.phone_primary"));
+        assert!(!sql.contains("p.insurance_provider"));
+        assert!(!sql.contains("p.insurance_number"));
+        assert!(!phone_allowed);
+
+        let (ceo_sql, ceo_phone) = patient_list_search_fields_sql(&HashMap::new(), true);
+        assert!(ceo_sql.contains("p.email"));
+        assert!(ceo_sql.contains("p.insurance_number"));
+        assert!(ceo_phone);
+    }
+
+    #[test]
+    fn internal_notes_policy_gates_patient_notes_and_hidden_fields() {
+        use super::{
+            AuthUser, FieldPolicy, Map, Role, Uuid, insert_internal_notes_field,
+            patient_detail_hidden_fields,
+        };
+        use std::collections::HashMap;
+
+        let pm = AuthUser {
+            user_id: Uuid::new_v4(),
+            role: Role::PatientManager,
+            family_id: Uuid::new_v4(),
+            access_token_jti: Uuid::new_v4(),
+            access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            selected_patient_id: None,
+        };
+        let mut hidden_policies = HashMap::new();
+        hidden_policies.insert(
+            "internal_notes".to_string(),
+            FieldPolicy {
+                access_level: "hidden".to_string(),
+                condition_type: None,
+            },
+        );
+        let mut map = Map::new();
+        insert_internal_notes_field(&mut map, &pm, &hidden_policies, Some("Secret note".into()));
+        assert!(map.get("notes").is_none());
+        assert!(patient_detail_hidden_fields(&pm, &hidden_policies).contains(&"notes"));
+
+        let mut masked_policies = HashMap::new();
+        masked_policies.insert(
+            "internal_notes".to_string(),
+            FieldPolicy {
+                access_level: "masked".to_string(),
+                condition_type: None,
+            },
+        );
+        let mut masked_map = Map::new();
+        insert_internal_notes_field(
+            &mut masked_map,
+            &pm,
+            &masked_policies,
+            Some("Secret note".into()),
+        );
+        assert_eq!(masked_map.get("notes"), Some(&json!("S***")));
+        assert!(!patient_detail_hidden_fields(&pm, &masked_policies).contains(&"notes"));
     }
 }

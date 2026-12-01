@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Activity, LoaderCircle, NotebookPen, Ruler } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -97,6 +97,38 @@ function formatBmi(value: number) {
 
 const vitalsTextareaClassName = cn(textareaClass, "min-h-[80px]");
 
+export function buildPatientVitalPayload(
+  form: FormState,
+  measuredAt: string,
+  initialMeasurement?: PatientVitalMeasurement | null,
+) {
+  const bmiOverride = parseNumber(form.bmi);
+  const bmiPreview = computeBmi(form.weightKg, form.heightCm);
+  const bmiValue = bmiOverride ?? bmiPreview ?? undefined;
+  const isUpdate = Boolean(initialMeasurement?.id);
+  return {
+    measured_at: measuredAt,
+    bp_systolic: parseNumber(form.bpSystolic),
+    bp_diastolic: parseNumber(form.bpDiastolic),
+    heart_rate: parseInteger(form.heartRate),
+    temperature_c: parseNumber(form.temperatureC),
+    oxygen_saturation: parseNumber(form.oxygenSaturation),
+    respiratory_rate: parseInteger(form.respiratoryRate),
+    weight_kg: parseNumber(form.weightKg),
+    height_cm: parseNumber(form.heightCm),
+    bmi: bmiValue,
+    notes: form.notes.trim() || null,
+    ...(isUpdate
+      ? {}
+      : {
+          source_country: initialMeasurement?.source_country ?? undefined,
+          source_import_id: initialMeasurement?.source_import_id ?? undefined,
+          source_candidate_id: initialMeasurement?.source_candidate_id ?? undefined,
+          source_page: initialMeasurement?.source_page ?? undefined,
+        }),
+  };
+}
+
 export function PatientVitalsSheet({
   patientId,
   initialMeasurement,
@@ -115,6 +147,7 @@ export function PatientVitalsSheet({
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const [form, setForm] = useState<FormState>(blankForm);
   const [busy, setBusy] = useState(false);
+  const submitInFlightRef = useRef(false);
 
   useEffect(() => {
     setForm(open ? formFromMeasurement(initialMeasurement) : blankForm());
@@ -127,14 +160,14 @@ export function PatientVitalsSheet({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || submitInFlightRef.current) return;
     const measuredAt = berlinLocalInputToIso(form.measuredAt);
     if (!measuredAt) {
       toast.error(l("patients_invalid_date_2"));
       return;
     }
-    const bmiOverride = parseNumber(form.bmi);
-    const bmiValue = bmiOverride ?? bmiPreview ?? undefined;
 
+    submitInFlightRef.current = true;
     setBusy(true);
     try {
       const endpoint = initialMeasurement?.id
@@ -142,23 +175,7 @@ export function PatientVitalsSheet({
         : `/patients/${patientId}/vitals`;
       await apiFetch(endpoint, {
         method: "POST",
-        body: JSON.stringify({
-          measured_at: measuredAt,
-          bp_systolic: parseNumber(form.bpSystolic),
-          bp_diastolic: parseNumber(form.bpDiastolic),
-          heart_rate: parseInteger(form.heartRate),
-          temperature_c: parseNumber(form.temperatureC),
-          oxygen_saturation: parseNumber(form.oxygenSaturation),
-          respiratory_rate: parseInteger(form.respiratoryRate),
-          weight_kg: parseNumber(form.weightKg),
-          height_cm: parseNumber(form.heightCm),
-          bmi: bmiValue,
-          notes: form.notes.trim() || null,
-          source_country: initialMeasurement?.source_country ?? undefined,
-          source_import_id: initialMeasurement?.source_import_id ?? undefined,
-          source_candidate_id: initialMeasurement?.source_candidate_id ?? undefined,
-          source_page: initialMeasurement?.source_page ?? undefined,
-        }),
+        body: JSON.stringify(buildPatientVitalPayload(form, measuredAt, initialMeasurement)),
       });
       toast.success(l("patients_vital_measurement_saved"));
       onOpenChange(false);
@@ -166,6 +183,7 @@ export function PatientVitalsSheet({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t.common_failed_create);
     } finally {
+      submitInFlightRef.current = false;
       setBusy(false);
     }
   }

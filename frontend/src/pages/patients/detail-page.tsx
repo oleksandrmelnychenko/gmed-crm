@@ -1703,13 +1703,21 @@ function usePatientDetailPageContent() {
     } finally { setAssignBusy(false); }
   };
 
+  const workflowAddInFlightRef = useRef(false);
+  const contractCreateInFlightRef = useRef(false);
+  const contractCreateClientRef = useRef<string | null>(null);
+  const invoiceStatusInFlightRef = useRef(false);
+  const dunningCreateInFlightRef = useRef(false);
+
   async function handleAddWorkflowItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (workflowBusy || workflowAddInFlightRef.current) return;
     if (!id || !workflowForm.itemText.trim()) {
       setTabActionError(t.common_failed_create);
       return;
     }
 
+    workflowAddInFlightRef.current = true;
     setWorkflowBusy(true);
     setTabActionError("");
     try {
@@ -1728,6 +1736,7 @@ function usePatientDetailPageContent() {
     } catch (error) {
       setTabActionError(error instanceof Error ? error.message : t.common_failed_create);
     } finally {
+      workflowAddInFlightRef.current = false;
       setWorkflowBusy(false);
     }
   }
@@ -1818,6 +1827,7 @@ function usePatientDetailPageContent() {
 
   async function handleCreateContract(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (contractBusy || contractCreateInFlightRef.current) return;
     if (!id) return;
     const validationError = validateCreateContractForm(
       { ...contractCreateForm, patientId: id, conditionsText: "" },
@@ -1827,6 +1837,9 @@ function usePatientDetailPageContent() {
       setContractError(validationError);
       return;
     }
+    const clientReference = contractCreateClientRef.current ?? crypto.randomUUID();
+    contractCreateClientRef.current = clientReference;
+    contractCreateInFlightRef.current = true;
     setContractBusy(true);
     setContractError("");
     setTabActionError("");
@@ -1836,8 +1849,10 @@ function usePatientDetailPageContent() {
         status: contractCreateForm.status,
         valid_from: contractCreateForm.validFrom,
         signed_at: berlinLocalInputToIso(contractCreateForm.signedAt),
+        client_reference: clientReference,
       });
       toast.success(t.common_active);
+      contractCreateClientRef.current = null;
       setContractCreateOpen(false);
       setContractCreateForm(blankContractForm());
       reload();
@@ -1850,6 +1865,7 @@ function usePatientDetailPageContent() {
         ),
       );
     } finally {
+      contractCreateInFlightRef.current = false;
       setContractBusy(false);
     }
   }
@@ -1863,6 +1879,7 @@ function usePatientDetailPageContent() {
 
   function openCreateContract() {
     preloadPatientDetailOverlayLayers();
+    contractCreateClientRef.current = crypto.randomUUID();
     setContractError("");
     setContractCreateOpen(true);
   }
@@ -1928,7 +1945,9 @@ function usePatientDetailPageContent() {
 
   async function handleSaveInvoiceStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (invoiceBusy || invoiceStatusInFlightRef.current) return;
     if (!invoiceManageId) return;
+    invoiceStatusInFlightRef.current = true;
     setInvoiceBusy(true);
     setInvoiceStatusError("");
     setTabActionError("");
@@ -1964,13 +1983,16 @@ function usePatientDetailPageContent() {
     } catch (error) {
       setInvoiceStatusError(localizeInvoiceError(error, lang, t.common_failed_update));
     } finally {
+      invoiceStatusInFlightRef.current = false;
       setInvoiceBusy(false);
     }
   }
 
   async function handleCreateDunning() {
+    if (dunningBusy || dunningCreateInFlightRef.current) return;
     const nextLevel = nextDunningLevel(dunningEvents);
     if (!invoiceManageId || !nextLevel) return;
+    dunningCreateInFlightRef.current = true;
     setDunningBusy(true);
     setDunningError("");
     setTabActionError("");
@@ -1987,6 +2009,7 @@ function usePatientDetailPageContent() {
       // E.g. the deadline of the previous letter still runs (QA D2-06).
       setDunningError(localizeInvoiceError(error, lang, t.common_failed_create));
     } finally {
+      dunningCreateInFlightRef.current = false;
       setDunningBusy(false);
     }
   }
@@ -2390,6 +2413,7 @@ function usePatientDetailPageContent() {
               setInvoiceManageId("");
             }}
             onContractCreateOpenChange={(open) => {
+              if (!open) contractCreateClientRef.current = null;
               setContractError("");
               setContractCreateOpen(open);
             }}

@@ -12487,24 +12487,34 @@ async fn sync_lead_wizard_leistungen(
             );
         }
     };
+    if deleted > 0
+        && let Err(error) = audit::write_in_transaction(
+            &mut transaction,
+            &audit::domain_event(
+                "sync_lead_wizard_order_services",
+                Some(auth.user_id),
+                "order",
+                Some(order_id),
+                serde_json::json!({
+                    "lead_id": body.lead_id,
+                    "removed_count": deleted,
+                }),
+            ),
+        )
+        .await
+    {
+        tracing::error!(error = %error, order_id = %order_id, lead_id = %body.lead_id, "audit lead wizard service sync");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to sync order services",
+        );
+    }
     if let Err(error) = transaction.commit().await {
         tracing::error!(error = %error, order_id = %order_id, lead_id = %body.lead_id, "commit lead wizard service sync");
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to sync order services",
         );
-    }
-    if deleted > 0 {
-        state.audit_sender.try_send(audit::domain_event(
-            "sync_lead_wizard_order_services",
-            Some(auth.user_id),
-            "order",
-            Some(order_id),
-            serde_json::json!({
-                "lead_id": body.lead_id,
-                "removed_count": deleted,
-            }),
-        ));
     }
     Json(serde_json::json!({
         "ok": true,

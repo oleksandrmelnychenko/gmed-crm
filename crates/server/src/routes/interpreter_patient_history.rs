@@ -51,6 +51,11 @@ async fn get_interpreter_patient_history(
         return resp;
     }
 
+    let view_rule_scope = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+        Ok(scope) => scope,
+        Err(resp) => return resp,
+    };
+
     let assigned_filter = if auth.role == Role::PatientManager {
         Some(auth.user_id)
     } else {
@@ -139,6 +144,10 @@ async fn get_interpreter_patient_history(
     {
         Ok(rows) => Json(
             rows.into_iter()
+                .filter(|row| {
+                    let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
+                    view_rule_scope.decision(patient_id) != Some(false)
+                })
                 .map(|row| {
                     let total_hours = row
                         .try_get::<Decimal, _>("total_report_hours")
