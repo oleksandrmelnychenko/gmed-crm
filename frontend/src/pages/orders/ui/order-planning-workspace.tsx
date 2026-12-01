@@ -543,11 +543,11 @@ export function OrderPlanningWorkspace({
                   {step.number}
                 </span>
                 <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate text-xs font-semibold text-foreground">{step.title}</span>
+                <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">{step.title}</span>
                 <StatusChip
                   tone={step.ready ? "success" : "warning"}
                   data-testid={`order-planning-step-status-${step.key}`}
-                  className="ml-auto shrink-0 py-0 text-[11px] leading-[18px] [&>svg]:size-3"
+                  className="ml-auto min-w-0 py-0 text-[11px] leading-[18px] [&>svg]:size-3"
                 >
                   {step.ready ? (
                     <Check aria-hidden="true" />
