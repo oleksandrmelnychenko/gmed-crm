@@ -50,6 +50,19 @@ pub(crate) struct TermsBefore {
     /// were part of what the client signed (QA 2026-11-30 D-5).
     recorded_terms: Value,
     currency: String,
+    phase: String,
+}
+
+impl TermsBefore {
+    pub(crate) fn is_signed_patient(&self) -> bool {
+        self.signed_patient
+    }
+
+    /// Operational additions that preserve an existing client signature are
+    /// only permitted once the order has entered execution or closure.
+    pub(crate) fn allows_keep_signature_on_add(&self) -> bool {
+        matches!(self.phase.as_str(), "execution" | "closure")
+    }
 }
 
 /// What the edit did to the client's signature.
@@ -78,6 +91,7 @@ pub(crate) async fn lock_before(
     let row = sqlx::query(
         r#"SELECT signed_patient, signed_agency, client_signed_terms,
                   UPPER(currency) AS currency,
+                  COALESCE(phase, 'intake') AS phase,
                   order_client_terms(id) AS terms
            FROM orders
            WHERE id = $1
@@ -106,6 +120,9 @@ pub(crate) async fn lock_before(
         currency: row
             .try_get::<String, _>("currency")
             .unwrap_or_else(|_| "EUR".to_string()),
+        phase: row
+            .try_get::<String, _>("phase")
+            .unwrap_or_else(|_| "intake".to_string()),
     }))
 }
 
@@ -602,5 +619,24 @@ mod tests {
             &TermsDifference::default(),
         );
         assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn keep_signature_on_add_is_restricted_to_execution_and_closure() {
+        let before_in_phase = |phase: &str| TermsBefore {
+            terms: json!({}),
+            signed_patient: true,
+            signed_agency: true,
+            signed_terms: None,
+            recorded_terms: json!({}),
+            currency: "EUR".to_string(),
+            phase: phase.to_string(),
+        };
+        assert!(!before_in_phase("intake").allows_keep_signature_on_add());
+        assert!(!before_in_phase("discovery").allows_keep_signature_on_add());
+        assert!(!before_in_phase("planning").allows_keep_signature_on_add());
+        assert!(before_in_phase("execution").allows_keep_signature_on_add());
+        assert!(before_in_phase("closure").allows_keep_signature_on_add());
+        assert!(!before_in_phase("followup").allows_keep_signature_on_add());
     }
 }

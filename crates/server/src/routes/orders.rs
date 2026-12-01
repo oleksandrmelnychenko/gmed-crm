@@ -1290,6 +1290,22 @@ fn is_valid_interpreter_briefing_status(value: &str) -> bool {
     matches!(value, "not_needed" | "pending" | "completed")
 }
 
+fn resolve_interpreter_briefing_status(
+    effective_interpreter_required: bool,
+    requested: Option<&str>,
+    current: &str,
+) -> String {
+    if !effective_interpreter_required {
+        return "not_needed".to_string();
+    }
+    let candidate = requested.unwrap_or(current);
+    if candidate == "not_needed" {
+        "pending".to_string()
+    } else {
+        candidate.to_string()
+    }
+}
+
 fn is_valid_execution_arrival_status(value: &str) -> bool {
     matches!(value, "pending" | "arrived" | "not_required")
 }
@@ -1722,7 +1738,7 @@ async fn load_order_completion_blockers(
         r#"SELECT COUNT(*)
            FROM order_leistungen
            WHERE order_id = $1
-             AND status IN ('planned', 'delivered')
+             AND (status = 'planned' OR (status = 'delivered' AND patient_billable))
              -- Billed at 0 by the released final (waived): settled, no
              -- approval by hand needed (verify2-A S3-10).
              AND billing_waived_at IS NULL"#,
@@ -1779,6 +1795,33 @@ async fn load_order_billing_closure_blockers(
                    WHERE order_id = $1
                      AND status NOT IN ('rejected', 'expired', 'superseded')
                ) AS has_open_quote,
+               (SELECT COUNT(*)
+                  FROM concierge_services cs
+                  LEFT JOIN appointments a ON a.id = cs.appointment_id
+                  WHERE COALESCE(cs.order_id, a.order_id) = $1
+                    AND cs.billing_status = 'ready'
+                    AND cs.status <> 'cancelled'
+                    AND cs.unit_price IS NOT NULL
+                    AND cs.unit_price > 0
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM concierge_receipt_services crs
+                        JOIN external_invoice_patient_invoice_allocations alloc
+                          ON alloc.external_invoice_id = crs.external_invoice_id
+                         AND alloc.reversed_at IS NULL
+                        JOIN invoices inv ON inv.id = alloc.patient_invoice_id
+                        WHERE crs.concierge_service_id = cs.id
+                          AND inv.status <> 'cancelled'
+                          AND NOT (inv.total_gross > 0 AND COALESCE(inv.credited_amount, 0) >= inv.total_gross)
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM invoice_concierge_service_lines link
+                        JOIN invoices inv ON inv.id = link.invoice_id
+                        WHERE link.concierge_service_id = cs.id
+                          AND inv.status <> 'cancelled'
+                          AND NOT (inv.total_gross > 0 AND COALESCE(inv.credited_amount, 0) >= inv.total_gross)
+                    )) AS unbilled_concierge_services,
                overage.approved_unbilled,
                overage.approved_unpriced,
                overage.pending
@@ -1810,8 +1853,12 @@ async fn load_order_billing_closure_blockers(
     let approved_uninvoiced: i64 = row.try_get("approved_uninvoiced").unwrap_or(0);
     let draft_invoices: i64 = row.try_get("draft_invoices").unwrap_or(0);
     let unpaid_invoices: Vec<String> = row.try_get("unpaid_invoices").unwrap_or_default();
+    let unbilled_concierge_services: i64 = row.try_get("unbilled_concierge_services").unwrap_or(0);
     let mut reasons =
         order_billing_closure_reasons(approved_uninvoiced, draft_invoices, &unpaid_invoices);
+    if let Some(reason) = concierge_billing_closure_reason(unbilled_concierge_services) {
+        reasons.push(reason);
+    }
     // A package overage is money of the order too: it stayed unbilled once the
     // quote was invoiced and the order closed over it (QA 2026-11-01, X3
     // NEW-1). A pending one could still be approved after the close.
@@ -1851,6 +1898,12 @@ fn package_overage_closure_reasons(
         ));
     }
     reasons
+}
+
+fn concierge_billing_closure_reason(unbilled_concierge_services: i64) -> Option<String> {
+    (unbilled_concierge_services > 0).then(|| {
+        format!("{unbilled_concierge_services} billable concierge service(s) are not invoiced yet")
+    })
 }
 
 /// `unpaid_invoices` holds `number|status` of issued invoices still open.
@@ -2546,23 +2599,30 @@ async fn load_order_planning_readiness(
                       AND status <> 'cancelled'
                 ) AS interpreter_confirmed,
                 -- Every open medical visit where interpreter_needed is not
-                -- explicitly disabled needs its own interpreter; a declined
-                -- booking counts as missing (planning stage 5).
+                -- explicitly disabled, plus every open non-medical visit with
+                -- interpreter_needed = true, needs its own interpreter; a
+                -- declined booking counts as missing (planning stage 5).
                 COUNT(*) FILTER (
-                    WHERE appointment_type = 'medical'
-                      AND status NOT IN ('cancelled', 'completed')
-                      AND COALESCE(interpreter_needed, true)
+                    WHERE status NOT IN ('cancelled', 'completed')
+                      AND (
+                          (appointment_type = 'medical' AND COALESCE(interpreter_needed, true))
+                          OR (appointment_type = 'non_medical' AND interpreter_needed IS TRUE)
+                      )
                 ) AS interpreter_needed,
                 COUNT(*) FILTER (
-                    WHERE appointment_type = 'medical'
-                      AND status NOT IN ('cancelled', 'completed')
-                      AND COALESCE(interpreter_needed, true)
+                    WHERE status NOT IN ('cancelled', 'completed')
+                      AND (
+                          (appointment_type = 'medical' AND COALESCE(interpreter_needed, true))
+                          OR (appointment_type = 'non_medical' AND interpreter_needed IS TRUE)
+                      )
                       AND (interpreter_id IS NULL OR interpreter_response = 'declined')
                 ) AS interpreter_missing,
                 COUNT(*) FILTER (
-                    WHERE appointment_type = 'medical'
-                      AND status NOT IN ('cancelled', 'completed')
-                      AND COALESCE(interpreter_needed, true)
+                    WHERE status NOT IN ('cancelled', 'completed')
+                      AND (
+                          (appointment_type = 'medical' AND COALESCE(interpreter_needed, true))
+                          OR (appointment_type = 'non_medical' AND interpreter_needed IS TRUE)
+                      )
                       AND interpreter_id IS NOT NULL
                       AND interpreter_response IS DISTINCT FROM 'accepted'
                       AND interpreter_response IS DISTINCT FROM 'declined'
@@ -2942,7 +3002,7 @@ async fn load_order_execution_readiness(
                       AND status = 'completed'
                 ) AS interpreter_completed,
                 COUNT(*) FILTER (
-                    WHERE interpreter_id IS NOT NULL
+                    WHERE (interpreter_id IS NOT NULL OR interpreter_needed IS TRUE)
                       AND status NOT IN ('completed', 'cancelled')
                 ) AS interpreter_open,
                 COUNT(*) FILTER (
@@ -2987,7 +3047,7 @@ async fn load_order_execution_readiness(
                 COUNT(*) FILTER (WHERE cs.status NOT IN ('completed', 'cancelled')) AS concierge_open
            FROM concierge_services cs
            LEFT JOIN appointments a ON a.id = cs.appointment_id
-           WHERE (a.order_id = $1 OR (cs.appointment_id IS NULL AND cs.order_id = $1))"#,
+           WHERE COALESCE(cs.order_id, a.order_id) = $1"#,
     )
     .bind(order_id)
     .fetch_one(&state.db)
@@ -8898,15 +8958,14 @@ async fn update_planning_preparation(
     let effective_interpreter_required = body
         .interpreter_required
         .unwrap_or_else(|| current.try_get("interpreter_required").unwrap_or(false));
-    let effective_interpreter_briefing_status = if !effective_interpreter_required {
-        "not_needed".to_string()
-    } else {
-        interpreter_briefing_status.clone().unwrap_or_else(|| {
-            current
-                .try_get("interpreter_briefing_status")
-                .unwrap_or_else(|_| "pending".to_string())
-        })
-    };
+    let current_briefing_status: String = current
+        .try_get("interpreter_briefing_status")
+        .unwrap_or_else(|_| "pending".to_string());
+    let effective_interpreter_briefing_status = resolve_interpreter_briefing_status(
+        effective_interpreter_required,
+        interpreter_briefing_status.as_deref(),
+        &current_briefing_status,
+    );
 
     match sqlx::query(
         r#"UPDATE order_planning_preparation
@@ -12310,7 +12369,17 @@ async fn add_leistung(
                 tracing::error!(%error, %order_id, "sync order total for a service");
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
             }
-            let terms_change = if body.keep_signature && !body.confirm_signature_reset {
+            // `keep_signature` is only valid for newly inserted operational
+            // lines on signed orders already in execution or closure; unsigned
+            // orders, earlier phases, and updates to existing lines always go
+            // through `client_terms::settle` so `client_terms_changed_at` and
+            // signed-terms protection stay accurate.
+            let allow_keep_signature = body.keep_signature
+                && !body.confirm_signature_reset
+                && inserted
+                && terms_before.is_signed_patient()
+                && terms_before.allows_keep_signature_on_add();
+            let terms_change = if allow_keep_signature {
                 if let Err(error) = client_terms::preserve_signature_for_added_service(
                     &mut transaction,
                     order_id,
@@ -15815,7 +15884,7 @@ async fn ensure_patient_access(
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate patient access")
         })?;
 
-    if assigned {
+    if assigned && super::patients::has_patient_access(state, auth, patient_id).await? {
         Ok(())
     } else {
         Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
@@ -16182,11 +16251,13 @@ async fn can_access_order(
     if preparing {
         return Ok(false);
     }
-    if reads_every_order(auth.role) {
+    if auth.role == Role::Ceo {
         return Ok(true);
     }
 
-    let Some(patient_id) = patient_id else {
+    let (resolved_patient_id, has_source_lead) = if let Some(pid) = patient_id {
+        (Some(pid), false)
+    } else {
         let row = sqlx::query(
             r#"SELECT COALESCE(o.patient_id, l.converted_patient_id) AS patient_id,
                       o.source_lead_id
@@ -16194,48 +16265,60 @@ async fn can_access_order(
                LEFT JOIN leads l ON l.id = o.source_lead_id
                WHERE o.id = $1"#,
         )
-            .bind(order_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, order_id = %order_id, "Failed to load order access context");
-                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate order access")
-            })?;
+        .bind(order_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, order_id = %order_id, "Failed to load order access context");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate order access")
+        })?;
 
         let Some(row) = row else {
             return Ok(false);
         };
 
-        let patient_id: Option<Uuid> = row.try_get("patient_id").map_err(|_| {
+        let pid: Option<Uuid> = row.try_get("patient_id").map_err(|_| {
             err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to decode order access context",
             )
         })?;
-        if let Some(patient_id) = patient_id {
-            return access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, order_id = %order_id, "Failed to validate order assignment");
-                    err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to validate order access",
-                    )
-                });
-        }
-
-        return Ok(row
+        let has_lead = row
             .try_get::<Option<Uuid>, _>("source_lead_id")
             .unwrap_or_default()
-            .is_some());
+            .is_some();
+        (pid, has_lead)
     };
 
-    access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
+    // Never bypass an explicit per-user or access-profile patient DENY rule
+    // for any non-CEO role (including Billing and CeoAssistant).
+    if let Some(pid) = resolved_patient_id
+        && super::appointments::patient_denied_by_explicit_rule(state, auth, pid, false).await?
+    {
+        return Ok(false);
+    }
+
+    if reads_every_order(auth.role) {
+        return Ok(true);
+    }
+
+    let Some(pid) = resolved_patient_id else {
+        return Ok(has_source_lead);
+    };
+
+    let assigned = access::has_active_patient_assignment(&state.db, pid, auth.user_id)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "Failed to validate order assignment");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate order access")
-        })
+            tracing::error!(error = %e, patient_id = %pid, "Failed to validate order assignment");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate order access",
+            )
+        })?;
+    if !assigned {
+        return Ok(false);
+    }
+    super::patients::has_patient_access(state, auth, pid).await
 }
 
 async fn ensure_order_access(
@@ -16784,6 +16867,39 @@ mod tests {
             Some(Some(
                 chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid date")
             ))
+        );
+    }
+
+    #[test]
+    fn resolve_interpreter_briefing_status_resets_not_needed_when_required() {
+        assert_eq!(
+            resolve_interpreter_briefing_status(false, Some("completed"), "pending"),
+            "not_needed"
+        );
+        assert_eq!(
+            resolve_interpreter_briefing_status(true, None, "not_needed"),
+            "pending"
+        );
+        assert_eq!(
+            resolve_interpreter_briefing_status(true, Some("not_needed"), "not_needed"),
+            "pending"
+        );
+        assert_eq!(
+            resolve_interpreter_briefing_status(true, None, "completed"),
+            "completed"
+        );
+        assert_eq!(
+            resolve_interpreter_briefing_status(true, Some("completed"), "not_needed"),
+            "completed"
+        );
+    }
+
+    #[test]
+    fn concierge_billing_closure_reason_reports_unbilled_services() {
+        assert_eq!(concierge_billing_closure_reason(0), None);
+        assert_eq!(
+            concierge_billing_closure_reason(2),
+            Some("2 billable concierge service(s) are not invoiced yet".to_string())
         );
     }
 }

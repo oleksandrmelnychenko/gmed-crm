@@ -369,13 +369,23 @@ pub(super) async fn list_basket(
         Ok(rows) => rows,
         Err(error) => return failed(error, "list order basket"),
     };
+    let order_currency =
+        match sqlx::query_scalar::<_, String>("SELECT UPPER(currency) FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(Some(value)) => value,
+            Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+            Err(error) => return failed(error, "load order currency for basket"),
+        };
     let mut items = Vec::with_capacity(rows.len());
     let mut services = Sums::default();
     let mut outlays = Sums::default();
     let mut outlays_patient_invoice = Sums::default();
     let mut outlays_subcontractor = Sums::default();
     let mut internal = Sums::default();
-    let mut currency = "EUR".to_string();
+    let mut currency = order_currency.clone();
     for row in rows {
         let quantity = row.try_get::<Decimal, _>("quantity").unwrap_or_default();
         let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
@@ -484,14 +494,38 @@ pub(super) async fn list_basket(
     // Completed billable concierge services («Бух», billing_status = 'ready')
     // linked to this order join the basket so Billing can invoice them in the
     // same patient invoice alongside medical services and Kostenübernahme.
-    if let Ok(concierge_rows) = sqlx::query(
+    let concierge_vat_rate: Decimal = match sqlx::query_scalar::<_, Decimal>(
+        r#"SELECT vat_rate
+           FROM tax_profiles
+           WHERE is_default AND is_active
+             AND valid_from <= CURRENT_DATE
+             AND (valid_to IS NULL OR valid_to >= CURRENT_DATE)
+           ORDER BY valid_from DESC
+           LIMIT 1"#,
+    )
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(rate)) => rate.round_commercial(2),
+        Ok(None) => Decimal::from(19),
+        Err(error) => return failed(error, "load default tax profile for basket"),
+    };
+    let concierge_rows = match sqlx::query(
         r#"SELECT cs.id, cs.title, cs.quantity, cs.unit_price, UPPER(cs.currency) AS currency,
                   cs.starts_at, cs.completed_at, cs.billing_notes, cs.assigned_concierge_id,
-                  u.name AS assigned_concierge_name
+                  u.name AS assigned_concierge_name,
+                  EXISTS (
+                      SELECT 1
+                      FROM invoice_concierge_service_lines link
+                      JOIN invoices invoice ON invoice.id = link.invoice_id
+                      WHERE link.concierge_service_id = cs.id
+                        AND invoice.status <> 'cancelled'
+                        AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
+                  ) AS on_invoice
            FROM concierge_services cs
            LEFT JOIN appointments a ON a.id = cs.appointment_id
            LEFT JOIN users u ON u.id = cs.assigned_concierge_id
-           WHERE (cs.order_id = $1 OR (cs.order_id IS NULL AND a.order_id = $1))
+           WHERE COALESCE(cs.order_id, a.order_id) = $1
              AND cs.billing_status = 'ready'
              AND cs.status <> 'cancelled'
              AND cs.unit_price IS NOT NULL
@@ -501,9 +535,11 @@ pub(super) async fn list_basket(
                  FROM concierge_receipt_services crs
                  JOIN external_invoice_patient_invoice_allocations alloc
                    ON alloc.external_invoice_id = crs.external_invoice_id
-                 JOIN invoices inv ON inv.id = alloc.invoice_id
+                  AND alloc.reversed_at IS NULL
+                 JOIN invoices inv ON inv.id = alloc.patient_invoice_id
                  WHERE crs.concierge_service_id = cs.id
                    AND inv.status <> 'cancelled'
+                   AND NOT (inv.total_gross > 0 AND COALESCE(inv.credited_amount, 0) >= inv.total_gross)
              )
            ORDER BY COALESCE(cs.starts_at, cs.completed_at, cs.created_at), cs.id"#,
     )
@@ -511,61 +547,77 @@ pub(super) async fn list_basket(
     .fetch_all(&state.db)
     .await
     {
-        for row in concierge_rows {
-            let quantity = row
-                .try_get::<Decimal, _>("quantity")
-                .unwrap_or(Decimal::ONE);
-            let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
-            let vat_rate = Decimal::from(19);
-            let amounts = line_amounts(quantity, unit_price, vat_rate, Decimal::ZERO, false);
+        Ok(rows) => rows,
+        Err(error) => return failed(error, "list basket concierge services"),
+    };
+    for row in concierge_rows {
+        let quantity = row
+            .try_get::<Decimal, _>("quantity")
+            .unwrap_or(Decimal::ONE);
+        let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
+        let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
+        let item_currency = row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| order_currency.clone());
+        let currency_mismatch = item_currency != order_currency;
+        let amounts = line_amounts(
+            quantity,
+            unit_price,
+            concierge_vat_rate,
+            Decimal::ZERO,
+            false,
+        );
+        if !on_invoice && !currency_mismatch {
             services.add(amounts);
-            let service_date = row
-                .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("starts_at")
-                .unwrap_or_default()
-                .or_else(|| {
-                    row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at")
-                        .unwrap_or_default()
-                })
-                .map(crate::app_time::date_of);
-            let title = row.try_get::<String, _>("title").unwrap_or_default();
-            items.push(json!({
-                "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
-                "kind": KIND_SERVICE,
-                "source": "concierge_service",
-                "status": "delivered",
-                "description": title,
-                "agency_service_id": Option::<Uuid>::None,
-                "service_name": Option::<String>::None,
-                "unit_label": Option::<String>::None,
-                "service_date": service_date.map(|d| d.format("%Y-%m-%d").to_string()),
-                "service_date_to": Option::<String>::None,
-                "quantity": quantity.normalize().to_string(),
-                "unit_price": money::money_string(unit_price),
-                "discount_percent": "0.00",
-                "vat_rate": "19.00",
-                "vat_category": Option::<String>::None,
-                "net": money::money_string(amounts.net),
-                "vat": money::money_string(amounts.vat),
-                "gross": money::money_string(amounts.gross),
-                "is_cost_passthrough": false,
-                "outlay_kind": Option::<String>::None,
-                "invoice_note": row.try_get::<Option<String>, _>("billing_notes").unwrap_or_default(),
-                "patient_billable": true,
-                "not_billable_reason": Option::<String>::None,
-                "document_id": Option::<Uuid>::None,
-                "document_name": Option::<String>::None,
-                "external_invoice_id": Option::<Uuid>::None,
-                "added_by": Option::<Uuid>::None,
-                "performed_by": row.try_get::<Option<Uuid>, _>("assigned_concierge_id").unwrap_or_default(),
-                "performed_by_name": row.try_get::<Option<String>, _>("assigned_concierge_name").unwrap_or_default(),
-                "added_by_name": Option::<String>::None,
-                "added_at": Option::<chrono::DateTime<chrono::Utc>>::None,
-                "on_invoice": false,
-                "quoted": false,
-                "editable": false,
-                "basket_item": false,
-            }));
         }
+        let service_date = row
+            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("starts_at")
+            .unwrap_or_default()
+            .or_else(|| {
+                row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at")
+                    .unwrap_or_default()
+            })
+            .map(crate::app_time::date_of);
+        let title = row.try_get::<String, _>("title").unwrap_or_default();
+        items.push(json!({
+            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "kind": KIND_SERVICE,
+            "source": "concierge_service",
+            "status": "delivered",
+            "description": title,
+            "agency_service_id": Option::<Uuid>::None,
+            "service_name": Option::<String>::None,
+            "unit_label": Option::<String>::None,
+            "service_date": service_date.map(|d| d.format("%Y-%m-%d").to_string()),
+            "service_date_to": Option::<String>::None,
+            "quantity": quantity.normalize().to_string(),
+            "unit_price": money::money_string(unit_price),
+            "discount_percent": "0.00",
+            "vat_rate": money::money_string(concierge_vat_rate),
+            "vat_category": Option::<String>::None,
+            "currency": item_currency,
+            "currency_mismatch": currency_mismatch,
+            "net": money::money_string(amounts.net),
+            "vat": money::money_string(amounts.vat),
+            "gross": money::money_string(amounts.gross),
+            "is_cost_passthrough": false,
+            "outlay_kind": Option::<String>::None,
+            "invoice_note": row.try_get::<Option<String>, _>("billing_notes").unwrap_or_default(),
+            "patient_billable": true,
+            "not_billable_reason": Option::<String>::None,
+            "document_id": Option::<Uuid>::None,
+            "document_name": Option::<String>::None,
+            "external_invoice_id": Option::<Uuid>::None,
+            "added_by": Option::<Uuid>::None,
+            "performed_by": row.try_get::<Option<Uuid>, _>("assigned_concierge_id").unwrap_or_default(),
+            "performed_by_name": row.try_get::<Option<String>, _>("assigned_concierge_name").unwrap_or_default(),
+            "added_by_name": Option::<String>::None,
+            "added_at": Option::<chrono::DateTime<chrono::Utc>>::None,
+            "on_invoice": on_invoice,
+            "quoted": false,
+            "editable": false,
+            "basket_item": false,
+        }));
     }
 
     let total_gross = (services.gross + outlays.gross).round_cents();

@@ -203,6 +203,48 @@ async fn replace_visit_drafts(
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
         }
     }
+    let mut validated_interpreters = std::collections::HashSet::new();
+    for item in &body.items {
+        if let Some(interpreter_id) = item.interpreter_id
+            && validated_interpreters.insert(interpreter_id)
+        {
+            let role: Option<String> = match sqlx::query_scalar(
+                "SELECT role FROM users WHERE id = $1 AND is_active = true",
+            )
+            .bind(interpreter_id)
+            .fetch_optional(&state.db)
+            .await
+            {
+                Ok(role) => role,
+                Err(e) => {
+                    tracing::error!(error = %e, %order_id, %interpreter_id, "visit drafts: validate interpreter");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            };
+            if !matches!(
+                role.as_deref(),
+                Some("interpreter" | "teamlead_interpreter")
+            ) {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Selected interpreter must be an active interpreter",
+                );
+            }
+            match crate::services::assignment_eligibility::interpreter_block_reason(
+                &state.db,
+                interpreter_id,
+            )
+            .await
+            {
+                Ok(None) => {}
+                Ok(Some(reason)) => return err(StatusCode::UNPROCESSABLE_ENTITY, reason),
+                Err(e) => {
+                    tracing::error!(error = %e, %order_id, %interpreter_id, "visit drafts: check interpreter eligibility");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+            }
+        }
+    }
     let mut tx = match state.db.begin().await {
         Ok(value) => value,
         Err(e) => {
@@ -210,6 +252,20 @@ async fn replace_visit_drafts(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
+    // Lock the parent order row so concurrent draft replacements serialize
+    // cleanly instead of racing DELETE + INSERT.
+    match sqlx::query_scalar::<_, Uuid>("SELECT id FROM orders WHERE id = $1 FOR UPDATE")
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(e) => {
+            tracing::error!(error = %e, %order_id, "visit drafts: lock order");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    }
     if let Err(e) = sqlx::query("DELETE FROM order_visit_drafts WHERE order_id = $1")
         .bind(order_id)
         .execute(&mut *tx)
