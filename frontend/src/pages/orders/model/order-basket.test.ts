@@ -111,16 +111,18 @@ describe("order basket", () => {
     expect(totals).toEqual({ net: 411.45, vat: 54.72, gross: 466.17 });
   });
 
-  it("sends estimate items as quote lines and the rest as order services", () => {
+  it("sends estimate items as quote lines, concierge items as concierge_service_ids, and the rest as order services", () => {
     const selection = basketInvoiceSelection(
       [
         { id: "quoted", quantity: "4,5", discount: "0", note: "", remainder: "open" },
         { id: "extra", quantity: "1", discount: "0", note: " Apotheke ", remainder: "open" },
+        { id: "concierge-1", source: "concierge_service", quantity: "1", discount: "0", note: "", remainder: "open" },
       ],
       [{ source_order_leistung_id: "other" }, { source_order_leistung_id: "quoted" }],
     );
     expect(selection.line_items).toEqual([{ line_index: 1, quantity: "4.5" }]);
     expect(selection.order_services).toEqual([{ order_leistung_id: "extra", quantity: "1", comment: "Apotheke" }]);
+    expect(selection.concierge_service_ids).toEqual(["concierge-1"]);
   });
 
   it("picks the newest invoiceable quote", () => {

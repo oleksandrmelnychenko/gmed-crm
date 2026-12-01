@@ -1,9 +1,10 @@
+import { useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
-  ClipboardCheck,
   FileText,
   LoaderCircle,
   Lock,
@@ -14,7 +15,6 @@ import { StaffLink } from "@/components/staff-link";
 import { Banner } from "@/components/ui-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -82,14 +82,10 @@ export function OrderExecutionWorkspace({
   executionBusy,
   executionDirty,
   executionError,
-  selectClassName,
   textareaClassName,
   l,
-  arrivalStatusLabel,
-  executionStatusLabel,
   issueStatusLabel,
   localizedBlockingReason,
-  formatDateTimeLabel,
   onExecutionFormChange,
   onSaveExecutionFlow,
   onAdvancePhase,
@@ -98,6 +94,7 @@ export function OrderExecutionWorkspace({
   onOpenExecutionChecklist,
   onReload,
 }: OrderExecutionWorkspaceProps) {
+  const [deviationOpen, setDeviationOpen] = useState(false);
   const flow = orderDetail.execution_flow;
   if (!flow) return null;
 
@@ -124,9 +121,10 @@ export function OrderExecutionWorkspace({
   const medicalTotal = flow.medical_completed + medicalOpen;
   const nonMedicalOpen = (flow.non_medical_open ?? 0) + (flow.concierge_open ?? 0);
   const nonMedicalCompleted = flow.non_medical_completed + flow.concierge_completed;
-  const arrivalAutoBacked =
-    flow.arrival_status === "pending" &&
-    (flow.medical_completed > 0 || flow.non_medical_completed > 0);
+  const hasActiveDeviation =
+    flow.issue_status === "monitoring" || executionForm.issueStatus === "monitoring";
+  const showDeviationPanel =
+    deviationOpen || hasActiveDeviation || executionDirty || Boolean(executionError);
   const effectiveIssuePill: "not_required" | "monitoring" | "resolved" =
     executionForm.issueStatus === "monitoring"
       ? "monitoring"
@@ -256,6 +254,27 @@ export function OrderExecutionWorkspace({
             </Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {canManagePhase && !orderStepsLocked ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="order-execution-deviation-toggle"
+                onClick={() => setDeviationOpen((current) => !current)}
+                className={cn(
+                  hasActiveDeviation
+                    ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                    : "",
+                )}
+              >
+                <AlertTriangle className="size-3.5" />
+                {hasActiveDeviation
+                  ? tx("Отклонение на контроле", "Abweichung aktiv")
+                  : executionForm.deviationNote.trim()
+                    ? tx("Отклонение и заметка", "Abweichung & Notiz")
+                    : tx("Зафиксировать отклонение", "Abweichung melden")}
+              </Button>
+            ) : null}
             {detailAppointmentsHref ? (
               <StaffLink
                 to={detailAppointmentsHref}
@@ -408,6 +427,99 @@ export function OrderExecutionWorkspace({
             </div>
           )
         ) : null}
+
+        {showDeviationPanel ? (
+          <fieldset
+            disabled={!canManagePhase || orderStepsLocked}
+            data-testid="order-execution-deviation-panel"
+            className="mt-3 space-y-2.5 rounded-lg border border-border/70 bg-muted/20 p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                {l("orders_abweichungen")}
+              </span>
+              <div
+                className="inline-flex rounded-lg border border-border/70 bg-background p-0.5"
+                role="group"
+              >
+                {(
+                  [
+                    ["not_required", tx("Без отклонений", "Keine Abweichungen")],
+                    ["monitoring", issueStatusLabel("monitoring")],
+                    ["resolved", issueStatusLabel("resolved")],
+                  ] as const
+                ).map(([status, label]) => (
+                  <button
+                    key={status}
+                    type="button"
+                    aria-pressed={effectiveIssuePill === status}
+                    onClick={() =>
+                      onExecutionFormChange((current) => {
+                        if (status === "not_required" && current.issueStatus === "pending") {
+                          return current;
+                        }
+                        return { ...current, issueStatus: status };
+                      })
+                    }
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                      effectiveIssuePill === status
+                        ? status === "monitoring"
+                          ? "bg-amber-100 text-amber-900 shadow-xs"
+                          : "bg-muted text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {executionError ? <Banner tone="error">{executionError}</Banner> : null}
+
+            <textarea
+              value={executionForm.deviationNote}
+              onChange={(event) =>
+                onExecutionFormChange((current) => ({
+                  ...current,
+                  deviationNote: event.target.value,
+                }))
+              }
+              className={cn(textareaClassName, "min-h-16")}
+              placeholder={l("orders_notiz_zu_abweichung_oder_offenem_operativen_detail")}
+            />
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {executionDirty ? (
+                <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  {tx("Есть несохранённые изменения", "Ungespeicherte Änderungen")}
+                </span>
+              ) : null}
+              {!hasActiveDeviation && !executionDirty ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDeviationOpen(false)}
+                >
+                  {tx("Свернуть", "Schließen")}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                onClick={onSaveExecutionFlow}
+                disabled={executionBusy || !executionDirty || orderStepsLocked}
+              >
+                {executionBusy ? (
+                  <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
+                ) : null}
+                {tx("Сохранить", "Speichern")}
+              </Button>
+            </div>
+          </fieldset>
+        ) : null}
       </section>
 
       {/* PRIMARY LIVE VISITS BOARD */}
@@ -448,246 +560,6 @@ export function OrderExecutionWorkspace({
           />
         </section>
       ) : null}
-
-      {/* Rational Execution Control: arrival, incidents & summary (auto-derived steps need no manual clicks) */}
-      <section className="rounded-xl border border-border/70 bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-foreground">
-            <SectionHeading icon={ClipboardCheck}>
-              {l("orders_steuerung_der_durchfuhrung")}
-            </SectionHeading>
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-            {flow.arrival_recorded_at ? (
-              <span>
-                {l("orders_ankunft_erfasst")}:{" "}
-                {formatDateTimeLabel(flow.arrival_recorded_at)}
-              </span>
-            ) : null}
-            {flow.medical_completed_at ? (
-              <span>
-                {l("orders_medizinisch_abgeschlossen")}:{" "}
-                {formatDateTimeLabel(flow.medical_completed_at)}
-              </span>
-            ) : null}
-          </div>
-        </div>
-
-        <p className="mt-1 text-xs text-muted-foreground">
-          {tx(
-            "Медицинское, немедицинское и переводческое исполнение фиксируются автоматически по завершённым визитам, консьерж-услугам и отчётам. Вручную отмечайте только прибытие и отклонения.",
-            "Medizinische, nicht-medizinische und Dolmetscher-Durchführung werden automatisch aus abgeschlossenen Terminen, Concierge-Services und Berichten ermittelt. Manuell sind nur Ankunft und Abweichungen nötig.",
-          )}
-        </p>
-
-        {executionError ? (
-          <div className="mt-3">
-            <Banner tone="error">{executionError}</Banner>
-          </div>
-        ) : null}
-
-        <fieldset
-          disabled={!canManagePhase}
-          className="mt-3 space-y-3"
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            {/* Arrival 1-click pills */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{l("orders_ankunft")}</span>
-                {arrivalAutoBacked ? (
-                  <span className="text-[11px] font-medium text-emerald-700">
-                    {tx("подтверждено визитом", "durch Termin bestätigt")}
-                  </span>
-                ) : null}
-              </div>
-              <div className="inline-flex w-full rounded-lg border border-border/70 bg-muted/30 p-0.5" role="group">
-                {(["pending", "arrived", "not_required"] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    aria-pressed={executionForm.arrivalStatus === status}
-                    onClick={() =>
-                      onExecutionFormChange((current) => ({
-                        ...current,
-                        arrivalStatus: status,
-                      }))
-                    }
-                    className={cn(
-                      "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-                      executionForm.arrivalStatus === status
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {arrivalStatusLabel(status)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Deviations / incidents 1-click pills (non-blocking unless "monitoring") */}
-            <div className="space-y-1.5">
-              <div className="text-xs font-medium text-muted-foreground">
-                {l("orders_abweichungen")}
-              </div>
-              <div className="inline-flex w-full rounded-lg border border-border/70 bg-muted/30 p-0.5" role="group">
-                {(
-                  [
-                    ["not_required", tx("Без отклонений", "Keine Abweichungen")],
-                    ["monitoring", issueStatusLabel("monitoring")],
-                    ["resolved", issueStatusLabel("resolved")],
-                  ] as const
-                ).map(([status, label]) => (
-                  <button
-                    key={status}
-                    type="button"
-                    aria-pressed={effectiveIssuePill === status}
-                    onClick={() =>
-                      onExecutionFormChange((current) => {
-                        if (status === "not_required" && current.issueStatus === "pending") {
-                          return current;
-                        }
-                        return { ...current, issueStatus: status };
-                      })
-                    }
-                    className={cn(
-                      "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-                      effectiveIssuePill === status
-                        ? status === "monitoring"
-                          ? "bg-amber-100 text-amber-900 shadow-xs"
-                          : "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid gap-2 lg:grid-cols-2">
-            <textarea
-              value={executionForm.deviationNote}
-              onChange={(event) =>
-                onExecutionFormChange((current) => ({
-                  ...current,
-                  deviationNote: event.target.value,
-                }))
-              }
-              className={cn(textareaClassName, "min-h-16")}
-              placeholder={l("orders_notiz_zu_abweichung_oder_offenem_operativen_detail")}
-            />
-            <textarea
-              value={executionForm.executionSummary}
-              onChange={(event) =>
-                onExecutionFormChange((current) => ({
-                  ...current,
-                  executionSummary: event.target.value,
-                }))
-              }
-              className={cn(textareaClassName, "min-h-16")}
-              placeholder={l("orders_ankunft_leistungsumfang_kliniknotizen_ergebnis")}
-            />
-          </div>
-
-          {/* Optional manual overrides for rare edge cases (e.g., non-medical-only order) */}
-          <details className="rounded-lg border border-border/60 bg-muted/15 px-3 py-2">
-            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-              {tx(
-                "Ручная корректировка статусов исполнения (для нестандартных случаев)",
-                "Manuelle Statuskorrektur (für Sonderfälle)",
-              )}
-            </summary>
-            <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
-              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                <span>{l("orders_medizinische_durchfuhrung")}</span>
-                <NativeComboboxSelect
-                  aria-label={l("orders_medizinische_durchfuhrung")}
-                  value={executionForm.medicalExecutionStatus}
-                  onChange={(event) =>
-                    onExecutionFormChange((current) => ({
-                      ...current,
-                      medicalExecutionStatus:
-                        event.target.value as OrderExecutionFormState["medicalExecutionStatus"],
-                    }))
-                  }
-                  className={selectClassName}
-                >
-                  <option value="pending">{executionStatusLabel("pending")}</option>
-                  <option value="in_progress">{executionStatusLabel("in_progress")}</option>
-                  <option value="completed">{executionStatusLabel("completed")}</option>
-                  <option value="not_required">{executionStatusLabel("not_required")}</option>
-                </NativeComboboxSelect>
-              </label>
-
-              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                <span>{l("orders_nicht_medizinische_durchfuhrung")}</span>
-                <NativeComboboxSelect
-                  aria-label={l("orders_nicht_medizinische_durchfuhrung")}
-                  value={executionForm.nonMedicalExecutionStatus}
-                  onChange={(event) =>
-                    onExecutionFormChange((current) => ({
-                      ...current,
-                      nonMedicalExecutionStatus:
-                        event.target.value as OrderExecutionFormState["nonMedicalExecutionStatus"],
-                    }))
-                  }
-                  className={selectClassName}
-                  disabled={!flow.non_medical_required}
-                >
-                  <option value="not_required">{executionStatusLabel("not_required")}</option>
-                  <option value="pending">{executionStatusLabel("pending")}</option>
-                  <option value="in_progress">{executionStatusLabel("in_progress")}</option>
-                  <option value="completed">{executionStatusLabel("completed")}</option>
-                </NativeComboboxSelect>
-              </label>
-
-              <label className="grid min-w-0 content-start gap-1 text-xs font-medium text-muted-foreground">
-                <span>{l("orders_dolmetscher_support")}</span>
-                <NativeComboboxSelect
-                  aria-label={l("orders_dolmetscher_support")}
-                  value={executionForm.interpreterServiceStatus}
-                  onChange={(event) =>
-                    onExecutionFormChange((current) => ({
-                      ...current,
-                      interpreterServiceStatus:
-                        event.target.value as OrderExecutionFormState["interpreterServiceStatus"],
-                    }))
-                  }
-                  className={selectClassName}
-                  disabled={!flow.interpreter_required}
-                >
-                  <option value="not_required">{executionStatusLabel("not_required")}</option>
-                  <option value="pending">{executionStatusLabel("pending")}</option>
-                  <option value="in_progress">{executionStatusLabel("in_progress")}</option>
-                  <option value="completed">{executionStatusLabel("completed")}</option>
-                </NativeComboboxSelect>
-              </label>
-            </div>
-          </details>
-
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {executionDirty ? (
-              <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                {tx("Есть несохранённые изменения", "Ungespeicherte Änderungen")}
-              </span>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              onClick={onSaveExecutionFlow}
-              disabled={executionBusy || !executionDirty || orderStepsLocked}
-            >
-              {executionBusy ? (
-                <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
-              ) : null}
-              {l("orders_durchfuhrungsstand_speichern")}
-            </Button>
-          </div>
-        </fieldset>
-      </section>
     </div>
   );
 }

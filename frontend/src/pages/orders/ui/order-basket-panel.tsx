@@ -251,6 +251,11 @@ export function OrderBasketPanel({
 function ItemChips({ item, tx, de }: { item: BasketItem; tx: Tx; de: boolean }) {
   return (
     <span className="mt-1 flex flex-wrap gap-1">
+      {item.source === "concierge_service" ? (
+        <StatusChip tone="info" className="text-[10px] leading-4">
+          {tx("Консьерж", "Concierge")}
+        </StatusChip>
+      ) : null}
       {item.is_cost_passthrough ? (
         <StatusChip tone="info" className="text-[10px] leading-4">
           {outlayKindLabel(item.outlay_kind, de) || (de ? "Kostenübernahme" : "Возмещение расходов")}
@@ -540,7 +545,7 @@ function BasketInvoiceColumns({
       }
       for (const line of lines) {
         const item = byId.get(line.id);
-        if (!item || item.is_cost_passthrough) continue;
+        if (!item || item.is_cost_passthrough || item.source === "concierge_service") continue;
         // A changed discount is the item's: it is stored before billing.
         const discount = parseBasketAmount(line.discount) ?? 0;
         if (discount !== Number(item.discount_percent)) {
@@ -602,14 +607,18 @@ function BasketInvoiceColumns({
                     {tx("В счёт", "Abrechnen")}
                     <ArrowRight className="size-3.5" />
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
-                    <Ban className="size-3.5" />
-                    {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
-                  </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
-                    <Pencil className="size-3.5" />
-                    {tx("Изменить", "Bearbeiten")}
-                  </Button>
+                  {item.editable ? (
+                    <>
+                      <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
+                        <Ban className="size-3.5" />
+                        {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
+                        <Pencil className="size-3.5" />
+                        {tx("Изменить", "Bearbeiten")}
+                      </Button>
+                    </>
+                  ) : null}
                 </div>
               ) : null}
             </li>
@@ -659,10 +668,11 @@ function BasketInvoiceColumns({
                 </div>
                 <div className="grid grid-cols-[5rem_5rem_1fr] gap-1.5">
                   <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
-                    disabled={item.is_cost_passthrough} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
+                    disabled={item.is_cost_passthrough || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
-                    disabled={item.is_cost_passthrough || item.quoted} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
+                    disabled={item.is_cost_passthrough || item.quoted || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
                   <Input aria-label={tx("Примечание", "Hinweis")} maxLength={300} value={line.note}
+                    disabled={item.source === "concierge_service"}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
                 </div>
                 {problem === "above_delivered" ? (

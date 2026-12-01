@@ -102,6 +102,7 @@ export async function createBasketInvoice({
         line_items: selection.line_items,
         external_invoice_ids: [],
         order_services: selection.order_services,
+        concierge_service_ids: selection.concierge_service_ids,
       }),
     },
   );

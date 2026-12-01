@@ -13,7 +13,7 @@ export type OutlayKind = "patient_invoice" | "subcontractor";
 export type BasketItem = {
   id: string;
   kind: "service" | "kostenuebernahme";
-  source: "basket" | "interpreter_report" | "appointment" | "order";
+  source: "basket" | "interpreter_report" | "appointment" | "order" | "concierge_service";
   status: string;
   description: string;
   agency_service_id: string | null;
@@ -71,6 +71,7 @@ export type OrderBasket = {
 /** One item in the invoice column, as the accountant set it. */
 export type InvoiceDraftLine = {
   id: string;
+  source?: BasketItem["source"];
   quantity: string;
   discount: string;
   note: string;
@@ -135,6 +136,7 @@ export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet
 export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
   return {
     id: item.id,
+    source: item.source,
     quantity: item.quantity,
     discount: item.is_cost_passthrough ? "0" : item.discount_percent,
     note: item.invoice_note ?? "",
@@ -178,7 +180,12 @@ export function basketInvoiceSelection(
 ) {
   const line_items: { line_index: number; quantity: string; comment?: string }[] = [];
   const order_services: { order_leistung_id: string; quantity: string; comment: string }[] = [];
+  const concierge_service_ids: string[] = [];
   for (const line of lines) {
+    if (line.source === "concierge_service") {
+      concierge_service_ids.push(line.id);
+      continue;
+    }
     const quantity = requestQuantity(line.quantity);
     const comment = line.note.trim();
     const index = quoteLines.findIndex((quoteLine) => quoteLine.source_order_leistung_id === line.id);
@@ -188,7 +195,7 @@ export function basketInvoiceSelection(
       order_services.push({ order_leistung_id: line.id, quantity, comment });
     }
   }
-  return { line_items, order_services };
+  return { line_items, order_services, concierge_service_ids };
 }
 
 /** The order's quote an invoice is created from: the newest one still invoiceable. */

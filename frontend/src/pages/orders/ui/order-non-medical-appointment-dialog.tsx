@@ -378,6 +378,7 @@ export function OrderNonMedicalAppointmentDialog({
             title: trimmedTitle,
             billing_status: effectiveBillingStatus,
             cost_estimate: parsedCost,
+            unit_price: effectiveBillingStatus === "draft" ? parsedCost : null,
             starts_at: startsAtIso,
             ends_at: endsAtIso,
             service_notes: notes.trim() || null,
@@ -511,6 +512,7 @@ export function OrderNonMedicalAppointmentDialog({
               title: trimmedTitle,
               billing_status: effectiveBillingStatus,
               cost_estimate: parsedCost,
+              unit_price: effectiveBillingStatus === "draft" ? parsedCost : null,
               starts_at: startsAtIso,
               ends_at: endsAtIso,
               service_notes: notes.trim() || null,
@@ -721,7 +723,7 @@ export function OrderNonMedicalAppointmentDialog({
                 {effectiveBillingStatus === "draft" ? (
                   <Field
                     htmlFor={`${idPrefix}-cost-estimate`}
-                    label={tx("Оценка стоимости (EUR)", "Kostenschätzung (EUR)")}
+                    label={tx("Цена (EUR, для счёта)", "Preis (EUR, für Rechnung)")}
                   >
                     <Input
                       id={`${idPrefix}-cost-estimate`}
