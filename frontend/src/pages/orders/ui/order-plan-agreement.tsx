@@ -1,6 +1,7 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useEffect, useId, useRef, useState } from "react";
-import { CalendarCheck2, Check, Eye, FileCheck2, FileSearch, FileText, LoaderCircle, PencilLine, RefreshCw, Send } from "lucide-react";
+import { CalendarCheck2, Check, Eye, FileCheck2, FileSearch, LoaderCircle, PencilLine, RefreshCw, Send } from "lucide-react";
+import { PdfFileIcon } from "@/components/pdf-file-icon";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { StaffLink } from "@/components/staff-link";
@@ -303,7 +304,7 @@ export function OrderPlanAgreement({
         {patientId ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-sm">
             <div className="flex min-w-0 items-center gap-2">
-              <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <PdfFileIcon className="size-5 shrink-0" />
               {documentHref ? (
                 <>
                   <StaffLink to={documentHref} className="min-w-0 break-words font-medium text-foreground hover:underline">
