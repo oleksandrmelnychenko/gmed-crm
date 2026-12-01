@@ -87,8 +87,9 @@ const INVOICE_PDF_FOOTER_RULE_Y_MM: f32 = 21.5;
 const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = 18.5;
 /// Bank details and tax registration: the right footer column.
 const INVOICE_PDF_FOOTER_SIDE_X_MM: f32 = 122.0;
-/// Below the footer columns, so the right column has the full width.
-const INVOICE_PDF_PAGE_COUNTER_Y_MM: f32 = 6.5;
+/// The page counter sits in the header above «Dokument-Nr.», leaving the
+/// footer its four rows.
+const INVOICE_PDF_PAGE_COUNTER_Y_MM: f32 = 282.0;
 const INVOICE_PDF_HEADER_LOGO_TOP_MM: f32 = 284.0;
 const INVOICE_PDF_HEADER_LOGO_HEIGHT_MM: f32 = 7.0;
 const INVOICE_PDF_CONTENT_WIDTH_MM: f32 =
@@ -3963,10 +3964,8 @@ fn invoice_pdf_footer_side_lines(language: &str, agency: &InvoicePdfAgency) -> V
             clean(agency.bank_holder.as_deref()),
             clean(agency.bank_name.as_deref()),
         ]),
-        join(vec![
-            labelled("bank_iban", agency.bank_iban.as_deref()),
-            clean(agency.bank_swift.as_deref()).map(|swift| format!("BIC {swift}")),
-        ]),
+        labelled("bank_iban", agency.bank_iban.as_deref()),
+        clean(agency.bank_swift.as_deref()).map(|swift| format!("BIC {swift}")),
         join(vec![
             labelled("vat_id", agency.vat_id.as_deref()),
             labelled("tax_number", agency.tax_number.as_deref()),

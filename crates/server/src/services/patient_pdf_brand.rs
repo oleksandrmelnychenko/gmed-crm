@@ -161,6 +161,23 @@ fn truncate_to_approx_width(value: &str, max_width_mm: f32) -> String {
     result
 }
 
+/// Breaks a « · »-joined footer line into lines that fit `max_width_mm`
+/// (same approximation as `truncate_to_approx_width`).
+fn split_at_separators(line: &str, max_width_mm: f32) -> Vec<String> {
+    let max_chars = (max_width_mm / 1.2).floor().max(8.0) as usize;
+    let mut lines: Vec<String> = Vec::new();
+    for part in line.split(" · ") {
+        match lines.last_mut() {
+            Some(current) if current.chars().count() + 3 + part.chars().count() <= max_chars => {
+                current.push_str(" · ");
+                current.push_str(part);
+            }
+            _ => lines.push(part.to_string()),
+        }
+    }
+    lines
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn append_company_chrome(
     ops: &mut Vec<Op>,
@@ -232,8 +249,14 @@ pub fn append_company_chrome_with_side_column(
         rgb(0.0, 0.0, 0.0),
     ));
     let text_x_mm = left_mm + logo_height_mm * crate::pdf_logo::GMED_LOGO_ASPECT + 4.0;
+    // Four rows: a contact line too long for its column breaks at « · ».
     let company_width_mm = (side_x_mm - text_x_mm - 3.0).max(30.0);
-    for (index, line) in brand.footer_lines().iter().take(3).enumerate() {
+    let company_lines = brand
+        .footer_lines()
+        .iter()
+        .flat_map(|line| split_at_separators(line, company_width_mm))
+        .collect::<Vec<_>>();
+    for (index, line) in company_lines.iter().take(4).enumerate() {
         text(
             ops,
             font,
@@ -243,7 +266,7 @@ pub fn append_company_chrome_with_side_column(
         );
     }
     let side_width_mm = (right_mm - side_x_mm).max(30.0);
-    for (index, line) in side_lines.iter().take(3).enumerate() {
+    for (index, line) in side_lines.iter().take(4).enumerate() {
         text(
             ops,
             font,
