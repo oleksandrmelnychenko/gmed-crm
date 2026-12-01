@@ -1,6 +1,7 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useEffect, useId, useRef, useState } from "react";
-import { CalendarCheck2, Check, FileCheck2, FileText, LoaderCircle, PencilLine, RefreshCw, Send } from "lucide-react";
+import { CalendarCheck2, Check, Eye, FileCheck2, FileSearch, FileText, LoaderCircle, PencilLine, RefreshCw, Send } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { StaffLink } from "@/components/staff-link";
 import { Banner, StatusBadge } from "@/components/ui-shell";
@@ -148,33 +149,28 @@ export function OrderPlanAgreement({
     };
   }, [orderId, patientId, reloadNonce]);
 
-  // The plan PDF is shown right here (owner 2026-12-01), not only as a link.
+  // The plan PDF opens in the preview popup from the eye (owner 2026-12-01).
   const [planPreview, setPlanPreview] = useState<DocumentPreviewObjectUrl | null>(null);
-  const planPreviewKey = planDocument ? `${planDocument.id}:${planDocument.created_at ?? ""}` : "";
-  useEffect(() => {
-    if (!planDocument?.id) {
-      setPlanPreview(null);
-      return;
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const closePlanPreview = () => {
+    setPlanPreview((current) => {
+      if (current) revokeDocumentPreviewObjectUrl(current.url);
+      return null;
+    });
+  };
+  const openPlanPreview = async () => {
+    if (!planDocument?.id || previewLoading) return;
+    setPreviewLoading(true);
+    setError(null);
+    try {
+      setPlanPreview(await createDocumentPreviewObjectUrl(planDocument.id));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPreviewLoading(false);
     }
-    let cancelled = false;
-    let url: string | null = null;
-    createDocumentPreviewObjectUrl(planDocument.id)
-      .then((preview) => {
-        if (cancelled) {
-          revokeDocumentPreviewObjectUrl(preview.url);
-          return;
-        }
-        url = preview.url;
-        setPlanPreview(preview);
-      })
-      .catch(() => {
-        if (!cancelled) setPlanPreview(null);
-      });
-    return () => {
-      cancelled = true;
-      if (url) revokeDocumentPreviewObjectUrl(url);
-    };
-  }, [planPreviewKey]);
+  };
+  const planTitle = tx("Программа обследований", "Untersuchungsplan");
 
   const statusInfo = PLAN_AGREEMENT_STATUS[status];
 
@@ -309,9 +305,24 @@ export function OrderPlanAgreement({
             <div className="flex min-w-0 items-center gap-2">
               <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               {documentHref ? (
-                <StaffLink to={documentHref} className="min-w-0 break-words font-medium text-foreground hover:underline">
-                  {tx("PDF программы обследований", "Untersuchungsplan (PDF)")}
-                </StaffLink>
+                <>
+                  <StaffLink to={documentHref} className="min-w-0 break-words font-medium text-foreground hover:underline">
+                    {tx("PDF программы обследований", "Untersuchungsplan (PDF)")}
+                  </StaffLink>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                    data-testid="order-plan-preview-open"
+                    disabled={previewLoading}
+                    onClick={() => void openPlanPreview()}
+                    aria-label={tx("Просмотр", "Vorschau")}
+                    title={tx("Просмотр", "Vorschau")}
+                  >
+                    {previewLoading ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}
+                  </Button>
+                </>
               ) : (
                 <span className="text-muted-foreground">
                   {tx("PDF плана ещё не сформирован", "Noch kein Untersuchungsplan als PDF")}
@@ -335,21 +346,6 @@ export function OrderPlanAgreement({
                   : tx("Сформировать PDF", "PDF erstellen")}
               </Button>
             ) : null}
-          </div>
-        ) : null}
-
-        {planDocument && planPreview ? (
-          <div className="relative overflow-hidden rounded-lg border border-border/70 bg-muted" data-testid="order-plan-preview">
-            <DetachDocumentButton
-              className="absolute right-2 top-2 z-10 size-8 rounded-lg bg-card"
-              documentId={planDocument.id}
-              title={tx("Программа обследований", "Untersuchungsplan")}
-            />
-            <DocumentPreviewSurface
-              preview={planPreview}
-              title={tx("Программа обследований", "Untersuchungsplan")}
-              className="h-[560px] w-full"
-            />
           </div>
         ) : null}
 
@@ -386,6 +382,32 @@ export function OrderPlanAgreement({
           <p className="text-sm text-muted-foreground">{note}</p>
         ) : null}
       </div>
+
+      <Dialog open={Boolean(planPreview)} onOpenChange={(nextOpen) => !nextOpen && closePlanPreview()}>
+        <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
+          <DialogHeader className="border-b border-border/70 px-5 py-4">
+            <DialogTitle className="truncate text-base">
+              <SectionHeading icon={FileSearch}>{planTitle}</SectionHeading>
+            </DialogTitle>
+            <DialogDescription className="sr-only">{planTitle}</DialogDescription>
+            {planDocument ? (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <DetachDocumentButton
+                  className="size-8 rounded-lg"
+                  documentId={planDocument.id}
+                  title={planTitle}
+                  onDetached={closePlanPreview}
+                />
+              </div>
+            ) : null}
+          </DialogHeader>
+          <div className="min-h-0 flex-1 bg-muted p-3" data-testid="order-plan-preview">
+            {planPreview ? (
+              <DocumentPreviewSurface preview={planPreview} title={planTitle} className="h-full min-h-[560px] w-full" />
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
