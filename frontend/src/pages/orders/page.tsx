@@ -4400,6 +4400,7 @@ function useOrdersPageContent() {
                       ),
                     )
                   }
+                  activeSection={activeOrderSection}
                   onOpenBlocker={(reason) => {
                     if (
                       (isOverageDeclineBlockingReason(reason) ||

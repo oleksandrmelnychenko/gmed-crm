@@ -202,6 +202,8 @@ export type OrderCommandHeaderProps = {
   onAdvancePhase: () => void;
   onOrderStatusChange: (status: OrderStatus) => void;
   onOpenSection: (section: OrderSectionKey, sub?: string) => void;
+  /** The open section: its phase tab is the selected one. */
+  activeSection: OrderSectionKey;
   onOpenBlocker: (reason: string) => void;
   onDocumentsChanged: () => void;
 };
@@ -238,6 +240,7 @@ export function OrderCommandHeader({
   onAdvancePhase,
   onOrderStatusChange,
   onOpenSection,
+  activeSection,
   onOpenBlocker,
   onDocumentsChanged,
 }: OrderCommandHeaderProps) {
@@ -466,7 +469,7 @@ export function OrderCommandHeader({
             className="-mx-4 mt-3 overflow-x-auto overscroll-x-contain border-t border-border/70 [scrollbar-width:thin] max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
           >
             <div className="flex w-max min-w-full justify-center px-3 py-2 max-sm:w-full max-sm:px-2">
-              <div className="t-tabs lead-wizard-step-tabs">
+              <div className="t-tabs lead-wizard-step-tabs" role="tablist">
                 {LIFECYCLE_PHASES.map((phase, index) => {
                   const isCurrent = phase === orderDetail.phase;
                   const isCompleted =
@@ -475,6 +478,7 @@ export function OrderCommandHeader({
                   const isDone = isCompleted && !isCurrent;
                   const blockerCount = isCurrent && currentPhaseBlocked ? orderNextStepReasons.length : 0;
                   const targetSection = PHASE_TARGET_SECTION[phase];
+                  const isSelected = targetSection === activeSection;
                   const PhaseIcon = PHASE_ICONS[phase];
                   const label = phaseLabel(phase);
                   return (
@@ -483,7 +487,8 @@ export function OrderCommandHeader({
                       type="button"
                       data-phase={phase}
                       data-phase-status={isDone ? "done" : isCurrent ? "current" : "pending"}
-                      aria-current={isCurrent ? "step" : undefined}
+                      role="tab"
+                      aria-selected={isSelected}
                       title={label}
                       onClick={() => onOpenSection(targetSection)}
                       className="t-tab lead-wizard-step-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
