@@ -533,41 +533,29 @@ export function OrderPlanningWorkspace({
                   : "border-border/70 bg-muted/15 hover:border-border hover:bg-muted/35",
               )}
             >
-              <div className="flex min-w-0 items-center gap-2.5">
+              {/* One line (owner 2026-12-01): a big orange mono step number, icon,
+                  title and the status chip at the end. */}
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-                    isActive
-                      ? "bg-foreground text-background"
-                      : step.ready
-                        ? "bg-muted text-emerald-600 dark:text-emerald-400"
-                        : "bg-muted text-muted-foreground",
-                  )}
+                  aria-hidden="true"
+                  className="shrink-0 font-mono text-2xl leading-none font-semibold tabular-nums text-[var(--dot,#ed6e2c)]"
                 >
-                  {step.ready && !isActive ? (
-                    <Check aria-hidden className="size-3.5" />
-                  ) : (
-                    step.number
-                  )}
+                  {step.number}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{step.title}</span>
-                  </div>
-                  <StatusChip
-                    tone={step.ready ? "success" : "warning"}
-                    data-testid={`order-planning-step-status-${step.key}`}
-                    className="mt-1 py-0 text-[11px] leading-[18px] [&>svg]:size-3"
-                  >
-                    {step.ready ? (
-                      <Check aria-hidden="true" />
-                    ) : (
-                      <CircleAlert aria-hidden="true" />
-                    )}
-                    <span className="truncate">{step.badge}</span>
-                  </StatusChip>
-                </div>
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate text-xs font-semibold text-foreground">{step.title}</span>
+                <StatusChip
+                  tone={step.ready ? "success" : "warning"}
+                  data-testid={`order-planning-step-status-${step.key}`}
+                  className="ml-auto shrink-0 py-0 text-[11px] leading-[18px] [&>svg]:size-3"
+                >
+                  {step.ready ? (
+                    <Check aria-hidden="true" />
+                  ) : (
+                    <CircleAlert aria-hidden="true" />
+                  )}
+                  <span className="truncate">{step.badge}</span>
+                </StatusChip>
               </div>
             </button>
           );
