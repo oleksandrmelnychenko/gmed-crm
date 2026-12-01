@@ -186,6 +186,7 @@ import {
   orderPrepaymentErrorMessage,
   orderPrepaymentPayload,
 } from "./model/order-prepayment";
+import { OrderPlanningContext } from "./ui/order-planning-context";
 import { OrderPeriodCard, orderPeriodError } from "./ui/order-period-card";
 import { OrderPrepaymentCard } from "./ui/order-prepayment-card";
 import { OrderPrepaymentFields } from "./ui/order-prepayment-fields";
@@ -4754,6 +4755,14 @@ function useOrdersPageContent() {
                   </>
                 ) : null}
 
+                {shouldRenderOrderSection("planning") && orderDetail.planning_preparation ? (
+                  <OrderPlanningContext
+                    patientId={detailPatientId}
+                    dateFrom={orderDetail.date_from}
+                    dateTo={orderDetail.date_to}
+                    lang={lang}
+                  />
+                ) : null}
                 {shouldRenderOrderSection("planning") && orderDetail.planning_preparation ? (
                   <OrderPlanningWorkspace
                     orderDetail={orderDetail}
