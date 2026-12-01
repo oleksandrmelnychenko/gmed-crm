@@ -191,6 +191,69 @@ pub fn append_company_chrome(
     );
 }
 
+/// Invoices (client 2026-12-01): the company chrome with a second footer
+/// column on the right — bank details and tax registration on every page.
+#[allow(clippy::too_many_arguments)]
+pub fn append_company_chrome_with_side_column(
+    ops: &mut Vec<Op>,
+    brand: &PatientPdfBrand,
+    font: &PdfFontHandle,
+    left_mm: f32,
+    right_mm: f32,
+    header_rule_y_mm: f32,
+    footer_rule_y_mm: f32,
+    footer_content_top_mm: f32,
+    side_x_mm: f32,
+    side_lines: &[String],
+) {
+    let orange = rgb(1.0, 0.43, 0.06);
+    rect(
+        ops,
+        left_mm,
+        header_rule_y_mm,
+        right_mm - left_mm,
+        0.25,
+        orange.clone(),
+    );
+    rect(
+        ops,
+        left_mm,
+        footer_rule_y_mm,
+        right_mm - left_mm,
+        0.25,
+        orange,
+    );
+
+    let logo_height_mm = 8.5;
+    ops.extend(crate::pdf_logo::gmed_logo_ops(
+        left_mm,
+        footer_content_top_mm,
+        logo_height_mm,
+        rgb(0.0, 0.0, 0.0),
+    ));
+    let text_x_mm = left_mm + logo_height_mm * crate::pdf_logo::GMED_LOGO_ASPECT + 4.0;
+    let company_width_mm = (side_x_mm - text_x_mm - 3.0).max(30.0);
+    for (index, line) in brand.footer_lines().iter().take(3).enumerate() {
+        text(
+            ops,
+            font,
+            text_x_mm,
+            footer_content_top_mm - 1.7 - index as f32 * 3.35,
+            &truncate_to_approx_width(line, company_width_mm),
+        );
+    }
+    let side_width_mm = (right_mm - side_x_mm).max(30.0);
+    for (index, line) in side_lines.iter().take(3).enumerate() {
+        text(
+            ops,
+            font,
+            side_x_mm,
+            footer_content_top_mm - 1.7 - index as f32 * 3.35,
+            &truncate_to_approx_width(line, side_width_mm),
+        );
+    }
+}
+
 /// Continuation pages retain the company footer without repeating the letterhead.
 pub fn append_company_footer(
     ops: &mut Vec<Op>,

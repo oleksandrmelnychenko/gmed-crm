@@ -164,7 +164,7 @@ export function OrderBasketPanel({
               </Button>
               <Button type="button" className="h-8 rounded-lg px-3" onClick={() => setDialog("outlay")} data-testid="basket-add-outlay">
                 <Plus className="size-4" />
-                Kostenübernahme
+                {tx("Возмещение расходов", "Kostenübernahme")}
               </Button>
             </>
           ) : null}
@@ -253,7 +253,7 @@ function ItemChips({ item, tx, de }: { item: BasketItem; tx: Tx; de: boolean }) 
     <span className="mt-1 flex flex-wrap gap-1">
       {item.is_cost_passthrough ? (
         <StatusChip tone="info" className="text-[10px] leading-4">
-          {outlayKindLabel(item.outlay_kind, de) || "Kostenübernahme"}
+          {outlayKindLabel(item.outlay_kind, de) || (de ? "Kostenübernahme" : "Возмещение расходов")}
         </StatusChip>
       ) : null}
       {!item.patient_billable ? (
@@ -444,7 +444,7 @@ function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; 
         <span>{tx("Брутто", "Brutto")}</span>
       </div>
       <SumRow label={tx("Услуги", "Leistungen")} net={sums.services.net} vat={sums.services.vat} gross={sums.services.gross} money={money} />
-      <SumRow label="Kostenübernahme (0 %)" net={sums.kostenuebernahme.net} vat={sums.kostenuebernahme.vat} gross={sums.kostenuebernahme.gross} money={money} />
+      <SumRow label={tx("Возмещение расходов (0 %)", "Kostenübernahme (0 %)")} net={sums.kostenuebernahme.net} vat={sums.kostenuebernahme.vat} gross={sums.kostenuebernahme.gross} money={money} />
       <SumRow label={`· ${tx("Счёт пациента, оплачен нами", "Rechnung des Patienten, von uns bezahlt")}`} gross={sums.kostenuebernahme_patient_invoice.gross} money={money} muted />
       <SumRow label={`· ${tx("Субподрядчик", "Subunternehmer")}`} gross={sums.kostenuebernahme_subcontractor.gross} money={money} muted />
       <div className="border-t border-border/70">
@@ -922,7 +922,7 @@ function BasketItemDialog({
   const title = editing
     ? tx("Изменить позицию", "Position bearbeiten")
     : outlay
-      ? "Kostenübernahme"
+      ? tx("Возмещение расходов", "Kostenübernahme")
       : tx("Добавить услугу", "Leistung hinzufügen");
 
   return (
@@ -934,7 +934,7 @@ function BasketItemDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           {outlay ? (
             <>
-              <Field htmlFor={ids.description} label={tx("Какой счёт оплачен", "Bezahlte Rechnung")} required className="sm:col-span-2">
+              <Field htmlFor={ids.description} label={tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")} required className="sm:col-span-2">
                 <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
                   onChange={(event) => setDescription(event.target.value)} />
               </Field>

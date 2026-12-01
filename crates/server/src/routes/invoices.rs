@@ -85,6 +85,12 @@ const INVOICE_PDF_HEADER_REFERENCE_Y_MM: f32 = 278.0;
 const INVOICE_PDF_HEADER_RULE_Y_MM: f32 = 274.5;
 const INVOICE_PDF_FOOTER_RULE_Y_MM: f32 = 21.5;
 const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = 18.5;
+/// Bank details and tax registration: the right footer column.
+const INVOICE_PDF_FOOTER_SIDE_X_MM: f32 = 122.0;
+/// Below the footer columns, so the right column has the full width.
+const INVOICE_PDF_PAGE_COUNTER_Y_MM: f32 = 6.5;
+const INVOICE_PDF_HEADER_LOGO_TOP_MM: f32 = 284.0;
+const INVOICE_PDF_HEADER_LOGO_HEIGHT_MM: f32 = 7.0;
 const INVOICE_PDF_CONTENT_WIDTH_MM: f32 =
     INVOICE_PDF_PAGE_WIDTH_MM - INVOICE_PDF_LEFT_MARGIN_MM - INVOICE_PDF_RIGHT_MARGIN_MM;
 const AUTO_DUNNING_CHECK_INTERVAL_SECS: u64 = 60 * 60;
@@ -1008,6 +1014,9 @@ struct InvoicePdfLayout {
     page_label: String,
     regular_font: PdfFontHandle,
     bold_font: PdfFontHandle,
+    /// Right footer column (bank details, tax registration); empty keeps the
+    /// plain company footer.
+    footer_side_lines: Vec<String>,
 }
 
 fn err(status: StatusCode, message: &str) -> axum::response::Response {
@@ -2941,7 +2950,12 @@ impl InvoicePdfLayout {
             page_label,
             regular_font,
             bold_font,
+            footer_side_lines: Vec::new(),
         }
+    }
+
+    fn set_footer_side_lines(&mut self, lines: Vec<String>) {
+        self.footer_side_lines = lines;
     }
 
     fn available_width(&self, indent_mm: f32) -> f32 {
@@ -2968,16 +2982,38 @@ impl InvoicePdfLayout {
             &self.regular_font,
             InvoicePdfColor::Body,
         );
-        append_company_chrome(
-            &mut self.page_ops,
-            &self.brand,
-            &self.regular_font,
+        // The GMED logo heads every page (client 2026-12-01).
+        self.page_ops.extend(crate::pdf_logo::gmed_logo_ops(
             INVOICE_PDF_LEFT_MARGIN_MM,
-            INVOICE_PDF_PAGE_WIDTH_MM - INVOICE_PDF_RIGHT_MARGIN_MM,
-            INVOICE_PDF_HEADER_RULE_Y_MM,
-            INVOICE_PDF_FOOTER_RULE_Y_MM,
-            INVOICE_PDF_FOOTER_CONTENT_TOP_MM,
-        );
+            INVOICE_PDF_HEADER_LOGO_TOP_MM,
+            INVOICE_PDF_HEADER_LOGO_HEIGHT_MM,
+            Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)),
+        ));
+        if self.footer_side_lines.is_empty() {
+            append_company_chrome(
+                &mut self.page_ops,
+                &self.brand,
+                &self.regular_font,
+                INVOICE_PDF_LEFT_MARGIN_MM,
+                INVOICE_PDF_PAGE_WIDTH_MM - INVOICE_PDF_RIGHT_MARGIN_MM,
+                INVOICE_PDF_HEADER_RULE_Y_MM,
+                INVOICE_PDF_FOOTER_RULE_Y_MM,
+                INVOICE_PDF_FOOTER_CONTENT_TOP_MM,
+            );
+        } else {
+            crate::services::patient_pdf_brand::append_company_chrome_with_side_column(
+                &mut self.page_ops,
+                &self.brand,
+                &self.regular_font,
+                INVOICE_PDF_LEFT_MARGIN_MM,
+                INVOICE_PDF_PAGE_WIDTH_MM - INVOICE_PDF_RIGHT_MARGIN_MM,
+                INVOICE_PDF_HEADER_RULE_Y_MM,
+                INVOICE_PDF_FOOTER_RULE_Y_MM,
+                INVOICE_PDF_FOOTER_CONTENT_TOP_MM,
+                INVOICE_PDF_FOOTER_SIDE_X_MM,
+                &self.footer_side_lines,
+            );
+        }
 
         self.pages.push(PdfPage::new(
             Mm(INVOICE_PDF_PAGE_WIDTH_MM),
@@ -3133,7 +3169,7 @@ impl InvoicePdfLayout {
             + row_heights.iter().sum::<f32>()
             + ROW_GAP_MM * (row_heights.len().saturating_sub(1)) as f32;
 
-        self.spacer(4.0);
+        self.spacer(2.5);
         self.ensure_space(card_height_mm);
         let card_top_mm = self.y_mm;
         let card_bottom_mm = card_top_mm - card_height_mm;
@@ -3360,7 +3396,7 @@ impl InvoicePdfLayout {
                 &mut page.ops,
                 &label,
                 label_x_mm,
-                16.8,
+                INVOICE_PDF_PAGE_COUNTER_Y_MM,
                 7.0,
                 &regular_font,
                 InvoicePdfColor::Muted,
@@ -3904,6 +3940,41 @@ fn invoice_pdf_bank_cells(
         }
     }
     cells
+}
+
+/// The right footer column of an invoice (client 2026-12-01): account
+/// holder and bank, IBAN and BIC, the issuer's USt-IdNr. and Steuernummer.
+fn invoice_pdf_footer_side_lines(language: &str, agency: &InvoicePdfAgency) -> Vec<String> {
+    let clean = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let join = |parts: Vec<Option<String>>| {
+        let parts = parts.into_iter().flatten().collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    };
+    let labelled = |key: &str, value: Option<&str>| {
+        clean(value).map(|value| format!("{} {value}", invoice_pdf_label(language, key)))
+    };
+    [
+        join(vec![
+            clean(agency.bank_holder.as_deref()),
+            clean(agency.bank_name.as_deref()),
+        ]),
+        join(vec![
+            labelled("bank_iban", agency.bank_iban.as_deref()),
+            clean(agency.bank_swift.as_deref()).map(|swift| format!("BIC {swift}")),
+        ]),
+        join(vec![
+            labelled("vat_id", agency.vat_id.as_deref()),
+            labelled("tax_number", agency.tax_number.as_deref()),
+        ]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn invoice_pdf_filename(context: &InvoicePdfContext) -> String {
@@ -8050,7 +8121,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
     };
     layout.text_block(
         &recipient_name,
-        10.5,
+        10.0,
         true,
         0.0,
         InvoicePdfColor::Body,
@@ -8074,7 +8145,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             0.0,
         );
     }
-    layout.spacer(6.0);
+    layout.spacer(4.0);
 
     layout.text_block_centered(
         invoice_pdf_type_label(language, &context.invoice_type),
@@ -8086,11 +8157,11 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
     );
     layout.text_block_centered(
         &invoice_pdf_label(language, "invoice_title").to_uppercase(),
-        18.0,
+        16.0,
         true,
         InvoicePdfColor::Body,
         0.0,
-        2.0,
+        0.0,
     );
     if !context.released {
         layout.text_block_centered(
@@ -8247,16 +8318,10 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             quote_number.to_string(),
         ));
     }
-    // The issuer's tax registration is a mandatory invoice item; the e-invoice
-    // XML already carries it from the same settings.
-    for (key, value) in [
-        ("vat_id", context.agency.vat_id.as_deref()),
-        ("tax_number", context.agency.tax_number.as_deref()),
-    ] {
-        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
-            meta_cells.push((invoice_pdf_label(language, key), value.to_string()));
-        }
-    }
+    // The issuer's tax registration (a mandatory invoice item) and the bank
+    // details are printed in the footer of every page (client 2026-12-01);
+    // the e-invoice XML carries them from the same settings.
+    layout.set_footer_side_lines(invoice_pdf_footer_side_lines(language, &context.agency));
     layout.meta_grid(&meta_cells);
 
     layout.text_block(
@@ -8549,38 +8614,6 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             3.0,
             0.0,
         );
-    }
-
-    let bank_cells = invoice_pdf_bank_cells(language, &context.agency);
-    if !bank_cells.is_empty() {
-        layout.ensure_space(invoice_pdf_heading_with_rows_height_mm(
-            13.0,
-            6.0,
-            bank_cells.len(),
-        ));
-        layout.text_block(
-            invoice_pdf_label(language, "payment_details"),
-            13.0,
-            true,
-            0.0,
-            InvoicePdfColor::Body,
-            6.0,
-            0.0,
-        );
-        // Payment identifiers must be printed in full; the compact metadata
-        // grid truncates long values such as an IBAN.
-        for (label, value) in &bank_cells {
-            layout.table_row(
-                &[
-                    (label, 40.0, InvoicePdfCellAlign::Left),
-                    (value, 134.0, InvoicePdfCellAlign::Left),
-                ],
-                false,
-                false,
-                false,
-            );
-        }
-        layout.spacer(6.0);
     }
 
     if let Some(url) = context.pay_link_url.as_deref() {
@@ -20191,10 +20224,10 @@ mod tests {
     }
 
     #[test]
-    fn payment_details_are_never_split_across_pages() {
-        // A walkthrough invoice printed Kontoinhaber/Bank/SWIFT on page 1 and
-        // the IBAN alone on page 2. Whatever the number of lines, the IBAN
-        // stays on the page of the payment details heading.
+    fn every_page_footer_carries_the_bank_details_and_tax_number() {
+        // Client 2026-12-01: bank details and the tax number sit in the footer
+        // of every page (a walkthrough invoice once printed the IBAN alone on
+        // page 2, away from the rest of the payment details).
         let mut context = sample_context();
         context.language = "de".to_string();
         let line = serde_json::json!({
@@ -20210,14 +20243,17 @@ mod tests {
                 ]));
             let bytes = build_invoice_pdf(&context).unwrap();
             let pages = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap();
-            let iban_page = pages
-                .iter()
-                .find(|page| page.contains("IBAN"))
-                .unwrap_or_else(|| panic!("no IBAN with {count} lines"));
-            assert!(
-                iban_page.contains("Zahlungsdaten") && iban_page.contains("Kontoinhaber"),
-                "{count} lines split the payment details: {iban_page}"
-            );
+            for (index, page) in pages.iter().enumerate() {
+                let compact: String = page.split_whitespace().collect();
+                assert!(
+                    compact.contains("IBANDE02120300000000202051")
+                        && compact.contains("BICTESTDEFF")
+                        && compact.contains("Steuernummer143/999/00001")
+                        && compact.contains("GMED·TestBank"),
+                    "page {} of {count} lines lacks the footer details: {page}",
+                    index + 1
+                );
+            }
         }
     }
 
