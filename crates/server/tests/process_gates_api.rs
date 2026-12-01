@@ -2105,14 +2105,18 @@ async fn execution_flow_blocks_closure_until_arrival_scope_and_checklists_are_cl
         Some(json!({ "phase": "closure" })),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // A completed visit is the evidence of arrival (b07d9010a, evidence-based
+    // execution gates): arrival no longer blocks, the open services and the
+    // execution checklist still do.
+    let reasons = body["blocking_reasons"].as_array().unwrap();
     assert!(
-        body["blocking_reasons"]
-            .as_array()
-            .unwrap()
+        !reasons
             .iter()
-            .any(|item| item.as_str().unwrap_or_default().contains("arrival"))
+            .any(|item| item.as_str().unwrap_or_default().contains("arrival")),
+        "{body}"
     );
+    assert!(!reasons.is_empty(), "{body}");
 
     // Planning required both services, so the untouched execution row must not
     // read as "not_required" while the gate still waits for them.
