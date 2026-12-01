@@ -12296,6 +12296,13 @@ async fn interpreter_hours_beyond_order_lines(
                      AND ol.status IN ('delivered', 'approved', 'invoiced')
                      AND ol.source_medical_appointment_id IS NULL
                      AND (ol.source_interpreter_report_id IS NOT NULL
+                          -- The rest of a report line Billing split (basket,
+                          -- 2026-12-01) still carries that report's hours.
+                          OR EXISTS (
+                              SELECT 1 FROM order_leistungen split_parent
+                              WHERE split_parent.id = ol.split_from_leistung_id
+                                AND split_parent.source_interpreter_report_id IS NOT NULL
+                          )
                           OR (ol.status = 'invoiced'
                               AND ol.delivered_at IS NULL
                               AND ol.approved_at IS NULL))

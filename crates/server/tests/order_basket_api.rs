@@ -316,7 +316,7 @@ impl Case {
     }
 }
 
-fn item<'a>(basket: &'a Value, id: Uuid) -> &'a Value {
+fn item(basket: &Value, id: Uuid) -> &Value {
     basket["items"]
         .as_array()
         .unwrap()
@@ -940,10 +940,12 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
     // The planned line is cancelled so the report adds its own line.
     sqlx::query(
         r#"UPDATE order_leistungen
-           SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Testfall'
+           SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
+               cancellation_reason = 'Testfall'
            WHERE id = $1"#,
     )
     .bind(case.planned_id)
+    .bind(case.ctx.admin_id)
     .execute(&case.ctx.pool)
     .await
     .unwrap();
@@ -1032,4 +1034,207 @@ async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync()
             .await
             .unwrap();
     assert_eq!(report_hours, Decimal::ONE, "the report itself is untouched");
+}
+
+impl Case {
+    /// A visit of yesterday with the booked interpreter, reported with
+    /// `hours` and approved; the planned hours are cancelled first so the
+    /// report gets its own line. Returns the visit and the report's line.
+    async fn reported_line(&self, hours: f64, days_back: i64) -> (Uuid, Uuid) {
+        sqlx::query(
+            r#"UPDATE order_leistungen
+               SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
+                   cancellation_reason = 'Testfall'
+               WHERE id = $1 AND status <> 'cancelled'"#,
+        )
+        .bind(self.planned_id)
+        .bind(self.ctx.admin_id)
+        .execute(&self.ctx.pool)
+        .await
+        .unwrap();
+        let appointment_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO appointments (
+                    patient_id, appointment_type, title, date, time_start, time_end, status,
+                    created_by, order_id, interpreter_id, interpreter_response
+               ) VALUES ($1, 'internal', 'Visite', $2, '08:00'::time, '13:00'::time, 'confirmed',
+                         $3, $4, $5, 'accepted')
+               RETURNING id"#,
+        )
+        .bind(self.patient_id)
+        .bind(today() - chrono::Duration::days(days_back))
+        .bind(self.ctx.admin_id)
+        .bind(self.order_id)
+        .bind(self.interpreter_id)
+        .fetch_one(&self.ctx.pool)
+        .await
+        .unwrap();
+        let (status, body) = call(
+            &self.ctx.app,
+            "POST",
+            &format!("/api/v1/appointments/{appointment_id}/report"),
+            &self.interpreter,
+            Some(json!({ "hours": hours, "report_text": "Synthetischer Bericht" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body:?}");
+        let (status, body) = call(
+            &self.ctx.app,
+            "POST",
+            &format!("/api/v1/appointments/{appointment_id}/report/approve"),
+            &self.ceo,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        let line: Uuid = sqlx::query_scalar(
+            r#"SELECT line.id FROM order_leistungen line
+               JOIN interpreter_reports report ON report.id = line.source_interpreter_report_id
+               WHERE report.appointment_id = $1"#,
+        )
+        .bind(appointment_id)
+        .fetch_one(&self.ctx.pool)
+        .await
+        .unwrap();
+        (appointment_id, line)
+    }
+
+    async fn split(&self, line: Uuid, body: Value) -> (StatusCode, Value) {
+        call(
+            &self.ctx.app,
+            "POST",
+            &format!("/api/v1/orders/{}/basket/{line}/split", self.order_id),
+            &self.billing,
+            Some(body),
+        )
+        .await
+    }
+}
+
+/// Client 17:32: 5 h reported and paid, 4 h invoiced. The item keeps 4 h,
+/// the rest of 1 h stays open; the report keeps its 5 h and the report sync
+/// adds nothing.
+#[tokio::test]
+async fn billing_part_of_reported_hours_splits_the_item_and_keeps_the_report() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (appointment_id, line) = case.reported_line(5.0, 1).await;
+
+    let (status, body) = case.split(line, json!({ "quantity": 6 })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    assert_eq!(body["error"], "basket_quantity_above_delivered");
+
+    let (status, split) = case
+        .split(line, json!({ "quantity": "4", "remainder": "open" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{split:?}");
+    let rest = Uuid::parse_str(split["remainder_id"].as_str().unwrap()).unwrap();
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(money(&item(&basket, line)["quantity"]), dec("4"));
+    let rest_item = item(&basket, rest);
+    assert_eq!(money(&rest_item["quantity"]), dec("1"));
+    assert_eq!(rest_item["patient_billable"], true);
+    assert_eq!(rest_item["service_date"], days_ago(1));
+    assert_eq!(rest_item["performed_by"], case.interpreter_id.to_string());
+
+    // The invoice takes the 4 h; more than delivered is refused there too.
+    let invoice = |quantity: &str| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": line, "quantity": quantity }],
+        })
+    };
+    let path = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.billing,
+        Some(invoice("5")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    let (status, created) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.billing,
+        Some(invoice("4")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+
+    // The rest is recorded as not billed afterwards.
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            rest,
+            json!({ "patient_billable": false, "not_billable_reason": "unbrauchbar" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    // The report and the report sync are untouched: no billable twin.
+    gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&case.ctx.state)
+        .await
+        .unwrap();
+    let lines: Vec<(Uuid, Decimal, bool)> = sqlx::query_as(
+        r#"SELECT id, quantity, patient_billable FROM order_leistungen
+           WHERE order_id = $1 AND status <> 'cancelled' ORDER BY created_at, id"#,
+    )
+    .bind(case.order_id)
+    .fetch_all(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(lines, vec![(line, dec("4"), true), (rest, dec("1"), false)]);
+    let hours: Decimal =
+        sqlx::query_scalar("SELECT hours FROM interpreter_reports WHERE appointment_id = $1")
+            .bind(appointment_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(hours, dec("5"));
+
+    // A second report on the order adds only its own hours.
+    let (_, second) = case.reported_line(2.0, 2).await;
+    let second_quantity: Decimal =
+        sqlx::query_scalar("SELECT quantity FROM order_leistungen WHERE id = $1")
+            .bind(second)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(second_quantity, dec("2"));
+}
+
+#[tokio::test]
+async fn the_rest_of_a_split_can_be_recorded_as_not_billed_at_once() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (_, line) = case.reported_line(5.0, 1).await;
+    let (status, split) = case
+        .split(
+            line,
+            json!({
+                "quantity": 4,
+                "remainder": "not_billable",
+                "not_billable_reason": "Stunde unbrauchbar",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{split:?}");
+    let rest = Uuid::parse_str(split["remainder_id"].as_str().unwrap()).unwrap();
+    let basket = case.basket(&case.billing).await;
+    let rest_item = item(&basket, rest);
+    assert_eq!(rest_item["patient_billable"], false);
+    assert_eq!(rest_item["not_billable_reason"], "Stunde unbrauchbar");
+    assert_eq!(
+        money(&basket["sums"]["internal"]["net"]),
+        money(&rest_item["net"])
+    );
 }

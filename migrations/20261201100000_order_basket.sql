@@ -221,3 +221,83 @@ AS $$
     WHERE service.order_id = target_order_id
       AND service.status <> 'cancelled'
 $$;
+
+-- Partial billing (client 17:32): the interpreter reported and is paid 5 h,
+-- the patient is invoiced 4 h. Billing splits the item: the line keeps the
+-- billed quantity, the rest becomes a line of its own that stays open or is
+-- recorded as not billed. The rest names the line it was split from (the
+-- report link is unique per report and stays on the billed line), so the
+-- hours of the report are counted once: on both lines together.
+ALTER TABLE order_leistungen
+    ADD COLUMN IF NOT EXISTS split_from_leistung_id UUID REFERENCES order_leistungen(id);
+
+COMMENT ON COLUMN order_leistungen.split_from_leistung_id IS
+    'The line this one was split from when Billing invoiced only part of a delivered quantity (the rest; root line of the split).';
+
+CREATE INDEX IF NOT EXISTS idx_order_leistungen_split_from
+    ON order_leistungen(split_from_leistung_id)
+    WHERE split_from_leistung_id IS NOT NULL;
+
+-- 20261129100000 with the rest of a split report line counted as the
+-- report's own line.
+CREATE OR REPLACE FUNCTION order_prepaid_interpreter_hours(target_order_id UUID)
+RETURNS TABLE (service_id UUID, reported_quantity NUMERIC, reported_days JSONB)
+LANGUAGE sql
+STABLE
+AS $$
+    WITH reports AS (
+        SELECT report.id,
+               visit.date,
+               report.hours - COALESCE((
+                   SELECT SUM(own_line.quantity)
+                   FROM order_leistungen own_line
+                   LEFT JOIN order_leistungen split_parent
+                          ON split_parent.id = own_line.split_from_leistung_id
+                   WHERE (own_line.source_interpreter_report_id = report.id
+                          OR split_parent.source_interpreter_report_id = report.id)
+                     AND own_line.status IN ('delivered', 'approved', 'invoiced')
+                     AND (own_line.delivered_at IS NOT NULL OR own_line.approved_at IS NOT NULL)
+               ), 0) AS hours
+        FROM interpreter_reports report
+        JOIN appointments visit ON visit.id = report.appointment_id
+        WHERE visit.order_id = target_order_id
+          AND report.approval_status = 'approved'
+          AND report.billing_reversed_at IS NULL
+    ),
+    covered AS (
+        SELECT id, date, hours FROM reports WHERE hours > 0
+    ),
+    blocks AS (
+        SELECT service.id,
+               service.quantity,
+               COALESCE(SUM(service.quantity) OVER (
+                   ORDER BY service.created_at, service.id
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+               ), 0) AS quantity_before
+        FROM order_leistungen service
+        LEFT JOIN agency_service_catalog catalog ON catalog.id = service.agency_service_id
+        WHERE service.order_id = target_order_id
+          AND service.status = 'invoiced'
+          AND service.delivered_at IS NULL
+          AND service.approved_at IS NULL
+          AND service.source_medical_appointment_id IS NULL
+          AND COALESCE(service.agency_service_key_snapshot, catalog.service_key) = 'interpreter_hours'
+    )
+    SELECT blocks.id,
+           LEAST(
+               blocks.quantity,
+               GREATEST(COALESCE((SELECT SUM(hours) FROM covered), 0) - blocks.quantity_before, 0)
+           ),
+           COALESCE((
+               SELECT jsonb_agg(
+                          jsonb_build_object('date', covered.date, 'hours', covered.hours)
+                          ORDER BY covered.date, covered.id
+                      )
+               FROM covered
+           ), '[]'::jsonb)
+    FROM blocks
+    WHERE EXISTS (SELECT 1 FROM reports)
+$$;
+
+COMMENT ON FUNCTION order_prepaid_interpreter_hours(UUID) IS
+    'Interpreter hours invoiced ahead of delivery with the hours and days the approved reports carry.';

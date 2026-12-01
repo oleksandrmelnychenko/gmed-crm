@@ -83,6 +83,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(basket::update_basket_item).delete(basket::delete_basket_item),
         )
         .route(
+            "/orders/{order_id}/basket/{leistung_id}/split",
+            post(basket::split_basket_item),
+        )
+        .route(
             "/orders/{order_id}/leistungen/sync-lead-wizard",
             post(sync_lead_wizard_leistungen),
         )

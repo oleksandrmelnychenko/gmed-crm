@@ -693,6 +693,16 @@ pub(super) fn append_order_service_lines(
                 json!({ "order_leistung_id": selection.order_leistung_id }),
             ));
         };
+        // Never more than was delivered (client 2026-12-01); less is billed
+        // by splitting the item in the basket first.
+        if quantity > extra.fact.quantity.round_commercial(2) {
+            return Err(super::coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "order_service_quantity_above_delivered",
+                "The billed quantity is above the delivered quantity",
+                json!({ "order_leistung_id": extra.fact.id }),
+            ));
+        }
         // An interim bills a service outside the estimate whole: a part would
         // leave the rest unbillable (the service counts as billed).
         if invoice_type == "interim" && quantity != extra.fact.quantity.round_commercial(2) {

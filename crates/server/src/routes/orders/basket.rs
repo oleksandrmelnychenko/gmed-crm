@@ -166,6 +166,21 @@ pub(super) struct DeleteBasketItemRequest {
     reason: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub(super) struct SplitBasketItemRequest {
+    /// The quantity the patient is invoiced for; the item keeps it.
+    quantity: Value,
+    /// The rest: `open` (default) stays in the basket, `not_billable` is
+    /// recorded as not billed to the patient.
+    #[serde(default)]
+    remainder: Option<String>,
+    #[serde(default)]
+    not_billable_reason: Option<String>,
+}
+
+/// Error code: more than the delivered quantity was to be billed.
+pub(crate) const BASKET_QUANTITY_ABOVE_DELIVERED: &str = "basket_quantity_above_delivered";
+
 /// Roles that fill and review the basket. Concierge keeps its receipt flow.
 fn require_basket_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
     auth.require_any_role(&[Role::PatientManager, Role::Billing])
@@ -458,10 +473,37 @@ pub(super) async fn list_basket(
         }));
     }
     let total_gross = (services.gross + outlays.gross).round_cents();
+    // The staff the «Ausgeführt von» picker offers, for those who fill the
+    // basket.
+    let staff = if require_basket_role(&auth).is_ok() {
+        match sqlx::query(
+            r#"SELECT id, name, role FROM users
+               WHERE is_active AND role <> 'patient'
+               ORDER BY name, id"#,
+        )
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(rows) => rows
+                .iter()
+                .map(|row| {
+                    json!({
+                        "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                        "name": row.try_get::<String, _>("name").unwrap_or_default(),
+                        "role": row.try_get::<String, _>("role").unwrap_or_default(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+            Err(error) => return failed(error, "list basket performers"),
+        }
+    } else {
+        Vec::new()
+    };
     Json(json!({
         "order_id": order_id,
         "currency": currency,
         "items": items,
+        "staff": staff,
         "sums": {
             "services": services.json(),
             "kostenuebernahme": outlays.json(),
@@ -1746,6 +1788,186 @@ pub(super) async fn delete_basket_item(
     )
     .await;
     Json(json!({ "id": line_id, "status": "cancelled" })).into_response()
+}
+
+/// `POST /orders/{id}/basket/{lid}/split`: the patient is invoiced only part
+/// of a delivered quantity (client 2026-12-01: 5 h reported and paid, 4 h
+/// billed). The item keeps the billed quantity; the rest becomes an item of
+/// its own on the same service, day and performer, open or recorded as not
+/// billed. The interpreter report and its pay data stay untouched: the rest
+/// names the line it was split from, so the report's hours count once.
+pub(super) async fn split_basket_item(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((order_id, line_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<SplitBasketItemRequest>, JsonRejection>,
+) -> axum::response::Response {
+    if let Err(response) = require_basket_role(&auth) {
+        return response;
+    }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
+    let billed = match decimal_input(Some(&body.quantity), "quantity") {
+        Ok(Some(value)) if value > Decimal::ZERO => value.round_commercial(4),
+        Ok(_) => return unprocessable("The billed quantity must be greater than zero"),
+        Err(message) => return unprocessable(&message),
+    };
+    let remainder_billable = match body.remainder.as_deref().map(str::trim) {
+        None | Some("") | Some("open") => true,
+        Some("not_billable") => false,
+        Some(_) => return unprocessable("remainder must be open or not_billable"),
+    };
+    let reason = if remainder_billable {
+        None
+    } else {
+        match note_input(body.not_billable_reason.as_deref(), "not_billable_reason") {
+            Ok(value) => value,
+            Err(message) => return unprocessable(&message),
+        }
+    };
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
+        return response;
+    }
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, "begin basket split"),
+    };
+    let terms_before = match client_terms::lock_before(&mut tx, order_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "lock order terms for a basket split"),
+    };
+    let current = match lock_line(&mut tx, order_id, line_id).await {
+        Ok(line) => line,
+        Err(response) => return response,
+    };
+    if let Err(response) = ensure_open(&current) {
+        return response;
+    }
+    if !current.patient_billable {
+        return err(
+            StatusCode::CONFLICT,
+            "The item is recorded as not billed to the patient",
+        );
+    }
+    if current.pass_through {
+        return unprocessable("A Kostenübernahme is billed at its amount, not in parts");
+    }
+    if billed > current.quantity {
+        return coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            BASKET_QUANTITY_ABOVE_DELIVERED,
+            "The billed quantity is above the delivered quantity",
+        );
+    }
+    if billed == current.quantity {
+        return Json(json!({ "id": line_id, "remainder_id": null })).into_response();
+    }
+    let rest = current.quantity - billed;
+    if let Err(error) = sqlx::query("UPDATE order_leistungen SET quantity = $2 WHERE id = $1")
+        .bind(line_id)
+        .bind(billed)
+        .execute(&mut *tx)
+        .await
+    {
+        return failed(error, "reduce basket item to the billed quantity");
+    }
+    // The rest: the same service, terms, day (the visit's day for a report or
+    // visit line), performer and basket marker; no report or visit link of
+    // its own (those stay unique on the billed line).
+    let remainder = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, agency_service_id, agency_service_price_version_id,
+               description, quantity, unit_price, currency, vat_rate, discount_percent,
+               is_cost_passthrough, tax_profile_id, vat_source, provider_id, doctor_id, notes,
+               status, delivered_at, approved_at, approved_by,
+               service_date, service_date_to, invoice_note, basket_added_by, basket_added_at,
+               performed_by, patient_billable, not_billable_reason, split_from_leistung_id
+           )
+           SELECT parent.order_id, parent.patient_id, parent.agency_service_id,
+                  parent.agency_service_price_version_id, parent.description, $2,
+                  parent.unit_price, parent.currency, parent.vat_rate, parent.discount_percent,
+                  false, parent.tax_profile_id, parent.vat_source, parent.provider_id,
+                  parent.doctor_id, parent.notes,
+                  parent.status, COALESCE(parent.delivered_at, now()), parent.approved_at,
+                  parent.approved_by,
+                  COALESCE(
+                      parent.service_date,
+                      (SELECT visit.date FROM interpreter_reports report
+                         JOIN appointments visit ON visit.id = report.appointment_id
+                        WHERE report.id = parent.source_interpreter_report_id),
+                      (SELECT visit.date FROM appointments visit
+                        WHERE visit.id = parent.source_medical_appointment_id),
+                      (parent.delivered_at AT TIME ZONE 'Europe/Berlin')::date
+                  ),
+                  parent.service_date_to, parent.invoice_note, parent.basket_added_by,
+                  parent.basket_added_at, parent.performed_by, $3, $4,
+                  COALESCE(parent.split_from_leistung_id, parent.id)
+           FROM order_leistungen parent
+           WHERE parent.id = $1
+           RETURNING id"#,
+    )
+    .bind(line_id)
+    .bind(rest)
+    .bind(remainder_billable)
+    .bind(reason.as_deref())
+    .fetch_one(&mut *tx)
+    .await;
+    let remainder_id = match remainder {
+        Ok(id) => id,
+        Err(error) => return failed(error, "insert the rest of a split basket item"),
+    };
+    if let Err(error) = super::sync_order_total_estimated(&mut tx, order_id).await {
+        return failed(error, "sync order total after a basket split");
+    }
+    if let Err(error) = client_terms::keep_signature_for_actual(
+        &mut tx,
+        order_id,
+        &terms_before,
+        Some(auth.user_id),
+        line_id,
+        "keep_order_client_signature_on_basket_item",
+    )
+    .await
+    {
+        return failed(error, "keep the order signature for a basket split");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "split_order_basket_item",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(line_id),
+            json!({
+                "order_id": order_id,
+                "previous_quantity": current.quantity.to_string(),
+                "billed_quantity": billed.to_string(),
+                "remainder_id": remainder_id,
+                "remainder_quantity": rest.to_string(),
+                "remainder_patient_billable": remainder_billable,
+                "remainder_not_billable_reason": reason,
+            }),
+        ),
+    )
+    .await
+    {
+        return failed(error, "audit basket split");
+    }
+    if let Err(error) = tx.commit().await {
+        return failed(error, "commit basket split");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.updated",
+        order_id,
+        json!({ "action": "split_order_basket_item", "leistung_id": line_id }),
+    )
+    .await;
+    Json(json!({ "id": line_id, "remainder_id": remainder_id })).into_response()
 }
 
 #[cfg(test)]
