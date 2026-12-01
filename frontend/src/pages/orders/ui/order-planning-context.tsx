@@ -67,7 +67,7 @@ export function OrderPlanningContext({
         <CalendarDays aria-hidden="true" className="size-4 shrink-0" />
         <span className="text-sm font-semibold">{tx("Период программы", "Programmzeitraum")}</span>
         <HeadingMarker />
-        <span className="text-sm tabular-nums">{period}</span>
+        <span className="font-mono text-sm tabular-nums">{period}</span>
       </div>
 
       {profile ? (
