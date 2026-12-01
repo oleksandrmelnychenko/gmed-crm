@@ -63,7 +63,8 @@ type OrderInterpretersByDayProps = {
 };
 
 type DaySheet = {
-  date: string;
+  key: string;
+  date: string | null;
   selected: string[];
   interpreterId: string;
 };
@@ -174,7 +175,7 @@ export function OrderInterpretersByDay({
   useEffect(() => {
     onEmptyChange?.(noDays);
   }, [noDays, onEmptyChange]);
-  const sheetDay = sheet ? days.find((day) => day.date === sheet.date) ?? null : null;
+  const sheetDay = sheet ? days.find((day) => day.key === sheet.key) ?? null : null;
   const selectedDayAppointments = useMemo(
     () =>
       sheetDay && sheet
@@ -287,7 +288,8 @@ export function OrderInterpretersByDay({
         appointment.interpreter_response !== "declined",
     );
     setSheet({
-      date: day.date ?? "",
+      key: day.key,
+      date: day.date,
       selected: defaultDaySelection(day),
       interpreterId: booked?.interpreter_id ?? "",
     });
@@ -607,6 +609,7 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                 && (appointment.interpreter_response == null
                   || appointment.interpreter_response === "pending"
                   || appointment.interpreter_response === "discussion_requested");
+              const timeLabel = plannedTimeLabel(appointment);
               return (
                 <li
                   key={appointment.id}
@@ -614,7 +617,7 @@ export function InterpreterDaysTable({ days, lang, locked, onAssignDay, onAnswer
                   className="grid min-w-0 grid-cols-1 items-start gap-2 px-3 py-2.5 text-sm @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]"
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words">
-                    <PortalDateChip icon={Clock3}>{plannedTimeLabel(appointment)}</PortalDateChip>
+                    {timeLabel ? <PortalDateChip icon={Clock3}>{timeLabel}</PortalDateChip> : null}
                     <span className="font-medium text-foreground">
                       {appointment.title}
                     </span>

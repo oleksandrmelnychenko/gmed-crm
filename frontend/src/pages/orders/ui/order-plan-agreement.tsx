@@ -8,6 +8,7 @@ import { StaffLink } from "@/components/staff-link";
 import { Banner, StatusBadge } from "@/components/ui-shell";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { Button } from "@/components/ui/button";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import {
   createDocumentPreviewObjectUrl,
@@ -121,7 +122,8 @@ export function OrderPlanAgreement({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [planDocument, setPlanDocument] = useState<DocumentItem | null>(null);
   const [noteDraft, setNoteDraft] = useState(note ?? "");
-  const [busy, setBusy] = useState<"pdf" | "step" | null>(null);
+  const [busy, setBusy] = useState<"pdf" | "step" | "note" | null>(null);
+  const [confirmRevertFinalized, setConfirmRevertFinalized] = useState(false);
   // Set synchronously: a double click must not record a step twice before
   // the disabled buttons render.
   const busyRef = useRef(false);
@@ -153,6 +155,21 @@ export function OrderPlanAgreement({
   // The plan PDF opens in the preview popup from the eye (owner 2026-12-01).
   const [planPreview, setPlanPreview] = useState<DocumentPreviewObjectUrl | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const mountedRef = useRef(true);
+  const planPreviewRef = useRef<DocumentPreviewObjectUrl | null>(null);
+  planPreviewRef.current = planPreview;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (planPreviewRef.current) {
+        revokeDocumentPreviewObjectUrl(planPreviewRef.current.url);
+        planPreviewRef.current = null;
+      }
+    };
+  }, []);
+
   const closePlanPreview = () => {
     setPlanPreview((current) => {
       if (current) revokeDocumentPreviewObjectUrl(current.url);
@@ -164,11 +181,23 @@ export function OrderPlanAgreement({
     setPreviewLoading(true);
     setError(null);
     try {
-      setPlanPreview(await createDocumentPreviewObjectUrl(planDocument.id));
+      const preview = await createDocumentPreviewObjectUrl(planDocument.id);
+      if (!mountedRef.current) {
+        revokeDocumentPreviewObjectUrl(preview.url);
+        return;
+      }
+      setPlanPreview((current) => {
+        if (current) revokeDocumentPreviewObjectUrl(current.url);
+        return preview;
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (mountedRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      setPreviewLoading(false);
+      if (mountedRef.current) {
+        setPreviewLoading(false);
+      }
     }
   };
   const planTitle = tx("Программа обследований", "Untersuchungsplan");
@@ -226,6 +255,27 @@ export function OrderPlanAgreement({
     }
   };
 
+  const pendingNote = planNotePayload(noteDraft, note);
+  const noteDirty = pendingNote !== undefined;
+
+  const saveNote = async () => {
+    if (busyRef.current || pendingNote === undefined) return;
+    busyRef.current = true;
+    setBusy("note");
+    setError(null);
+    try {
+      await updateOrderPlanningPreparation(orderId, {
+        treatment_plan_note: pendingNote,
+      });
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
   const recordStep = async (next: TreatmentPlanStatus) => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -244,6 +294,14 @@ export function OrderPlanAgreement({
       busyRef.current = false;
       setBusy(null);
     }
+  };
+
+  const handleStep = (next: TreatmentPlanStatus) => {
+    if (status === "finalized" && next === "correction_requested") {
+      setConfirmRevertFinalized(true);
+      return;
+    }
+    void recordStep(next);
   };
 
   const { pdfStale, statusStale } = planChangedSince({
@@ -370,11 +428,25 @@ export function OrderPlanAgreement({
               />
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {noteDirty ? (
+                <Button
+                  type="button"
+                  data-testid="order-plan-save-note"
+                  disabled={busy !== null}
+                  onClick={() => void saveNote()}
+                  variant="outline"
+                  size="sm"
+                  className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
+                >
+                  {busy === "note" ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+                  {tx("Сохранить заметку", "Notiz speichern")}
+                </Button>
+              ) : null}
               <PlanAgreementSteps
                 status={status}
                 lang={lang}
                 busy={busy !== null}
-                onStep={(next) => void recordStep(next)}
+                onStep={handleStep}
               />
               {busy === "step" ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" /> : null}
             </div>
@@ -383,6 +455,23 @@ export function OrderPlanAgreement({
           <p className="text-sm text-muted-foreground">{note}</p>
         ) : null}
       </div>
+
+      <DirtyDismissConfirmDialog
+        open={confirmRevertFinalized}
+        title={tx("Снять финализацию плана?", "Plan-Finalisierung zurücksetzen?")}
+        message={tx(
+          "Статус плана изменится с «Финализировано» на «Запрошена корректировка». Заказ снова потребует согласования плана.",
+          "Der Planstatus ändert sich von „Finalisiert“ auf „Korrektur angefragt“. Der Plan muss danach erneut abgestimmt werden.",
+        )}
+        cancelLabel={tx("Отмена", "Abbrechen")}
+        confirmLabel={tx("Запросить корректировку", "Korrektur anfragen")}
+        confirmDisabled={busy !== null}
+        onCancel={() => setConfirmRevertFinalized(false)}
+        onConfirm={() => {
+          setConfirmRevertFinalized(false);
+          void recordStep("correction_requested");
+        }}
+      />
 
       <Dialog open={Boolean(planPreview)} onOpenChange={(nextOpen) => !nextOpen && closePlanPreview()}>
         <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">

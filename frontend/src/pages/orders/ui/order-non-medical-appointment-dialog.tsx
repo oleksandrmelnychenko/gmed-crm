@@ -80,6 +80,7 @@ type OrderNonMedicalAppointmentDialogProps = {
   patientId: string;
   seed: NonMedicalAppointmentSeed | null;
   lang: string;
+  canCreateCalendarSlot?: boolean;
   onClose: () => void;
   onCreated: (notice: string) => void;
 };
@@ -104,6 +105,7 @@ export function OrderNonMedicalAppointmentDialog({
   patientId,
   seed,
   lang,
+  canCreateCalendarSlot = true,
   onClose,
   onCreated,
 }: OrderNonMedicalAppointmentDialogProps) {
@@ -142,6 +144,8 @@ export function OrderNonMedicalAppointmentDialog({
   const [conciergeStaff, setConciergeStaff] = useState<ConciergeStaffOption[]>([]);
   const [conflictLines, setConflictLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+  const [createdAppointmentId, setCreatedAppointmentId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const busyRef = useRef(false);
   const endAutofill = useAppointmentEndAutofill();
@@ -155,18 +159,51 @@ export function OrderNonMedicalAppointmentDialog({
   const editId = seed?.appointmentId ?? "";
   // The visit being changed, as stored; null while creating or loading.
   const [editing, setEditing] = useState<AppointmentDetail | null>(null);
-  const isConcierge = !editId && mode === "concierge";
-  const createsCalendarSlot = !isConcierge || !withoutCalendarSlot;
+  const isConcierge = !editId && (!canCreateCalendarSlot || mode === "concierge");
+  const effectiveWithoutCalendarSlot = !canCreateCalendarSlot || withoutCalendarSlot;
+  const createsCalendarSlot = !isConcierge || !effectiveWithoutCalendarSlot;
+  const controlsDisabled = busy || loadingEdit;
   const canWaiveBilling = user?.role === "ceo" || user?.role === "patient_manager";
   const effectiveBillingStatus: ConciergeBillingChoice = canWaiveBilling ? billingStatus : "draft";
 
   useEffect(() => {
+    if (!open) return;
+    const nextDate = seedDate || appDateKey(new Date());
+    const nextStart = seedTimeStart;
+    const nextEnd = nextStart
+      ? (addAppointmentDuration(nextStart, DEFAULT_APPOINTMENT_DURATION_MINUTES)?.timeEnd ?? "")
+      : "";
+    setMode(canCreateCalendarSlot ? seedMode : "concierge");
+    setTitle("");
+    setDate(nextDate);
+    setEndDate("");
+    setTimeStart(nextStart);
+    setTimeEnd(nextEnd);
+    setProviderId("");
+    setInterpreterId("");
+    setLocation("");
+    setLocationTouched(false);
+    setNotes("");
+    setServiceKind("transfer");
+    setAssignedConciergeId("");
+    setBillingStatus("draft");
+    setCostEstimate("");
+    setWithoutCalendarSlot(!canCreateCalendarSlot);
+    setCreatedAppointmentId(null);
+    setConflictLines([]);
+    setError("");
+    resetEndDateRefusalRef.current();
+  }, [open, orderId, patientId, seedMode, seedDate, seedTimeStart, editId, canCreateCalendarSlot]);
+
+  useEffect(() => {
     if (!open || !editId) {
       setEditing(null);
+      setLoadingEdit(false);
       return;
     }
     let cancelled = false;
     setEditing(null);
+    setLoadingEdit(true);
     apiFetch<AppointmentDetail>(`/appointments/${encodeURIComponent(editId)}`, { forceFresh: true })
       .then((detail) => {
         if (cancelled) return;
@@ -184,39 +221,14 @@ export function OrderNonMedicalAppointmentDialog({
       })
       .catch((reason: unknown) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEdit(false);
       });
     return () => {
       cancelled = true;
     };
   }, [open, editId]);
-
-  useEffect(() => {
-    if (!open) return;
-    const nextDate = seedDate || appDateKey(new Date());
-    const nextStart = seedTimeStart;
-    const nextEnd = nextStart
-      ? (addAppointmentDuration(nextStart, DEFAULT_APPOINTMENT_DURATION_MINUTES)?.timeEnd ?? "")
-      : "";
-    setMode(seedMode);
-    setTitle("");
-    setDate(nextDate);
-    setEndDate("");
-    setTimeStart(nextStart);
-    setTimeEnd(nextEnd);
-    setProviderId("");
-    setInterpreterId("");
-    setLocation("");
-    setLocationTouched(false);
-    setNotes("");
-    setServiceKind("transfer");
-    setAssignedConciergeId("");
-    setBillingStatus("draft");
-    setCostEstimate("");
-    setWithoutCalendarSlot(false);
-    setConflictLines([]);
-    setError("");
-    resetEndDateRefusalRef.current();
-  }, [open, orderId, patientId, seedMode, seedDate, seedTimeStart]);
 
   useEffect(() => {
     if (!open) return;
@@ -313,7 +325,7 @@ export function OrderNonMedicalAppointmentDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busyRef.current) return;
+    if (busyRef.current || loadingEdit) return;
 
     const trimmedTitle = title.trim();
     const parsedCost =
@@ -321,10 +333,16 @@ export function OrderNonMedicalAppointmentDialog({
     if (parsedCost === "invalid") {
       setError(
         tx(
-          "Укажите корректную оценку стоимости (число ≥ 0).",
-          "Bitte eine gültige Kostenschätzung (Zahl ≥ 0) angeben.",
+          "Укажите корректную цену (число ≥ 0).",
+          "Bitte einen gültigen Preis (Zahl ≥ 0) angeben.",
         ),
       );
+      return;
+    }
+
+    if (endDateRefusal.refused) {
+      endDateRefusal.show();
+      setError(endDateRefusal.text ?? "");
       return;
     }
 
@@ -334,14 +352,17 @@ export function OrderNonMedicalAppointmentDialog({
         : date
           ? toRfc3339(`${date}T09:00`) || null
           : null;
-    const effectiveEndDate = normalizeAppointmentEndDate(date, endDate) ?? date;
+    const normalizedEndDate = normalizeAppointmentEndDate(date, endDate);
+    const effectiveEndDate = normalizedEndDate ?? date;
     const endsAtIso =
       date && timeStart && timeEnd && effectiveEndDate
         ? toRfc3339(`${effectiveEndDate}T${timeEnd}`) || null
-        : null;
+        : date && normalizedEndDate
+          ? toRfc3339(`${normalizedEndDate}T23:59`) || null
+          : null;
 
     // Concierge service WITHOUT a calendar slot: POST /concierge-services directly with order_id.
-    if (isConcierge && withoutCalendarSlot) {
+    if (isConcierge && effectiveWithoutCalendarSlot) {
       if (!trimmedTitle) {
         setError(`${t.appointments_title_col}: ${t.cf_required}`);
         return;
@@ -358,6 +379,10 @@ export function OrderNonMedicalAppointmentDialog({
           );
           return;
         }
+      }
+      if (Boolean(timeStart) !== Boolean(timeEnd)) {
+        setError(t.appointments_time_pair_error);
+        return;
       }
       if (date && timeStart && timeEnd && !hasValidAppointmentSpanTimes(date, endDate, timeStart, timeEnd)) {
         setError(t.appointments_time_range_error);
@@ -400,11 +425,6 @@ export function OrderNonMedicalAppointmentDialog({
       return;
     }
 
-    if (endDateRefusal.refused) {
-      endDateRefusal.show();
-      setError(endDateRefusal.text ?? "");
-      return;
-    }
     const endDateProblem = appointmentEndDateProblem(date, endDate);
     if (endDateProblem) {
       setError(
@@ -483,21 +503,27 @@ export function OrderNonMedicalAppointmentDialog({
         onClose();
         return;
       }
-      const result = await apiFetch<{ id: string; conflicts?: ConflictSummary }>(
-        "/appointments",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            ...buildCreateAppointmentPayload(
-              form,
-              validation.repeatInterval,
-              validation.repeatCount,
-            ),
-            end_date: normalizeAppointmentEndDate(date, endDate),
-            skip_concierge_bootstrap: true,
-          }),
-        },
-      );
+      let appointmentId = createdAppointmentId;
+      let createdConflicts: ConflictSummary | undefined;
+      if (!appointmentId) {
+        const result = await apiFetch<{ id: string; conflicts?: ConflictSummary }>(
+          "/appointments",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              ...buildCreateAppointmentPayload(
+                form,
+                validation.repeatInterval,
+                validation.repeatCount,
+              ),
+              end_date: normalizeAppointmentEndDate(date, endDate),
+              skip_concierge_bootstrap: true,
+            }),
+          },
+        );
+        appointmentId = result.id;
+        createdConflicts = result.conflicts;
+      }
 
       if (isConcierge) {
         try {
@@ -505,7 +531,7 @@ export function OrderNonMedicalAppointmentDialog({
             method: "POST",
             body: JSON.stringify({
               patient_id: patientId,
-              appointment_id: result.id,
+              appointment_id: appointmentId,
               provider_id: providerId || null,
               assigned_concierge_id: assignedConciergeId || null,
               service_kind: serviceKind,
@@ -519,7 +545,9 @@ export function OrderNonMedicalAppointmentDialog({
             }),
           });
           clearApiCache("/concierge-services");
+          setCreatedAppointmentId(null);
         } catch (conciergeError) {
+          setCreatedAppointmentId(appointmentId);
           const detail =
             conciergeError instanceof Error ? conciergeError.message : String(conciergeError);
           setError(
@@ -528,12 +556,14 @@ export function OrderNonMedicalAppointmentDialog({
               `Kalender-Slot wurde angelegt, aber der Concierge-Service konnte nicht gespeichert werden: ${detail}`,
             ),
           );
-          onCreated(buildScheduleNotice(result.conflicts, []));
+          if (!createdAppointmentId) {
+            onCreated(buildScheduleNotice(createdConflicts, []));
+          }
           return;
         }
       }
 
-      onCreated(buildScheduleNotice(result.conflicts, []));
+      onCreated(buildScheduleNotice(createdConflicts, []));
       onClose();
     } catch (submitError) {
       setError(
@@ -568,7 +598,7 @@ export function OrderNonMedicalAppointmentDialog({
 
         <form onSubmit={handleSubmit} className="space-y-3">
           {/* 2-mode switcher: calendar-only non-medical vs concierge service */}
-          {!editId ? (
+          {!editId && canCreateCalendarSlot ? (
           <div
             role="group"
             aria-label={tx("Тип записи", "Eintragstyp")}
@@ -592,7 +622,7 @@ export function OrderNonMedicalAppointmentDialog({
                 <button
                   key={option.value}
                   type="button"
-                  disabled={busy}
+                  disabled={controlsDisabled || Boolean(createdAppointmentId)}
                   aria-pressed={active}
                   data-testid={`order-non-medical-mode-${option.value}`}
                   onClick={() => {
@@ -622,7 +652,7 @@ export function OrderNonMedicalAppointmentDialog({
               data-testid="order-non-medical-title"
               autoFocus
               value={title}
-              disabled={busy}
+              disabled={controlsDisabled}
               placeholder={tx(
                 "Трансфер, отель, сопровождение…",
                 "Transfer, Hotel, Begleitung…",
@@ -642,7 +672,7 @@ export function OrderNonMedicalAppointmentDialog({
                     id={`${idPrefix}-service-kind`}
                     data-testid="order-concierge-service-kind"
                     value={serviceKind}
-                    disabled={busy}
+                    disabled={controlsDisabled}
                     onChange={(event) =>
                       setServiceKind(event.target.value as ConciergeServiceKind)
                     }
@@ -662,7 +692,7 @@ export function OrderNonMedicalAppointmentDialog({
                     id={`${idPrefix}-concierge`}
                     data-testid="order-concierge-assignee"
                     value={assignedConciergeId}
-                    disabled={busy}
+                    disabled={controlsDisabled}
                     onChange={(event) => setAssignedConciergeId(event.target.value)}
                     className={appointmentSelectControlClassName}
                   >
@@ -692,7 +722,7 @@ export function OrderNonMedicalAppointmentDialog({
                     >
                       {(
                         [
-                          { value: "draft" as const, label: tx("Бух (в счёт)", "Abrechnung") },
+                          { value: "draft" as const, label: tx("Бух (в счёт)", "In Rechnung") },
                           { value: "waived" as const, label: tx("Не бух", "Ohne Abr.") },
                         ] as const
                       ).map((option) => {
@@ -701,7 +731,7 @@ export function OrderNonMedicalAppointmentDialog({
                           <button
                             key={option.value}
                             type="button"
-                            disabled={busy}
+                            disabled={controlsDisabled}
                             aria-pressed={active}
                             data-testid={`order-concierge-billing-${option.value}`}
                             onClick={() => setBillingStatus(option.value)}
@@ -732,7 +762,7 @@ export function OrderNonMedicalAppointmentDialog({
                       min="0"
                       step="0.01"
                       value={costEstimate}
-                      disabled={busy}
+                      disabled={controlsDisabled}
                       placeholder={tx("Необязательно", "Optional")}
                       onChange={(event) => setCostEstimate(event.target.value)}
                     />
@@ -748,8 +778,8 @@ export function OrderNonMedicalAppointmentDialog({
                 <input
                   type="checkbox"
                   data-testid="order-concierge-without-slot"
-                  checked={withoutCalendarSlot}
-                  disabled={busy}
+                  checked={effectiveWithoutCalendarSlot}
+                  disabled={controlsDisabled || !canCreateCalendarSlot || Boolean(createdAppointmentId)}
                   onChange={(event) => setWithoutCalendarSlot(event.target.checked)}
                 />
                 <span>
@@ -769,7 +799,7 @@ export function OrderNonMedicalAppointmentDialog({
                 data-testid="order-non-medical-date"
                 type="date"
                 value={date}
-                disabled={busy}
+                disabled={controlsDisabled}
                 onChange={(event) => {
                   const next = event.target.value;
                   setDate(next);
@@ -783,7 +813,7 @@ export function OrderNonMedicalAppointmentDialog({
                 data-testid="order-non-medical-time-start"
                 type="time"
                 value={timeStart}
-                disabled={busy}
+                disabled={controlsDisabled}
                 onChange={(event) => {
                   const next = endAutofill.changeStart(
                     { timeStart, timeEnd, date, endDate },
@@ -800,7 +830,7 @@ export function OrderNonMedicalAppointmentDialog({
                 data-testid="order-non-medical-time-end"
                 type="time"
                 value={timeEnd}
-                disabled={busy}
+                disabled={controlsDisabled}
                 onChange={(event) => {
                   setTimeEnd(
                     endAutofill.changeEnd(
@@ -821,7 +851,7 @@ export function OrderNonMedicalAppointmentDialog({
                   data-testid="order-non-medical-end-date"
                   type="date"
                   value={endDate}
-                  disabled={busy}
+                  disabled={controlsDisabled}
                   {...appointmentEndDateBounds(date)}
                   aria-invalid={
                     endDateRefusal.message || appointmentEndDateProblem(date, endDate)
@@ -850,7 +880,7 @@ export function OrderNonMedicalAppointmentDialog({
                 id={`${idPrefix}-provider`}
                 data-testid="order-non-medical-provider"
                 value={providerId}
-                disabled={busy}
+                disabled={controlsDisabled}
                 onChange={(event) => handleProviderChange(event.target.value)}
                 className={appointmentSelectControlClassName}
               >
@@ -874,7 +904,7 @@ export function OrderNonMedicalAppointmentDialog({
                   id={`${idPrefix}-interpreter`}
                   data-testid="order-non-medical-interpreter"
                   value={interpreterId}
-                  disabled={busy}
+                  disabled={controlsDisabled}
                   onChange={(event) => setInterpreterId(event.target.value)}
                   className={appointmentSelectControlClassName}
                 >
@@ -898,7 +928,7 @@ export function OrderNonMedicalAppointmentDialog({
                 id={`${idPrefix}-location`}
                 data-testid="order-non-medical-location"
                 value={location}
-                disabled={busy}
+                disabled={controlsDisabled}
                 placeholder={tx("Локация или адрес", "Ort oder Adresse")}
                 onChange={(event) => {
                   setLocationTouched(true);
@@ -917,7 +947,7 @@ export function OrderNonMedicalAppointmentDialog({
               data-testid="order-non-medical-notes"
               rows={2}
               value={notes}
-              disabled={busy}
+              disabled={controlsDisabled}
               onChange={(event) => setNotes(event.target.value)}
               className={appointmentTextareaControlClassName}
             />
@@ -950,10 +980,10 @@ export function OrderNonMedicalAppointmentDialog({
             </Button>
             <Button
               type="submit"
-              disabled={busy}
+              disabled={busy || loadingEdit || (Boolean(editId) && !editing)}
               data-testid="order-non-medical-submit"
             >
-              {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+              {busy || loadingEdit ? <LoaderCircle className="size-4 animate-spin" /> : null}
               {tx("Сохранить", "Speichern")}
             </Button>
           </DialogFooter>

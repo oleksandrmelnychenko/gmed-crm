@@ -136,14 +136,25 @@ export function OrderPlanningWorkspace({
   const tx = (ru: string, german: string) => (de ? german : ru);
 
   const [scopeSaving, setScopeSaving] = useState(false);
+  const scopeSavingRef = useRef(false);
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [portalState, setPortalState] = useState<{
+    orderId: string;
     unreleased: number;
     pendingDrafts: number;
   }>({
+    orderId: orderDetail.id,
     unreleased: 0,
     pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
   });
+  const effectivePortalState =
+    portalState.orderId === orderDetail.id
+      ? portalState
+      : {
+          orderId: orderDetail.id,
+          unreleased: 0,
+          pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
+        };
   const [releasingPortal, setReleasingPortal] = useState(false);
   const [confirmPortalRelease, setConfirmPortalRelease] = useState(false);
   const [portalReleaseError, setPortalReleaseError] = useState<string | null>(null);
@@ -156,12 +167,19 @@ export function OrderPlanningWorkspace({
   useEffect(() => {
     setNonMedicalDialogSeed(null);
     setNonMedicalNotice("");
-  }, [orderDetail.id]);
+    setConfirmPortalRelease(false);
+    setPortalReleaseError(null);
+    setPortalState({
+      orderId: orderDetail.id,
+      unreleased: 0,
+      pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
+    });
+  }, [detailPatientId, orderDetail.id]);
 
   // Keep unreleased count accurate even when landing directly on step=plan or step=interpreters.
   useEffect(() => {
     if (!detailPatientId) {
-      setPortalState({ unreleased: 0, pendingDrafts: 0 });
+      setPortalState({ orderId: orderDetail.id, unreleased: 0, pendingDrafts: 0 });
       return;
     }
     let cancelled = false;
@@ -170,6 +188,7 @@ export function OrderPlanningWorkspace({
         if (cancelled) return;
         const localized = localizePipelineAppointments(pipeline).appointments;
         setPortalState({
+          orderId: orderDetail.id,
           unreleased: unreleasedPlanCount(localized),
           pendingDrafts: storedPlannerDraftCount(orderDetail.id),
         });
@@ -185,13 +204,14 @@ export function OrderPlanningWorkspace({
   const handlePortalStateChange = useCallback(
     (next: { unreleased: number; pendingDrafts: number }) => {
       setPortalState((current) =>
+        current.orderId === orderDetail.id &&
         current.unreleased === next.unreleased &&
         current.pendingDrafts === next.pendingDrafts
           ? current
-          : next,
+          : { orderId: orderDetail.id, ...next },
       );
     },
-    [],
+    [orderDetail.id],
   );
 
   if (!planning) return null;
@@ -204,7 +224,8 @@ export function OrderPlanningWorkspace({
     non_medical_required?: boolean;
     interpreter_required?: boolean;
   }) => {
-    if (!canEditScope || scopeSaving) return;
+    if (!canEditScope || scopeSavingRef.current) return;
+    scopeSavingRef.current = true;
     setScopeSaving(true);
     setScopeError(null);
     try {
@@ -224,13 +245,14 @@ export function OrderPlanningWorkspace({
         error instanceof Error ? error.message : l("orders_error_update_planning"),
       );
     } finally {
+      scopeSavingRef.current = false;
       setScopeSaving(false);
     }
   };
 
   const handleReleaseToPortal = () => {
     setConfirmPortalRelease(false);
-    if (releasingPortalRef.current || portalState.pendingDrafts > 0) return;
+    if (releasingPortalRef.current || effectivePortalState.pendingDrafts > 0) return;
     releasingPortalRef.current = true;
     setReleasingPortal(true);
     setPortalReleaseError(null);
@@ -274,11 +296,11 @@ export function OrderPlanningWorkspace({
   const planDone = planning.treatment_plan_status === "finalized";
   const hasAnyAppointments =
     planning.medical_total + planning.non_medical_total > 0 ||
-    portalState.unreleased > 0;
-  const step2Ready = planDone && portalState.unreleased === 0;
+    effectivePortalState.unreleased > 0;
+  const step2Ready = planDone && effectivePortalState.unreleased === 0;
   const step2Badge =
-    portalState.unreleased > 0
-      ? `${treatmentPlanStatusLabel(planning.treatment_plan_status)} · ${tx(`скрыто ${portalState.unreleased}`, `${portalState.unreleased} verb.`)}`
+    effectivePortalState.unreleased > 0
+      ? `${treatmentPlanStatusLabel(planning.treatment_plan_status)} · ${tx(`скрыто ${effectivePortalState.unreleased}`, `${effectivePortalState.unreleased} verb.`)}`
       : treatmentPlanStatusLabel(planning.treatment_plan_status);
 
   const interpretersBookingsReady =
@@ -602,12 +624,12 @@ export function OrderPlanningWorkspace({
           </div>
           {nonMedicalNotice ? <Banner tone="warning">{nonMedicalNotice}</Banner> : null}
 
-          {canReleaseOrderPlan && portalState.unreleased > 0 ? (
+          {canReleaseOrderPlan && effectivePortalState.unreleased > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
               <span>
                 {tx(
-                  `В портале пациента ещё не показаны приёмы: ${portalState.unreleased}. Опубликуйте план и зафиксируйте согласование на шаге 2.`,
-                  `Noch nicht im Patientenportal sichtbar: ${portalState.unreleased} Termin(e). Im Schritt 2 freigeben und abstimmen.`,
+                  `В портале пациента ещё не показаны приёмы: ${effectivePortalState.unreleased}. Опубликуйте план и зафиксируйте согласование на шаге 2.`,
+                  `Noch nicht im Patientenportal sichtbar: ${effectivePortalState.unreleased} Termin(e). Im Schritt 2 freigeben und abstimmen.`,
                 )}
               </span>
               <Button
@@ -734,10 +756,10 @@ export function OrderPlanningWorkspace({
                   {tx("Видимость плана в портале пациента", "Sichtbarkeit im Patientenportal")}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {portalState.unreleased > 0
+                  {effectivePortalState.unreleased > 0
                     ? tx(
-                        `Скрыто от пациента приёмов: ${portalState.unreleased}. Нажмите «Показать план пациенту», чтобы пациент увидел расписание в портале.`,
-                        `Noch für den Patienten verborgen: ${portalState.unreleased} Termin(e). Mit «Plan dem Patienten zeigen» im Portal freigeben.`,
+                        `Скрыто от пациента приёмов: ${effectivePortalState.unreleased}. Нажмите «Показать план пациенту», чтобы пациент увидел расписание в портале.`,
+                        `Noch für den Patienten verborgen: ${effectivePortalState.unreleased} Termin(e). Mit «Plan dem Patienten zeigen» im Portal freigeben.`,
                       )
                     : !hasAnyAppointments
                       ? tx(
@@ -756,8 +778,8 @@ export function OrderPlanningWorkspace({
 
               <div className="flex flex-wrap items-center gap-2">
                 {hasAnyAppointments &&
-                portalState.unreleased === 0 &&
-                portalState.pendingDrafts === 0 ? (
+                effectivePortalState.unreleased === 0 &&
+                effectivePortalState.pendingDrafts === 0 ? (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
                     <CheckCircle2 aria-hidden className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     {tx("Опубликовано в портале", "Im Portal freigegeben")}
@@ -765,11 +787,11 @@ export function OrderPlanningWorkspace({
                 ) : null}
                 {canReleaseOrderPlan ? (
                   <PlanReleaseButton
-                    count={portalState.unreleased}
+                    count={effectivePortalState.unreleased}
                     busy={releasingPortal}
                     lang={lang}
                     onRelease={() => setConfirmPortalRelease(true)}
-                    pendingDrafts={portalState.pendingDrafts}
+                    pendingDrafts={effectivePortalState.pendingDrafts}
                     onShowDrafts={() => onStepChange("appointments")}
                   />
                 ) : null}
@@ -778,13 +800,13 @@ export function OrderPlanningWorkspace({
               <DirtyDismissConfirmDialog
                 open={
                   confirmPortalRelease &&
-                  portalState.unreleased > 0 &&
-                  portalState.pendingDrafts === 0
+                  effectivePortalState.unreleased > 0 &&
+                  effectivePortalState.pendingDrafts === 0
                 }
                 title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
                 message={tx(
-                  `Пациент увидит в портале приёмы плана (${portalState.unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
-                  `Der Patient sieht die Termine des Plans (${portalState.unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
+                  `Пациент увидит в портале приёмы плана (${effectivePortalState.unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
+                  `Der Patient sieht die Termine des Plans (${effectivePortalState.unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
                 )}
                 cancelLabel={tx("Отмена", "Abbrechen")}
                 confirmLabel={tx("Показать", "Zeigen")}
@@ -1020,6 +1042,7 @@ export function OrderPlanningWorkspace({
           patientId={detailPatientId}
           seed={nonMedicalDialogSeed}
           lang={lang}
+          canCreateCalendarSlot={canCreateNonMedicalAppointment}
           onClose={() => setNonMedicalDialogSeed(null)}
           onCreated={(notice) => {
             setNonMedicalNotice(notice);

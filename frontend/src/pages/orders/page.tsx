@@ -1237,9 +1237,18 @@ function useOrdersPageContent() {
     [initialProcessGateForm.packageCoverageStatus, initialProcessGateForm.packageCoverageNote],
   );
   const initialPlanningForm = orderPlanningToForm(orderDetail?.planning_preparation);
+  const planningInterpreterRequired = Boolean(
+    orderDetail?.planning_preparation?.interpreter_required,
+  );
   const planningDirty = Boolean(orderDetail) && hasFormChanges(
-    [planningForm.preparationDocumentsStatus, planningForm.interpreterBriefingStatus],
-    [initialPlanningForm.preparationDocumentsStatus, initialPlanningForm.interpreterBriefingStatus],
+    [
+      planningForm.preparationDocumentsStatus,
+      planningInterpreterRequired ? planningForm.interpreterBriefingStatus : "",
+    ],
+    [
+      initialPlanningForm.preparationDocumentsStatus,
+      planningInterpreterRequired ? initialPlanningForm.interpreterBriefingStatus : "",
+    ],
   );
   const executionDirty = Boolean(orderDetail) && hasFormChanges(
     executionForm, orderExecutionToForm(orderDetail?.execution_flow),
@@ -2070,6 +2079,7 @@ function useOrdersPageContent() {
 
   // Opening an order loads its workspace (QA C-33, see above).
   useEffect(() => {
+    setInterpreterDaysEmpty(false);
     if (selectedOrderId) workspaceLoadedAtRef.current = Date.now();
   }, [selectedOrderId]);
 

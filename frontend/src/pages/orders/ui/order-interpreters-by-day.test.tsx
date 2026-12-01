@@ -189,6 +189,16 @@ describe("InterpreterDaysTable", () => {
     expect(html).toContain("Dolmetscher nötig");
     expect(html).not.toContain("Dolmetscher für den Tag");
   });
+
+  it("omits the time chip when an appointment has no planned time and renders undated rows", () => {
+    const undated = appointment("u1", { date: null, time_start: null, time_end: null, title: "Flexible visit" });
+    const html = renderToStaticMarkup(
+      <InterpreterDaysTable days={interpreterDays([undated])} lang="ru" locked={false} onAssignDay={() => {}} />,
+    );
+    expect(html).toContain("Flexible visit");
+    expect(html).toContain('data-date=""');
+    expect(html).not.toContain("lucide-clock");
+  });
 });
 
 describe("OrderInterpretersByDay", () => {
