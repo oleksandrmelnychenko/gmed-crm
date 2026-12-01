@@ -28,6 +28,53 @@ export class SignedTermsChangeCancelled extends Error {
   }
 }
 
+export type SignedTermsChoice = "cancel" | "keep_signature" | "reset_signature";
+
+/**
+ * Runs `attempt("initial")`; when the server refuses a change of signed terms,
+ * lets the user choose between keeping the signature (for an operational
+ * service added in progress), resetting the signature, or cancelling.
+ */
+export async function withSignedTermsChoice<T>(
+  attempt: (mode: "initial" | "keep_signature" | "reset_signature") => Promise<T>,
+  choose: (refusal: ApiRequestError) => SignedTermsChoice | Promise<SignedTermsChoice>,
+): Promise<T> {
+  try {
+    return await attempt("initial");
+  } catch (error) {
+    if (!isSignedTermsChange(error)) throw error;
+    const choice = await choose(error);
+    if (choice === "cancel") throw new SignedTermsChangeCancelled();
+    return attempt(choice);
+  }
+}
+
+/**
+ * Returns a short note about whether the new total stays within the standard
+ * +20 % budget buffer over the signed total (or null if totals cannot be parsed).
+ */
+export function signedTermsBudgetBufferNote(
+  refusal: ApiRequestError,
+  lang: string,
+  bufferPercent = 20,
+): string | null {
+  const body = (refusal.body ?? {}) as Record<string, unknown>;
+  const signed = Number(String(body.signed_total ?? "").replace(",", "."));
+  const next = Number(String(body.new_total ?? "").replace(",", "."));
+  if (!Number.isFinite(signed) || !Number.isFinite(next) || signed <= 0) return null;
+  const pct = ((next - signed) / signed) * 100;
+  const formattedPct = `${pct >= 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")} %`;
+  const de = lang === "de";
+  if (pct <= bufferPercent) {
+    return de
+      ? `Abweichung ${formattedPct} (innerhalb des Budgetpuffers von +${bufferPercent} %). Sie können die Leistung im Ablauf hinzufügen, ohne die Unterschrift zurückzusetzen.`
+      : `Отклонение ${formattedPct} (в пределах буфера бюджета +${bufferPercent} %). Можно добавить услугу в работе без сброса подписи.`;
+  }
+  return de
+    ? `Abweichung ${formattedPct} (über dem Budgetpuffer von +${bufferPercent} %). Ohne Neuunterschrift erfolgt die Leistung auf eigenes Risiko — kurz mit dem Patienten abstimmen.`
+    : `Отклонение ${formattedPct} (свыше буфера бюджета +${bufferPercent} %). Без переподписания услуга добавляется под ответственность координатора — согласуйте кратко с пациентом.`;
+}
+
 /**
  * Runs `attempt(false)`; when the server refuses a change of signed terms,
  * asks `confirmChange` with the refusal (its message names both totals) and

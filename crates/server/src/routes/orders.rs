@@ -413,6 +413,10 @@ struct AddLeistungRequest {
     /// resets the order signatures (QA C3-01, `client_terms.rs`).
     #[serde(default)]
     confirm_signature_reset: bool,
+    /// Keeps the client's and GMED's existing signatures when an operational
+    /// service is added in progress without re-signing the whole order.
+    #[serde(default)]
+    keep_signature: bool,
 }
 
 #[derive(Deserialize)]
@@ -12155,21 +12159,37 @@ async fn add_leistung(
                 tracing::error!(%error, %order_id, "sync order total for a service");
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
             }
-            let terms_change = match client_terms::settle(
-                &mut transaction,
-                order_id,
-                &terms_before,
-                body.confirm_signature_reset,
-                Some(auth.user_id),
-                "order_service",
-            )
-            .await
-            {
-                Ok(change) => change,
-                Err(client_terms::TermsError::Refused(response)) => return response,
-                Err(client_terms::TermsError::Database(error)) => {
-                    tracing::error!(%error, %order_id, "check signed order terms for a service");
+            let terms_change = if body.keep_signature && !body.confirm_signature_reset {
+                if let Err(error) = client_terms::preserve_signature_for_added_service(
+                    &mut transaction,
+                    order_id,
+                    &terms_before,
+                    Some(auth.user_id),
+                    id,
+                )
+                .await
+                {
+                    tracing::error!(%error, %order_id, "preserve signed order terms for added service");
                     return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+                client_terms::TermsChange::Unchanged
+            } else {
+                match client_terms::settle(
+                    &mut transaction,
+                    order_id,
+                    &terms_before,
+                    body.confirm_signature_reset,
+                    Some(auth.user_id),
+                    "order_service",
+                )
+                .await
+                {
+                    Ok(change) => change,
+                    Err(client_terms::TermsError::Refused(response)) => return response,
+                    Err(client_terms::TermsError::Database(error)) => {
+                        tracing::error!(%error, %order_id, "check signed order terms for a service");
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                    }
                 }
             };
             if let Err(error) = audit::write_in_transaction(

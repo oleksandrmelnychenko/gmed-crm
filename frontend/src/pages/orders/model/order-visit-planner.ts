@@ -20,11 +20,10 @@ import { multiDaySpanLabel, shortDayLabel } from "./visit-span-label";
 const MINUTES_PER_DAY = 24 * 60;
 
 /**
- * The grid (planning stage 6): 07:00–24:00 in half hours, Europe/Berlin wall
- * clock, one calendar week Monday to Sunday (owner 2026-11-28; to the end of
- * the day since 2026-11-30).
+ * The grid (planning stage 6): 00:00–24:00 in half hours, Europe/Berlin wall
+ * clock, one calendar week Monday to Sunday (full 24-hour day).
  */
-export const GRID_START_MINUTES = 7 * 60;
+export const GRID_START_MINUTES = 0;
 export const GRID_END_MINUTES = 24 * 60;
 /**
  * The latest end of a visit of one day: 23:59, since a visit that reaches

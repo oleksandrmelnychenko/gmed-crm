@@ -203,8 +203,11 @@ import { orderDraftTarget, orderLoadErrorKey, type OrderDraftTarget } from "./mo
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import {
   clientSignatureNote,
+  signedTermsBudgetBufferNote,
   signedTermsChangeConfirmText,
+  withSignedTermsChoice,
   withSignedTermsConfirmation,
+  type SignedTermsChoice,
 } from "./model/client-signature";
 import { OrderResignAction } from "./ui/order-resign-action";
 import { OrderKeyValueCard, OrderKeyValueRow } from "./ui/order-key-value-card";
@@ -1259,10 +1262,30 @@ function useOrdersPageContent() {
   const [statusSaving, setStatusSaving] = useState<OrderStatus | null>(null);
   // The change of signed terms asks in the app's own dialog, never the
   // browser's confirm() (QA 2026-10-31, R3-4), as «Отменить услугу» does.
-  const [signedTermsAsk, setSignedTermsAsk] = useState<{ text: string; resolve: (yes: boolean) => void } | null>(null);
-  const askSignedTermsChange = (refusal: ApiRequestError) => new Promise<boolean>((resolve) => {
-    setSignedTermsAsk({ text: signedTermsChangeConfirmText(refusal, null), resolve });
-  });
+  const [signedTermsAsk, setSignedTermsAsk] = useState<{
+    text: string;
+    bufferNote: string | null;
+    allowKeepSignature: boolean;
+    resolve: (choice: SignedTermsChoice) => void;
+  } | null>(null);
+  const askSignedTermsChange = (refusal: ApiRequestError) =>
+    new Promise<boolean>((resolve) => {
+      setSignedTermsAsk({
+        text: signedTermsChangeConfirmText(refusal, null),
+        bufferNote: null,
+        allowKeepSignature: false,
+        resolve: (choice) => resolve(choice === "reset_signature"),
+      });
+    });
+  const askSignedTermsServiceChoice = (refusal: ApiRequestError) =>
+    new Promise<SignedTermsChoice>((resolve) => {
+      setSignedTermsAsk({
+        text: signedTermsChangeConfirmText(refusal, null),
+        bufferNote: signedTermsBudgetBufferNote(refusal, lang),
+        allowKeepSignature: true,
+        resolve,
+      });
+    });
   // The provider, category and doctor filters of the list sit in a second row
   // that opens on demand (or whenever one of them is set).
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
@@ -3339,10 +3362,12 @@ function useOrdersPageContent() {
     setLeistungSaving(true);
     setLeistungError(null);
     try {
-      // A signed order: the user confirms the reset of the client's signature
-      // (the dialog names the signed and the new total, QA C3-01).
-      await withSignedTermsConfirmation((confirmSignatureReset) => createOrderLeistung(selectedOrderId, {
-        confirm_signature_reset: confirmSignatureReset,
+      // A signed order: the user can either add an operational service in
+      // progress without resetting the signature (keeping the signed total
+      // recorded next to the new total), or reset the order signatures.
+      await withSignedTermsChoice((mode) => createOrderLeistung(selectedOrderId, {
+        confirm_signature_reset: mode === "reset_signature",
+        keep_signature: mode === "keep_signature",
         agency_service_id: optString(leistungForm.agencyServiceId),
         agency_service_price_version_id: optString(
           leistungForm.agencyServicePriceVersionId,
@@ -3362,7 +3387,7 @@ function useOrdersPageContent() {
         external_document_id: optString(leistungForm.externalDocumentId),
         notes: optString(leistungForm.notes),
         source_medical_appointment_id: leistungAppointmentId ?? undefined,
-      }), askSignedTermsChange);
+      }), askSignedTermsServiceChoice);
       resetLeistungDialog(false);
       triggerReload();
     } catch (error) {
@@ -8391,16 +8416,40 @@ function useOrdersPageContent() {
         open={Boolean(signedTermsAsk)}
         testId="order-signed-terms-change-dialog"
         title={lang === "de" ? "Unterschriebene Auftragsbedingungen ändern?" : "Изменить подписанные условия заказа?"}
-        description={signedTermsAsk?.text}
+        description={
+          signedTermsAsk ? (
+            <>
+              <span className="block">{signedTermsAsk.text}</span>
+              {signedTermsAsk.bufferNote ? (
+                <span className="mt-2 block text-foreground font-medium">
+                  {signedTermsAsk.bufferNote}
+                </span>
+              ) : null}
+            </>
+          ) : null
+        }
+        secondaryLabel={
+          signedTermsAsk?.allowKeepSignature
+            ? (lang === "de" ? "Im Ablauf hinzufügen (Unterschrift behalten)" : "Добавить без сброса подписи")
+            : undefined
+        }
         confirmLabel={lang === "de" ? "Ändern, Unterschrift entfällt" : "Изменить, подпись сбросится"}
         cancelLabel={lang === "de" ? "Abbrechen" : "Отмена"}
         destructive
+        onSecondary={
+          signedTermsAsk?.allowKeepSignature
+            ? () => {
+                signedTermsAsk.resolve("keep_signature");
+                setSignedTermsAsk(null);
+              }
+            : undefined
+        }
         onConfirm={() => {
-          signedTermsAsk?.resolve(true);
+          signedTermsAsk?.resolve("reset_signature");
           setSignedTermsAsk(null);
         }}
         onCancel={() => {
-          signedTermsAsk?.resolve(false);
+          signedTermsAsk?.resolve("cancel");
           setSignedTermsAsk(null);
         }}
       />

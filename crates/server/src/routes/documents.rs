@@ -20125,9 +20125,16 @@ async fn generate_document(
                 );
             }
 
+            let loaded_appointment_ids: Vec<Uuid> = appointment_rows
+                .iter()
+                .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
+                .collect();
+
             // GMED meets, picks up or accompanies the patient: the timed
             // concierge services of the same scope join the plan as their own
             // lines («09:30 Встреча»), without the driver's or vendor's name.
+            // Skip services whose linked appointment is already printed above
+            // so the same transfer/hotel never appears twice in the PDF.
             let concierge_rows = match sqlx::query(
                 r#"SELECT cs.service_kind, cs.starts_at
                    FROM concierge_services cs
@@ -20139,6 +20146,7 @@ async fn generate_document(
                           OR cs.order_id = $2
                           OR cs.appointment_id IN (SELECT id FROM appointments WHERE order_id = $2))
                      AND ($3::uuid IS NULL OR cs.appointment_id = $3)
+                     AND (cs.appointment_id IS NULL OR NOT (cs.appointment_id = ANY($5)))
                    ORDER BY cs.starts_at ASC"#,
             )
             .bind(patient_uuid)
@@ -20150,6 +20158,7 @@ async fn generate_document(
                     .map(|kind| kind.to_string())
                     .collect::<Vec<_>>(),
             )
+            .bind(&loaded_appointment_ids)
             .fetch_all(&state.db)
             .await
             {

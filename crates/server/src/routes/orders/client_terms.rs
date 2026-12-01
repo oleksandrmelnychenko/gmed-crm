@@ -426,6 +426,62 @@ pub(crate) async fn settle(
     Ok(TermsChange::SignatureReset)
 }
 
+/// Preserves the client's and GMED's existing signatures when an operational
+/// service is added in progress without re-signing the whole order. Ensures the
+/// original signed total remains snapshotted in `client_signed_terms` next to
+/// the updated `total_estimated`, and writes a transaction-coupled audit event.
+pub(crate) async fn preserve_signature_for_added_service(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    before: &TermsBefore,
+    actor: Option<Uuid>,
+    service_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    if !before.signed_patient {
+        return Ok(());
+    }
+    let after: Value = sqlx::query_scalar("SELECT order_client_terms($1)")
+        .bind(order_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let signed_total =
+        total_of(before.signed_terms.as_ref()).or_else(|| total_of(Some(&before.recorded_terms)));
+    let new_total = total_of(Some(&after));
+
+    if before.signed_terms.is_none() {
+        sqlx::query(
+            r#"UPDATE orders
+               SET client_signed_terms = $2::jsonb || jsonb_build_object(
+                       'signed_at', COALESCE(signed_patient_at, signed_at),
+                       'recorded_at_change', true),
+                   updated_at = now()
+               WHERE id = $1
+                 AND client_signed_terms IS NULL"#,
+        )
+        .bind(order_id)
+        .bind(&before.recorded_terms)
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    audit::write_in_transaction(
+        conn,
+        &audit::domain_event(
+            "keep_order_client_signature_on_service_add",
+            actor,
+            "order",
+            Some(order_id),
+            json!({
+                "service_id": service_id,
+                "signed_total": signed_total.map(|value| value.to_string()),
+                "new_total": new_total.map(|value| value.to_string()),
+            }),
+        ),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Why `settle` stopped the edit.
 pub(crate) enum TermsError {
     /// A change of signed terms without the confirmation (409); the caller
