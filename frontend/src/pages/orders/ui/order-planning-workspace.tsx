@@ -352,9 +352,9 @@ export function OrderPlanningWorkspace({
               to={detailAppointmentsHref}
               data-testid="order-planning-open-calendar"
               data-slot="button"
-              data-variant="outline"
+              data-variant="default"
               data-size="sm"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({ variant: "default", size: "sm" })}
             >
               <CalendarDays className="size-3.5" />
               {tx("Открыть в календаре", "Im Kalender öffnen")}
@@ -365,9 +365,9 @@ export function OrderPlanningWorkspace({
             <StaffLink
               to={detailNewAppointmentHref}
               data-slot="button"
-              data-variant="outline"
+              data-variant="default"
               data-size="sm"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
+              className={buttonVariants({ variant: "default", size: "sm" })}
             >
               <Plus className="size-3.5" />
               {newAppointmentLabel}
@@ -433,7 +433,7 @@ export function OrderPlanningWorkspace({
                   className={cn(
                     "flex size-3.5 items-center justify-center rounded-sm border",
                     item.checked
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-muted-foreground/40 bg-background",
                   )}
                 >

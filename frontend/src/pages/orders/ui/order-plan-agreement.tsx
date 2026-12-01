@@ -7,7 +7,15 @@ import { Banner, StatusBadge } from "@/components/ui-shell";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { Button } from "@/components/ui/button";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
-import { fetchDocuments, generateDocument } from "@/pages/documents/data/document-api";
+import {
+  createDocumentPreviewObjectUrl,
+  fetchDocuments,
+  generateDocument,
+  revokeDocumentPreviewObjectUrl,
+  type DocumentPreviewObjectUrl,
+} from "@/pages/documents/data/document-api";
+import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
+import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import type { DocumentItem } from "@/pages/documents/model/types";
 
 import { updateOrderPlanningPreparation } from "../data/order-api";
@@ -139,6 +147,34 @@ export function OrderPlanAgreement({
       cancelled = true;
     };
   }, [orderId, patientId, reloadNonce]);
+
+  // The plan PDF is shown right here (owner 2026-12-01), not only as a link.
+  const [planPreview, setPlanPreview] = useState<DocumentPreviewObjectUrl | null>(null);
+  const planPreviewKey = planDocument ? `${planDocument.id}:${planDocument.created_at ?? ""}` : "";
+  useEffect(() => {
+    if (!planDocument?.id) {
+      setPlanPreview(null);
+      return;
+    }
+    let cancelled = false;
+    let url: string | null = null;
+    createDocumentPreviewObjectUrl(planDocument.id)
+      .then((preview) => {
+        if (cancelled) {
+          revokeDocumentPreviewObjectUrl(preview.url);
+          return;
+        }
+        url = preview.url;
+        setPlanPreview(preview);
+      })
+      .catch(() => {
+        if (!cancelled) setPlanPreview(null);
+      });
+    return () => {
+      cancelled = true;
+      if (url) revokeDocumentPreviewObjectUrl(url);
+    };
+  }, [planPreviewKey]);
 
   const statusInfo = PLAN_AGREEMENT_STATUS[status];
 
@@ -299,6 +335,21 @@ export function OrderPlanAgreement({
                   : tx("Сформировать PDF", "PDF erstellen")}
               </Button>
             ) : null}
+          </div>
+        ) : null}
+
+        {planDocument && planPreview ? (
+          <div className="relative overflow-hidden rounded-lg border border-border/70 bg-muted" data-testid="order-plan-preview">
+            <DetachDocumentButton
+              className="absolute right-2 top-2 z-10 size-8 rounded-lg bg-card"
+              documentId={planDocument.id}
+              title={tx("Программа обследований", "Untersuchungsplan")}
+            />
+            <DocumentPreviewSurface
+              preview={planPreview}
+              title={tx("Программа обследований", "Untersuchungsplan")}
+              className="h-[560px] w-full"
+            />
           </div>
         ) : null}
 
