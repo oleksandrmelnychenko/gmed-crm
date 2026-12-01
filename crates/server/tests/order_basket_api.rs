@@ -1380,3 +1380,48 @@ async fn the_rest_of_a_split_can_be_recorded_as_not_billed_at_once() {
         money(&rest_item["net"])
     );
 }
+
+/// DEV walkthrough 2026-12-01: a basket item made the accepted estimate
+/// «outdated» and asked for a new signed estimate. Delivered actuals are no
+/// signed terms: the estimate stays current.
+#[tokio::test]
+async fn basket_items_leave_the_accepted_estimate_current() {
+    let Some(case) = case().await else {
+        return;
+    };
+    sqlx::query("UPDATE quotes SET status = 'accepted' WHERE id = $1::uuid")
+        .bind(&case.quote_id)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let outdated = |order: &Value| order["process_gates"]["estimate_outdated"].clone();
+    let order_path = format!("/api/v1/orders/{}", case.order_id);
+    let (status, order) = call(&case.ctx.app, "GET", &order_path, &case.ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{order:?}");
+    assert!(outdated(&order).is_null(), "{:?}", order["process_gates"]);
+
+    case.add_ok(
+        &case.manager,
+        json!({
+            "kind": "service",
+            "agency_service_id": case.interpreter_hours,
+            "quantity": "5",
+            "service_date": days_ago(1),
+        }),
+    )
+    .await;
+    case.add_ok(
+        &case.billing,
+        json!({
+            "kind": "kostenuebernahme",
+            "description": "Apotheke (Testfall)",
+            "document_id": case.seed_document("Apotheke Testfall.pdf").await,
+            "amount_gross": "42,10",
+            "outlay_kind": "patient_invoice",
+        }),
+    )
+    .await;
+    let (status, order) = call(&case.ctx.app, "GET", &order_path, &case.ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{order:?}");
+    assert!(outdated(&order).is_null(), "{:?}", order["process_gates"]);
+}

@@ -2095,6 +2095,10 @@ async fn load_estimate_outdated(
                FROM order_leistungen s
                WHERE s.order_id = $1
                  AND s.status <> 'cancelled'
+                 -- Basket items are delivered actuals billed at the end, not
+                 -- terms the client signed (client 2026-12-01): they never
+                 -- make the accepted estimate outdated.
+                 AND s.basket_added_at IS NULL
                  AND (s.status <> 'invoiced'
                       OR s.id::text IN (SELECT source_id FROM quoted
                                         WHERE source_id IS NOT NULL))
