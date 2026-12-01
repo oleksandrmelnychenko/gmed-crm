@@ -334,7 +334,9 @@ pub(super) async fn load_invoice_service_period(
                    -- comes right after the service's own appointment.
                    SELECT COALESCE(dated.appointment_day, service.service_date,
                                    planned.first_day, dated.delivered_day) AS first_day,
-                          COALESCE(dated.appointment_day, service.service_date,
+                          -- A basket item over a period ends on its last day.
+                          COALESCE(dated.appointment_day,
+                                   GREATEST(service.service_date, service.service_date_to),
                                    planned.last_day, dated.delivered_day) AS last_day
                    FROM order_leistungen service
                    LEFT JOIN orders o ON o.id = service.order_id
@@ -656,6 +658,14 @@ async fn load_rendered_service_period(
                FROM order_leistungen service
                WHERE service.id = ANY($1)
                  AND service.status <> 'cancelled'
+                 AND NOT {SERVICE_NOT_RENDERED_SQL}
+               UNION ALL
+               -- The last day of a basket item rendered over a period.
+               SELECT service.service_date_to
+               FROM order_leistungen service
+               WHERE service.id = ANY($1)
+                 AND service.status <> 'cancelled'
+                 AND service.service_date_to IS NOT NULL
                  AND NOT {SERVICE_NOT_RENDERED_SQL}
                UNION ALL
                -- A planned block rendered by its delivered units: their days.

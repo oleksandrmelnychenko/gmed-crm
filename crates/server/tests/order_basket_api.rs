@@ -1,0 +1,1035 @@
+//! The order basket («Leistungskorb», client requirement 2026-12-01): staff
+//! collect what was delivered with its day or period, GMED's paid outlays as
+//! «Kostenübernahme» with the original invoice, notes for the invoice, who
+//! performed the work and items the patient is not billed for. Billing
+//! reviews, discounts and bills the basket. Synthetic data only.
+
+mod support;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use gmed_server::auth::jwt;
+
+const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
+
+fn bearer(user_id: Uuid, role: &str) -> String {
+    format!(
+        "Bearer {}",
+        jwt::issue_access_token(TEST_SECRET, user_id, role, Uuid::new_v4()).unwrap()
+    )
+}
+
+async fn call(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Authorization", token)
+        .header("Content-Type", "application/json")
+        .body(body.map_or_else(Body::empty, |value| {
+            Body::from(serde_json::to_vec(&value).unwrap())
+        }))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(json!(null)),
+    )
+}
+
+fn money(value: &Value) -> Decimal {
+    match value {
+        Value::String(text) => text.parse().unwrap(),
+        Value::Number(number) => number.to_string().parse().unwrap(),
+        other => panic!("not a decimal: {other}"),
+    }
+}
+
+fn dec(text: &str) -> Decimal {
+    text.parse().unwrap()
+}
+
+fn today() -> chrono::NaiveDate {
+    gmed_server::app_time::today()
+}
+
+fn days_ago(days: i64) -> String {
+    (today() - chrono::Duration::days(days)).to_string()
+}
+
+fn days_ahead(days: i64) -> String {
+    (today() + chrono::Duration::days(days)).to_string()
+}
+
+async fn seed_user(pool: &PgPool, role: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO users (email, password_hash, name, role)
+           VALUES ($1, 'test-password-hash', $2, $3)
+           RETURNING id"#,
+    )
+    .bind(format!(
+        "basket-{role}-{}@example.test",
+        Uuid::new_v4().simple()
+    ))
+    .bind(format!("Basket {role}"))
+    .bind(role)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn catalog_id(pool: &PgPool, key: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"SELECT id FROM agency_service_catalog
+           WHERE service_key = $1 AND is_active ORDER BY created_at LIMIT 1"#,
+    )
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|_| panic!("catalogue service {key} is seeded"))
+}
+
+struct Case {
+    ctx: support::TestSuiteContext,
+    ceo: String,
+    manager_id: Uuid,
+    manager: String,
+    billing_id: Uuid,
+    billing: String,
+    concierge: String,
+    interpreter_id: Uuid,
+    interpreter: String,
+    patient_id: Uuid,
+    order_id: Uuid,
+    planned_id: Uuid,
+    quote_id: String,
+    interpreter_hours: Uuid,
+    treatment_organization: Uuid,
+}
+
+/// A patient order planning 4 interpreter hours, quoted; a PM, Billing, a
+/// concierge and an interpreter assigned to the patient.
+async fn case() -> Option<Case> {
+    let ctx = support::suite_context(TEST_SECRET).await?;
+    let ceo = bearer(ctx.admin_id, "ceo");
+    sqlx::query(
+        r#"INSERT INTO system_settings (key, value, description, updated_by)
+           VALUES ('agency_tax_number', to_jsonb('143/999/00001'::text), 'tax', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"#,
+    )
+    .bind(ctx.admin_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let interpreter_hours = catalog_id(&ctx.pool, "interpreter_hours").await;
+    let treatment_organization = catalog_id(&ctx.pool, "treatment_organization").await;
+    let patient_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, email, created_by,
+                                 address_street, address_zip, address_city, address_country)
+           VALUES ($1, 'Korb', 'Beispiel', '1979-04-02', 'female', $2, $3,
+                   'Hauptstraße 3', '80331', 'München', 'DE')
+           RETURNING id"#,
+    )
+    .bind(format!("P-KORB-{}", Uuid::new_v4().simple()))
+    .bind(format!("korb-{}@example.com", Uuid::new_v4().simple()))
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let manager_id = seed_user(&ctx.pool, "patient_manager").await;
+    let billing_id = seed_user(&ctx.pool, "billing").await;
+    let concierge_id = seed_user(&ctx.pool, "concierge").await;
+    let interpreter_id = seed_user(&ctx.pool, "interpreter").await;
+    for user_id in [manager_id, billing_id, concierge_id, interpreter_id] {
+        sqlx::query(
+            "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+        )
+        .bind(patient_id)
+        .bind(user_id)
+        .bind(ctx.admin_id)
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    }
+    let (status, order) = call(
+        &ctx.app,
+        "POST",
+        "/api/v1/orders",
+        &ceo,
+        Some(json!({
+            "patient_id": patient_id,
+            "needs_description": "Begleitung",
+            "date_from": days_ago(10),
+            "date_to": days_ahead(10),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{order:?}");
+    let order_id = Uuid::parse_str(order["id"].as_str().unwrap()).unwrap();
+    let planned_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+               agency_service_id
+           ) VALUES ($1, $2, 'Dolmetscherbetreuung', 4, 95, 'EUR', 19, $3)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(interpreter_hours)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let (status, quote) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/quotes"),
+        &ceo,
+        Some(json!({ "notes": "Angebot" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{quote:?}");
+    Some(Case {
+        ceo,
+        manager: bearer(manager_id, "patient_manager"),
+        manager_id,
+        billing: bearer(billing_id, "billing"),
+        billing_id,
+        concierge: bearer(concierge_id, "concierge"),
+        interpreter: bearer(interpreter_id, "interpreter"),
+        interpreter_id,
+        patient_id,
+        order_id,
+        planned_id,
+        quote_id: quote["id"].as_str().unwrap().to_string(),
+        interpreter_hours,
+        treatment_organization,
+        ctx,
+    })
+}
+
+impl Case {
+    async fn add(&self, token: &str, body: Value) -> (StatusCode, Value) {
+        call(
+            &self.ctx.app,
+            "POST",
+            &format!("/api/v1/orders/{}/basket", self.order_id),
+            token,
+            Some(body),
+        )
+        .await
+    }
+
+    async fn add_ok(&self, token: &str, body: Value) -> Uuid {
+        let (status, created) = self.add(token, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{created:?}");
+        Uuid::parse_str(created["id"].as_str().unwrap()).unwrap()
+    }
+
+    async fn basket(&self, token: &str) -> Value {
+        let (status, basket) = call(
+            &self.ctx.app,
+            "GET",
+            &format!("/api/v1/orders/{}/basket", self.order_id),
+            token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{basket:?}");
+        basket
+    }
+
+    async fn patch(&self, token: &str, line: Uuid, body: Value) -> (StatusCode, Value) {
+        call(
+            &self.ctx.app,
+            "PATCH",
+            &format!("/api/v1/orders/{}/basket/{line}", self.order_id),
+            token,
+            Some(body),
+        )
+        .await
+    }
+
+    async fn delete(&self, token: &str, line: Uuid) -> (StatusCode, Value) {
+        call(
+            &self.ctx.app,
+            "DELETE",
+            &format!("/api/v1/orders/{}/basket/{line}", self.order_id),
+            token,
+            Some(json!({ "reason": "Doppelt erfasst" })),
+        )
+        .await
+    }
+
+    async fn signed(&self) -> bool {
+        sqlx::query_scalar("SELECT signed_patient FROM orders WHERE id = $1")
+            .bind(self.order_id)
+            .fetch_one(&self.ctx.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn sign(&self) {
+        sqlx::query(
+            r#"UPDATE orders
+               SET signed_patient = true, signed_agency = true,
+                   signed_patient_at = now(), signed_agency_at = now(), signed_at = now()
+               WHERE id = $1"#,
+        )
+        .bind(self.order_id)
+        .execute(&self.ctx.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn seed_document(&self, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO documents (
+                   id, version_root_document_id, auto_name, art, category, uploaded_by,
+                   patient_id, order_id, is_medical
+               ) VALUES ($1, $1, $2, 'invoice_document', 'finance', $3, $4, $5, false)"#,
+        )
+        .bind(id)
+        .bind(name)
+        .bind(self.ctx.admin_id)
+        .bind(self.patient_id)
+        .bind(self.order_id)
+        .execute(&self.ctx.pool)
+        .await
+        .unwrap();
+        id
+    }
+}
+
+fn item<'a>(basket: &'a Value, id: Uuid) -> &'a Value {
+    basket["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id.to_string())
+        .unwrap_or_else(|| panic!("no basket item {id}: {basket:?}"))
+}
+
+fn has_item(basket: &Value, id: Uuid) -> bool {
+    basket["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == id.to_string())
+}
+
+#[tokio::test]
+async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_sums() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let request_id = Uuid::new_v4();
+    let organisation = json!({
+        "request_id": request_id,
+        "kind": "service",
+        "agency_service_id": case.treatment_organization,
+        "quantity": 1,
+        "service_date": days_ago(1),
+        "service_date_to": days_ahead(7),
+        "invoice_note": "Organisation des Klinikaufenthalts",
+    });
+    let organisation_id = case.add_ok(&case.manager, organisation.clone()).await;
+    // The same request again adds nothing.
+    let (status, again) = case.add(&case.manager, organisation).await;
+    assert_eq!(status, StatusCode::OK, "{again:?}");
+    assert_eq!(again["id"], organisation_id.to_string());
+    assert_eq!(again["duplicate"], true);
+
+    let hours_id = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.interpreter_hours,
+                "quantity": "5",
+                "unit_price": "80,00",
+                "service_date": days_ago(2),
+                "performed_by": case.interpreter_id,
+            }),
+        )
+        .await;
+
+    // A day ahead and a period ending before it start are refused.
+    let (status, _) = case
+        .add(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 1, "service_date": days_ahead(1) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = case
+        .add(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 1, "service_date": days_ago(1), "service_date_to": days_ago(3) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let basket = case.basket(&case.billing).await;
+    assert!(
+        !has_item(&basket, case.planned_id),
+        "planned is no basket item"
+    );
+    let organisation = item(&basket, organisation_id);
+    assert_eq!(organisation["service_date"], days_ago(1));
+    assert_eq!(organisation["service_date_to"], days_ahead(7));
+    assert_eq!(
+        organisation["invoice_note"],
+        "Organisation des Klinikaufenthalts"
+    );
+    assert_eq!(organisation["status"], "delivered");
+    assert_eq!(organisation["source"], "basket");
+    assert_eq!(organisation["performed_by"], case.manager_id.to_string());
+    assert_eq!(organisation["added_by"], case.manager_id.to_string());
+    let hours = item(&basket, hours_id);
+    assert_eq!(money(&hours["quantity"]), dec("5"));
+    assert_eq!(money(&hours["unit_price"]), dec("80"));
+    assert_eq!(money(&hours["net"]), dec("400"));
+    assert_eq!(money(&hours["vat"]), dec("76"));
+    assert_eq!(hours["performed_by"], case.interpreter_id.to_string());
+
+    let expected_gross = money(&organisation["gross"]) + dec("476");
+    assert_eq!(
+        money(&basket["sums"]["services"]["gross"]),
+        expected_gross,
+        "{basket:?}"
+    );
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme"]["gross"]),
+        dec("0")
+    );
+    assert_eq!(money(&basket["sums"]["total_gross"]), expected_gross);
+
+    // The performer is queryable for work statistics.
+    let performed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM order_leistungen WHERE order_id = $1 AND performed_by = $2",
+    )
+    .bind(case.order_id)
+    .bind(case.interpreter_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(performed, 1);
+
+    // The day changes on the item; a patient is no performer.
+    let (status, body) = case
+        .patch(
+            &case.manager,
+            hours_id,
+            json!({ "service_date": days_ago(3), "quantity": "4,5", "performed_by": case.manager_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let basket = case.basket(&case.manager).await;
+    let hours = item(&basket, hours_id);
+    assert_eq!(hours["service_date"], days_ago(3));
+    assert_eq!(money(&hours["quantity"]), dec("4.5"));
+    assert_eq!(hours["performed_by"], case.manager_id.to_string());
+}
+
+#[tokio::test]
+async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature() {
+    let Some(case) = case().await else {
+        return;
+    };
+    case.sign().await;
+    let document_id = case.seed_document("Apotheke Rechnung 4711.pdf").await;
+    let outlay = json!({
+        "kind": "kostenuebernahme",
+        "description": "Apotheke am Markt, Rechnung 4711",
+        "amount_gross": "123,45",
+        "paid_on": days_ago(1),
+        "outlay_kind": "patient_invoice",
+        "document_id": document_id,
+        "invoice_note": "Medikamente laut Rezept",
+    });
+    // Which paid invoice it is must be stated.
+    let mut without_kind = outlay.clone();
+    without_kind["outlay_kind"] = Value::Null;
+    let (status, body) = case.add(&case.billing, without_kind).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    assert_eq!(body["error"], "outlay_kind_required");
+
+    let (status, created) = case.add(&case.billing, outlay).await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let outlay_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    assert_eq!(created["signature_reset"], false);
+    assert!(case.signed().await, "a delivered fact keeps the signature");
+
+    let line: (
+        bool,
+        Decimal,
+        Decimal,
+        Decimal,
+        String,
+        String,
+        Option<Uuid>,
+        Option<String>,
+    ) = sqlx::query_as(
+        r#"SELECT is_cost_passthrough, vat_rate, quantity, unit_price, description, status,
+                      external_document_id, outlay_kind
+               FROM order_leistungen WHERE id = $1"#,
+    )
+    .bind(outlay_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert!(line.0);
+    assert_eq!(line.1, Decimal::ZERO);
+    assert_eq!(line.2, Decimal::ONE);
+    assert_eq!(line.3, dec("123.45"));
+    assert_eq!(line.4, "Kostenübernahme: Apotheke am Markt, Rechnung 4711");
+    assert_eq!(line.5, "delivered");
+    assert_eq!(line.6, Some(document_id));
+    assert_eq!(line.7.as_deref(), Some("patient_invoice"));
+
+    let supplier: (Uuid, Decimal, Decimal, Decimal, String, Option<Uuid>) = sqlx::query_as(
+        r#"SELECT id, amount_net, amount_vat, amount_gross, status, source_document_id
+           FROM external_invoices WHERE order_leistung_id = $1"#,
+    )
+    .bind(outlay_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(supplier.1, dec("123.45"));
+    assert_eq!(supplier.2, Decimal::ZERO);
+    assert_eq!(supplier.3, dec("123.45"));
+    assert_eq!(supplier.4, "received");
+    assert_eq!(supplier.5, Some(document_id));
+
+    let subcontractor_id = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Labor Subunternehmer",
+                "amount_gross": 50,
+                "outlay_kind": "subcontractor",
+            }),
+        )
+        .await;
+    let basket = case.basket(&case.billing).await;
+    let outlay = item(&basket, outlay_id);
+    assert_eq!(outlay["kind"], "kostenuebernahme");
+    assert_eq!(money(&outlay["vat_rate"]), Decimal::ZERO);
+    assert_eq!(money(&outlay["gross"]), dec("123.45"));
+    assert_eq!(outlay["document_id"], document_id.to_string());
+    assert_eq!(outlay["service_date"], days_ago(1));
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme"]["gross"]),
+        dec("173.45")
+    );
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme"]["vat"]),
+        Decimal::ZERO
+    );
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme_patient_invoice"]["gross"]),
+        dec("123.45")
+    );
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme_subcontractor"]["gross"]),
+        dec("50")
+    );
+
+    // The amount follows on the supplier invoice; no discount on an outlay.
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            outlay_id,
+            json!({ "amount_gross": "120.00" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let amount: Decimal =
+        sqlx::query_scalar("SELECT amount_gross FROM external_invoices WHERE id = $1")
+            .bind(supplier.0)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(amount, dec("120.00"));
+    let (status, _) = case
+        .patch(&case.billing, outlay_id, json!({ "discount_percent": 10 }))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Billing discounts a service in the basket (basket and terms route):
+    // the signature stays; the tax profile stays with the PM.
+    let service_id = case
+        .add_ok(
+            &case.billing,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 2, "service_date": days_ago(1) }),
+        )
+        .await;
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            service_id,
+            json!({ "discount_percent": "10" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, body) = call(
+        &case.ctx.app,
+        "POST",
+        &format!(
+            "/api/v1/orders/{}/leistungen/{service_id}/terms",
+            case.order_id
+        ),
+        &case.billing,
+        Some(json!({ "discount_percent": "15" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, _) = call(
+        &case.ctx.app,
+        "POST",
+        &format!(
+            "/api/v1/orders/{}/leistungen/{service_id}/terms",
+            case.order_id
+        ),
+        &case.billing,
+        Some(json!({ "tax_profile_id": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(case.signed().await);
+
+    // Removing items keeps the signature too; the outlay's supplier invoice
+    // is cancelled with it.
+    let (status, body) = case.delete(&case.manager, service_id).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, body) = case.delete(&case.billing, subcontractor_id).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let cancelled: String =
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE order_leistung_id = $1")
+            .bind(subcontractor_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(cancelled, "cancelled");
+    assert!(case.signed().await, "basket changes keep the signature");
+    let basket = case.basket(&case.manager).await;
+    assert!(!has_item(&basket, service_id));
+    assert!(!has_item(&basket, subcontractor_id));
+}
+
+#[tokio::test]
+async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let body = json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                       "quantity": 1, "service_date": days_ago(1) });
+    let (status, _) = case.add(&case.concierge, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = case.add(&case.interpreter, body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}/basket", case.order_id),
+        &case.interpreter,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let line = case.add_ok(&case.billing, body.clone()).await;
+    let (status, _) = case
+        .patch(&case.concierge, line, json!({ "invoice_note": "x" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let added_by: Option<Uuid> =
+        sqlx::query_scalar("SELECT basket_added_by FROM order_leistungen WHERE id = $1")
+            .bind(line)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(added_by, Some(case.billing_id));
+    // The CEO too; a closed order takes nothing.
+    case.add_ok(&case.ceo, body.clone()).await;
+    sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
+        .bind(case.order_id)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let (status, refused) = case.add(&case.manager, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+}
+
+#[tokio::test]
+async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
+    let Some(case) = case().await else {
+        return;
+    };
+    // The planned hours were delivered as quoted.
+    sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'approved', delivered_at = now(), approved_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    let organisation = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(2),
+                "service_date_to": days_ahead(6),
+                "invoice_note": "Organisation des Klinikaufenthalts",
+            }),
+        )
+        .await;
+    let outlay = case
+        .add_ok(
+            &case.billing,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Klinikum Rechnung 88",
+                "amount_gross": "1000.10",
+                "paid_on": days_ago(1),
+                "outlay_kind": "subcontractor",
+                "invoice_note": "Klinikum, Rechnung 88 vom Vortag",
+            }),
+        )
+        .await;
+    // The hour fetching medicine is covered by the organisation.
+    let covered = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.interpreter_hours,
+                "quantity": 1,
+                "service_date": days_ago(1),
+                "performed_by": case.interpreter_id,
+                "patient_billable": false,
+                "not_billable_reason": "in der Organisation enthalten",
+            }),
+        )
+        .await;
+
+    let basket = case.basket(&case.billing).await;
+    let internal = item(&basket, covered);
+    assert_eq!(internal["patient_billable"], false);
+    assert_eq!(
+        internal["not_billable_reason"],
+        "in der Organisation enthalten"
+    );
+    assert_eq!(
+        money(&basket["sums"]["internal"]["gross"]),
+        money(&internal["gross"])
+    );
+    assert_eq!(
+        money(&basket["sums"]["total_gross"]),
+        money(&item(&basket, organisation)["gross"])
+            + money(&item(&basket, outlay)["gross"])
+            + money(&item(&basket, case.planned_id)["gross"]),
+        "{basket:?}"
+    );
+
+    // The invoice dialog offers the basket items with their note, not the
+    // covered hour.
+    let (status, quote) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/quotes/{}", case.quote_id),
+        &case.billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{quote:?}");
+    let offered = quote["delivered_services_outside_quote"]
+        .as_array()
+        .unwrap();
+    let offered_ids = offered
+        .iter()
+        .map(|item| item["order_leistung_id"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert!(offered_ids.contains(&organisation.to_string()), "{quote:?}");
+    assert!(offered_ids.contains(&outlay.to_string()), "{quote:?}");
+    assert!(!offered_ids.contains(&covered.to_string()), "{quote:?}");
+    let offered_organisation = offered
+        .iter()
+        .find(|item| item["order_leistung_id"] == organisation.to_string())
+        .unwrap();
+    assert_eq!(
+        offered_organisation["invoice_note"],
+        "Organisation des Klinikaufenthalts"
+    );
+    assert_eq!(offered_organisation["service_date_to"], days_ahead(6));
+
+    let invoice_body = |services: Value| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 4 }],
+            "external_invoice_ids": [],
+            "order_services": services,
+        })
+    };
+    let billing_invoices = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
+    // «Erfasst, nicht berechnen» is never billed.
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_invoices,
+        &case.billing,
+        Some(invoice_body(json!([
+            { "order_leistung_id": covered, "quantity": 1 }
+        ]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    assert_eq!(refused["error"], "order_service_not_patient_billable");
+
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_invoices,
+        &case.billing,
+        Some(invoice_body(json!([
+            { "order_leistung_id": organisation, "quantity": 1 },
+            { "order_leistung_id": outlay, "quantity": 1 }
+        ]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    assert_eq!(invoice["status"], "draft", "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let (status, detail) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}"),
+        &case.billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    let line = |service: Uuid| {
+        detail["line_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["source_order_leistung_id"] == service.to_string())
+            .unwrap_or_else(|| panic!("no line of {service}: {detail:?}"))
+            .clone()
+    };
+    let organisation_line = line(organisation);
+    assert_eq!(
+        organisation_line["comment"],
+        "Organisation des Klinikaufenthalts"
+    );
+    assert_eq!(organisation_line["service_date"], days_ago(2));
+    assert_eq!(organisation_line["service_date_to"], days_ahead(6));
+    let outlay_line = line(outlay);
+    assert_eq!(outlay_line["comment"], "Klinikum, Rechnung 88 vom Vortag");
+    assert_eq!(money(&outlay_line["line_gross"]), dec("1000.10"));
+    assert_eq!(money(&outlay_line["line_vat"]), Decimal::ZERO);
+    assert_eq!(outlay_line["is_cost_passthrough"], true);
+
+    // On a (draft) invoice the items stay as billed: no edit, no removal.
+    let (status, body) = case
+        .patch(&case.manager, organisation, json!({ "quantity": 2 }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
+    assert_eq!(body["error"], "basket_item_invoiced");
+    let (status, _) = case.delete(&case.billing, outlay).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = case
+        .patch(&case.billing, outlay, json!({ "patient_billable": false }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(item(&basket, organisation)["on_invoice"], true);
+    assert_eq!(item(&basket, organisation)["editable"], false);
+}
+
+/// The order's interim from the basket alone (no estimate line), the way the
+/// billing two-column view creates it.
+#[tokio::test]
+async fn an_interim_bills_basket_items_without_an_estimate_line() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let hours = case
+        .add_ok(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 3, "service_date": days_ago(1),
+                    "invoice_note": "Begleitung Kardiologie" }),
+        )
+        .await;
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": hours, "quantity": 3 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let lines = invoice["line_items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{invoice:?}");
+    assert_eq!(lines[0]["comment"], "Begleitung Kardiologie");
+}
+
+/// An approved interpreter report's line can be recorded as not billed; the
+/// report billing sync neither flips it back nor adds a billable twin.
+#[tokio::test]
+async fn a_report_line_recorded_as_not_billed_stays_so_through_the_report_sync() {
+    let Some(case) = case().await else {
+        return;
+    };
+    // The planned hours are billed by an earlier interim: a report beyond
+    // them gets a line of its own.
+    let appointment_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, appointment_type, title, date, time_start, time_end, status,
+                created_by, order_id, interpreter_id, interpreter_response
+           ) VALUES ($1, 'internal', 'Apotheke', $2, '08:00'::time, '09:00'::time, 'confirmed',
+                     $3, $4, $5, 'accepted')
+           RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(today() - chrono::Duration::days(1))
+    .bind(case.ctx.admin_id)
+    .bind(case.order_id)
+    .bind(case.interpreter_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    // The planned line is cancelled so the report adds its own line.
+    sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Testfall'
+           WHERE id = $1"#,
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/appointments/{appointment_id}/report"),
+        &case.interpreter,
+        Some(json!({ "hours": 1.0, "report_text": "Medikamente aus der Apotheke geholt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let (status, body) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/appointments/{appointment_id}/report/approve"),
+        &case.ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let report_line: (Uuid, Option<Uuid>) = sqlx::query_as(
+        r#"SELECT line.id, line.performed_by
+           FROM order_leistungen line
+           JOIN interpreter_reports report ON report.id = line.source_interpreter_report_id
+           WHERE report.appointment_id = $1"#,
+    )
+    .bind(appointment_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        report_line.1,
+        Some(case.interpreter_id),
+        "the report's interpreter performed it"
+    );
+
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            report_line.0,
+            json!({ "patient_billable": false, "not_billable_reason": "in der Organisation enthalten" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    // A report line keeps its hours: only the billing decision changes here.
+    let (status, _) = case
+        .patch(&case.billing, report_line.0, json!({ "quantity": 2 }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    gmed_server::routes::appointments::run_interpreter_report_billing_sync_once(&case.ctx.state)
+        .await
+        .unwrap();
+    let lines: Vec<(Uuid, bool, Decimal)> = sqlx::query_as(
+        r#"SELECT id, patient_billable, quantity FROM order_leistungen
+           WHERE order_id = $1 AND status <> 'cancelled'"#,
+    )
+    .bind(case.order_id)
+    .fetch_all(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(lines, vec![(report_line.0, false, Decimal::ONE)]);
+
+    // Not open for billing: no closure blocker, no «not invoiced yet».
+    let total: Option<Decimal> = sqlx::query_scalar("SELECT order_service_total_gross($1)")
+        .bind(case.order_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap();
+    assert_eq!(total, Some(Decimal::ZERO));
+    let (status, quote) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/quotes/{}", case.quote_id),
+        &case.billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{quote:?}");
+    assert_eq!(quote["delivered_services_outside_quote"], json!([]));
+    let report_hours: Decimal =
+        sqlx::query_scalar("SELECT hours FROM interpreter_reports WHERE appointment_id = $1")
+            .bind(appointment_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(report_hours, Decimal::ONE, "the report itself is untouched");
+}

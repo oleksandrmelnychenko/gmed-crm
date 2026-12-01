@@ -44,6 +44,9 @@ pub(super) struct EInvoiceLine {
     /// The day the position was rendered (`line_dates`): the invoice line
     /// period (BG-26, BT-134 and BT-135), as «Datum» of the printed row.
     pub service_day: Option<NaiveDate>,
+    /// The last day of a position rendered over a period (basket item,
+    /// 2026-12-01): BT-135 instead of the same day.
+    pub service_day_end: Option<NaiveDate>,
     pub quantity: Decimal,
     pub unit_net: Decimal,
     pub line_net: Decimal,
@@ -583,8 +586,9 @@ pub(super) fn build_cii_xml(invoice: &EInvoice) -> String {
             period = line
                 .service_day
                 .map(|day| format!(
-                    "<ram:BillingSpecifiedPeriod><ram:StartDateTime>{0}</ram:StartDateTime><ram:EndDateTime>{0}</ram:EndDateTime></ram:BillingSpecifiedPeriod>",
-                    date(day)
+                    "<ram:BillingSpecifiedPeriod><ram:StartDateTime>{}</ram:StartDateTime><ram:EndDateTime>{}</ram:EndDateTime></ram:BillingSpecifiedPeriod>",
+                    date(day),
+                    date(line.service_day_end.filter(|end| *end > day).unwrap_or(day))
                 ))
                 .unwrap_or_default(),
             name = escape(line.name.trim()),
@@ -1003,6 +1007,7 @@ mod tests {
                     discount: None,
                     note: Some("2. & 3. Quartal 2026".to_string()),
                     service_day: None,
+                    service_day_end: None,
                 },
                 EInvoiceLine {
                     name: "Klinikrechnung".to_string(),
@@ -1017,6 +1022,7 @@ mod tests {
                     discount: None,
                     note: None,
                     service_day: None,
+                    service_day_end: None,
                 },
             ],
             total_gross: dec("319"),
@@ -1093,6 +1099,7 @@ mod tests {
                 name: name.to_string(),
                 note: None,
                 service_day: None,
+                service_day_end: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("10.03"),
                 line_net: dec("10.03"),
@@ -1200,6 +1207,7 @@ mod tests {
             discount: None,
             note: None,
             service_day: None,
+            service_day_end: None,
         }];
         invoice.total_gross = dec("282.63");
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1230,6 +1238,7 @@ mod tests {
             }),
             note: None,
             service_day: None,
+            service_day_end: None,
         };
         invoice.total_gross = dec("585.56");
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1257,6 +1266,7 @@ mod tests {
             discount: None,
             note: None,
             service_day: None,
+            service_day_end: None,
         }];
         invoice.total_gross = Decimal::ZERO;
         invoice.prepaid_amount = Decimal::ZERO;
@@ -1447,6 +1457,7 @@ mod tests {
                 discount: None,
                 note: None,
                 service_day: None,
+                service_day_end: None,
             },
             EInvoiceLine {
                 name: "Klinikanzahlung".to_string(),
@@ -1461,6 +1472,7 @@ mod tests {
                 discount: None,
                 note: None,
                 service_day: None,
+                service_day_end: None,
             },
         ];
         invoice.total_gross = dec("1145");
@@ -1510,6 +1522,7 @@ mod tests {
                 discount: None,
                 note: None,
                 service_day: None,
+                service_day_end: None,
             },
             EInvoiceLine {
                 name: "Organisation der Behandlung".to_string(),
@@ -1524,6 +1537,7 @@ mod tests {
                 discount: None,
                 note: None,
                 service_day: None,
+                service_day_end: None,
             },
         ];
         invoice.total_gross = dec("3608.90");
@@ -1554,6 +1568,7 @@ mod tests {
                 name: "Anzahlung Dolmetscherleistung".to_string(),
                 note: None,
                 service_day: None,
+                service_day_end: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("314.98"),
                 line_net: dec("314.98"),
@@ -1568,6 +1583,7 @@ mod tests {
                 name: "Anzahlung Organisation der Behandlung".to_string(),
                 note: None,
                 service_day: None,
+                service_day_end: None,
                 quantity: Decimal::ONE,
                 unit_net: dec("625.17"),
                 line_net: dec("625.17"),

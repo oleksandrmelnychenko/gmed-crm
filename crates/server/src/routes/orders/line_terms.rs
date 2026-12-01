@@ -55,7 +55,9 @@ pub(super) async fn update_leistung_terms(
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
     body: Result<Json<UpdateLeistungTermsRequest>, JsonRejection>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager]) {
+    // Billing reviews the basket before invoicing and may give discounts
+    // (client requirement 2026-12-01); the tax profile stays with PM and CEO.
+    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
         return response;
     }
     match super::can_access_order_preparation(&state, &auth, order_id, None).await {
@@ -67,6 +69,12 @@ pub(super) async fn update_leistung_terms(
         Ok(body) => body,
         Err(rejection) => return rejection,
     };
+    if auth.role == Role::Billing && body.tax_profile_id.is_some() {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Billing changes the discount only; the tax profile is set by the patient manager",
+        );
+    }
     if let Err(response) = super::ensure_order_steps_open(&state, order_id).await {
         return response;
     }
@@ -96,6 +104,7 @@ pub(super) async fn update_leistung_terms(
     let line = match sqlx::query(
         r#"SELECT line.status, line.is_cost_passthrough, line.discount_percent,
                   line.tax_profile_id, line.vat_rate,
+                  line.basket_added_at IS NOT NULL AS basket_item,
                   catalog.tax_profile_id AS catalog_profile_id,
                   EXISTS (
                       SELECT 1 FROM invoice_order_line_allocations allocation
@@ -209,21 +218,41 @@ pub(super) async fn update_leistung_terms(
         tracing::error!(%error, %order_id, "sync order total after a line change");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    let change = match client_terms::settle(
-        &mut tx,
-        order_id,
-        &terms_before,
-        body.confirm_signature_reset,
-        Some(auth.user_id),
-        "order_service_terms",
-    )
-    .await
-    {
-        Ok(change) => change,
-        Err(client_terms::TermsError::Refused(response)) => return response,
-        Err(client_terms::TermsError::Database(error)) => {
-            tracing::error!(%error, %order_id, "check signed order terms for a line change");
+    // A basket item is a delivered fact, no term the client signed: its
+    // discount keeps the signature (client requirement 2026-12-01).
+    let basket_item = line.try_get::<bool, _>("basket_item").unwrap_or(false);
+    let change = if basket_item {
+        if let Err(error) = client_terms::keep_signature_for_actual(
+            &mut tx,
+            order_id,
+            &terms_before,
+            Some(auth.user_id),
+            leistung_id,
+            "keep_order_client_signature_on_basket_item",
+        )
+        .await
+        {
+            tracing::error!(%error, %order_id, "keep the order signature for a basket discount");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+        client_terms::TermsChange::Unchanged
+    } else {
+        match client_terms::settle(
+            &mut tx,
+            order_id,
+            &terms_before,
+            body.confirm_signature_reset,
+            Some(auth.user_id),
+            "order_service_terms",
+        )
+        .await
+        {
+            Ok(change) => change,
+            Err(client_terms::TermsError::Refused(response)) => return response,
+            Err(client_terms::TermsError::Database(error)) => {
+                tracing::error!(%error, %order_id, "check signed order terms for a line change");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
         }
     };
     if let Err(error) = audit::write_in_transaction(

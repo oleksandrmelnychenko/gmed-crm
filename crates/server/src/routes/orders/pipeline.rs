@@ -468,7 +468,9 @@ async fn get_order_pipeline(
                  WHERE order_id = $1
                    AND (status = 'invoiced'
                         OR (status IN ('delivered', 'approved')
-                            AND billing_waived_at IS NOT NULL))) AS services_invoiced,
+                            AND (billing_waived_at IS NOT NULL
+                                 -- «Erfasst, nicht berechnen» (2026-12-01).
+                                 OR NOT patient_billable)))) AS services_invoiced,
                (SELECT COUNT(*) FROM order_leistungen
                  WHERE order_id = $1 AND status = 'cancelled') AS services_cancelled,
                (SELECT COUNT(*) FROM invoices

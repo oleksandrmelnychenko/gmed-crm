@@ -437,6 +437,29 @@ pub(crate) async fn preserve_signature_for_added_service(
     actor: Option<Uuid>,
     service_id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    keep_signature_for_actual(
+        conn,
+        order_id,
+        before,
+        actor,
+        service_id,
+        "keep_order_client_signature_on_service_add",
+    )
+    .await
+}
+
+/// Keeps the order signatures through a billing actual — a basket item
+/// added, changed or removed (client requirement 2026-12-01): a delivered
+/// fact is no change of the terms the client signed. Like
+/// [`preserve_signature_for_added_service`], audited as `action`.
+pub(crate) async fn keep_signature_for_actual(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    before: &TermsBefore,
+    actor: Option<Uuid>,
+    service_id: Uuid,
+    action: &str,
+) -> Result<(), sqlx::Error> {
     if !before.signed_patient {
         return Ok(());
     }
@@ -467,7 +490,7 @@ pub(crate) async fn preserve_signature_for_added_service(
     audit::write_in_transaction(
         conn,
         &audit::domain_event(
-            "keep_order_client_signature_on_service_add",
+            action,
             actor,
             "order",
             Some(order_id),

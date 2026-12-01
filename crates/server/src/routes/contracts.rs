@@ -4857,6 +4857,7 @@ async fn load_quote_detail(
                       FROM order_leistungen service
                       WHERE service.order_id = q.order_id
                         AND service.status IN ('delivered', 'approved')
+                        AND service.patient_billable
                         AND NOT EXISTS (
                             SELECT 1
                             FROM jsonb_array_elements(
@@ -5091,6 +5092,7 @@ async fn list_quotes(
                       FROM order_leistungen service
                       WHERE service.order_id = q.order_id
                         AND service.status IN ('delivered', 'approved')
+                        AND service.patient_billable
                         AND NOT EXISTS (
                             SELECT 1
                             FROM jsonb_array_elements(

@@ -184,6 +184,7 @@ fn line(
         name: line.description.trim().to_string(),
         note: None,
         service_day: None,
+        service_day_end: None,
         quantity,
         unit_net,
         line_net: net,

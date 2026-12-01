@@ -1,0 +1,1798 @@
+//! The basket of an order («Leistungskorb», client requirement 2026-12-01).
+//!
+//! During an order staff collect what was actually delivered, each with a
+//! day or a period, like adding to a basket: interpreter hours on a day,
+//! «Organisation der Behandlung» over a period, a concierge service. GMED's
+//! paid outlays go in as they happen as a «Kostenübernahme»: a description of
+//! the paid invoice (clinic, doctor, pharmacy …), the payment day if known,
+//! the amount 1:1 without VAT (pass-through) and the PDF of the original
+//! invoice. Every item can carry a note printed on the patient invoice. At the
+//! end Billing reviews the basket, may give discounts and bills it on the
+//! final (or an interim) invoice: plan is not done, the basket is the truth.
+//!
+//! A basket item is an order service (`order_leistungen`) inserted as
+//! delivered (`basket_added_at`). It is a billing actual: it never changes the
+//! terms the client signed (no signature reset, no new estimate). The basket
+//! lists every delivered or approved service of the order, so the lines an
+//! approved interpreter report or a completed visit added are reviewed there
+//! too; only basket items change their day, quantity or amount here.
+//!
+//! A Kostenübernahme also files its supplier invoice (`external_invoices`,
+//! linked to the line, received and unpaid: GMED records the payment in the
+//! company settlements with its account), so the cost side and the rule that
+//! a supplier invoice names its order service (2026-11-30) stay consistent.
+//!
+//! `patient_billable = false` (client addition 17:20) keeps an item as
+//! information for the interpreter's pay and for statistics while the patient
+//! is not invoiced for it, because another item covers it.
+
+use axum::{
+    Json,
+    extract::{Extension, Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::IntoResponse,
+};
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::{client_terms, coded_err, err, line_tax};
+use crate::audit;
+use crate::auth::middleware::AuthUser;
+use crate::money::{self, CommercialRounding};
+use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
+use gmed_domain::role::Role;
+
+/// Kind of a basket item: a catalogue service.
+pub(crate) const KIND_SERVICE: &str = "service";
+/// Kind of a basket item: a paid outlay re-billed 1:1 without VAT.
+pub(crate) const KIND_KOSTENUEBERNAHME: &str = "kostenuebernahme";
+/// What a Kostenübernahme paid: an invoice addressed to the patient.
+pub(crate) const OUTLAY_PATIENT_INVOICE: &str = "patient_invoice";
+/// What a Kostenübernahme paid: an invoice of GMED's subcontractor.
+pub(crate) const OUTLAY_SUBCONTRACTOR: &str = "subcontractor";
+/// Prefix of the description of a Kostenübernahme line (invoices are German).
+pub(crate) const KOSTENUEBERNAHME_PREFIX: &str = "Kostenübernahme: ";
+/// Longest invoice note, like every invoice line comment.
+const NOTE_MAX_CHARS: usize = 300;
+/// Error code: an active invoice already bills the item.
+pub(crate) const BASKET_ITEM_INVOICED: &str = "basket_item_invoiced";
+
+/// The service is on an active (not cancelled) invoice, draft included.
+const LINE_BILLED_SQL: &str = r#"(
+    EXISTS (
+        SELECT 1 FROM invoice_order_line_allocations allocation
+        JOIN invoices invoice ON invoice.id = allocation.invoice_id
+        WHERE allocation.order_leistung_id = line.id
+          AND invoice.status <> 'cancelled'
+    ) OR EXISTS (
+        SELECT 1 FROM invoices invoice
+        WHERE invoice.order_id = line.order_id
+          AND invoice.status <> 'cancelled'
+          AND invoice.line_items @> jsonb_build_array(
+              jsonb_build_object('source_order_leistung_id', line.id::text))
+    )
+)"#;
+
+fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Some(Option::<T>::deserialize(deserializer)?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct CreateBasketItemRequest {
+    /// Client request id: the same id twice adds the item once.
+    #[serde(default)]
+    request_id: Option<Uuid>,
+    kind: String,
+    // A catalogue service.
+    #[serde(default)]
+    agency_service_id: Option<Uuid>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    quantity: Option<Value>,
+    #[serde(default)]
+    unit_price: Option<Value>,
+    #[serde(default)]
+    service_date: Option<String>,
+    #[serde(default)]
+    service_date_to: Option<String>,
+    // A Kostenübernahme.
+    #[serde(default)]
+    amount_gross: Option<Value>,
+    #[serde(default)]
+    paid_on: Option<String>,
+    #[serde(default)]
+    outlay_kind: Option<String>,
+    /// The uploaded original invoice (`/invoices/import-document`).
+    #[serde(default)]
+    document_id: Option<Uuid>,
+    #[serde(default)]
+    supplier_name: Option<String>,
+    #[serde(default)]
+    external_invoice_number: Option<String>,
+    // Both.
+    #[serde(default)]
+    invoice_note: Option<String>,
+    #[serde(default)]
+    patient_billable: Option<bool>,
+    #[serde(default)]
+    not_billable_reason: Option<String>,
+    /// Staff member who performed the work; default the author.
+    #[serde(default)]
+    performed_by: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct UpdateBasketItemRequest {
+    #[serde(default)]
+    service_date: Option<String>,
+    /// Explicit `null` ends the period (a single day again).
+    #[serde(default, deserialize_with = "double_option")]
+    service_date_to: Option<Option<String>>,
+    #[serde(default)]
+    quantity: Option<Value>,
+    #[serde(default)]
+    unit_price: Option<Value>,
+    #[serde(default)]
+    amount_gross: Option<Value>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    outlay_kind: Option<String>,
+    #[serde(default)]
+    discount_percent: Option<Value>,
+    /// Explicit `null` removes the note.
+    #[serde(default, deserialize_with = "double_option")]
+    invoice_note: Option<Option<String>>,
+    #[serde(default)]
+    patient_billable: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    not_billable_reason: Option<Option<String>>,
+    #[serde(default)]
+    performed_by: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeleteBasketItemRequest {
+    reason: Option<String>,
+}
+
+/// Roles that fill and review the basket. Concierge keeps its receipt flow.
+fn require_basket_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
+    auth.require_any_role(&[Role::PatientManager, Role::Billing])
+}
+
+/// A quantity or an amount as the forms send it: a JSON number or a string
+/// («1,5», «1.234,56»). `Ok(None)` when absent.
+fn decimal_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>, String> {
+    let invalid = || format!("Invalid {subject}");
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+        Some(Value::String(text)) => money::parse_non_negative_amount(text)
+            .map(Some)
+            .ok_or_else(invalid),
+        Some(Value::Number(number)) => number
+            .to_string()
+            .parse::<Decimal>()
+            .map(Some)
+            .map_err(|_| invalid()),
+        Some(_) => Err(invalid()),
+    }
+}
+
+fn parse_day(raw: Option<&str>, field: &str) -> Result<Option<NaiveDate>, String> {
+    match raw.map(str::trim).filter(|raw| !raw.is_empty()) {
+        None => Ok(None),
+        Some(raw) => NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+            .map(Some)
+            .map_err(|_| format!("Invalid {field} (YYYY-MM-DD)")),
+    }
+}
+
+/// The note printed on the invoice: trimmed, none when blank, ≤ 300 chars.
+fn note_input(raw: Option<&str>, field: &str) -> Result<Option<String>, String> {
+    // Stored like an invoice line comment (one line, no control characters),
+    // so the invoice prints it as it is stored.
+    crate::routes::invoices::line_comments::normalize_line_comment(raw)
+        .map_err(|_| format!("{field} is longer than {NOTE_MAX_CHARS} characters"))
+}
+
+fn outlay_kind_input(raw: Option<&str>) -> Result<Option<&'static str>, &'static str> {
+    match raw.map(str::trim).filter(|raw| !raw.is_empty()) {
+        None => Ok(None),
+        Some(OUTLAY_PATIENT_INVOICE) => Ok(Some(OUTLAY_PATIENT_INVOICE)),
+        Some(OUTLAY_SUBCONTRACTOR) => Ok(Some(OUTLAY_SUBCONTRACTOR)),
+        Some(_) => Err("outlay_kind must be patient_invoice or subcontractor"),
+    }
+}
+
+/// The day and the optional end of a period: the day never ahead of today,
+/// the end never before the day (it may lie ahead: a period still running).
+fn period(
+    day: Option<NaiveDate>,
+    until: Option<NaiveDate>,
+    today: NaiveDate,
+) -> Result<(NaiveDate, Option<NaiveDate>), &'static str> {
+    let day = day.unwrap_or(today);
+    if day > today {
+        return Err("The service date cannot lie in the future");
+    }
+    match until {
+        Some(until) if until < day => Err("The end of the period lies before its first day"),
+        Some(until) if until == day => Ok((day, None)),
+        until => Ok((day, until)),
+    }
+}
+
+fn unprocessable(message: &str) -> axum::response::Response {
+    err(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+fn failed(error: impl std::fmt::Display, context: &str) -> axum::response::Response {
+    tracing::error!(error = %error, "{context}");
+    err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+}
+
+fn maximum_amount() -> Decimal {
+    Decimal::new(999_999_999_999, 2)
+}
+
+/// The amounts of one basket line as the invoice will bill it.
+fn line_amounts(
+    quantity: Decimal,
+    unit_price: Decimal,
+    vat_rate: Decimal,
+    discount: Decimal,
+    pass_through: bool,
+) -> money::LineAmounts {
+    money::line_amounts(
+        quantity,
+        unit_price,
+        money::billed_vat_rate(pass_through, vat_rate),
+        discount,
+    )
+}
+
+#[derive(Default)]
+struct Sums {
+    net: Decimal,
+    vat: Decimal,
+    gross: Decimal,
+}
+
+impl Sums {
+    fn add(&mut self, amounts: money::LineAmounts) {
+        self.net += amounts.net;
+        self.vat += amounts.vat;
+        self.gross += amounts.gross;
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "net": money::money_string(self.net.round_cents()),
+            "vat": money::money_string(self.vat.round_cents()),
+            "gross": money::money_string(self.gross.round_cents()),
+        })
+    }
+}
+
+/// `GET /orders/{id}/basket`: the delivered and approved services of the
+/// order not billed yet (cancelled, invoiced and waived ones are not), with
+/// the sums: services net/VAT/gross, Kostenübernahme (0 % VAT) per kind, the
+/// items the patient is not billed for («Intern») and the total.
+pub(super) async fn list_basket(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(order_id): Path<Uuid>,
+) -> axum::response::Response {
+    if let Err(response) = auth.require_capability(Capability::OrdersView) {
+        return response;
+    }
+    if let Err(response) = super::require_full_order_read(&auth) {
+        return response;
+    }
+    match super::can_access_order_preparation(&state, &auth, order_id, None).await {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
+    let sql = format!(
+        r#"SELECT line.id, line.description, line.quantity, line.unit_price_snapshot AS unit_price,
+                  line.vat_rate_snapshot AS vat_rate, line.discount_percent, line.is_cost_passthrough,
+                  line.status, line.service_date, line.service_date_to, line.invoice_note,
+                  line.outlay_kind, line.patient_billable, line.not_billable_reason,
+                  line.external_document_id, line.basket_added_at, line.basket_added_by,
+                  line.agency_service_id, line.delivered_at, line.approved_at,
+                  line.source_interpreter_report_id, line.source_medical_appointment_id,
+                  line.source_service_group_id, UPPER(line.currency) AS currency,
+                  COALESCE(NULLIF(BTRIM(line.agency_service_name_snapshot), ''), catalog.service_name) AS service_name,
+                  COALESCE(line.agency_service_unit_label_snapshot, catalog.unit_label) AS unit_label,
+                  profile.vat_category,
+                  doc.original_filename AS document_filename,
+                  doc.auto_name AS document_auto_name,
+                  added_by.name AS added_by_name,
+                  line.performed_by, performer.name AS performed_by_name,
+                  {billed} AS on_invoice,
+                  (SELECT external.id FROM external_invoices external
+                    WHERE external.order_leistung_id = line.id AND external.status <> 'cancelled'
+                    ORDER BY external.created_at LIMIT 1) AS external_invoice_id
+           FROM order_leistungen line
+           LEFT JOIN agency_service_catalog catalog ON catalog.id = line.agency_service_id
+           LEFT JOIN tax_profiles profile ON profile.id = line.tax_profile_id
+           LEFT JOIN documents doc ON doc.id = line.external_document_id
+           LEFT JOIN users added_by ON added_by.id = line.basket_added_by
+           LEFT JOIN users performer ON performer.id = line.performed_by
+           WHERE line.order_id = $1
+             AND line.status IN ('delivered', 'approved')
+             AND line.billing_waived_at IS NULL
+           ORDER BY COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date),
+                    line.created_at, line.id"#,
+        billed = LINE_BILLED_SQL,
+    );
+    let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
+        .bind(order_id)
+        .fetch_all(&state.db)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return failed(error, "list order basket"),
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    let mut services = Sums::default();
+    let mut outlays = Sums::default();
+    let mut outlays_patient_invoice = Sums::default();
+    let mut outlays_subcontractor = Sums::default();
+    let mut internal = Sums::default();
+    let mut currency = "EUR".to_string();
+    for row in rows {
+        let quantity = row.try_get::<Decimal, _>("quantity").unwrap_or_default();
+        let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
+        let vat_rate = row.try_get::<Decimal, _>("vat_rate").unwrap_or_default();
+        let discount = row
+            .try_get::<Decimal, _>("discount_percent")
+            .unwrap_or_default();
+        let pass_through = row
+            .try_get::<bool, _>("is_cost_passthrough")
+            .unwrap_or(false);
+        let billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        let outlay_kind = row
+            .try_get::<Option<String>, _>("outlay_kind")
+            .unwrap_or_default();
+        let amounts = line_amounts(quantity, unit_price, vat_rate, discount, pass_through);
+        if let Ok(value) = row.try_get::<String, _>("currency") {
+            currency = value;
+        }
+        if !billable {
+            internal.add(amounts);
+        } else if pass_through {
+            outlays.add(amounts);
+            match outlay_kind.as_deref() {
+                Some(OUTLAY_PATIENT_INVOICE) => outlays_patient_invoice.add(amounts),
+                Some(OUTLAY_SUBCONTRACTOR) => outlays_subcontractor.add(amounts),
+                _ => {}
+            }
+        } else {
+            services.add(amounts);
+        }
+        let basket_added_at = row
+            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("basket_added_at")
+            .unwrap_or_default();
+        let source = if basket_added_at.is_some() {
+            "basket"
+        } else if row
+            .try_get::<Option<Uuid>, _>("source_interpreter_report_id")
+            .unwrap_or_default()
+            .is_some()
+        {
+            "interpreter_report"
+        } else if row
+            .try_get::<Option<Uuid>, _>("source_medical_appointment_id")
+            .unwrap_or_default()
+            .is_some()
+            || row
+                .try_get::<Option<Uuid>, _>("source_service_group_id")
+                .unwrap_or_default()
+                .is_some()
+        {
+            "appointment"
+        } else {
+            "order"
+        };
+        let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
+        let service_date = row
+            .try_get::<Option<NaiveDate>, _>("service_date")
+            .unwrap_or_default()
+            .or_else(|| {
+                row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivered_at")
+                    .unwrap_or_default()
+                    .map(crate::app_time::date_of)
+            });
+        items.push(json!({
+            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "kind": if pass_through { KIND_KOSTENUEBERNAHME } else { KIND_SERVICE },
+            "source": source,
+            "status": row.try_get::<String, _>("status").unwrap_or_default(),
+            "description": row.try_get::<String, _>("description").unwrap_or_default(),
+            "agency_service_id": row.try_get::<Option<Uuid>, _>("agency_service_id").unwrap_or_default(),
+            "service_name": row.try_get::<Option<String>, _>("service_name").unwrap_or_default(),
+            "unit_label": row.try_get::<Option<String>, _>("unit_label").unwrap_or_default(),
+            "service_date": service_date.map(|day| day.to_string()),
+            "service_date_to": row.try_get::<Option<NaiveDate>, _>("service_date_to").unwrap_or_default().map(|day| day.to_string()),
+            "quantity": money::money_string(quantity.round_commercial(2)),
+            "unit_price": money::money_string(unit_price),
+            "discount_percent": money::money_string(discount),
+            "vat_rate": money::money_string(money::billed_vat_rate(pass_through, vat_rate)),
+            "vat_category": row.try_get::<Option<String>, _>("vat_category").unwrap_or_default(),
+            "net": money::money_string(amounts.net),
+            "vat": money::money_string(amounts.vat),
+            "gross": money::money_string(amounts.gross),
+            "is_cost_passthrough": pass_through,
+            "outlay_kind": outlay_kind,
+            "invoice_note": row.try_get::<Option<String>, _>("invoice_note").unwrap_or_default(),
+            "patient_billable": billable,
+            "not_billable_reason": row.try_get::<Option<String>, _>("not_billable_reason").unwrap_or_default(),
+            "document_id": row.try_get::<Option<Uuid>, _>("external_document_id").unwrap_or_default(),
+            "document_name": row.try_get::<Option<String>, _>("document_auto_name").unwrap_or_default()
+                .or_else(|| row.try_get::<Option<String>, _>("document_filename").unwrap_or_default()),
+            "external_invoice_id": row.try_get::<Option<Uuid>, _>("external_invoice_id").unwrap_or_default(),
+            "added_by": row.try_get::<Option<Uuid>, _>("basket_added_by").unwrap_or_default(),
+            "performed_by": row.try_get::<Option<Uuid>, _>("performed_by").unwrap_or_default(),
+            "performed_by_name": row.try_get::<Option<String>, _>("performed_by_name").unwrap_or_default(),
+            "added_by_name": row.try_get::<Option<String>, _>("added_by_name").unwrap_or_default(),
+            "added_at": basket_added_at,
+            "on_invoice": on_invoice,
+            // Day, quantity and amount change only on basket items; the note,
+            // the discount and «not billed» on any item no invoice bills.
+            "editable": !on_invoice,
+            "basket_item": basket_added_at.is_some(),
+        }));
+    }
+    let total_gross = (services.gross + outlays.gross).round_cents();
+    Json(json!({
+        "order_id": order_id,
+        "currency": currency,
+        "items": items,
+        "sums": {
+            "services": services.json(),
+            "kostenuebernahme": outlays.json(),
+            "kostenuebernahme_patient_invoice": outlays_patient_invoice.json(),
+            "kostenuebernahme_subcontractor": outlays_subcontractor.json(),
+            "internal": internal.json(),
+            "total_gross": money::money_string(total_gross),
+        },
+    }))
+    .into_response()
+}
+
+/// The patient and status of an order the basket may write to.
+async fn writable_order(
+    state: &AppState,
+    auth: &AuthUser,
+    order_id: Uuid,
+) -> Result<(Uuid, String), axum::response::Response> {
+    match super::can_access_order(state, auth, order_id, None).await {
+        Ok(true) => {}
+        Ok(false) => return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
+        Err(response) => return Err(response),
+    }
+    let row = sqlx::query(
+        "SELECT patient_id, status, UPPER(currency) AS currency FROM orders WHERE id = $1",
+    )
+    .bind(order_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "load order for the basket"))?;
+    let Some(row) = row else {
+        return Err(err(StatusCode::NOT_FOUND, "Order not found"));
+    };
+    let status = row.try_get::<String, _>("status").unwrap_or_default();
+    if matches!(status.as_str(), "completed" | "cancelled") {
+        return Err(super::order_closed_for_new_services());
+    }
+    let Some(patient_id) = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+    else {
+        return Err(unprocessable("patient_required"));
+    };
+    Ok((
+        patient_id,
+        row.try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string()),
+    ))
+}
+
+/// The basket item a client request id already added (idempotency).
+async fn existing_request(
+    state: &AppState,
+    order_id: Uuid,
+    reference: &str,
+) -> Result<Option<Uuid>, axum::response::Response> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM order_leistungen WHERE order_id = $1 AND client_reference = $2",
+    )
+    .bind(order_id)
+    .bind(reference)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| failed(error, "check basket request id"))
+}
+
+/// A catalogue service priced on `day`: price version, unit price, VAT rate,
+/// the catalogue's tax profile and its name.
+struct CatalogPrice {
+    price_version_id: Option<Uuid>,
+    unit_price: Decimal,
+    vat_rate: Decimal,
+    tax_profile_id: Option<Uuid>,
+    name: String,
+    currency: String,
+}
+
+async fn catalog_price(
+    state: &AppState,
+    agency_service_id: Uuid,
+    day: NaiveDate,
+) -> Result<Option<CatalogPrice>, sqlx::Error> {
+    let row = sqlx::query(
+        r#"SELECT price.id AS price_version_id,
+                  COALESCE(price.unit_price, catalog.unit_price) AS unit_price,
+                  UPPER(COALESCE(price.currency, catalog.currency)) AS currency,
+                  COALESCE(price.vat_rate, catalog.vat_rate) AS vat_rate,
+                  catalog.tax_profile_id,
+                  catalog.service_name
+           FROM agency_service_catalog catalog
+           LEFT JOIN LATERAL (
+               SELECT version.id, version.unit_price, version.currency, version.vat_rate
+               FROM agency_service_price_versions version
+               WHERE version.agency_service_id = catalog.id
+                 AND version.valid_from <= $2
+                 AND (version.valid_to IS NULL OR version.valid_to >= $2)
+               ORDER BY version.valid_from DESC, version.created_at DESC
+               LIMIT 1
+           ) price ON true
+           WHERE catalog.id = $1
+             AND catalog.is_active"#,
+    )
+    .bind(agency_service_id)
+    .bind(day)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row.map(|row| CatalogPrice {
+        price_version_id: row
+            .try_get::<Option<Uuid>, _>("price_version_id")
+            .unwrap_or_default(),
+        unit_price: row.try_get::<Decimal, _>("unit_price").unwrap_or_default(),
+        vat_rate: row.try_get::<Decimal, _>("vat_rate").unwrap_or_default(),
+        tax_profile_id: row
+            .try_get::<Option<Uuid>, _>("tax_profile_id")
+            .unwrap_or_default(),
+        name: row.try_get::<String, _>("service_name").unwrap_or_default(),
+        currency: row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string()),
+    }))
+}
+
+/// The staff member named as performer: an active user who is no patient
+/// account.
+async fn check_performer(state: &AppState, user_id: Uuid) -> Result<(), axum::response::Response> {
+    let staff = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND is_active AND role <> 'patient')",
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "validate basket performer"))?;
+    if staff {
+        Ok(())
+    } else {
+        Err(unprocessable(
+            "The performer must be an active staff member",
+        ))
+    }
+}
+
+/// The uploaded original invoice: a non-medical document of this patient and
+/// order that is still there.
+async fn check_document(
+    state: &AppState,
+    document_id: Uuid,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<(), axum::response::Response> {
+    let valid = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1 FROM documents
+               WHERE id = $1 AND patient_id = $2 AND order_id = $3
+                 AND is_medical = false AND file_deleted_at IS NULL
+                 AND status <> 'archived'
+           )"#,
+    )
+    .bind(document_id)
+    .bind(patient_id)
+    .bind(order_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| failed(error, "validate basket document"))?;
+    if valid {
+        Ok(())
+    } else {
+        Err(unprocessable(
+            "The invoice document must belong to the same patient and order",
+        ))
+    }
+}
+
+/// `POST /orders/{id}/basket`: adds a delivered service or a Kostenübernahme.
+pub(super) async fn create_basket_item(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(order_id): Path<Uuid>,
+    body: Result<Json<CreateBasketItemRequest>, JsonRejection>,
+) -> axum::response::Response {
+    if let Err(response) = require_basket_role(&auth) {
+        return response;
+    }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
+    let (patient_id, order_currency) = match writable_order(&state, &auth, order_id).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let reference = body.request_id.map(|id| format!("basket:{id}"));
+    if let Some(reference) = reference.as_deref() {
+        match existing_request(&state, order_id, reference).await {
+            Ok(Some(id)) => {
+                return (StatusCode::OK, Json(json!({ "id": id, "duplicate": true })))
+                    .into_response();
+            }
+            Ok(None) => {}
+            Err(response) => return response,
+        }
+    }
+    let today = crate::app_time::today();
+    let invoice_note = match note_input(body.invoice_note.as_deref(), "invoice_note") {
+        Ok(value) => value,
+        Err(message) => return unprocessable(&message),
+    };
+    let patient_billable = body.patient_billable.unwrap_or(true);
+    let not_billable_reason = if patient_billable {
+        None
+    } else {
+        match note_input(body.not_billable_reason.as_deref(), "not_billable_reason") {
+            Ok(value) => value,
+            Err(message) => return unprocessable(&message),
+        }
+    };
+
+    let item = match body.kind.trim() {
+        KIND_SERVICE => match service_item(&state, &body, today, &order_currency).await {
+            Ok(item) => item,
+            Err(response) => return response,
+        },
+        KIND_KOSTENUEBERNAHME => match outlay_item(&body, today) {
+            Ok(item) => item,
+            Err(response) => return response,
+        },
+        _ => return unprocessable("kind must be service or kostenuebernahme"),
+    };
+    if let Some(document_id) = item.document_id
+        && let Err(response) = check_document(&state, document_id, patient_id, order_id).await
+    {
+        return response;
+    }
+    let performed_by = body.performed_by.unwrap_or(auth.user_id);
+    if body.performed_by.is_some()
+        && let Err(response) = check_performer(&state, performed_by).await
+    {
+        return response;
+    }
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, "begin basket item"),
+    };
+    // The order row is locked and its terms read: a signed order keeps its
+    // signature (a delivered fact is no change of the signed terms).
+    let terms_before = match client_terms::lock_before(&mut tx, order_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "lock order terms for a basket item"),
+    };
+    let profile = match line_tax::resolve(
+        &mut tx,
+        None,
+        item.pass_through,
+        item.catalog_tax_profile_id,
+        item.vat_rate,
+    )
+    .await
+    {
+        Ok(Ok(profile)) => profile,
+        Ok(Err(message)) => return unprocessable(message),
+        Err(error) => return failed(error, "resolve the tax profile of a basket item"),
+    };
+    let (tax_profile_id, vat_source, vat_rate) = match profile {
+        Some(profile) => (Some(profile.id), "tax_profile", profile.vat_rate),
+        None if item.pass_through => (None, "manual", Decimal::ZERO),
+        None if item.agency_service_id.is_some() => (None, "catalog", item.vat_rate),
+        None => (None, "manual", item.vat_rate),
+    };
+    let inserted = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, agency_service_id, agency_service_price_version_id,
+               description, quantity, unit_price, currency, vat_rate,
+               is_cost_passthrough, tax_profile_id, vat_source, external_document_id,
+               client_reference, status, delivered_at, service_date, service_date_to,
+               invoice_note, basket_added_by, basket_added_at, outlay_kind,
+               patient_billable, not_billable_reason, performed_by
+           ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+               'delivered', now(), $15, $16, $17, $18, now(), $19, $20, $21, $22
+           )
+           ON CONFLICT (order_id, client_reference) DO NOTHING
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(item.agency_service_id)
+    .bind(item.price_version_id)
+    .bind(&item.description)
+    .bind(item.quantity)
+    .bind(item.unit_price)
+    .bind(&order_currency)
+    .bind(vat_rate)
+    .bind(item.pass_through)
+    .bind(tax_profile_id)
+    .bind(vat_source)
+    .bind(item.document_id)
+    .bind(reference.as_deref())
+    .bind(item.service_date)
+    .bind(item.service_date_to)
+    .bind(invoice_note.as_deref())
+    .bind(auth.user_id)
+    .bind(item.outlay_kind)
+    .bind(patient_billable)
+    .bind(not_billable_reason.as_deref())
+    .bind(performed_by)
+    .fetch_optional(&mut *tx)
+    .await;
+    let line_id = match inserted {
+        Ok(Some(id)) => id,
+        Ok(None) => {
+            // A concurrent request with the same id won.
+            drop(tx);
+            let id = match reference.as_deref() {
+                Some(reference) => existing_request(&state, order_id, reference)
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            return (StatusCode::OK, Json(json!({ "id": id, "duplicate": true }))).into_response();
+        }
+        Err(error) => return failed(error, "insert basket item"),
+    };
+
+    let mut external_invoice_id = None;
+    if item.pass_through {
+        match insert_outlay_supplier_invoice(
+            &mut tx,
+            &auth,
+            order_id,
+            patient_id,
+            line_id,
+            &item,
+            &order_currency,
+        )
+        .await
+        {
+            Ok(id) => external_invoice_id = Some(id),
+            Err(response) => return response,
+        }
+    }
+    if let Err(error) = super::sync_order_total_estimated(&mut tx, order_id).await {
+        return failed(error, "sync order total for a basket item");
+    }
+    if let Err(error) = client_terms::keep_signature_for_actual(
+        &mut tx,
+        order_id,
+        &terms_before,
+        Some(auth.user_id),
+        line_id,
+        "keep_order_client_signature_on_basket_item",
+    )
+    .await
+    {
+        return failed(error, "keep the order signature for a basket item");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "add_order_basket_item",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(line_id),
+            json!({
+                "order_id": order_id,
+                "kind": if item.pass_through { KIND_KOSTENUEBERNAHME } else { KIND_SERVICE },
+                "description": &item.description,
+                "agency_service_id": item.agency_service_id,
+                "quantity": item.quantity.to_string(),
+                "unit_price": item.unit_price.to_string(),
+                "vat_rate": vat_rate.to_string(),
+                "service_date": item.service_date.to_string(),
+                "service_date_to": item.service_date_to.map(|day| day.to_string()),
+                "outlay_kind": item.outlay_kind,
+                "patient_billable": patient_billable,
+                "performed_by": performed_by,
+                "document_id": item.document_id,
+                "external_invoice_id": external_invoice_id,
+            }),
+        ),
+    )
+    .await
+    {
+        return failed(error, "audit basket item");
+    }
+    if let Err(error) = tx.commit().await {
+        if let Some(response) =
+            crate::routes::company_financial_accounts::cash_account_insufficient_balance_response(
+                &error,
+            )
+        {
+            return response;
+        }
+        if error
+            .as_database_error()
+            .is_some_and(|error| error.is_unique_violation())
+        {
+            return err(
+                StatusCode::CONFLICT,
+                "This invoice number or source document has already been imported",
+            );
+        }
+        return failed(error, "commit basket item");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.leistung_added",
+        order_id,
+        json!({
+            "leistung_id": line_id,
+            "description": &item.description,
+            "is_cost_passthrough": item.pass_through,
+            "basket": true,
+        }),
+    )
+    .await;
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "id": line_id,
+            "external_invoice_id": external_invoice_id,
+            "signature_reset": false,
+        })),
+    )
+        .into_response()
+}
+
+/// A basket item validated and priced, ready to insert.
+struct NewItem {
+    pass_through: bool,
+    agency_service_id: Option<Uuid>,
+    price_version_id: Option<Uuid>,
+    catalog_tax_profile_id: Option<Uuid>,
+    description: String,
+    quantity: Decimal,
+    unit_price: Decimal,
+    vat_rate: Decimal,
+    service_date: NaiveDate,
+    service_date_to: Option<NaiveDate>,
+    outlay_kind: Option<&'static str>,
+    document_id: Option<Uuid>,
+    supplier_name: Option<String>,
+    external_invoice_number: Option<String>,
+}
+
+async fn service_item(
+    state: &AppState,
+    body: &CreateBasketItemRequest,
+    today: NaiveDate,
+    order_currency: &str,
+) -> Result<NewItem, axum::response::Response> {
+    let Some(agency_service_id) = body.agency_service_id else {
+        return Err(unprocessable("Choose the catalogue service"));
+    };
+    if body.amount_gross.is_some() || body.outlay_kind.is_some() {
+        return Err(unprocessable(
+            "A service takes quantity and unit price, not an outlay amount",
+        ));
+    }
+    let day =
+        parse_day(body.service_date.as_deref(), "service_date").map_err(|m| unprocessable(&m))?;
+    let until = parse_day(body.service_date_to.as_deref(), "service_date_to")
+        .map_err(|m| unprocessable(&m))?;
+    let (service_date, service_date_to) = period(day, until, today).map_err(unprocessable)?;
+    let quantity = decimal_input(body.quantity.as_ref(), "quantity")
+        .map_err(|m| unprocessable(&m))?
+        .unwrap_or(Decimal::ONE)
+        .round_commercial(4);
+    if quantity <= Decimal::ZERO || quantity > Decimal::new(1_000_000, 0) {
+        return Err(unprocessable("Service quantity must be greater than zero"));
+    }
+    let catalog = match catalog_price(state, agency_service_id, service_date).await {
+        Ok(Some(catalog)) => catalog,
+        Ok(None) => {
+            return Err(coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "agency_service_no_active_price",
+                "The catalogue service is not active",
+            ));
+        }
+        Err(error) => return Err(failed(error, "price a basket service")),
+    };
+    if catalog.currency != order_currency {
+        return Err(coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "agency_service_currency_mismatch",
+            "Agency service currency must match order currency",
+        ));
+    }
+    let unit_price = decimal_input(body.unit_price.as_ref(), "unit price")
+        .map_err(|m| unprocessable(&m))?
+        .unwrap_or(catalog.unit_price)
+        .round_cents();
+    if unit_price > maximum_amount() || quantity * unit_price > maximum_amount() {
+        return Err(unprocessable(
+            "Service quantity or price is outside the supported amount range",
+        ));
+    }
+    let description = body
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| catalog.name.trim().to_string());
+    if description.is_empty() || description.chars().count() > 500 {
+        return Err(unprocessable("Service description is required"));
+    }
+    Ok(NewItem {
+        pass_through: false,
+        agency_service_id: Some(agency_service_id),
+        price_version_id: catalog.price_version_id,
+        catalog_tax_profile_id: catalog.tax_profile_id,
+        description,
+        quantity,
+        unit_price,
+        vat_rate: catalog.vat_rate.round_commercial(2),
+        service_date,
+        service_date_to,
+        outlay_kind: None,
+        document_id: None,
+        supplier_name: None,
+        external_invoice_number: None,
+    })
+}
+
+fn outlay_item(
+    body: &CreateBasketItemRequest,
+    today: NaiveDate,
+) -> Result<NewItem, axum::response::Response> {
+    if body.agency_service_id.is_some() || body.unit_price.is_some() {
+        return Err(unprocessable(
+            "A Kostenübernahme has an individual amount, no catalogue price",
+        ));
+    }
+    let what = body
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| unprocessable("Describe the paid invoice"))?;
+    if what.chars().count() > 400 {
+        return Err(unprocessable("The description is too long"));
+    }
+    let Some(outlay_kind) =
+        outlay_kind_input(body.outlay_kind.as_deref()).map_err(unprocessable)?
+    else {
+        return Err(coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "outlay_kind_required",
+            "Choose whether the patient's invoice or a subcontractor's invoice was paid",
+        ));
+    };
+    let amount = decimal_input(body.amount_gross.as_ref(), "amount")
+        .map_err(|m| unprocessable(&m))?
+        .map(|amount| amount.round_cents())
+        .filter(|amount| *amount > Decimal::ZERO)
+        .ok_or_else(|| unprocessable("The amount must be greater than zero"))?;
+    if amount > maximum_amount() {
+        return Err(unprocessable("The amount is outside the supported range"));
+    }
+    let paid_on = parse_day(body.paid_on.as_deref(), "paid_on").map_err(|m| unprocessable(&m))?;
+    if paid_on.is_some_and(|day| day > today) {
+        return Err(unprocessable("The payment date cannot lie in the future"));
+    }
+    let text =
+        |value: &Option<String>, max: usize| -> Result<Option<String>, axum::response::Response> {
+            match value
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                None => Ok(None),
+                Some(text) if text.chars().count() > max => {
+                    Err(unprocessable("A text field is too long"))
+                }
+                Some(text) => Ok(Some(text.to_string())),
+            }
+        };
+    Ok(NewItem {
+        pass_through: true,
+        agency_service_id: None,
+        price_version_id: None,
+        catalog_tax_profile_id: None,
+        description: format!("{KOSTENUEBERNAHME_PREFIX}{what}"),
+        quantity: Decimal::ONE,
+        unit_price: amount,
+        vat_rate: Decimal::ZERO,
+        service_date: paid_on.unwrap_or(today),
+        service_date_to: None,
+        outlay_kind: Some(outlay_kind),
+        document_id: body.document_id,
+        supplier_name: text(&body.supplier_name, 500)?,
+        external_invoice_number: text(&body.external_invoice_number, 120)?,
+    })
+}
+
+/// The supplier invoice of a Kostenübernahme: the paid invoice at the same
+/// amount without VAT, linked to the line, with its PDF; received and not
+/// paid yet in the books (the payment goes through the company settlements).
+#[allow(clippy::too_many_arguments)]
+async fn insert_outlay_supplier_invoice(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    auth: &AuthUser,
+    order_id: Uuid,
+    patient_id: Uuid,
+    line_id: Uuid,
+    item: &NewItem,
+    currency: &str,
+) -> Result<Uuid, axum::response::Response> {
+    let number = item
+        .external_invoice_number
+        .clone()
+        .unwrap_or_else(|| format!("KU-{}", &line_id.simple().to_string()[..12]));
+    let what = item
+        .description
+        .strip_prefix(KOSTENUEBERNAHME_PREFIX)
+        .unwrap_or(&item.description)
+        .to_string();
+    let supplier = item
+        .supplier_name
+        .clone()
+        .unwrap_or_else(|| what.chars().take(500).collect::<String>());
+    let invoice_date = (item.service_date <= crate::app_time::today()).then_some(item.service_date);
+    let id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, order_leistung_id, external_invoice_number, invoice_date,
+               amount_net, amount_vat, amount_gross, currency, status, paid_by,
+               service_delivered, notes, received_at, created_by, source_document_id,
+               supplier_name
+           ) VALUES (
+               $1, $2, $3, $4, $5, $6, 0, $6, $7, 'received', 'unpaid',
+               true, $8, now(), $9, $10, $11
+           )
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(line_id)
+    .bind(&number)
+    .bind(invoice_date)
+    .bind(item.unit_price)
+    .bind(currency)
+    .bind(format!(
+        "Kostenübernahme ({}): {what}",
+        match item.outlay_kind {
+            Some(OUTLAY_SUBCONTRACTOR) => "Subunternehmer",
+            _ => "Rechnung des Patienten, von GMED bezahlt",
+        }
+    ))
+    .bind(auth.user_id)
+    .bind(item.document_id)
+    .bind(supplier)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        if error
+            .as_database_error()
+            .is_some_and(|error| error.is_unique_violation())
+        {
+            return err(
+                StatusCode::CONFLICT,
+                "This invoice number or source document has already been imported",
+            );
+        }
+        failed(error, "insert Kostenübernahme supplier invoice")
+    })?;
+    match crate::routes::invoices::sync_external_invoice_accounting_entries_tx(
+        tx,
+        id,
+        Some(auth.user_id),
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(available)) => {
+            return Err(
+                crate::routes::company_financial_accounts::cash_account_insufficient_balance(
+                    available,
+                ),
+            );
+        }
+        Err(error) => {
+            return Err(failed(
+                error,
+                "sync Kostenübernahme supplier invoice ledger",
+            ));
+        }
+    }
+    audit::write_in_transaction(
+        tx,
+        &audit::domain_event(
+            "create_external_invoice",
+            Some(auth.user_id),
+            "order",
+            Some(order_id),
+            json!({
+                "external_invoice_id": id,
+                "external_invoice_number": number,
+                "order_leistung_id": line_id,
+                "source_document_id": item.document_id,
+                "status": "received",
+                "paid_by": "unpaid",
+                "service_delivered": true,
+                "amount_gross": item.unit_price.to_string(),
+                "origin": "order_basket",
+            }),
+        ),
+    )
+    .await
+    .map_err(|error| failed(error, "audit Kostenübernahme supplier invoice"))?;
+    Ok(id)
+}
+
+/// The line as an edit reads it, locked.
+struct CurrentLine {
+    status: String,
+    pass_through: bool,
+    basket_item: bool,
+    billed: bool,
+    waived: bool,
+    quantity: Decimal,
+    unit_price: Decimal,
+    discount: Decimal,
+    service_date: Option<NaiveDate>,
+    service_date_to: Option<NaiveDate>,
+    invoice_note: Option<String>,
+    outlay_kind: Option<String>,
+    patient_billable: bool,
+    not_billable_reason: Option<String>,
+    description: String,
+    performed_by: Option<Uuid>,
+}
+
+async fn lock_line(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    order_id: Uuid,
+    line_id: Uuid,
+) -> Result<CurrentLine, axum::response::Response> {
+    let sql = format!(
+        r#"SELECT line.status, line.is_cost_passthrough, line.basket_added_at IS NOT NULL AS basket_item,
+                  line.billing_waived_at IS NOT NULL AS waived,
+                  line.quantity, line.unit_price, line.discount_percent,
+                  line.service_date, line.service_date_to, line.invoice_note, line.outlay_kind,
+                  line.patient_billable, line.not_billable_reason, line.description,
+                  line.performed_by,
+                  {billed} AS billed
+           FROM order_leistungen line
+           WHERE line.id = $1 AND line.order_id = $2
+           FOR UPDATE OF line"#,
+        billed = LINE_BILLED_SQL,
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
+        .bind(line_id)
+        .bind(order_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| failed(error, "lock basket line"))?;
+    let Some(row) = row else {
+        return Err(err(StatusCode::NOT_FOUND, "Order service not found"));
+    };
+    Ok(CurrentLine {
+        status: row.try_get("status").unwrap_or_default(),
+        pass_through: row.try_get("is_cost_passthrough").unwrap_or(false),
+        basket_item: row.try_get("basket_item").unwrap_or(false),
+        billed: row.try_get("billed").unwrap_or(false),
+        waived: row.try_get("waived").unwrap_or(false),
+        quantity: row.try_get("quantity").unwrap_or_default(),
+        unit_price: row.try_get("unit_price").unwrap_or_default(),
+        discount: row.try_get("discount_percent").unwrap_or_default(),
+        service_date: row.try_get("service_date").unwrap_or_default(),
+        service_date_to: row.try_get("service_date_to").unwrap_or_default(),
+        invoice_note: row.try_get("invoice_note").unwrap_or_default(),
+        outlay_kind: row.try_get("outlay_kind").unwrap_or_default(),
+        patient_billable: row.try_get("patient_billable").unwrap_or(true),
+        not_billable_reason: row.try_get("not_billable_reason").unwrap_or_default(),
+        description: row.try_get("description").unwrap_or_default(),
+        performed_by: row.try_get("performed_by").unwrap_or_default(),
+    })
+}
+
+/// 409 for an item an invoice bills (draft included) or that is no longer
+/// open in the basket.
+fn ensure_open(line: &CurrentLine) -> Result<(), axum::response::Response> {
+    if line.status == "invoiced" || line.billed || line.waived {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": BASKET_ITEM_INVOICED,
+                "message": "An invoice already bills this item: it stays as billed",
+            })),
+        )
+            .into_response());
+    }
+    if !matches!(line.status.as_str(), "delivered" | "approved") {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Only a delivered or approved service is in the basket",
+        ));
+    }
+    Ok(())
+}
+
+/// `PATCH /orders/{id}/basket/{lid}`: the day or period, quantity, price or
+/// amount of a basket item; the invoice note, the discount and «not billed to
+/// the patient» of any item no invoice bills yet.
+pub(super) async fn update_basket_item(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((order_id, line_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<UpdateBasketItemRequest>, JsonRejection>,
+) -> axum::response::Response {
+    if let Err(response) = require_basket_role(&auth) {
+        return response;
+    }
+    let body = match crate::routes::company_financial_accounts::read_body(body) {
+        Ok(body) => body,
+        Err(rejection) => return rejection,
+    };
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
+        return response;
+    }
+    let today = crate::app_time::today();
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, "begin basket edit"),
+    };
+    let terms_before = match client_terms::lock_before(&mut tx, order_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "lock order terms for a basket edit"),
+    };
+    let current = match lock_line(&mut tx, order_id, line_id).await {
+        Ok(line) => line,
+        Err(response) => return response,
+    };
+    if let Err(response) = ensure_open(&current) {
+        return response;
+    }
+    let changes_terms = body.service_date.is_some()
+        || body.service_date_to.is_some()
+        || body.quantity.is_some()
+        || body.unit_price.is_some()
+        || body.amount_gross.is_some()
+        || body.description.is_some()
+        || body.outlay_kind.is_some();
+    if changes_terms && !current.basket_item {
+        return err(
+            StatusCode::CONFLICT,
+            "Day, quantity and amount change only on items added through the basket",
+        );
+    }
+
+    // Day and period.
+    let day = match parse_day(body.service_date.as_deref(), "service_date") {
+        Ok(day) => day.or(current.service_date),
+        Err(message) => return unprocessable(&message),
+    };
+    let until = match &body.service_date_to {
+        None => current.service_date_to,
+        Some(raw) => match parse_day(raw.as_deref(), "service_date_to") {
+            Ok(value) => value,
+            Err(message) => return unprocessable(&message),
+        },
+    };
+    let (service_date, service_date_to) = if current.basket_item {
+        match period(day, until, today) {
+            Ok((day, until)) => (Some(day), until),
+            Err(message) => return unprocessable(message),
+        }
+    } else {
+        (current.service_date, current.service_date_to)
+    };
+    // Quantity and price; a Kostenübernahme has one unit at its amount.
+    let mut quantity = current.quantity;
+    let mut unit_price = current.unit_price;
+    if current.pass_through {
+        if body.quantity.is_some() || body.unit_price.is_some() {
+            return unprocessable("A Kostenübernahme changes its amount, not quantity or price");
+        }
+        match decimal_input(body.amount_gross.as_ref(), "amount") {
+            Ok(Some(amount))
+                if amount.round_cents() > Decimal::ZERO && amount <= maximum_amount() =>
+            {
+                unit_price = amount.round_cents();
+                quantity = Decimal::ONE;
+            }
+            Ok(Some(_)) => return unprocessable("The amount must be greater than zero"),
+            Ok(None) => {}
+            Err(message) => return unprocessable(&message),
+        }
+    } else {
+        if body.amount_gross.is_some() || body.outlay_kind.is_some() {
+            return unprocessable("A service changes quantity and price, not an outlay amount");
+        }
+        match decimal_input(body.quantity.as_ref(), "quantity") {
+            Ok(Some(value)) if value > Decimal::ZERO && value <= Decimal::new(1_000_000, 0) => {
+                quantity = value.round_commercial(4);
+            }
+            Ok(Some(_)) => return unprocessable("Service quantity must be greater than zero"),
+            Ok(None) => {}
+            Err(message) => return unprocessable(&message),
+        }
+        match decimal_input(body.unit_price.as_ref(), "unit price") {
+            Ok(Some(value)) if value <= maximum_amount() => unit_price = value.round_cents(),
+            Ok(Some(_)) => return unprocessable("The unit price is outside the supported range"),
+            Ok(None) => {}
+            Err(message) => return unprocessable(&message),
+        }
+        if quantity * unit_price > maximum_amount() {
+            return unprocessable(
+                "Service quantity or price is outside the supported amount range",
+            );
+        }
+    }
+    let discount = match body.discount_percent.as_ref() {
+        None => current.discount,
+        Some(value) => match money::discount_percent_input(Some(value)) {
+            Ok(value) => value,
+            Err(message) => return unprocessable(message),
+        },
+    };
+    if current.pass_through && discount > Decimal::ZERO {
+        return unprocessable("A pass-through cost cannot have a discount");
+    }
+    let invoice_note = match &body.invoice_note {
+        None => current.invoice_note.clone(),
+        Some(raw) => match note_input(raw.as_deref(), "invoice_note") {
+            Ok(value) => value,
+            Err(message) => return unprocessable(&message),
+        },
+    };
+    let outlay_kind = match body.outlay_kind.as_deref() {
+        None => current.outlay_kind.clone(),
+        Some(raw) => match outlay_kind_input(Some(raw)) {
+            Ok(Some(kind)) => Some(kind.to_string()),
+            Ok(None) => {
+                return unprocessable("outlay_kind must be patient_invoice or subcontractor");
+            }
+            Err(message) => return unprocessable(message),
+        },
+    };
+    let description = match body.description.as_deref().map(str::trim) {
+        None => current.description.clone(),
+        Some("") => return unprocessable("Service description is required"),
+        Some(text) if text.chars().count() > 400 => {
+            return unprocessable("The description is too long");
+        }
+        Some(text) if current.pass_through => format!("{KOSTENUEBERNAHME_PREFIX}{text}"),
+        Some(text) => text.to_string(),
+    };
+    let performed_by = match body.performed_by {
+        Some(user_id) if Some(user_id) != current.performed_by => {
+            if let Err(response) = check_performer(&state, user_id).await {
+                return response;
+            }
+            Some(user_id)
+        }
+        _ => current.performed_by,
+    };
+    let patient_billable = body.patient_billable.unwrap_or(current.patient_billable);
+    let not_billable_reason = if patient_billable {
+        None
+    } else {
+        match &body.not_billable_reason {
+            None => current.not_billable_reason.clone(),
+            Some(raw) => match note_input(raw.as_deref(), "not_billable_reason") {
+                Ok(value) => value,
+                Err(message) => return unprocessable(&message),
+            },
+        }
+    };
+
+    if let Err(error) = sqlx::query(
+        r#"UPDATE order_leistungen
+           SET service_date = $2, service_date_to = $3, quantity = $4, unit_price = $5,
+               discount_percent = $6, invoice_note = $7, outlay_kind = $8,
+               patient_billable = $9, not_billable_reason = $10, description = $11,
+               performed_by = $12
+           WHERE id = $1"#,
+    )
+    .bind(line_id)
+    .bind(service_date)
+    .bind(service_date_to)
+    .bind(quantity)
+    .bind(unit_price)
+    .bind(discount)
+    .bind(invoice_note.as_deref())
+    .bind(outlay_kind.as_deref())
+    .bind(patient_billable)
+    .bind(not_billable_reason.as_deref())
+    .bind(&description)
+    .bind(performed_by)
+    .execute(&mut *tx)
+    .await
+    {
+        return failed(error, "update basket item");
+    }
+    // The supplier invoice of a Kostenübernahme follows its amount while
+    // nothing was paid or approved on it.
+    if current.pass_through && unit_price != current.unit_price {
+        let open = sqlx::query_scalar::<_, Uuid>(
+            r#"SELECT id FROM external_invoices
+               WHERE order_leistung_id = $1 AND status <> 'cancelled'"#,
+        )
+        .bind(line_id)
+        .fetch_all(&mut *tx)
+        .await;
+        let ids = match open {
+            Ok(ids) => ids,
+            Err(error) => return failed(error, "load Kostenübernahme supplier invoice"),
+        };
+        for external_id in ids {
+            let updated = sqlx::query(
+                r#"UPDATE external_invoices
+                   SET amount_net = $2, amount_vat = 0, amount_gross = $2
+                   WHERE id = $1 AND status IN ('expected', 'received')"#,
+            )
+            .bind(external_id)
+            .bind(unit_price)
+            .execute(&mut *tx)
+            .await;
+            match updated {
+                Ok(result) if result.rows_affected() == 1 => {}
+                Ok(_) => {
+                    return err(
+                        StatusCode::CONFLICT,
+                        "The supplier invoice of this outlay is already approved or paid: change its amount there first",
+                    );
+                }
+                Err(error) => return failed(error, "update Kostenübernahme supplier invoice"),
+            }
+            match crate::routes::invoices::sync_external_invoice_accounting_entries_tx(
+                &mut tx,
+                external_id,
+                Some(auth.user_id),
+            )
+            .await
+            {
+                Ok(None) => {}
+                Ok(Some(available)) => {
+                    return crate::routes::company_financial_accounts::cash_account_insufficient_balance(available);
+                }
+                Err(error) => return failed(error, "sync Kostenübernahme supplier invoice ledger"),
+            }
+        }
+    }
+    if let Err(error) = super::sync_order_total_estimated(&mut tx, order_id).await {
+        return failed(error, "sync order total after a basket edit");
+    }
+    if let Err(error) = client_terms::keep_signature_for_actual(
+        &mut tx,
+        order_id,
+        &terms_before,
+        Some(auth.user_id),
+        line_id,
+        "keep_order_client_signature_on_basket_item",
+    )
+    .await
+    {
+        return failed(error, "keep the order signature for a basket edit");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "update_order_basket_item",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(line_id),
+            json!({
+                "order_id": order_id,
+                "previous": {
+                    "service_date": current.service_date.map(|day| day.to_string()),
+                    "service_date_to": current.service_date_to.map(|day| day.to_string()),
+                    "quantity": current.quantity.to_string(),
+                    "unit_price": current.unit_price.to_string(),
+                    "discount_percent": current.discount.to_string(),
+                    "invoice_note": current.invoice_note,
+                    "outlay_kind": current.outlay_kind,
+                    "patient_billable": current.patient_billable,
+                    "not_billable_reason": current.not_billable_reason,
+                    "description": current.description,
+                    "performed_by": current.performed_by,
+                },
+                "service_date": service_date.map(|day| day.to_string()),
+                "service_date_to": service_date_to.map(|day| day.to_string()),
+                "quantity": quantity.to_string(),
+                "unit_price": unit_price.to_string(),
+                "discount_percent": discount.to_string(),
+                "invoice_note": invoice_note,
+                "outlay_kind": outlay_kind,
+                "patient_billable": patient_billable,
+                "not_billable_reason": not_billable_reason,
+                "description": description,
+                "performed_by": performed_by,
+            }),
+        ),
+    )
+    .await
+    {
+        return failed(error, "audit basket edit");
+    }
+    if let Err(error) = tx.commit().await {
+        return failed(error, "commit basket edit");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.updated",
+        order_id,
+        json!({ "action": "update_order_basket_item", "leistung_id": line_id }),
+    )
+    .await;
+    Json(json!({ "id": line_id, "signature_reset": false })).into_response()
+}
+
+/// `DELETE /orders/{id}/basket/{lid}`: cancels a basket item no invoice bills
+/// (with a reason, like the cancel route); a Kostenübernahme also cancels its
+/// supplier invoice while nothing was paid or allocated on it.
+pub(super) async fn delete_basket_item(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path((order_id, line_id)): Path<(Uuid, Uuid)>,
+    body: Option<Json<DeleteBasketItemRequest>>,
+) -> axum::response::Response {
+    if let Err(response) = require_basket_role(&auth) {
+        return response;
+    }
+    let reason = body
+        .as_ref()
+        .and_then(|Json(body)| body.reason.as_deref())
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("Aus dem Leistungskorb entfernt")
+        .to_string();
+    if !crate::routes::invoices::service_reversal::is_valid_reason(&reason) {
+        return unprocessable("A cancellation reason of 3 to 1000 characters is required");
+    }
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
+        return response;
+    }
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, "begin basket delete"),
+    };
+    let terms_before = match client_terms::lock_before(&mut tx, order_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "lock order terms for a basket delete"),
+    };
+    let current = match lock_line(&mut tx, order_id, line_id).await {
+        Ok(line) => line,
+        Err(response) => return response,
+    };
+    if let Err(response) = ensure_open(&current) {
+        return response;
+    }
+    if !current.basket_item {
+        return err(
+            StatusCode::CONFLICT,
+            "Only an item added through the basket is removed here; cancel other services in the order services",
+        );
+    }
+    let externals = match sqlx::query(
+        r#"SELECT id, status FROM external_invoices
+           WHERE order_leistung_id = $1 AND status <> 'cancelled'
+           FOR UPDATE"#,
+    )
+    .bind(line_id)
+    .fetch_all(&mut *tx)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return failed(error, "load basket supplier invoices"),
+    };
+    let mut cancelled_external = Vec::new();
+    for row in externals {
+        let external_id: Uuid = row.try_get("id").unwrap_or_default();
+        let status: String = row.try_get("status").unwrap_or_default();
+        if status == "paid" {
+            return err(
+                StatusCode::CONFLICT,
+                "The supplier invoice of this outlay is paid: reverse the payment first",
+            );
+        }
+        match super::external_invoice_active_allocation_count(&mut *tx, external_id).await {
+            Ok(0) => {}
+            Ok(_) => {
+                return err(
+                    StatusCode::CONFLICT,
+                    super::EXTERNAL_INVOICE_ALLOCATIONS_BLOCK_CANCELLATION,
+                );
+            }
+            Err(error) => return failed(error, "count basket supplier invoice allocations"),
+        }
+        if let Err(error) =
+            sqlx::query("UPDATE external_invoices SET status = 'cancelled' WHERE id = $1")
+                .bind(external_id)
+                .execute(&mut *tx)
+                .await
+        {
+            tracing::warn!(error = %error, %external_id, "cancel basket supplier invoice");
+            return err(
+                StatusCode::CONFLICT,
+                "The supplier invoice of this outlay has payments: reverse them first",
+            );
+        }
+        match crate::routes::invoices::sync_external_invoice_accounting_entries_tx(
+            &mut tx,
+            external_id,
+            Some(auth.user_id),
+        )
+        .await
+        {
+            Ok(None) => {}
+            Ok(Some(available)) => {
+                return crate::routes::company_financial_accounts::cash_account_insufficient_balance(available);
+            }
+            Err(error) => return failed(error, "sync cancelled basket supplier invoice"),
+        }
+        cancelled_external.push(external_id);
+    }
+    if let Err(error) = sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2,
+               cancellation_reason = $3
+           WHERE id = $1"#,
+    )
+    .bind(line_id)
+    .bind(auth.user_id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await
+    {
+        return failed(error, "cancel basket item");
+    }
+    if let Err(error) = super::sync_order_total_estimated(&mut tx, order_id).await {
+        return failed(error, "sync order total after a basket delete");
+    }
+    if let Err(error) = client_terms::keep_signature_for_actual(
+        &mut tx,
+        order_id,
+        &terms_before,
+        Some(auth.user_id),
+        line_id,
+        "keep_order_client_signature_on_basket_item",
+    )
+    .await
+    {
+        return failed(error, "keep the order signature for a basket delete");
+    }
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "cancel_order_basket_item",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(line_id),
+            json!({
+                "order_id": order_id,
+                "previous_status": current.status,
+                "reason": reason,
+                "cancelled_external_invoice_ids": cancelled_external,
+            }),
+        ),
+    )
+    .await
+    {
+        return failed(error, "audit basket delete");
+    }
+    if let Err(error) = tx.commit().await {
+        return failed(error, "commit basket delete");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.updated",
+        order_id,
+        json!({ "action": "cancel_order_basket_item", "leistung_id": line_id }),
+    )
+    .await;
+    Json(json!({ "id": line_id, "status": "cancelled" })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn a_period_ends_on_or_after_its_day_and_starts_no_later_than_today() {
+        let today = day("2026-12-01");
+        assert_eq!(
+            period(Some(day("2026-11-30")), Some(day("2026-12-08")), today),
+            Ok((day("2026-11-30"), Some(day("2026-12-08"))))
+        );
+        assert_eq!(
+            period(Some(day("2026-11-30")), Some(day("2026-11-30")), today),
+            Ok((day("2026-11-30"), None))
+        );
+        assert!(period(Some(day("2026-11-30")), Some(day("2026-11-29")), today).is_err());
+        assert!(period(Some(day("2026-12-02")), None, today).is_err());
+        assert_eq!(period(None, None, today), Ok((today, None)));
+    }
+
+    #[test]
+    fn amounts_read_numbers_and_german_text() {
+        assert_eq!(
+            decimal_input(Some(&json!("1.234,56")), "amount").unwrap(),
+            Some(Decimal::new(123_456, 2))
+        );
+        assert_eq!(
+            decimal_input(Some(&json!(2.5)), "quantity").unwrap(),
+            Some(Decimal::new(25, 1))
+        );
+        assert_eq!(decimal_input(Some(&json!("")), "quantity").unwrap(), None);
+        assert!(decimal_input(Some(&json!("-3")), "quantity").is_err());
+    }
+
+    #[test]
+    fn a_note_is_trimmed_and_limited() {
+        assert_eq!(note_input(Some("  "), "note").unwrap(), None);
+        assert_eq!(
+            note_input(Some(" Apotheke "), "note").unwrap(),
+            Some("Apotheke".to_string())
+        );
+        assert!(note_input(Some(&"x".repeat(301)), "note").is_err());
+    }
+}

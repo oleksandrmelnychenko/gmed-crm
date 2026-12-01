@@ -885,9 +885,9 @@ struct InvoicePdfLineItem {
     description: String,
     /// Remark printed under the description, see [`line_comments`].
     comment: Option<String>,
-    /// The day the position was rendered, see [`line_dates`]: the first
-    /// column of the positions table.
-    service_day: Option<NaiveDate>,
+    /// The day (or period) the position was rendered, see [`line_dates`]:
+    /// the first column of the positions table.
+    service_day: Option<line_dates::ServiceDays>,
     quantity: String,
     unit_price: String,
     vat_rate: String,
@@ -8329,9 +8329,10 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             };
             let unit_price = format_invoice_pdf_money(&item.unit_price, &context.currency);
             let total = format_invoice_pdf_money(&item.line_gross, &context.currency);
+            // A period breaks after its dash to stay in the narrow column.
             let service_day = item
                 .service_day
-                .map(|day| day.format("%d.%m.%Y").to_string())
+                .map(|days| days.label_de().replacen('–', "–\n", 1))
                 .unwrap_or_default();
             let mut cells = Vec::with_capacity(6);
             if dated {
@@ -10014,14 +10015,34 @@ async fn create_patient_billing_invoice(
 
     let mut extra_service_ids = Vec::new();
     let mut snapshot = if let Some(context) = quote_context.as_ref() {
-        let mut value = match build_selected_invoice_snapshot(
-            &state,
-            context,
-            &invoice_type,
-            body.line_items.as_deref(),
-        )
-        .await
-        {
+        // An interim of delivered services outside the estimate only, as the
+        // quote route takes it (QA3 C S3-13): the order basket bills its
+        // items this way (client requirement 2026-12-01).
+        let only_extra_services = invoice_type == "interim"
+            && !body.order_services.is_empty()
+            && body
+                .line_items
+                .as_ref()
+                .is_some_and(|items| items.is_empty());
+        let selected = if only_extra_services {
+            Ok(InvoiceCreationSnapshot {
+                total_net: Decimal::ZERO,
+                total_vat: Decimal::ZERO,
+                total_gross: Decimal::ZERO,
+                line_items: Value::Array(Vec::new()),
+                allocations: Vec::new(),
+                consumption_ids: Vec::new(),
+            })
+        } else {
+            build_selected_invoice_snapshot(
+                &state,
+                context,
+                &invoice_type,
+                body.line_items.as_deref(),
+            )
+            .await
+        };
+        let mut value = match selected {
             Ok(value) => value,
             Err(response) => return response,
         };
@@ -16923,7 +16944,12 @@ async fn load_einvoice(
                     description.to_string()
                 },
                 note: line_comments::line_comment(line).filter(|_| !third_party_payer),
-                service_day: line_days.get(index).copied().flatten(),
+                service_day: line_days.get(index).copied().flatten().map(|days| days.day),
+                service_day_end: line_days
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .and_then(|days| days.until),
                 quantity,
                 unit_net,
                 line_net: decimal(line.get("line_net")).unwrap_or(net),

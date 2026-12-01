@@ -20,6 +20,7 @@ use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use sqlx::Row;
 
+pub(crate) mod basket;
 mod budget;
 pub(crate) mod client_terms;
 mod incoming_invoices;
@@ -72,6 +73,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/orders/{order_id}/leistungen",
             get(list_leistungen).post(add_leistung),
+        )
+        .route(
+            "/orders/{order_id}/basket",
+            get(basket::list_basket).post(basket::create_basket_item),
+        )
+        .route(
+            "/orders/{order_id}/basket/{leistung_id}",
+            axum::routing::patch(basket::update_basket_item).delete(basket::delete_basket_item),
         )
         .route(
             "/orders/{order_id}/leistungen/sync-lead-wizard",
@@ -1747,7 +1756,9 @@ async fn load_order_billing_closure_blockers(
         r#"SELECT
                (SELECT COUNT(*) FROM order_leistungen
                  WHERE order_id = $1 AND status = 'approved'
-                   AND billing_waived_at IS NULL) AS approved_uninvoiced,
+                   AND billing_waived_at IS NULL
+                   -- Recorded as not billed to the patient (2026-12-01).
+                   AND patient_billable) AS approved_uninvoiced,
                (SELECT COUNT(*) FROM invoices
                  WHERE order_id = $1 AND status = 'draft') AS draft_invoices,
                COALESCE((

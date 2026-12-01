@@ -67,6 +67,11 @@ pub(crate) struct OrderServiceFact {
     pub credited_invoice_ids: Vec<Uuid>,
     /// Waived by the release of a final invoice that did not bill it.
     pub waived: bool,
+    /// The patient is billed for it (client 2026-12-01): `false` keeps the
+    /// work for pay and statistics, never on a patient invoice.
+    pub patient_billable: bool,
+    /// The remark the basket item gives its invoice position.
+    pub invoice_note: Option<String>,
 }
 
 impl OrderServiceFact {
@@ -198,6 +203,16 @@ pub(crate) fn parse_facts(value: &Value) -> Vec<OrderServiceFact> {
                 billing_invoice_ids: ids("billing_invoice_ids"),
                 credited_invoice_ids: ids("credited_invoice_ids"),
                 waived: item.get("waived").and_then(Value::as_bool).unwrap_or(false),
+                patient_billable: item
+                    .get("patient_billable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+                invoice_note: item
+                    .get("invoice_note")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|note| !note.is_empty())
+                    .map(ToOwned::to_owned),
             })
         })
         .collect()
@@ -345,9 +360,15 @@ pub(crate) fn delivery_plan(
             LineDelivery {
                 // Hours invoiced ahead are delivered as far as the approved
                 // reports say, not in full (owner 2026-11-29).
-                linked_actual: linked
-                    .filter(|fact| fact.delivered())
-                    .map(|fact| fact.reported_quantity.unwrap_or(fact.quantity)),
+                // A service the patient is not billed for (client 2026-12-01)
+                // delivered nothing billable.
+                linked_actual: linked.filter(|fact| fact.delivered()).map(|fact| {
+                    if fact.patient_billable {
+                        fact.reported_quantity.unwrap_or(fact.quantity)
+                    } else {
+                        Decimal::ZERO
+                    }
+                }),
                 linked_quantity: linked.map(|fact| fact.quantity),
                 tracked_by_siblings: false,
                 terms_changed: linked.is_some_and(|fact| quote_line_terms_differ(quote_line, fact)),
@@ -366,7 +387,8 @@ pub(crate) fn delivery_plan(
         if let Some(index) = line_index {
             lines[index].tracked_by_siblings = true;
         }
-        if fact.billed_besides(editing) || fact.quantity <= Decimal::ZERO {
+        if !fact.patient_billable || fact.billed_besides(editing) || fact.quantity <= Decimal::ZERO
+        {
             continue;
         }
         extras.push(ExtraService {
@@ -391,6 +413,7 @@ pub(crate) fn extra_service_json(extra: &ExtraService) -> Value {
         "discount_percent": money::money_string(fact.discount_percent),
         "is_cost_passthrough": fact.is_cost_passthrough,
         "quote_line_index": extra.quote_line_index,
+        "invoice_note": fact.invoice_note,
     })
 }
 
@@ -581,6 +604,8 @@ pub(crate) const ESTIMATED_OUTLAYS_DESCRIPTION: &str = "Voraussichtliche Auslage
 /// Error code: a picked service is not a delivered, unbilled service of the
 /// order outside the quote.
 pub(super) const ORDER_SERVICE_NOT_BILLABLE: &str = "final_order_service_not_billable";
+/// Error code: the service is recorded as not billed to the patient.
+pub(super) const ORDER_SERVICE_NOT_PATIENT_BILLABLE: &str = "order_service_not_patient_billable";
 
 /// Error code: an estimate line bills more than its own service delivered
 /// while the rest of the delivery is billed on a separate line.
@@ -643,6 +668,19 @@ pub(super) fn append_order_service_lines(
         if quantity == Decimal::ZERO {
             continue;
         }
+        // «Erfasst, nicht berechnen» (client 2026-12-01): never billed.
+        if ctx
+            .order_service_facts
+            .iter()
+            .any(|fact| fact.id == selection.order_leistung_id && !fact.patient_billable)
+        {
+            return Err(super::coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ORDER_SERVICE_NOT_PATIENT_BILLABLE,
+                "The service is recorded as not billed to the patient",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
         let Some(extra) = plan
             .extras
             .iter()
@@ -665,8 +703,13 @@ pub(super) fn append_order_service_lines(
                 json!({ "order_leistung_id": extra.fact.id }),
             ));
         }
-        let comment = super::line_comments::normalize_line_comment(selection.comment.as_deref())
-            .map_err(|message| super::err(StatusCode::UNPROCESSABLE_ENTITY, message))?;
+        // Without a comment of its own the position takes the basket item's
+        // invoice note; an explicit empty comment removes it.
+        let comment = match selection.comment.as_deref() {
+            None => extra.fact.invoice_note.clone(),
+            Some(comment) => super::line_comments::normalize_line_comment(Some(comment))
+                .map_err(|message| super::err(StatusCode::UNPROCESSABLE_ENTITY, message))?,
+        };
         // The hours of a separate line of the same service are billed on that
         // line: its estimate line bills no more than its own service's
         // delivery, or they are billed twice (QA 2026-11-19, D S2-3: 4 h +
@@ -969,6 +1012,8 @@ mod tests {
             billing_invoice_ids: Vec::new(),
             credited_invoice_ids: Vec::new(),
             waived: false,
+            patient_billable: true,
+            invoice_note: None,
         }
     }
 

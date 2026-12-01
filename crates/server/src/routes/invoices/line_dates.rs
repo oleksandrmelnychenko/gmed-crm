@@ -39,6 +39,31 @@ use super::final_delivery::NOT_DELIVERED_CREDIT_SOURCE;
 
 /// The key a position carries in API answers: `YYYY-MM-DD`.
 pub(crate) const SERVICE_DATE_KEY: &str = "service_date";
+/// The last day of a position rendered over a period: `YYYY-MM-DD`.
+pub(crate) const SERVICE_DATE_TO_KEY: &str = "service_date_to";
+
+/// The day a service was rendered and, for a period, its last day (later
+/// than `day`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ServiceDays {
+    pub day: NaiveDate,
+    pub until: Option<NaiveDate>,
+}
+
+impl ServiceDays {
+    fn single(day: NaiveDate) -> Self {
+        Self { day, until: None }
+    }
+
+    /// «30.11.2026» or «30.11.2026–08.12.2026» (invoices are German).
+    pub(crate) fn label_de(&self) -> String {
+        let day = self.day.format("%d.%m.%Y").to_string();
+        match self.until {
+            Some(until) => format!("{day}–{}", until.format("%d.%m.%Y")),
+            None => day,
+        }
+    }
+}
 
 /// Positions that state no service day whatever they link to.
 const UNDATED_SOURCES: &[&str] = &["advance_prepayment", NOT_DELIVERED_CREDIT_SOURCE];
@@ -67,12 +92,13 @@ fn own_day(item: &Value) -> Option<NaiveDate> {
         .and_then(|raw| NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok())
 }
 
-/// The day each of these order services was rendered. A service that is
-/// cancelled or not rendered yet is left out.
+/// The day each of these order services was rendered, with the last day of
+/// a service rendered over a period (basket, client 2026-12-01: «30.11.2026–
+/// 08.12.2026»). A service that is cancelled or not rendered yet is left out.
 pub(crate) async fn order_service_days<'e, E>(
     executor: E,
     service_ids: &[Uuid],
-) -> Result<HashMap<Uuid, NaiveDate>, sqlx::Error>
+) -> Result<HashMap<Uuid, ServiceDays>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'e>,
 {
@@ -93,7 +119,9 @@ where
                           service.service_date,
                           CASE WHEN planned.first_day IS NULL THEN dated.delivered_day END
                       )
-                  END AS service_day
+                  END AS service_day,
+                  CASE WHEN dated.appointment_day IS NULL AND service.service_date IS NOT NULL
+                       THEN service.service_date_to END AS service_day_to
            FROM order_leistungen service
            LEFT JOIN orders o ON o.id = service.order_id
            CROSS JOIN LATERAL (
@@ -117,16 +145,21 @@ where
                 .try_get::<Option<NaiveDate>, _>("service_day")
                 .ok()
                 .flatten()?;
-            Some((id, day))
+            let until = row
+                .try_get::<Option<NaiveDate>, _>("service_day_to")
+                .ok()
+                .flatten()
+                .filter(|until| *until > day);
+            Some((id, ServiceDays { day, until }))
         })
         .collect())
 }
 
-/// The service day of every position of an invoice, by position.
+/// The service day (or period) of every position of an invoice, by position.
 pub(crate) async fn invoice_line_days<'e, E>(
     executor: E,
     line_items: &Value,
-) -> Result<Vec<Option<NaiveDate>>, sqlx::Error>
+) -> Result<Vec<Option<ServiceDays>>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'e>,
 {
@@ -147,7 +180,7 @@ where
             if !dated(item) {
                 return None;
             }
-            own_day(item).or_else(|| {
+            own_day(item).map(ServiceDays::single).or_else(|| {
                 uuid_of(item, "source_order_leistung_id").and_then(|id| days.get(&id).copied())
             })
         })
@@ -166,10 +199,17 @@ where
     let days = invoice_line_days(executor, line_items).await?;
     for (item, day) in line_items.as_array_mut().into_iter().flatten().zip(days) {
         if let (Some(map), Some(day)) = (item.as_object_mut(), day) {
-            map.insert(SERVICE_DATE_KEY.to_string(), json!(day.to_string()));
+            insert_days(map, day);
         }
     }
     Ok(())
+}
+
+fn insert_days(map: &mut serde_json::Map<String, Value>, days: ServiceDays) {
+    map.insert(SERVICE_DATE_KEY.to_string(), json!(days.day.to_string()));
+    if let Some(until) = days.until {
+        map.insert(SERVICE_DATE_TO_KEY.to_string(), json!(until.to_string()));
+    }
 }
 
 /// Adds [`SERVICE_DATE_KEY`] to what the quote API offers an invoice: the
@@ -216,7 +256,7 @@ where
             {
                 let day = uuid_of(item, key).and_then(|id| days.get(&id).copied());
                 if let (Some(map), Some(day)) = (item.as_object_mut(), day) {
-                    map.insert(SERVICE_DATE_KEY.to_string(), json!(day.to_string()));
+                    insert_days(map, day);
                 }
             }
         }
