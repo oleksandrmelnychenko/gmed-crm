@@ -33,7 +33,7 @@ const links = (html: string) =>
   [...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(match => match[1].replaceAll("&amp;", "&"));
 
 describe("OrderWorkspaceNavView", () => {
-  it("keeps the 5 workspace sections in the rail and marks execution until reached", () => {
+  it("keeps the 5 workspace sections in the rail, all open in every phase", () => {
     const html = render();
     expect(links(html)).toEqual([
       "/orders",
@@ -43,8 +43,8 @@ describe("OrderWorkspaceNavView", () => {
       "/orders/order-1?section=followup",
       "/orders/order-1?section=commercial",
     ]);
-    // In intake, execution is ahead; followup stays unlocked because it hosts tasks.
-    expect(html).toContain('title="Откроется на этапе «Исполнение»"');
+    // Every section stays open in every phase (owner 2026-12-01).
+    expect(html).not.toContain("Откроется на этапе");
     expect(html).not.toContain("Закрытие»");
     expect(html).toContain('aria-current="page"');
     expect(render({ orderPhase: "execution" })).not.toContain("Откроется на этапе");

@@ -52,12 +52,10 @@ const PHASE_LABEL_KEY: Record<OrderPhase, string> = {
   followup: "orders_nachsorge",
 };
 
-// Sections whose work starts in a later phase. They stay in the rail so the
-// menu keeps its shape, marked as not reached until the order gets there.
-// `followup` also hosts order tasks across all phases, so it stays accessible.
-const SECTION_PHASE: Partial<Record<OrderSectionKey, OrderPhase>> = {
-  execution: "execution",
-};
+// Sections whose work starts in a later phase, marked as not reached until
+// the order gets there. None since 2026-12-01: the owner wants every section
+// open in every phase («Визиты и исполнение» explains inside what is missing).
+const SECTION_PHASE: Partial<Record<OrderSectionKey, OrderPhase>> = {};
 
 export type OrderWorkspaceNavContext = {
   patient?: string | null;
