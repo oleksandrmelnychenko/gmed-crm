@@ -18,7 +18,7 @@ export type OrderSectionKey =
 
 export type OrderPlanningStep = "appointments" | "plan" | "interpreters";
 
-export type OrderCommercialSubTab = "services" | "invoices" | "supplier-invoices";
+export type OrderCommercialSubTab = "basket" | "services" | "invoices" | "supplier-invoices";
 
 export type OrderFollowupSubTab = "milestones" | "tasks";
 
@@ -105,7 +105,7 @@ export function resolveOrderCommercialSubTab(
   rawSection: string | null | undefined,
   rawSub: string | null | undefined,
 ): OrderCommercialSubTab {
-  if (rawSub === "services" || rawSub === "invoices" || rawSub === "supplier-invoices") {
+  if (rawSub === "basket" || rawSub === "services" || rawSub === "invoices" || rawSub === "supplier-invoices") {
     return rawSub;
   }
   if (rawSection === "invoices") {

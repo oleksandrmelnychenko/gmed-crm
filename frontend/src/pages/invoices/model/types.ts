@@ -115,6 +115,10 @@ export type DeliveredOrderService = {
   is_cost_passthrough: boolean;
   /** The quote line of the same catalogue service, if any. */
   quote_line_index: number | null;
+  /** Last day of a service rendered over a period (order basket). */
+  service_date_to?: string | null;
+  /** The basket item's remark for its invoice position. */
+  invoice_note?: string | null;
 };
 
 export type InvoicePrepaymentOption = {

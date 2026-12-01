@@ -7,6 +7,7 @@ import {
   LoaderCircle,
   Plus,
   ReceiptText,
+  ShoppingBasket,
   Wallet,
 } from "lucide-react";
 
@@ -47,6 +48,11 @@ export function OrderCommercialSubNav({
     count?: number;
     icon: typeof Wallet;
   }> = [
+    {
+      key: "basket",
+      label: tx("Корзина", "Leistungskorb"),
+      icon: ShoppingBasket,
+    },
     {
       key: "services",
       label: tx("Услуги и сметы", "Leistungen & KV"),

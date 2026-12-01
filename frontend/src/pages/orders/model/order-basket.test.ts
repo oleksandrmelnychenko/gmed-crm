@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  basketDateLabel,
+  basketInvoiceSelection,
+  invoiceableQuoteId,
+  invoiceDraftLine,
+  invoiceDraftLineProblem,
+  invoiceDraftRest,
+  invoiceDraftTotals,
+  openBasketItems,
+  outlayKindLabel,
+  parseBasketAmount,
+  type BasketItem,
+} from "./order-basket";
+
+function item(overrides: Partial<BasketItem> = {}): BasketItem {
+  return {
+    id: "a",
+    kind: "service",
+    source: "basket",
+    status: "delivered",
+    description: "Dolmetscher",
+    agency_service_id: "svc",
+    service_name: "Dolmetscher",
+    unit_label: "hour",
+    service_date: "2026-11-30",
+    service_date_to: null,
+    quantity: "5.00",
+    unit_price: "80.00",
+    discount_percent: "0.00",
+    vat_rate: "19.00",
+    vat_category: "standard",
+    net: "400.00",
+    vat: "76.00",
+    gross: "476.00",
+    is_cost_passthrough: false,
+    outlay_kind: null,
+    invoice_note: "Begleitung",
+    patient_billable: true,
+    not_billable_reason: null,
+    document_id: null,
+    document_name: null,
+    external_invoice_id: null,
+    added_by: null,
+    added_by_name: null,
+    performed_by: null,
+    performed_by_name: null,
+    added_at: null,
+    on_invoice: false,
+    editable: true,
+    basket_item: true,
+    ...overrides,
+  };
+}
+
+describe("order basket", () => {
+  it("labels a day or a period in German date format", () => {
+    expect(basketDateLabel({ service_date: "2026-11-30", service_date_to: null })).toBe("30.11.2026");
+    expect(basketDateLabel({ service_date: "2026-11-30", service_date_to: "2026-12-08" })).toBe("30.11.2026–08.12.2026");
+    expect(basketDateLabel({ service_date: null, service_date_to: null })).toBe("—");
+  });
+
+  it("names the kind of a Kostenübernahme in both languages", () => {
+    expect(outlayKindLabel("patient_invoice", true)).toBe("Rechnung des Patienten, von uns bezahlt");
+    expect(outlayKindLabel("subcontractor", false)).toBe("Субподрядчик");
+    expect(outlayKindLabel(null, true)).toBe("");
+  });
+
+  it("reads typed amounts", () => {
+    expect(parseBasketAmount("1.234,56")).toBe(1234.56);
+    expect(parseBasketAmount("4,5")).toBe(4.5);
+    expect(parseBasketAmount("4.00")).toBe(4);
+    expect(parseBasketAmount("-1")).toBeNull();
+    expect(parseBasketAmount("")).toBeNull();
+  });
+
+  it("keeps open only billable items on no invoice that were not moved", () => {
+    const items = [
+      item({ id: "a" }),
+      item({ id: "b", patient_billable: false }),
+      item({ id: "c", on_invoice: true }),
+      item({ id: "d" }),
+    ];
+    expect(openBasketItems(items, new Set(["d"])).map((entry) => entry.id)).toEqual(["a"]);
+  });
+
+  it("bills at most the delivered quantity and names the rest", () => {
+    const delivered = item();
+    const line = invoiceDraftLine(delivered);
+    expect(line).toMatchObject({ quantity: "5.00", note: "Begleitung", remainder: "open" });
+    expect(invoiceDraftLineProblem({ quantity: "4" }, delivered)).toBeNull();
+    expect(invoiceDraftLineProblem({ quantity: "6" }, delivered)).toBe("above_delivered");
+    expect(invoiceDraftLineProblem({ quantity: "0" }, delivered)).toBe("invalid");
+    expect(invoiceDraftRest({ quantity: "4" }, delivered)).toBe(1);
+    expect(invoiceDraftRest({ quantity: "5" }, delivered)).toBe(0);
+    expect(invoiceDraftRest({ quantity: "1" }, item({ is_cost_passthrough: true, quantity: "1" }))).toBe(0);
+  });
+
+  it("totals the invoice column like the server: discount, no VAT on outlays", () => {
+    const service = item({ id: "s" });
+    const outlay = item({ id: "k", is_cost_passthrough: true, quantity: "1", unit_price: "123.45", vat_rate: "0" });
+    const totals = invoiceDraftTotals(
+      [
+        { id: "s", quantity: "4", discount: "10", note: "", remainder: "open" },
+        { id: "k", quantity: "1", discount: "0", note: "", remainder: "open" },
+      ],
+      new Map([["s", service], ["k", outlay]]),
+    );
+    expect(totals).toEqual({ net: 411.45, vat: 54.72, gross: 466.17 });
+  });
+
+  it("sends estimate items as quote lines and the rest as order services", () => {
+    const selection = basketInvoiceSelection(
+      [
+        { id: "quoted", quantity: "4,5", discount: "0", note: "", remainder: "open" },
+        { id: "extra", quantity: "1", discount: "0", note: " Apotheke ", remainder: "open" },
+      ],
+      [{ source_order_leistung_id: "other" }, { source_order_leistung_id: "quoted" }],
+    );
+    expect(selection.line_items).toEqual([{ line_index: 1, quantity: "4.5" }]);
+    expect(selection.order_services).toEqual([{ order_leistung_id: "extra", quantity: "1", comment: "Apotheke" }]);
+  });
+
+  it("picks the newest invoiceable quote", () => {
+    expect(
+      invoiceableQuoteId([
+        { id: "old", status: "superseded", created_at: "2026-11-01" },
+        { id: "a", status: "accepted", created_at: "2026-11-10" },
+        { id: "b", status: "draft", created_at: "2026-11-20" },
+      ]),
+    ).toBe("b");
+    expect(invoiceableQuoteId([{ id: "x", status: "rejected" }])).toBeNull();
+  });
+});

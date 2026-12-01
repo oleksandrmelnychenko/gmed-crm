@@ -435,7 +435,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
           external_invoice_ids: selectedExpenses,
           concierge_service_ids: billableConciergeIds,
           ...(billedQuote && invoiceType === "final" && finalExtras.length > 0
-            ? { order_services: finalExtras.map(extra => ({ order_leistung_id: extra.order_leistung_id, quantity: extra.quantity })) }
+            ? { order_services: finalExtras.map(extra => ({ order_leistung_id: extra.order_leistung_id, quantity: extra.quantity, ...(extra.invoice_note?.trim() ? { comment: extra.invoice_note.trim() } : {}) })) }
             : {}),
         }),
       });

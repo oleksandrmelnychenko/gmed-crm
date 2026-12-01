@@ -1,0 +1,1048 @@
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  FileText,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  ReceiptText,
+  ShoppingBasket,
+  Trash2,
+} from "lucide-react";
+
+import { DataTable } from "@/components/data-table/data-table";
+import type { ColumnDef } from "@/components/data-table/types";
+import { Button } from "@/components/ui/button";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FilePicker } from "@/components/ui/file-picker";
+import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { StatusChip } from "@/components/ui/status-chip";
+import { toast } from "@/components/ui/toast";
+import { Field } from "@/components/ui-shell";
+import { appDateKey } from "@/lib/app-time-zone";
+import type { Lang } from "@/lib/i18n";
+import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
+import { cn } from "@/lib/utils";
+import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
+import type { AgencyServiceItem } from "@/pages/contracts/model/types";
+import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
+import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
+
+import {
+  addOrderBasketItem,
+  createBasketInvoice,
+  fetchOrderBasket,
+  fetchOrderQuotes,
+  removeOrderBasketItem,
+  splitOrderBasketItem,
+  updateOrderBasketItem,
+  uploadOutlayDocument,
+} from "../data/order-basket-api";
+import {
+  basketDateLabel,
+  invoiceableQuoteId,
+  invoiceDraftLine,
+  invoiceDraftLineProblem,
+  invoiceDraftRest,
+  invoiceDraftTotals,
+  openBasketItems,
+  outlayKindLabel,
+  parseBasketAmount,
+  type BasketItem,
+  type InvoiceDraftLine,
+  type OrderBasket,
+  type OutlayKind,
+} from "../model/order-basket";
+
+type Tx = (ru: string, de: string) => string;
+
+const NUMBER = "font-mono tabular-nums";
+
+function errorText(reason: unknown, fallback: string) {
+  return reason instanceof Error && reason.message ? reason.message : fallback;
+}
+
+/** The «Корзина» sub-tab of the order's commercial section. */
+export function OrderBasketPanel({
+  orderId,
+  patientId,
+  currency,
+  lang,
+  currentUserId,
+  canEdit,
+  billingView,
+  reloadNonce,
+  onChanged,
+}: {
+  orderId: string;
+  patientId: string | null;
+  currency: string;
+  lang: Lang;
+  currentUserId: string | null;
+  /** PM, Billing and CEO on an open order. */
+  canEdit: boolean;
+  /** Billing and the CEO work in two columns: done → into the invoice. */
+  billingView: boolean;
+  reloadNonce?: number;
+  onChanged?: () => void;
+}) {
+  const de = lang === "de";
+  const tx: Tx = (ru, german) => (de ? german : ru);
+  const [basket, setBasket] = useState<OrderBasket | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [dialog, setDialog] = useState<"service" | "outlay" | null>(null);
+  const [editing, setEditing] = useState<BasketItem | null>(null);
+  const [removing, setRemoving] = useState<BasketItem | null>(null);
+  const [view, setView] = useState<"invoice" | "table">(billingView ? "invoice" : "table");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    fetchOrderBasket(orderId)
+      .then((value) => {
+        if (!active) return;
+        setBasket(value);
+        setError(null);
+      })
+      .catch((reason) => {
+        if (active) setError(errorText(reason, tx("Корзина не загружена", "Leistungskorb nicht geladen")));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId, revision, reloadNonce, lang]);
+
+  const reload = useCallback(() => {
+    if (onChanged) onChanged();
+    else setRevision((value) => value + 1);
+  }, [onChanged]);
+
+  const money = (value: unknown) => formatMoneyAmount(value, basket?.currency || currency);
+  const items = useMemo(() => basket?.items ?? [], [basket]);
+
+  return (
+    <section className="space-y-3" data-testid="order-basket-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">
+          <SectionHeading icon={ShoppingBasket}>{tx("Корзина", "Leistungskorb")}</SectionHeading>
+        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          {billingView ? (
+            <div role="tablist" className="inline-flex rounded-lg border border-border/70 p-0.5">
+              {(["invoice", "table"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === key}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-medium",
+                    view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
+                  )}
+                  onClick={() => setView(key)}
+                >
+                  {key === "invoice" ? tx("В счёт", "Abrechnen") : tx("Таблица", "Tabelle")}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {canEdit ? (
+            <>
+              <Button type="button" className="h-8 rounded-lg px-3" onClick={() => setDialog("service")} data-testid="basket-add-service">
+                <Plus className="size-4" />
+                {tx("Добавить услугу", "Leistung hinzufügen")}
+              </Button>
+              <Button type="button" className="h-8 rounded-lg px-3" onClick={() => setDialog("outlay")} data-testid="basket-add-outlay">
+                <Plus className="size-4" />
+                Kostenübernahme
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {loading && !basket ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" />
+          {tx("Загрузка…", "Wird geladen…")}
+        </p>
+      ) : null}
+
+      {basket && billingView && view === "invoice" ? (
+        <BasketInvoiceColumns
+          basket={basket}
+          orderId={orderId}
+          patientId={patientId}
+          canEdit={canEdit}
+          tx={tx}
+          de={de}
+          money={money}
+          onEdit={setEditing}
+          onChanged={reload}
+        />
+      ) : null}
+
+      {basket && (!billingView || view === "table") ? (
+        <BasketTable
+          items={items}
+          tx={tx}
+          de={de}
+          money={money}
+          canEdit={canEdit}
+          onEdit={setEditing}
+          onRemove={setRemoving}
+        />
+      ) : null}
+
+      {basket ? <BasketSumsFooter basket={basket} tx={tx} money={money} /> : null}
+
+      {basket && dialog ? (
+        <BasketItemDialog
+          mode={dialog}
+          item={null}
+          basket={basket}
+          orderId={orderId}
+          patientId={patientId}
+          currentUserId={currentUserId}
+          tx={tx}
+          de={de}
+          onClose={() => setDialog(null)}
+          onSaved={reload}
+        />
+      ) : null}
+      {basket && editing ? (
+        <BasketItemDialog
+          mode={editing.is_cost_passthrough ? "outlay" : "service"}
+          item={editing}
+          basket={basket}
+          orderId={orderId}
+          patientId={patientId}
+          currentUserId={currentUserId}
+          tx={tx}
+          de={de}
+          onClose={() => setEditing(null)}
+          onSaved={reload}
+        />
+      ) : null}
+      {removing ? (
+        <RemoveBasketItemDialog
+          item={removing}
+          orderId={orderId}
+          tx={tx}
+          onClose={() => setRemoving(null)}
+          onRemoved={reload}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function ItemChips({ item, tx, de }: { item: BasketItem; tx: Tx; de: boolean }) {
+  return (
+    <span className="mt-1 flex flex-wrap gap-1">
+      {item.is_cost_passthrough ? (
+        <StatusChip tone="info" className="text-[10px] leading-4">
+          {outlayKindLabel(item.outlay_kind, de) || "Kostenübernahme"}
+        </StatusChip>
+      ) : null}
+      {!item.patient_billable ? (
+        <StatusChip tone="neutral" className="text-[10px] leading-4" title={item.not_billable_reason ?? undefined}>
+          {tx("Не выставляется пациенту", "Nicht an Patient")}
+        </StatusChip>
+      ) : null}
+      {item.on_invoice ? (
+        <StatusChip tone="success" className="text-[10px] leading-4">{tx("В счёте", "In Rechnung")}</StatusChip>
+      ) : null}
+    </span>
+  );
+}
+
+function DocumentLink({ item, tx }: { item: BasketItem; tx: Tx }) {
+  if (!item.document_id) return <span className="text-muted-foreground">—</span>;
+  const title = item.document_name || tx("Счёт", "Rechnung");
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 text-sky-700 hover:text-sky-800"
+      onClick={() => openDetachedDocument({ documentId: item.document_id as string, title })}
+      aria-label={title}
+      title={title}
+    >
+      <FileText className="size-3.5" />
+      PDF
+    </button>
+  );
+}
+
+function BasketTable({
+  items,
+  tx,
+  de,
+  money,
+  canEdit,
+  onEdit,
+  onRemove,
+}: {
+  items: BasketItem[];
+  tx: Tx;
+  de: boolean;
+  money: (value: unknown) => string;
+  canEdit: boolean;
+  onEdit: (item: BasketItem) => void;
+  onRemove: (item: BasketItem) => void;
+}) {
+  const columns: ColumnDef<BasketItem>[] = [
+    {
+      id: "date",
+      label: "Datum",
+      accessor: (item) => item.service_date ?? "",
+      width: 170,
+      render: (item) => <span className={cn(NUMBER, "whitespace-nowrap")}>{basketDateLabel(item)}</span>,
+    },
+    {
+      id: "service",
+      label: tx("Услуга", "Leistung"),
+      accessor: (item) => item.description,
+      required: true,
+      minWidth: 260,
+      render: (item) => (
+        <div className="min-w-0">
+          <div className="truncate font-medium">{item.description}</div>
+          <ItemChips item={item} tx={tx} de={de} />
+        </div>
+      ),
+    },
+    {
+      id: "performer",
+      label: tx("Исполнитель", "Ausgeführt von"),
+      accessor: (item) => item.performed_by_name ?? "",
+      width: 160,
+      render: (item) => <span className="truncate">{item.performed_by_name || "—"}</span>,
+    },
+    {
+      id: "quantity",
+      label: tx("Кол-во", "Menge"),
+      accessor: (item) => Number(item.quantity),
+      align: "right",
+      width: 80,
+      render: (item) => <span className={NUMBER}>{Number(item.quantity).toLocaleString("de-DE")}</span>,
+    },
+    {
+      id: "unit_price",
+      label: tx("Цена", "Einzelpreis"),
+      accessor: (item) => Number(item.unit_price),
+      align: "right",
+      width: 110,
+      render: (item) => <span className={NUMBER}>{money(item.unit_price)}</span>,
+    },
+    {
+      id: "discount",
+      label: tx("Скидка", "Rabatt"),
+      accessor: (item) => Number(item.discount_percent),
+      align: "right",
+      width: 80,
+      render: (item) => (
+        <span className={NUMBER}>{Number(item.discount_percent) > 0 ? `${Number(item.discount_percent).toLocaleString("de-DE")} %` : "—"}</span>
+      ),
+    },
+    {
+      id: "gross",
+      label: tx("Брутто", "Brutto"),
+      accessor: (item) => Number(item.gross),
+      align: "right",
+      width: 120,
+      render: (item) => <span className={cn(NUMBER, "font-semibold")}>{money(item.gross)}</span>,
+    },
+    {
+      id: "note",
+      label: tx("Примечание", "Hinweis"),
+      accessor: (item) => item.invoice_note ?? "",
+      minWidth: 180,
+      render: (item) => <span className="line-clamp-2 text-xs">{item.invoice_note || "—"}</span>,
+    },
+    {
+      id: "document",
+      label: "PDF",
+      accessor: (item) => item.document_name ?? "",
+      width: 70,
+      render: (item) => <DocumentLink item={item} tx={tx} />,
+    },
+  ];
+  return (
+    <DataTable
+      rows={items}
+      columns={columns}
+      rowId={(item) => item.id}
+      density="comfortable"
+      storageKey="orders:basket-v1"
+      mobilePrimaryColumnId="service"
+      mobileDetailColumnIds={["date", "performer", "quantity", "unit_price", "discount", "gross", "note", "document"]}
+      rowBackground={(item) => (item.patient_billable ? null : "bg-muted/40 text-muted-foreground")}
+      disableRowHover
+      rowActionsAlwaysVisible
+      rowActionsWidth={72}
+      rowActionsLabel={<span className="sr-only">{tx("Действия", "Aktionen")}</span>}
+      rowActions={(item) =>
+        canEdit && item.editable ? (
+          <div className="flex items-center gap-0.5">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Изменить", "Bearbeiten")} onClick={() => onEdit(item)}>
+              <Pencil className="size-3.5" />
+            </Button>
+            {item.basket_item ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                aria-label={tx("Удалить", "Entfernen")}
+                onClick={() => onRemove(item)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            ) : null}
+          </div>
+        ) : null
+      }
+      emptyState={<p className="px-4 py-6 text-center text-xs text-muted-foreground">{tx("Корзина пуста", "Der Leistungskorb ist leer")}</p>}
+    />
+  );
+}
+
+function SumRow({ label, net, vat, gross, money, muted }: {
+  label: string; net?: unknown; vat?: unknown; gross: unknown; money: (value: unknown) => string; muted?: boolean;
+}) {
+  return (
+    <div className={cn("grid grid-cols-[1fr_auto_auto_auto] items-baseline gap-x-6 py-1", muted && "text-muted-foreground")}>
+      <dt className="text-xs font-medium">{label}</dt>
+      <dd className={cn(NUMBER, "text-xs")}>{net === undefined ? "" : money(net)}</dd>
+      <dd className={cn(NUMBER, "text-xs")}>{vat === undefined ? "" : money(vat)}</dd>
+      <dd className={cn(NUMBER, "text-sm font-semibold")}>{money(gross)}</dd>
+    </div>
+  );
+}
+
+function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; money: (value: unknown) => string }) {
+  const sums = basket.sums;
+  return (
+    <dl className="ml-auto w-full max-w-xl rounded-xl border border-border/70 bg-card px-4 py-2" data-testid="basket-sums">
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-6 text-[10px] font-medium uppercase text-muted-foreground">
+        <span />
+        <span>{tx("Нетто", "Netto")}</span>
+        <span>{tx("НДС", "USt.")}</span>
+        <span>{tx("Брутто", "Brutto")}</span>
+      </div>
+      <SumRow label={tx("Услуги", "Leistungen")} net={sums.services.net} vat={sums.services.vat} gross={sums.services.gross} money={money} />
+      <SumRow label="Kostenübernahme (0 %)" net={sums.kostenuebernahme.net} vat={sums.kostenuebernahme.vat} gross={sums.kostenuebernahme.gross} money={money} />
+      <SumRow label={`· ${tx("Счёт пациента, оплачен нами", "Rechnung des Patienten, von uns bezahlt")}`} gross={sums.kostenuebernahme_patient_invoice.gross} money={money} muted />
+      <SumRow label={`· ${tx("Субподрядчик", "Subunternehmer")}`} gross={sums.kostenuebernahme_subcontractor.gross} money={money} muted />
+      <div className="border-t border-border/70">
+        <SumRow label={tx("Итого", "Gesamt")} gross={sums.total_gross} money={money} />
+      </div>
+      <SumRow label={tx("Внутренние", "Intern")} net={sums.internal.net} vat={sums.internal.vat} gross={sums.internal.gross} money={money} muted />
+    </dl>
+  );
+}
+
+/** Billing's two columns: «Выполнено» (open) → «В счёт», then «Создать счёт». */
+function BasketInvoiceColumns({
+  basket,
+  orderId,
+  patientId,
+  canEdit,
+  tx,
+  de,
+  money,
+  onEdit,
+  onChanged,
+}: {
+  basket: OrderBasket;
+  orderId: string;
+  patientId: string | null;
+  canEdit: boolean;
+  tx: Tx;
+  de: boolean;
+  money: (value: unknown) => string;
+  onEdit: (item: BasketItem) => void;
+  onChanged: () => void;
+}) {
+  const [lines, setLines] = useState<InvoiceDraftLine[]>([]);
+  const [invoiceType, setInvoiceType] = useState<"interim" | "final">("interim");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const byId = useMemo(() => new Map(basket.items.map((item) => [item.id, item])), [basket.items]);
+
+  // Items that left the basket (invoiced elsewhere, removed) leave the column.
+  useEffect(() => {
+    setLines((current) => current.filter((line) => {
+      const item = byId.get(line.id);
+      return item && item.patient_billable && !item.on_invoice;
+    }));
+  }, [byId]);
+
+  const moved = useMemo(() => new Set(lines.map((line) => line.id)), [lines]);
+  const open = openBasketItems(basket.items, moved);
+  const processed = basket.items.filter((item) => !item.patient_billable && !item.on_invoice);
+  const totals = invoiceDraftTotals(lines, byId);
+
+  async function markProcessed(item: BasketItem) {
+    setError(null);
+    try {
+      await updateOrderBasketItem(orderId, item.id, { patient_billable: false });
+      onChanged();
+    } catch (reason) {
+      setError(errorText(reason, tx("Не сохранено", "Nicht gespeichert")));
+    }
+  }
+
+  async function reopen(item: BasketItem) {
+    setError(null);
+    try {
+      await updateOrderBasketItem(orderId, item.id, { patient_billable: true });
+      onChanged();
+    } catch (reason) {
+      setError(errorText(reason, tx("Не сохранено", "Nicht gespeichert")));
+    }
+  }
+
+  const hasProblem = lines.some((line) => {
+    const item = byId.get(line.id);
+    return !item || invoiceDraftLineProblem(line, item) !== null;
+  });
+
+  function updateLine(id: string, patch: Partial<InvoiceDraftLine>) {
+    setLines((current) => current.map((line) => (line.id === id ? { ...line, ...patch } : line)));
+  }
+
+  async function createInvoice() {
+    if (!patientId || lines.length === 0 || busy || hasProblem) return;
+    setBusy(true);
+    setError(null);
+    let changed = false;
+    try {
+      for (const line of lines) {
+        const item = byId.get(line.id);
+        if (!item || item.is_cost_passthrough) continue;
+        // A changed discount is the item's: it is stored before billing.
+        const discount = parseBasketAmount(line.discount) ?? 0;
+        if (discount !== Number(item.discount_percent)) {
+          await updateOrderBasketItem(orderId, item.id, { discount_percent: String(discount) });
+          changed = true;
+        }
+        // Less than delivered: the item keeps the billed part, the rest
+        // becomes an item of its own (open or not billed).
+        if (invoiceDraftRest(line, item) > 0) {
+          await splitOrderBasketItem(orderId, item.id, String(parseBasketAmount(line.quantity)), line.remainder);
+          changed = true;
+        }
+      }
+      const quoteId = invoiceableQuoteId(await fetchOrderQuotes(orderId));
+      if (!quoteId) {
+        setError(tx("У заказа нет сметы для счёта", "Der Auftrag hat keinen abrechenbaren Kostenvoranschlag"));
+        if (changed) onChanged();
+        return;
+      }
+      const invoice = await createBasketInvoice({
+        requestId,
+        patientId,
+        orderId,
+        quoteId,
+        currency: basket.currency,
+        invoiceType,
+        lines,
+      });
+      const number = invoice.invoice_number ? ` ${invoice.invoice_number}` : "";
+      toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
+      setLines([]);
+      setRequestId(crypto.randomUUID());
+      onChanged();
+    } catch (reason) {
+      setError(errorText(reason, tx("Счёт не создан", "Rechnung nicht erstellt")));
+      // Discounts and splits already stored show at once.
+      if (changed) onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2" data-testid="basket-invoice-columns">
+      <div className="space-y-2 rounded-xl border border-border/70 bg-card p-3">
+        <h4 className="text-xs font-semibold">{tx("Выполнено", "Erbracht")} <span className={cn(NUMBER, "text-muted-foreground")}>{open.length}</span></h4>
+        {open.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
+        <ul className="space-y-1.5">
+          {open.map((item) => (
+            <li key={item.id} className="flex items-start gap-2 rounded-lg border border-border/60 p-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{item.description}</div>
+                <div className="text-xs text-muted-foreground">
+                  <span className={NUMBER}>{basketDateLabel(item)}</span>
+                  {" · "}
+                  <span className={NUMBER}>{Number(item.quantity).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
+                  {item.performed_by_name ? ` · ${item.performed_by_name}` : ""}
+                </div>
+                <ItemChips item={item} tx={tx} de={de} />
+              </div>
+              <span className={cn(NUMBER, "text-sm font-semibold")}>{money(item.gross)}</span>
+              {canEdit ? (
+                <div className="flex flex-col gap-1">
+                  <Button type="button" size="sm" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
+                    {tx("В счёт", "Abrechnen")}
+                    <ArrowRight className="size-3.5" />
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
+                    <Ban className="size-3.5" />
+                    {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
+                    <Pencil className="size-3.5" />
+                    {tx("Изменить", "Bearbeiten")}
+                  </Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+        {processed.length > 0 ? (
+          <div className="space-y-1 border-t border-border/60 pt-2">
+            <h5 className="text-[11px] font-semibold text-muted-foreground">{tx("Учтено, не выставляется", "Erfasst, nicht berechnet")}</h5>
+            {processed.map((item) => (
+              <div key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground opacity-80">
+                <span className="min-w-0 flex-1 truncate">{basketDateLabel(item)} · {item.description}{item.not_billable_reason ? ` · ${item.not_billable_reason}` : ""}</span>
+                <span className={NUMBER}>{money(item.gross)}</span>
+                {canEdit ? (
+                  <Button type="button" size="xs" variant="ghost" onClick={() => void reopen(item)}>
+                    {tx("Вернуть", "Zurück")}
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-primary/40 bg-card p-3">
+        <h4 className="flex items-center gap-1.5 text-xs font-semibold">
+          <ReceiptText className="size-3.5" />
+          {tx("В счёт", "In die Rechnung")} <span className={cn(NUMBER, "text-muted-foreground")}>{lines.length}</span>
+        </h4>
+        {lines.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
+        <ul className="space-y-1.5">
+          {lines.map((line) => {
+            const item = byId.get(line.id);
+            if (!item) return null;
+            const problem = invoiceDraftLineProblem(line, item);
+            const rest = invoiceDraftRest(line, item);
+            return (
+              <li key={line.id} className="space-y-1.5 rounded-lg border border-border/60 p-2">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{item.description}</div>
+                    <div className={cn(NUMBER, "text-xs text-muted-foreground")}>{basketDateLabel(item)} · {money(item.unit_price)}</div>
+                  </div>
+                  <Button type="button" size="icon-sm" variant="ghost" aria-label={tx("Вернуть в выполненные", "Zurück zu erbracht")}
+                    onClick={() => setLines((current) => current.filter((entry) => entry.id !== line.id))}>
+                    <ArrowLeft className="size-3.5" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-[5rem_5rem_1fr] gap-1.5">
+                  <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
+                    disabled={item.is_cost_passthrough} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
+                  <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
+                    disabled={item.is_cost_passthrough} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
+                  <Input aria-label={tx("Примечание", "Hinweis")} maxLength={300} value={line.note}
+                    placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
+                </div>
+                {problem === "above_delivered" ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {tx(`Больше выполненного (${Number(item.quantity).toLocaleString("ru-RU")})`, `Mehr als erbracht (${Number(item.quantity).toLocaleString("de-DE")})`)}
+                  </p>
+                ) : problem === "invalid" ? (
+                  <p role="alert" className="text-xs text-destructive">{tx("Неверное количество", "Ungültige Menge")}</p>
+                ) : null}
+                {rest > 0 && problem === null ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-muted-foreground">
+                      {tx("Остаток", "Rest")} <span className={NUMBER}>{rest.toLocaleString(de ? "de-DE" : "ru-RU")}</span>:
+                    </span>
+                    <div role="radiogroup" className="inline-flex rounded-md border border-border/70 p-0.5">
+                      {(["open", "not_billable"] as const).map((choice) => (
+                        <button
+                          key={choice}
+                          type="button"
+                          role="radio"
+                          aria-checked={line.remainder === choice}
+                          className={cn(
+                            "rounded px-2 py-0.5 font-medium",
+                            line.remainder === choice ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
+                          )}
+                          onClick={() => updateLine(line.id, { remainder: choice })}
+                        >
+                          {choice === "open" ? tx("Не обработано", "Offen lassen") : tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        <dl className="space-y-0.5 border-t border-border/60 pt-2 text-xs">
+          <div className="flex justify-between"><dt>{tx("Нетто", "Netto")}</dt><dd className={NUMBER}>{money(totals.net)}</dd></div>
+          <div className="flex justify-between"><dt>{tx("НДС", "USt.")}</dt><dd className={NUMBER}>{money(totals.vat)}</dd></div>
+          <div className="flex justify-between text-sm font-semibold"><dt>{tx("Брутто", "Brutto")}</dt><dd className={NUMBER}>{money(totals.gross)}</dd></div>
+        </dl>
+        {canEdit ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <NativeComboboxSelect
+              aria-label={tx("Тип счёта", "Rechnungsart")}
+              value={invoiceType}
+              className="h-8 w-48"
+              onChange={(event) => setInvoiceType(event.target.value === "final" ? "final" : "interim")}
+            >
+              <option value="interim">{tx("Промежуточный", "Zwischenrechnung")}</option>
+              <option value="final">{tx("Итоговый", "Schlussrechnung")}</option>
+            </NativeComboboxSelect>
+            <Button type="button" disabled={busy || lines.length === 0 || !patientId || hasProblem} onClick={() => void createInvoice()} data-testid="basket-create-invoice">
+              {busy ? <LoaderCircle className="size-4 animate-spin" /> : <ReceiptText className="size-4" />}
+              {tx("Создать счёт", "Rechnung erstellen")}
+            </Button>
+          </div>
+        ) : null}
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function RemoveBasketItemDialog({ item, orderId, tx, onClose, onRemoved }: {
+  item: BasketItem; orderId: string; tx: Tx; onClose: () => void; onRemoved: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fieldId = useId();
+  const valid = reason.trim().length >= 3;
+  async function submit() {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await removeOrderBasketItem(orderId, item.id, reason.trim());
+      onRemoved();
+      onClose();
+    } catch (reason_) {
+      setError(errorText(reason_, tx("Не удалено", "Nicht entfernt")));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle><SectionHeading icon={Trash2}>{tx("Удалить из корзины", "Aus dem Leistungskorb entfernen")}</SectionHeading></DialogTitle>
+        </DialogHeader>
+        <p className="break-words text-sm font-medium">{item.description}</p>
+        <Field htmlFor={fieldId} label={tx("Причина", "Grund")} required>
+          <Input id={fieldId} value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+        </Field>
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
+          <Button type="button" variant="destructive" disabled={!valid || busy} onClick={() => void submit()}>
+            {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            {tx("Удалить", "Entfernen")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Add or edit a basket item: a catalogue service or a Kostenübernahme. */
+function BasketItemDialog({
+  mode,
+  item,
+  basket,
+  orderId,
+  patientId,
+  currentUserId,
+  tx,
+  de,
+  onClose,
+  onSaved,
+}: {
+  mode: "service" | "outlay";
+  item: BasketItem | null;
+  basket: OrderBasket;
+  orderId: string;
+  patientId: string | null;
+  currentUserId: string | null;
+  tx: Tx;
+  de: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const ids = {
+    catalog: useId(), quantity: useId(), price: useId(), from: useId(), to: useId(), note: useId(),
+    performer: useId(), description: useId(), amount: useId(), file: useId(), discount: useId(), reason: useId(),
+  };
+  const today = appDateKey(new Date());
+  const editing = item !== null;
+  const outlay = mode === "outlay";
+  // Day, quantity and amount change only on items added through the basket.
+  const factsEditable = !editing || item.basket_item;
+  const [catalog, setCatalog] = useState<AgencyServiceItem[]>([]);
+  const [serviceId, setServiceId] = useState(item?.agency_service_id ?? "");
+  const [quantity, setQuantity] = useState(item ? item.quantity.replace(".", ",") : "1");
+  const [unitPrice, setUnitPrice] = useState(item && !outlay ? item.unit_price.replace(".", ",") : "");
+  const [discount, setDiscount] = useState(item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "");
+  const [from, setFrom] = useState(item?.service_date ?? today);
+  const [to, setTo] = useState(item?.service_date_to ?? "");
+  const [note, setNote] = useState(item?.invoice_note ?? "");
+  const [performer, setPerformer] = useState(item?.performed_by ?? currentUserId ?? "");
+  const [billable, setBillable] = useState(item?.patient_billable ?? true);
+  const [reason, setReason] = useState(item?.not_billable_reason ?? "");
+  const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : "");
+  const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : "");
+  const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
+  const [file, setFile] = useState<File | null>(null);
+  const [dateRefused, setDateRefused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [requestId] = useState(() => crypto.randomUUID());
+
+  useEffect(() => {
+    if (outlay || editing) return;
+    let active = true;
+    fetchAgencyServices("/agency-services?active_only=true")
+      .then((services) => {
+        if (active) setCatalog(services.filter((service) => service.is_active));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [outlay, editing]);
+
+  const chosenService = catalog.find((service) => service.id === serviceId);
+  const quantityValue = parseBasketAmount(quantity);
+  const amountValue = parseMoneyInput(amount);
+  const periodValid = !to || to >= from;
+  const valid =
+    !dateRefused &&
+    Boolean(from) &&
+    from <= today &&
+    periodValid &&
+    (outlay
+      ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
+      : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0);
+
+  async function submit() {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const common = {
+        invoice_note: note.trim() || null,
+        patient_billable: billable,
+        not_billable_reason: billable ? null : reason.trim() || null,
+        ...(performer ? { performed_by: performer } : {}),
+      };
+      if (!editing) {
+        if (outlay) {
+          let documentId: string | null = null;
+          if (file && patientId) {
+            const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
+            documentId = uploaded.id;
+          }
+          await addOrderBasketItem(orderId, {
+            request_id: requestId,
+            kind: "kostenuebernahme",
+            description: description.trim(),
+            amount_gross: amountValue,
+            paid_on: from,
+            outlay_kind: outlayKind,
+            document_id: documentId,
+            ...common,
+          });
+        } else {
+          await addOrderBasketItem(orderId, {
+            request_id: requestId,
+            kind: "service",
+            agency_service_id: serviceId,
+            quantity: quantityValue,
+            ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
+            service_date: from,
+            service_date_to: to || null,
+            ...common,
+          });
+        }
+      } else {
+        const facts = factsEditable
+          ? outlay
+            ? { description: description.trim(), amount_gross: amountValue, service_date: from, outlay_kind: outlayKind || undefined }
+            : {
+                quantity: quantityValue,
+                ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
+                service_date: from,
+                service_date_to: to || null,
+              }
+          : {};
+        await updateOrderBasketItem(orderId, item.id, {
+          ...facts,
+          ...(outlay ? {} : { discount_percent: discount.trim() || "0" }),
+          ...common,
+          not_billable_reason: billable ? null : reason.trim() || null,
+        });
+      }
+      onSaved();
+      onClose();
+    } catch (reason_) {
+      setError(errorText(reason_, tx("Не сохранено", "Nicht gespeichert")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const title = editing
+    ? tx("Изменить позицию", "Position bearbeiten")
+    : outlay
+      ? "Kostenübernahme"
+      : tx("Добавить услугу", "Leistung hinzufügen");
+
+  return (
+    <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
+      <DialogContent className="sm:max-w-lg" data-testid="basket-item-dialog">
+        <DialogHeader>
+          <DialogTitle><SectionHeading icon={outlay ? ReceiptText : ShoppingBasket}>{title}</SectionHeading></DialogTitle>
+        </DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {outlay ? (
+            <>
+              <Field htmlFor={ids.description} label={tx("Какой счёт оплачен", "Bezahlte Rechnung")} required className="sm:col-span-2">
+                <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
+                  onChange={(event) => setDescription(event.target.value)} />
+              </Field>
+              <div className="sm:col-span-2">
+                <span className="mb-1.5 block text-xs font-medium">{tx("Вид счёта", "Art der Rechnung")} <span className="text-destructive">*</span></span>
+                <div role="radiogroup" className="inline-flex flex-wrap rounded-lg border border-border/70 p-0.5">
+                  {(["patient_invoice", "subcontractor"] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="radio"
+                      aria-checked={outlayKind === kind}
+                      disabled={!factsEditable}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium",
+                        outlayKind === kind ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
+                      )}
+                      onClick={() => setOutlayKind(kind)}
+                    >
+                      {outlayKindLabel(kind, de)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Field htmlFor={ids.amount} label={tx("Сумма (без НДС)", "Betrag (ohne USt.)")} required>
+                <MoneyInput id={ids.amount} value={amount} disabled={!factsEditable} className={NUMBER} onChange={(event) => setAmount(event.target.value)} />
+              </Field>
+              <Field htmlFor={ids.from} label={tx("Дата оплаты", "Zahlungsdatum")}>
+                <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
+                  onChange={(event) => setFrom(event.target.value || today)} onRefusedChange={setDateRefused} />
+              </Field>
+              {!editing ? (
+                <Field htmlFor={ids.file} label={tx("Счёт (PDF)", "Rechnung (PDF)")} className="sm:col-span-2">
+                  <FilePicker id={ids.file} accept="application/pdf" selected={file}
+                    onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+                </Field>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {!editing ? (
+                <Field htmlFor={ids.catalog} label={tx("Услуга", "Leistung")} required className="sm:col-span-2">
+                  <NativeComboboxSelect id={ids.catalog} value={serviceId} onChange={(event) => setServiceId(event.target.value)}>
+                    <option value="">{tx("Выберите услугу", "Leistung wählen")}</option>
+                    {catalog.map((service) => (
+                      <option key={service.id} value={service.id}>
+                        {(de ? service.service_name : service.name_ru || service.service_name)}
+                      </option>
+                    ))}
+                  </NativeComboboxSelect>
+                </Field>
+              ) : (
+                <p className="text-sm font-medium sm:col-span-2">{item.description}</p>
+              )}
+              <Field htmlFor={ids.quantity} label={tx("Кол-во", "Menge")} required>
+                <Input id={ids.quantity} className={NUMBER} inputMode="decimal" value={quantity} disabled={!factsEditable}
+                  onChange={(event) => setQuantity(event.target.value)} />
+              </Field>
+              <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
+                <MoneyInput id={ids.price} className={NUMBER} value={unitPrice} disabled={!factsEditable} allowZero
+                  placeholder={chosenService ? String(chosenService.unit_price ?? "").replace(".", ",") : undefined}
+                  onChange={(event) => setUnitPrice(event.target.value)} />
+              </Field>
+              <Field htmlFor={ids.from} label={tx("Дата", "Datum")} required>
+                <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
+                  onChange={(event) => setFrom(event.target.value || today)} onRefusedChange={setDateRefused} />
+              </Field>
+              <Field htmlFor={ids.to} label={tx("по (период)", "bis (Zeitraum)")}>
+                <Input id={ids.to} type="date" min={from} value={to} disabled={!factsEditable} onChange={(event) => setTo(event.target.value)} />
+              </Field>
+              {editing ? (
+                <Field htmlFor={ids.discount} label={tx("Скидка, %", "Rabatt, %")}>
+                  <Input id={ids.discount} className={NUMBER} inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} />
+                </Field>
+              ) : null}
+            </>
+          )}
+          <Field htmlFor={ids.performer} label={tx("Исполнитель", "Ausgeführt von")}>
+            <NativeComboboxSelect id={ids.performer} value={performer} onChange={(event) => setPerformer(event.target.value)}>
+              <option value="">—</option>
+              {basket.staff.map((person) => (
+                <option key={person.id} value={person.id}>{person.name}</option>
+              ))}
+            </NativeComboboxSelect>
+          </Field>
+          <Field htmlFor={ids.note} label={tx("Примечание в счёте", "Hinweis auf der Rechnung")} className="sm:col-span-2">
+            <Input id={ids.note} value={note} maxLength={300} onChange={(event) => setNote(event.target.value)} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" checked={!billable} onChange={(event) => setBillable(!event.target.checked)} />
+            {tx("Не выставлять пациенту", "Nicht an Patient berechnen")}
+          </label>
+          {!billable ? (
+            <Field htmlFor={ids.reason} label={tx("Причина", "Grund")} className="sm:col-span-2">
+              <Input id={ids.reason} value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
+            </Field>
+          ) : null}
+        </div>
+        {from > today ? <p role="alert" className="text-xs text-destructive">{tx("Дата не может быть в будущем.", "Das Datum darf nicht in der Zukunft liegen.")}</p> : null}
+        {!periodValid ? <p role="alert" className="text-xs text-destructive">{tx("Конец периода раньше начала.", "Das Ende liegt vor dem Beginn.")}</p> : null}
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
+          <Button type="button" disabled={!valid || busy} onClick={() => void submit()} data-testid="basket-item-save">
+            {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+            {editing ? tx("Сохранить", "Speichern") : tx("Добавить", "Hinzufügen")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

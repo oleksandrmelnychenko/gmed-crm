@@ -56,6 +56,7 @@ describe("order workspace sections", () => {
     expect(resolveOrderCommercialSubTab("commercial", "invoices")).toBe("invoices");
     expect(resolveOrderCommercialSubTab("commercial", "supplier-invoices")).toBe("supplier-invoices");
     expect(resolveOrderCommercialSubTab("invoices", "services")).toBe("services");
+    expect(resolveOrderCommercialSubTab("commercial", "basket")).toBe("basket");
   });
 
   it("resolves followup sub-tabs including legacy ?section=workflow deep-link", () => {

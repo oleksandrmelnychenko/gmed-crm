@@ -344,6 +344,7 @@ import {
   OrderPatientInvoicesPanel,
   OrderQuotesEmbeddedPanel,
 } from "./ui/order-commercial-panels";
+import { OrderBasketPanel } from "./ui/order-basket-panel";
 import { OrderFullEconomicsCard } from "./ui/order-full-economics-card";
 import { OrderFollowupSubNav } from "./ui/order-followup-subnav";
 import { OrderExistingPatientDocuments } from "./ui/order-existing-patient-documents";
@@ -5616,6 +5617,23 @@ function useOrdersPageContent() {
                         sub: sub === "services" ? null : sub,
                       })
                     }
+                  />
+                ) : null}
+
+                {shouldRenderOrderSection("commercial") && activeCommercialSubTab === "basket" ? (
+                  <OrderBasketPanel
+                    orderId={orderDetail.id}
+                    patientId={detailPatientId || null}
+                    currency={orderDetail.currency || "EUR"}
+                    lang={lang}
+                    currentUserId={user?.id ?? null}
+                    canEdit={
+                      !orderStepsLocked &&
+                      (user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing")
+                    }
+                    billingView={user?.role === "ceo" || user?.role === "billing"}
+                    reloadNonce={reloadNonce}
+                    onChanged={() => setReloadNonce((current) => current + 1)}
                   />
                 ) : null}
 

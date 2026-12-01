@@ -1,0 +1,200 @@
+/**
+ * The order basket («Корзина» / «Leistungskorb», client 2026-12-01): what was
+ * actually delivered, with its day or period, GMED's paid outlays
+ * (Kostenübernahme, 0 % VAT, the amount 1:1) and items the patient is not
+ * billed for. Billing moves items into an invoice (column «В счёт») and
+ * creates a draft invoice from them.
+ */
+import { formatAppDate } from "@/lib/app-time-zone";
+import { moneyLineAmounts, roundCents } from "@/lib/money";
+
+export type OutlayKind = "patient_invoice" | "subcontractor";
+
+export type BasketItem = {
+  id: string;
+  kind: "service" | "kostenuebernahme";
+  source: "basket" | "interpreter_report" | "appointment" | "order";
+  status: string;
+  description: string;
+  agency_service_id: string | null;
+  service_name: string | null;
+  unit_label: string | null;
+  service_date: string | null;
+  service_date_to: string | null;
+  quantity: string;
+  unit_price: string;
+  discount_percent: string;
+  vat_rate: string;
+  vat_category: string | null;
+  net: string;
+  vat: string;
+  gross: string;
+  is_cost_passthrough: boolean;
+  outlay_kind: OutlayKind | null;
+  invoice_note: string | null;
+  patient_billable: boolean;
+  not_billable_reason: string | null;
+  document_id: string | null;
+  document_name: string | null;
+  external_invoice_id: string | null;
+  added_by: string | null;
+  added_by_name: string | null;
+  performed_by: string | null;
+  performed_by_name: string | null;
+  added_at: string | null;
+  on_invoice: boolean;
+  editable: boolean;
+  basket_item: boolean;
+};
+
+export type BasketSums = { net: string; vat: string; gross: string };
+
+export type BasketStaff = { id: string; name: string; role: string };
+
+export type OrderBasket = {
+  order_id: string;
+  currency: string;
+  items: BasketItem[];
+  staff: BasketStaff[];
+  sums: {
+    services: BasketSums;
+    kostenuebernahme: BasketSums;
+    kostenuebernahme_patient_invoice: BasketSums;
+    kostenuebernahme_subcontractor: BasketSums;
+    internal: BasketSums;
+    total_gross: string;
+  };
+};
+
+/** One item in the invoice column, as the accountant set it. */
+export type InvoiceDraftLine = {
+  id: string;
+  quantity: string;
+  discount: string;
+  note: string;
+  /** Billed below the delivered quantity: the rest stays open or is recorded as not billed. */
+  remainder: "open" | "not_billable";
+};
+
+/** Why the line cannot be billed as typed; `null` when it can. */
+export function invoiceDraftLineProblem(
+  line: Pick<InvoiceDraftLine, "quantity">,
+  item: Pick<BasketItem, "quantity">,
+): "invalid" | "above_delivered" | null {
+  const quantity = parseBasketAmount(line.quantity);
+  if (quantity === null || quantity <= 0) return "invalid";
+  if (quantity > Number(item.quantity) + 1e-9) return "above_delivered";
+  return null;
+}
+
+/** The part not billed when the line takes less than was delivered (0 when none). */
+export function invoiceDraftRest(
+  line: Pick<InvoiceDraftLine, "quantity">,
+  item: Pick<BasketItem, "quantity" | "is_cost_passthrough">,
+): number {
+  if (item.is_cost_passthrough) return 0;
+  const quantity = parseBasketAmount(line.quantity);
+  if (quantity === null || quantity <= 0) return 0;
+  const rest = Math.round((Number(item.quantity) - quantity) * 10_000) / 10_000;
+  return rest > 0 ? rest : 0;
+}
+
+/** «30.11.2026» or «30.11.2026–08.12.2026». */
+export function basketDateLabel(item: Pick<BasketItem, "service_date" | "service_date_to">): string {
+  if (!item.service_date) return "—";
+  const from = formatAppDate(item.service_date);
+  return item.service_date_to && item.service_date_to !== item.service_date
+    ? `${from}–${formatAppDate(item.service_date_to)}`
+    : from;
+}
+
+export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {
+  if (kind === "patient_invoice") return de ? "Rechnung des Patienten, von uns bezahlt" : "Счёт пациента, оплачен нами";
+  if (kind === "subcontractor") return de ? "Subunternehmer" : "Субподрядчик";
+  return "";
+}
+
+/** The amount as typed («1.234,56», «12,5», «80») → number, `null` when unreadable. */
+export function parseBasketAmount(raw: string): number | null {
+  const text = raw.trim().replace(/\s|€/g, "");
+  if (!text) return null;
+  if (!/^\d[\d.,]*$/.test(text)) return null;
+  const normalized = text.includes(",") ? text.replace(/\./g, "").replace(",", ".") : text;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Items still open in column «Выполнено»: billable, on no invoice, not moved. */
+export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet<string>): BasketItem[] {
+  return items.filter((item) => item.patient_billable && !item.on_invoice && !moved.has(item.id));
+}
+
+/** The draft line an item starts with when it moves into the invoice. */
+export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
+  return {
+    id: item.id,
+    quantity: item.quantity,
+    discount: item.is_cost_passthrough ? "0" : item.discount_percent,
+    note: item.invoice_note ?? "",
+    remainder: "open",
+  };
+}
+
+/** Net / VAT / gross of the invoice column as the server will bill it. */
+export function invoiceDraftTotals(
+  lines: readonly InvoiceDraftLine[],
+  items: ReadonlyMap<string, BasketItem>,
+): { net: number; vat: number; gross: number } {
+  let net = 0;
+  let vat = 0;
+  for (const line of lines) {
+    const item = items.get(line.id);
+    if (!item) continue;
+    const quantity = parseBasketAmount(line.quantity) ?? 0;
+    const discount = item.is_cost_passthrough ? 0 : parseBasketAmount(line.discount) ?? 0;
+    const rate = item.is_cost_passthrough ? 0 : Number(item.vat_rate) || 0;
+    const amounts = moneyLineAmounts(quantity, Number(item.unit_price) || 0, rate, discount);
+    net += amounts.net;
+    vat += amounts.vat;
+  }
+  return { net: roundCents(net), vat: roundCents(vat), gross: roundCents(net + vat) };
+}
+
+function requestQuantity(raw: string): string {
+  const value = parseBasketAmount(raw);
+  return value === null ? raw.trim() : String(value);
+}
+
+/**
+ * The invoice request of the invoice column: an item an estimate line bills
+ * goes as that line (`line_items`), every other one as a delivered service
+ * outside the estimate (`order_services`); the note is the position comment.
+ */
+export function basketInvoiceSelection(
+  lines: readonly InvoiceDraftLine[],
+  quoteLines: readonly { source_order_leistung_id?: string | null }[],
+) {
+  const line_items: { line_index: number; quantity: string; comment?: string }[] = [];
+  const order_services: { order_leistung_id: string; quantity: string; comment: string }[] = [];
+  for (const line of lines) {
+    const quantity = requestQuantity(line.quantity);
+    const comment = line.note.trim();
+    const index = quoteLines.findIndex((quoteLine) => quoteLine.source_order_leistung_id === line.id);
+    if (index >= 0) {
+      line_items.push({ line_index: index, quantity, ...(comment ? { comment } : {}) });
+    } else {
+      order_services.push({ order_leistung_id: line.id, quantity, comment });
+    }
+  }
+  return { line_items, order_services };
+}
+
+/** The order's quote an invoice is created from: the newest one still invoiceable. */
+export function invoiceableQuoteId(
+  quotes: readonly { id: string; status: string; created_at?: string | null }[],
+): string | null {
+  const open = quotes
+    .filter((quote) => !["rejected", "expired", "superseded", "cancelled"].includes(quote.status))
+    .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+  return open[0]?.id ?? null;
+}
