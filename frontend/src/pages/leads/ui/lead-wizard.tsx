@@ -1094,7 +1094,6 @@ const COST_ESTIMATE_OUTDATED_REASON = "Preliminary cost calculation document is 
 const COST_ESTIMATE_WORK_TYPES_STEP = { ru: "Заказ и документы", de: "Auftrag & Dokumente" };
 const DELETE_REASON_MIN_CHARS = 5;
 const WIZARD_DOCUMENT_SECTION_CLASS = "min-w-0 space-y-2 rounded-xl border border-border bg-card p-3";
-const ORDER_MEDICAL_OPEN_KEY = "gmed.leadWizard.orderMedicalOpen";
 
 /** Each wizard group sits on its own card against the shared muted canvas. */
 function Section({ className, ...props }: ComponentProps<typeof WorkspaceSection>) {
@@ -4159,13 +4158,6 @@ export function LeadWizard({
   /** The lead whose first order the sanctions gate refused: not asked again on a reload. */
   const orderBootstrapRefusedRef = useRef<string | null>(null);
   const [documentPreviewError, setDocumentPreviewError] = useState("");
-  // The medical data next to the order planning (owner 2026-11-30), open unless staff closed it.
-  const [orderMedicalOpen, setOrderMedicalOpen] = useState(() => {
-    try { return window.localStorage.getItem(ORDER_MEDICAL_OPEN_KEY) !== "0"; } catch { return true; }
-  });
-  useEffect(() => {
-    try { window.localStorage.setItem(ORDER_MEDICAL_OPEN_KEY, orderMedicalOpen ? "1" : "0"); } catch { /* per-viewer convenience only */ }
-  }, [orderMedicalOpen]);
   // The documents the preview pages through: the list it was opened from.
   const [previewList, setPreviewList] = useState<readonly DocumentItem[] | null>(null);
   // The person whose document data a refused signature names: the banner
@@ -11461,8 +11453,7 @@ ${serviceCommentLines.join("\n")}`
                   ) : null}
                   <Section
                     icon={CalendarDays}
-                    // The dates stay in view while the services below are planned (owner 2026-11-30).
-                    className={cn(WIZARD_DOCUMENT_SECTION_CLASS, "sticky top-0 z-20 shadow-sm")}
+                    className={WIZARD_DOCUMENT_SECTION_CLASS}
                     title={tx("Период программы", "Programmzeitraum")}
                   >
                     <div className="wizard-short-grid wizard-program-period grid gap-x-3 gap-y-2 sm:grid-cols-2">
@@ -11506,60 +11497,6 @@ ${serviceCommentLines.join("\n")}`
                     </div>
                     {periodWarningBanner ? <div className="mt-2">{periodWarningBanner}</div> : null}
                   </Section>
-
-                  {lead && !clinicalAccessDenied && lead.medical_fields_hidden !== true ? (
-                    <details
-                      open={orderMedicalOpen}
-                      onToggle={(event) => setOrderMedicalOpen(event.currentTarget.open)}
-                      className="group/order-medical min-w-0 rounded-xl border border-border bg-card"
-                      data-testid="lead-wizard-order-medical"
-                    >
-                      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2.5 text-sm font-semibold text-foreground [&::-webkit-details-marker]:hidden">
-                        <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open/order-medical:rotate-180" />
-                        <Stethoscope aria-hidden="true" className="size-4 shrink-0" />
-                        <span>{tx("Медицинские данные", "Medizinische Angaben")}</span>
-                        <span className="ml-auto text-xs font-normal text-muted-foreground tabular-nums">
-                          {tx("Диагнозы", "Diagnosen")} {draft.diagnoses.length} · {tx("Медикаменты", "Medikamente")} {draft.medications.length} · {tx("Аллергии", "Allergien")} {draft.allergies.length} · CAVE {draft.caves.length}
-                        </span>
-                      </summary>
-                      {orderMedicalOpen ? (
-                        <div className="border-t border-border/60 p-2">
-                          <Suspense
-                            fallback={(
-                              <div role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-                                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-                                {tx("Загрузка медицинской формы…", "Medizinisches Formular wird geladen…")}
-                              </div>
-                            )}
-                          >
-                            <LeadMedicalIntakeForm
-                              lead={lead}
-                              tx={tx}
-                              lang={lang}
-                              anamneseId={`${MEDICAL_ANAMNESE_ID}-order`}
-                              narrative={draft.narrative}
-                              diagnoses={draft.diagnoses}
-                              medications={draft.medications}
-                              allergies={draft.allergies}
-                              caves={draft.caves}
-                              providers={clinicalProviders}
-                              allDoctors={allDoctors}
-                              specializations={specialties}
-                              onNarrativeChange={(value) => saveClinicalDraftChange("narrative", {
-                                ...draft,
-                                narrative: value,
-                                anamnese: value.anamnese_aktuelle ?? "",
-                              })}
-                              onDiagnosesChange={(value) => saveClinicalDraftChange("diagnoses", { ...draft, diagnoses: value })}
-                              onMedicationsChange={(value) => saveClinicalDraftChange("medications", { ...draft, medications: value })}
-                              onAllergiesChange={(value) => saveClinicalDraftChange("allergies", { ...draft, allergies: value })}
-                              onCavesChange={(value) => saveClinicalDraftChange("caves", { ...draft, caves: value })}
-                            />
-                          </Suspense>
-                        </div>
-                      ) : null}
-                    </details>
-                  ) : null}
 
                   <div id={COST_ESTIMATE_WORK_TYPES_ID} tabIndex={-1} className="wizard-work-types focus:outline-none">
                     <Section
