@@ -821,7 +821,7 @@ function BasketItemDialog({
   const [quantity, setQuantity] = useState(item ? item.quantity.replace(".", ",") : "1");
   const [unitPrice, setUnitPrice] = useState(item && !outlay ? item.unit_price.replace(".", ",") : "");
   const [discount, setDiscount] = useState(item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "");
-  const [from, setFrom] = useState(item?.service_date ?? today);
+  const [from, setFrom] = useState(item?.service_date ?? (outlay ? "" : today));
   const [to, setTo] = useState(item?.service_date_to ?? "");
   const [note, setNote] = useState(item?.invoice_note ?? "");
   const [performer, setPerformer] = useState(item?.performed_by ?? currentUserId ?? "");
@@ -852,11 +852,11 @@ function BasketItemDialog({
   const chosenService = catalog.find((service) => service.id === serviceId);
   const quantityValue = parseBasketAmount(quantity);
   const amountValue = parseMoneyInput(amount);
-  const periodValid = !to || to >= from;
+  const periodValid = !to || (Boolean(from) && to >= from);
   const valid =
     !dateRefused &&
-    Boolean(from) &&
-    from <= today &&
+    (outlay || Boolean(from)) &&
+    (!from || from <= today) &&
     periodValid &&
     (outlay
       ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
@@ -885,7 +885,7 @@ function BasketItemDialog({
             kind: "kostenuebernahme",
             description: description.trim(),
             amount_gross: amountValue,
-            paid_on: from,
+            paid_on: from || null,
             outlay_kind: outlayKind,
             document_id: documentId,
             ...common,
@@ -905,7 +905,7 @@ function BasketItemDialog({
       } else {
         const facts = factsEditable
           ? outlay
-            ? { description: description.trim(), amount_gross: amountValue, service_date: from, outlay_kind: outlayKind || undefined }
+            ? { description: description.trim(), amount_gross: amountValue, ...(from ? { service_date: from } : {}), outlay_kind: outlayKind || undefined }
             : {
                 quantity: quantityValue,
                 ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
@@ -972,9 +972,9 @@ function BasketItemDialog({
               <Field htmlFor={ids.amount} label={tx("Сумма (без НДС)", "Betrag (ohne USt.)")} required>
                 <MoneyInput id={ids.amount} value={amount} disabled={!factsEditable} className={NUMBER} onChange={(event) => setAmount(event.target.value)} />
               </Field>
-              <Field htmlFor={ids.from} label={tx("Дата оплаты", "Zahlungsdatum")}>
+              <Field htmlFor={ids.from} label={tx("Дата оплаты (необязательно)", "Zahlungsdatum (optional)")}>
                 <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
-                  onChange={(event) => setFrom(event.target.value || today)} onRefusedChange={setDateRefused} />
+                  onChange={(event) => setFrom(event.target.value)} onRefusedChange={setDateRefused} />
               </Field>
               {!editing ? (
                 <Field htmlFor={ids.file} label={tx("Счёт (PDF)", "Rechnung (PDF)")} className="sm:col-span-2">
