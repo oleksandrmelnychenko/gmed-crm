@@ -355,6 +355,7 @@ import { OrderSubscriptionCard } from "./ui/order-subscription-card";
 import { ScopedOrderDetail } from "./ui/scoped-order-detail";
 import { OrderPlanningWorkspace } from "./ui/order-planning-workspace";
 import { OrderExecutionWorkspace } from "./ui/order-execution-workspace";
+import { OrderWorkCenterTasks } from "./ui/order-work-center-tasks";
 import { ExternalInvoiceAllocationSheet } from "./ui/external-invoice-allocation-sheet";
 import {
   CancelLeistungDialog,
@@ -5183,6 +5184,14 @@ function useOrdersPageContent() {
                 ) : null}
 
                 {shouldRenderOrderSection("followup") && activeFollowupSubTab === "tasks" ? (
+                  <>
+                  <OrderWorkCenterTasks
+                    orderId={orderDetail.id}
+                    patientId={detailPatientId}
+                    lang={lang}
+                    reloadNonce={reloadNonce}
+                    canCreate={permissions.canManagePhase && !orderStepsLocked}
+                  />
                   <section className="rounded-lg border border-border/70 bg-card p-6">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <h2 className={tokens.text.sectionTitle}>
@@ -5552,6 +5561,7 @@ function useOrdersPageContent() {
                     </div>
                   )}
                   </section>
+                  </>
                 ) : null}
 
                 {shouldRenderOrderSection("followup") &&

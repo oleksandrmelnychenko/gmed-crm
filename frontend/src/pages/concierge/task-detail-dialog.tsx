@@ -1191,7 +1191,7 @@ export function ConciergeTaskDetailDialog({
                     ) : null}
                     {/* Generated order work (checklist, appointment concierge tasks) links back to its order. */}
                     {detail.item.order_id && canOpenOrders ? (
-                      <StaffLink to={`/orders?order=${detail.item.order_id}`} data-testid="task-detail-order-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
+                      <StaffLink to={`/orders/${encodeURIComponent(detail.item.order_id)}`} data-testid="task-detail-order-link" className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/20">
                         <span className="flex shrink-0 items-center justify-center text-foreground"><ClipboardList className="size-5" /></span>
                         <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium text-muted-foreground">{labels.order}</span><strong className="block truncate text-sm">{detail.item.order_number || "—"}</strong></span>
                         <ExternalLink className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-[var(--brand)]" />

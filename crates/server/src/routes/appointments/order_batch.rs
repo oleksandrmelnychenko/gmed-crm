@@ -596,7 +596,24 @@ pub(super) async fn create_order_appointments(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     publish_appointment_notifications(&state, &notifications).await;
-    for (appointment_id, _) in &created {
+    for ((appointment_id, slot), (index, _)) in created.iter().zip(slots.iter()) {
+        let item = &body.items[*index];
+        let interpreter_needed = item
+            .interpreter_needed
+            .or(item.interpreter_id.map(|_| true))
+            .unwrap_or(false);
+        super::sync_interpreter_assignment_task(
+            &state,
+            *appointment_id,
+            patient_id,
+            Some(order_id),
+            item.title.trim(),
+            slot.date,
+            interpreter_needed,
+            slot.interpreter_id,
+            auth.user_id,
+        )
+        .await;
         crate::realtime::publish_appointment_event(
             &state,
             Some(auth.user_id),

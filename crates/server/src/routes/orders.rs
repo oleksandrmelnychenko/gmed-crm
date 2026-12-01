@@ -7660,6 +7660,24 @@ async fn cancel_order_in_tx(
         .map_err(failed)?;
     checklist_changes.extend(closed_concierge.checklist_changes);
 
+    // Cancel any remaining open non-concierge-service tasks linked to this
+    // cancelled order (e.g. manual order tasks or interpreter-assignment tasks)
+    // so they do not stay orphaned in the Work Center.
+    if reason != LEAD_ARCHIVED_CANCELLATION_REASON {
+        sqlx::query(
+            r#"UPDATE tasks
+               SET status = 'cancelled', updated_at = now()
+               WHERE order_id = $1
+                 AND concierge_service_id IS NULL
+                 AND status NOT IN ('completed', 'cancelled')
+                 AND deleted_at IS NULL"#,
+        )
+        .bind(order_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(failed)?;
+    }
+
     let closed_quotes = crate::routes::contracts::close_open_order_quotes_for_cancelled_order_tx(
         tx, order_id, actor_id,
     )

@@ -134,6 +134,7 @@ export function ConciergeTaskManagerPage() {
   const hasLoadedRef = useRef(false);
   const createTaskRequestIdRef = useRef<string | null>(null);
   const taskParam = searchParams.get("task");
+  const orderParam = searchParams.get("order");
   const timingParamRaw = searchParams.get("timing");
   const timingParam: ConciergeTaskFilters["timing"] | undefined =
     timingParamRaw === "overdue" ||
@@ -144,10 +145,12 @@ export function ConciergeTaskManagerPage() {
       : undefined;
   const now = useMemo(() => new Date(), [tasks, version]);
   const isPersonalConcierge = user?.role === "concierge" || user?.role === "interpreter";
-  const taskListPath = useMemo(
-    () => conciergeOperationalItemsListPath(user?.id, user?.role, "all"),
-    [user?.id, user?.role],
-  );
+  const taskListPath = useMemo(() => {
+    const base = conciergeOperationalItemsListPath(user?.id, user?.role, "all");
+    if (!orderParam) return base;
+    const separator = base.includes("?") ? "&" : "?";
+    return `${base}${separator}order_id=${encodeURIComponent(orderParam)}`;
+  }, [orderParam, user?.id, user?.role]);
 
   const requestRefresh = useCallback(() => {
     clearApiCache("/concierge-operational-items");
@@ -545,6 +548,43 @@ export function ConciergeTaskManagerPage() {
               <RefreshCw />{labels.retry}
             </Button>
           ) : null}
+        </div>
+      ) : null}
+
+      {orderParam ? (
+        <div
+          data-testid="concierge-task-order-filter-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-100"
+        >
+          <span>
+            {lang === "de"
+              ? `Gefiltert nach Auftrag ${tasks.find((item) => item.order_number)?.order_number ?? orderParam}`
+              : `Фильтр по заказу ${tasks.find((item) => item.order_number)?.order_number ?? orderParam}`}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 bg-background text-xs"
+              onClick={() => staffGo(`/orders/${encodeURIComponent(orderParam)}`)}
+            >
+              {lang === "de" ? "Auftrag öffnen" : "Открыть заказ"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete("order");
+                setSearchParams(next, { replace: true });
+              }}
+            >
+              {lang === "de" ? "Filter entfernen" : "Показать все задачи"}
+            </Button>
+          </div>
         </div>
       ) : null}
 

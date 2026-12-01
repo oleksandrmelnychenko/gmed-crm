@@ -600,6 +600,10 @@ async fn book_interpreter_in_tx(
         tracing::error!(error = %e, %order_id, step = what, "batch interpreter");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     };
+    let assigned_ids: Vec<Uuid> = changed.iter().copied().collect();
+    super::complete_interpreter_assignment_tasks_in_tx(tx, &assigned_ids)
+        .await
+        .map_err(|e| failed(e, "complete interpreter assignment tasks"))?;
     notifications.extend(
         insert_interpreter_booking_notifications(
             tx,

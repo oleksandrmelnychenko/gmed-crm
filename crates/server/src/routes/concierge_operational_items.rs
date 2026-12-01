@@ -125,6 +125,7 @@ struct ListItemsQuery {
     assigned_to: Option<Uuid>,
     audience: Option<String>,
     patient_id: Option<Uuid>,
+    order_id: Option<Uuid>,
     provider_id: Option<Uuid>,
     project_id: Option<Uuid>,
     archive: Option<String>,
@@ -160,6 +161,8 @@ struct CreateItemRequest {
     external_assignee_name: Option<String>,
     external_assignee_phone: Option<String>,
     external_assignee_email: Option<String>,
+    #[serde(default)]
+    order_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -553,6 +556,7 @@ async fn list_items(
              AND ($3::text IS NULL OR t.task_kind = $3)
              AND ($4::text IS NULL OR t.task_audience = $4)
              AND ($5::uuid IS NULL OR t.patient_id = $5)
+             AND ($11::uuid IS NULL OR t.order_id = $11)
              AND ($6::uuid IS NULL OR t.provider_id = $6)
              AND ($7::uuid IS NULL OR t.project_id = $7)
              AND (
@@ -592,6 +596,7 @@ async fn list_items(
     .bind(archive)
     .bind(auth.user_id)
     .bind(actor_role)
+    .bind(query.order_id)
     .fetch_all(&state.db)
     .await
     {
@@ -1419,14 +1424,42 @@ async fn create_item(
             );
         }
     }
+    let validated_order_id = if let Some(order_id) = body.order_id {
+        let order_row = sqlx::query("SELECT patient_id FROM orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, %order_id, "validate task order_id");
+                err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+            });
+        let order_row = match order_row {
+            Ok(Some(row)) => row,
+            Ok(None) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Order not found"),
+            Err(resp) => return resp,
+        };
+        let order_patient_id: Option<Uuid> = order_row.try_get("patient_id").unwrap_or_default();
+        if let (Some(task_pid), Some(ord_pid)) = (fields.patient_id, order_patient_id)
+            && task_pid != ord_pid
+        {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "order_id does not belong to patient_id",
+            );
+        }
+        Some(order_id)
+    } else {
+        None
+    };
+
     let item_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO tasks (
                title, description, assigned_to, assigned_by, due_date, priority,
                task_scope, task_kind, concierge_service_id, starts_at, ends_at, location,
                reminder_at, task_audience, patient_id, provider_id, external_assignee_type,
-               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id
+               external_assignee_name, external_assignee_phone, external_assignee_email, project_id, parent_task_id, order_id
            ) VALUES ($1, $2, $3, $4, $5, $6, 'general', $7, $8, $9, $10, $11, $12,
-                     $13, $14, $15, $16, $17, $18, $19, $20, $21)
+                     $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
            RETURNING id"#,
     )
     .bind(&fields.title)
@@ -1450,6 +1483,7 @@ async fn create_item(
     .bind(fields.external_assignee_email.as_deref())
     .bind(fields.project_id)
     .bind(body.parent_task_id)
+    .bind(validated_order_id)
     .fetch_one(&mut *tx)
     .await
     {

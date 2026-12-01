@@ -3724,6 +3724,18 @@ async fn create_appointment(
                 "post-create concierge workflow bootstrap failed"
             );
         }
+        sync_interpreter_assignment_task(
+            &state,
+            *appointment_id,
+            patient_id,
+            order_id,
+            &title,
+            *occurrence_date,
+            interpreter_needed.unwrap_or(false),
+            interpreter_id,
+            auth.user_id,
+        )
+        .await;
     }
 
     let mut conflict_payloads = Vec::with_capacity(created_appointments.len());
@@ -8212,6 +8224,24 @@ async fn update_appointment(
                 );
             }
         }
+    }
+    let effective_interpreter_needed = body
+        .interpreter_needed
+        .or(current_interpreter_needed)
+        .unwrap_or(false);
+    for (target_id, target_patient_id, target_date) in &updated_targets {
+        sync_interpreter_assignment_task(
+            &state,
+            *target_id,
+            *target_patient_id,
+            None,
+            &title,
+            *target_date,
+            effective_interpreter_needed,
+            body.interpreter_id,
+            auth.user_id,
+        )
+        .await;
     }
     let mut conflict_payloads = Vec::with_capacity(updated_targets.len());
     for (target_id, target_patient_id, target_date) in &updated_targets {
@@ -13548,6 +13578,187 @@ async fn insert_task_record(
         tracing::error!(error = %e, appointment_id = %appointment_id, "bootstrap task: commit");
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create task")
     })
+}
+
+const INTERPRETER_ASSIGNMENT_TASK_PREFIX: &str = "Подобрать переводчика:";
+
+/// Keeps a Work Center task for `TeamleadInterpreter` in lockstep with an
+/// appointment that needs an interpreter (`interpreter_needed == true` and
+/// `interpreter_id.is_none()`): creates or updates the open task when needed,
+/// and automatically completes/cancels it once an interpreter is assigned or no
+/// longer required.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn sync_interpreter_assignment_task(
+    state: &AppState,
+    appointment_id: Uuid,
+    patient_id: Uuid,
+    order_id: Option<Uuid>,
+    title: &str,
+    date: chrono::NaiveDate,
+    interpreter_needed: bool,
+    interpreter_id: Option<Uuid>,
+    actor_id: Uuid,
+) {
+    if !interpreter_needed || interpreter_id.is_some() {
+        let target_status = if interpreter_id.is_some() {
+            "completed"
+        } else {
+            "cancelled"
+        };
+        let _ = sqlx::query(
+            r#"UPDATE tasks
+               SET status = $2,
+                   completed_at = CASE WHEN $2 = 'completed' THEN COALESCE(completed_at, now()) ELSE completed_at END,
+                   updated_at = now()
+               WHERE appointment_id = $1
+                 AND title LIKE $3
+                 AND status NOT IN ('completed', 'cancelled')
+                 AND deleted_at IS NULL"#,
+        )
+        .bind(appointment_id)
+        .bind(target_status)
+        .bind(format!("{INTERPRETER_ASSIGNMENT_TASK_PREFIX}%"))
+        .execute(&state.db)
+        .await;
+        return;
+    }
+
+    let assignee_id: Uuid = sqlx::query_scalar(
+        r#"SELECT id
+           FROM users
+           WHERE role = 'teamlead_interpreter'
+             AND is_active = true
+           ORDER BY created_at ASC, id ASC
+           LIMIT 1"#,
+    )
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(actor_id);
+
+    let trimmed = title.trim();
+    let task_title = format!(
+        "{INTERPRETER_ASSIGNMENT_TASK_PREFIX} {} ({})",
+        if trimmed.is_empty() {
+            "Визит"
+        } else {
+            trimmed
+        },
+        date.format("%d.%m.%Y")
+    );
+    let due_date = crate::app_time::from_local(date.and_hms_opt(9, 0, 0).unwrap_or_default());
+
+    let updated = sqlx::query(
+        r#"UPDATE tasks
+           SET title = $2,
+               due_date = $3,
+               order_id = COALESCE(order_id, $4, (SELECT order_id FROM appointments WHERE id = $1)),
+               updated_at = now()
+           WHERE appointment_id = $1
+             AND title LIKE $5
+             AND status NOT IN ('completed', 'cancelled')
+             AND deleted_at IS NULL"#,
+    )
+    .bind(appointment_id)
+    .bind(&task_title)
+    .bind(due_date)
+    .bind(order_id)
+    .bind(format!("{INTERPRETER_ASSIGNMENT_TASK_PREFIX}%"))
+    .execute(&state.db)
+    .await;
+
+    if matches!(updated, Ok(res) if res.rows_affected() > 0) {
+        return;
+    }
+
+    let inserted_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO tasks (
+               title, assigned_to, assigned_by, patient_id, appointment_id, order_id,
+               due_date, priority, task_scope, task_kind, task_audience
+           ) VALUES (
+               $1, $2, $3, $4, $5,
+               COALESCE($6, (SELECT order_id FROM appointments WHERE id = $5)),
+               $7, 'high', 'general', 'task', 'internal'
+           )
+           RETURNING id"#,
+    )
+    .bind(&task_title)
+    .bind(assignee_id)
+    .bind(actor_id)
+    .bind(patient_id)
+    .bind(appointment_id)
+    .bind(order_id)
+    .bind(due_date)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(task_id) = inserted_id {
+        crate::realtime::publish_concierge_operational_task_event(
+            state,
+            Some(actor_id),
+            "concierge_operational_item.created",
+            task_id,
+            assignee_id,
+            serde_json::json!({
+                "assigned_to": assignee_id,
+                "patient_id": patient_id,
+                "order_id": order_id,
+                "appointment_id": appointment_id,
+            }),
+        )
+        .await;
+        if assignee_id != actor_id
+            && let Ok(notification_id) = sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
+                   VALUES ($1, 'operational_task_assigned', 'New task', $2, 'concierge_task', $3)
+                   RETURNING id"#,
+            )
+            .bind(assignee_id)
+            .bind(&task_title)
+            .bind(task_id)
+            .fetch_one(&state.db)
+            .await
+        {
+            crate::realtime::publish_notification_event(
+                state,
+                assignee_id,
+                "notification.created",
+                Some(notification_id),
+                serde_json::json!({
+                    "entity_type": "concierge_task",
+                    "entity_id": task_id,
+                }),
+            )
+            .await;
+        }
+    }
+}
+
+pub(crate) async fn complete_interpreter_assignment_tasks_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    appointment_ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    if appointment_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        r#"UPDATE tasks
+           SET status = 'completed',
+               completed_at = COALESCE(completed_at, now()),
+               updated_at = now()
+           WHERE appointment_id = ANY($1)
+             AND title LIKE $2
+             AND status NOT IN ('completed', 'cancelled')
+             AND deleted_at IS NULL"#,
+    )
+    .bind(appointment_ids)
+    .bind(format!("{INTERPRETER_ASSIGNMENT_TASK_PREFIX}%"))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 fn berlin_today() -> chrono::NaiveDate {
