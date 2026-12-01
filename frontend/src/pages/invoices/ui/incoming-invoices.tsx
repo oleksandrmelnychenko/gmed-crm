@@ -14,6 +14,7 @@ import { StaffLink } from "@/components/staff-link";
 import { apiFetch } from "@/lib/api";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { openDocumentPreview } from "@/pages/documents/data/document-api";
 import { fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
 import { ProviderSettlementDialog } from "@/pages/company-finance/provider-settlement-dialog";
@@ -58,6 +59,7 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   const [paidOnRefused, setPaidOnRefused] = useState(false);
   const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
   const [opening, setOpening] = useState<string | null>(null);
+  const { staffGo } = useStaffNavigate();
   useFinanceAutoRefresh(() => setRefresh((value) => value + 1), busy);
   const loadFailed = tx("Не удалось загрузить входящие счета.", "Eingangsrechnungen konnten nicht geladen werden.");
   const accountsFailed = tx("Не удалось загрузить счета компании.", "Unternehmenskonten konnten nicht geladen werden.");
@@ -205,6 +207,17 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       toolbarStart={<><AdminSectionTitle icon={FileInput}>{tx("Входящие счета", "Eingangsrechnungen")}</AdminSectionTitle><div className="relative min-w-48 flex-1 sm:max-w-sm"><Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" /><Input className="h-8 pl-8" type="search" aria-label={tx("Поиск входящих счетов", "Eingangsrechnungen suchen")} placeholder={tx("Номер, поставщик или пациент", "Nummer, Lieferant oder Patient")} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></div><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw className="size-3.5" />{tx("Обновить", "Aktualisieren")}</Button></>}
       toolbarAfter={<DataTablePager pageIndex={page} pageSize={25} totalRows={total} totalPages={Math.max(1, Math.ceil(total / 25))} previousLabel={tx("Назад", "Zurück")} nextLabel={tx("Далее", "Weiter")} onPageChange={setPage} />}
       emptyState={tx("Входящих счетов пока нет", "Noch keine Eingangsrechnungen")}
+      // A row opens its order's supplier invoices; inside that order (or
+      // without one) it opens the original invoice.
+      onRowClick={row => {
+        if (row.order_id && row.order_id !== orderId) {
+          staffGo(`/orders/${row.order_id}?section=commercial&sub=supplier-invoices`);
+        } else if (row.source_document_id) {
+          void preview(row);
+        } else if (row.patient_id && row.patient_id !== patientId) {
+          staffGo(`/patients/${row.patient_id}?tab=billing`);
+        }
+      }}
       rowActionsWidth={canManage ? 225 : 55} rowActions={row => <div className="flex items-center gap-2">
         {row.source_document_id ? <Button type="button" size="icon-sm" variant="outline" disabled={Boolean(opening)} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-4 animate-spin" /> : <Eye className="size-4" />}</Button> : null}
         {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="sm" variant={row.paid_by === "unpaid" ? "default" : "outline"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}

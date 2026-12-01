@@ -10,6 +10,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Banner } from "@/components/ui-shell";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { hasCapability } from "@/lib/permissions";
@@ -63,6 +64,7 @@ export function ConciergeBillingQueue({
 }) {
   const { lang, t } = useLang();
   const { user } = useAuth();
+  const { staffGo } = useStaffNavigate();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const allowed = canReadConciergeBillingQueue(user?.role);
   const [rows, setRows] = useState<ConciergeBillingQueueItem[]>([]);
@@ -230,6 +232,12 @@ export function ConciergeBillingQueue({
         defaultDensity="compact"
         rowsGrowWithContent
         storageKey="invoices-concierge-billing-queue"
+        // A row does what its action link does.
+        onRowClick={(row) => {
+          const action = conciergeQueueAction(row);
+          if (action.kind === "set_price" && !hasCapability(user, "services.edit")) return;
+          staffGo(action.href);
+        }}
         mobilePrimaryColumnId="service"
         mobileDetailColumnIds={["patient", "order", "date", "sale_price", "action"]}
         emptyState={tx(
