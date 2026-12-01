@@ -267,7 +267,7 @@
 }
 
 .lead-wizard-step-tab > svg { color: var(--foreground); }
-.lead-wizard-step-tab:not([aria-selected="true"]):not([aria-current="step"]):hover { background: var(--muted); }
+.lead-wizard-step-tab:not([aria-selected="true"]):not([aria-current="step"]):hover { background: color-mix(in srgb, var(--muted) 35%, transparent); }
 
 /* `aria-current="step"`: the same look for step links that are no tabs (the order phases). */
 .lead-wizard-step-pill,

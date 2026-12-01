@@ -248,7 +248,7 @@ export function mergePatientDoctors(
   });
 }
 
-function ColumnTitle({ icon, children, count }: { icon: LucideIcon; children: ReactNode; count?: number }) {
+export function ColumnTitle({ icon, children, count }: { icon: LucideIcon; children: ReactNode; count?: number }) {
   return (
     <div className="mb-1.5 flex items-baseline gap-1.5">
       <h3 className="text-[11px] font-semibold text-muted-foreground"><SectionHeading icon={icon}>{children}</SectionHeading></h3>
@@ -381,6 +381,8 @@ export function PatientOverviewCard({
   gender,
   phone,
   email,
+  embedded = false,
+  footer,
 }: {
   patientId: string;
   /** The profile's «Предупреждения CAVE» text: CAVE, not an allergy (QA F-2). */
@@ -391,6 +393,9 @@ export function PatientOverviewCard({
   gender?: string | null;
   phone?: string | null;
   email?: string | null;
+  /** Inside another card (the order's «Медицинские данные»): no own frame. */
+  embedded?: boolean;
+  footer?: ReactNode;
 }) {
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
@@ -669,7 +674,7 @@ export function PatientOverviewCard({
   );
 
   return (
-    <section className="space-y-2.5 rounded-2xl border border-border/70 bg-card p-3 shadow-sm">
+    <section className={embedded ? "space-y-2.5 p-3" : "space-y-2.5 rounded-2xl border border-border/70 bg-card p-3 shadow-sm"}>
       {showDemographics ? (
         <div className="grid gap-x-5 gap-y-1.5 border-b border-border/60 pb-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
           <DemoItem label={tx("Дата рождения", "Geburtsdatum")} value={formatBirthDate(birthDate)} />
@@ -796,6 +801,7 @@ export function PatientOverviewCard({
           )}
         </aside>
       </div>
+      {footer}
     </section>
   );
 }

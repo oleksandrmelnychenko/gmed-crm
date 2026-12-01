@@ -1,7 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, Stethoscope } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CalendarDays, ChevronDown, NotebookText, Stethoscope } from "lucide-react";
 
-import { StatusChip } from "@/components/ui/status-chip";
 import { HeadingMarker } from "@/components/ui/section-heading";
 import { formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
@@ -10,6 +9,7 @@ import {
   fetchPatientClinical,
   type PatientClinicalProfile,
 } from "@/pages/patients/data/patient-clinical";
+import { ColumnTitle, PatientOverviewCard } from "@/pages/patients/ui/sections/patient-overview-card";
 
 const OPEN_KEY = "gmed.order.planningMedicalOpen";
 
@@ -86,54 +86,23 @@ export function OrderPlanningContext({
               {tx("Диагнозы", "Diagnosen")} {diagnoses.length} · CAVE {caves.length} · {tx("Аллергии", "Allergien")} {allergies.length} · {tx("Медикаменты", "Medikamente")} {medications.length}
             </span>
           </summary>
-          <dl className="divide-y divide-border/60 border-t border-border/60 text-sm">
-            <Row label={tx("Диагнозы", "Diagnosen")}>
-              {diagnoses.length ? diagnoses.map((item, index) => (
-                <span key={item.id ?? item.cid ?? index} className="block">
-                  {item.label}{item.icd_code ? <span className="ml-1.5 font-mono text-xs text-muted-foreground">{item.icd_code}</span> : null}
-                </span>
-              )) : <Empty tx={tx} />}
-            </Row>
-            <Row label="CAVE">
-              {caves.length ? (
-                <span className="flex flex-wrap gap-1.5">
-                  {caves.map((label, index) => <StatusChip key={`${label}-${index}`} tone="error">{label}</StatusChip>)}
-                </span>
-              ) : <Empty tx={tx} />}
-            </Row>
-            <Row label={tx("Аллергии", "Allergien")}>
-              {allergies.length ? (
-                <span className="flex flex-wrap gap-1.5">
-                  {allergies.map((item, index) => <StatusChip key={`${item.label}-${index}`} tone="warning">{item.label}</StatusChip>)}
-                </span>
-              ) : <Empty tx={tx} />}
-            </Row>
-            <Row label={tx("Медикаменты", "Medikamente")}>
-              {medications.length ? medications.map((item, index) => (
-                <span key={item.id ?? index} className="block">
-                  {[item.handelsname, item.wirkstoff].filter(Boolean).join(" · ") || "—"}
-                </span>
-              )) : <Empty tx={tx} />}
-            </Row>
-            <Row label={tx("Актуальный анамнез", "Aktuelle Anamnese")}>
-              {anamnesis ? <span className="whitespace-pre-line">{anamnesis}</span> : <Empty tx={tx} />}
-            </Row>
-          </dl>
+          <div className="border-t border-border/60">
+            <PatientOverviewCard
+              patientId={patientId ?? ""}
+              caveNote={profile.cave_note ?? null}
+              canViewClinical
+              embedded
+              footer={anamnesis ? (
+                <div className="border-t border-border/60 pt-3">
+                  <ColumnTitle icon={NotebookText}>{tx("Актуальный анамнез", "Aktuelle Anamnese")}</ColumnTitle>
+                  <p className="whitespace-pre-line text-[13px] leading-snug">{anamnesis}</p>
+                </div>
+              ) : null}
+            />
+          </div>
         </details>
       ) : null}
     </div>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
-  );
-}
-
-function Empty({ tx }: { tx: (ru: string, de: string) => string }) {
-  return <span className="text-muted-foreground">{tx("Нет записей", "Keine Einträge")}</span>;
-}
