@@ -429,15 +429,16 @@ pub(super) async fn create_order_appointments(
         }
     };
     for (index, slot) in &slots {
-        if let Err(resp) = acquire_appointment_schedule_locks(
-            &mut tx,
-            patient_id,
-            slot.interpreter_id,
-            slot.doctor_id,
-            slot.date,
-            slot.end_date,
-        )
-        .await
+        if !dry_run
+            && let Err(resp) = acquire_appointment_schedule_locks(
+                &mut tx,
+                patient_id,
+                slot.interpreter_id,
+                slot.doctor_id,
+                slot.date,
+                slot.end_date,
+            )
+            .await
         {
             if resp.status() == StatusCode::CONFLICT {
                 failures.push(failure_from_response(*index, "busy_retry", resp).await);
@@ -483,9 +484,11 @@ pub(super) async fn create_order_appointments(
     for (index, slot) in &slots {
         let item = &body.items[*index];
         let appointment_id = Uuid::new_v4();
-        let interpreter_needed = item
-            .interpreter_needed
-            .or(item.interpreter_id.map(|_| true));
+        let interpreter_needed = if slot.interpreter_id.is_some() {
+            Some(true)
+        } else {
+            item.interpreter_needed
+        };
         // A visit of an order waits for the plan's release to the portal
         // (owner decision 2026-11-02), as in `POST /appointments`.
         let inserted = sqlx::query(

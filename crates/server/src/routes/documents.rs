@@ -8198,6 +8198,32 @@ fn treatment_plan_title_is_printable(title: &str, private_names: &[String]) -> b
     })
 }
 
+fn treatment_plan_line_uses_title(item: &GeneratedAppointmentLine) -> bool {
+    if item
+        .patient_plan_text
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty())
+    {
+        return false;
+    }
+    match item.kind {
+        TreatmentPlanLineKind::ConciergeService(_) => false,
+        TreatmentPlanLineKind::OtherAppointment => {
+            treatment_plan_title_is_printable(&item.title, &item.private_names)
+        }
+        TreatmentPlanLineKind::MedicalVisit => {
+            let has_specialization = item
+                .specialization
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|value| !value.is_empty());
+            !has_specialization
+                && treatment_plan_title_is_printable(&item.title, &item.private_names)
+        }
+    }
+}
+
 /// The description of one plan line (owner 2026-11-14): the visit's own
 /// patient text, else a title that names no person or institution, else the
 /// visit kind with the specialization, else a neutral word.
@@ -8554,6 +8580,26 @@ mod treatment_plan_line_tests {
             treatment_plan_line_text(&item, "de"),
             "Предоперационное обследование кардиолога (ЭКГ)"
         );
+    }
+
+    #[test]
+    fn title_is_not_translated_when_overridden_by_patient_text_or_specialization() {
+        let mut item = visit("Belastungs-EKG");
+        assert!(super::treatment_plan_line_uses_title(&item));
+
+        item.specialization = Some("Kardiologie".to_string());
+        assert!(!super::treatment_plan_line_uses_title(&item));
+
+        item.specialization = None;
+        item.patient_plan_text = Some("ЭКГ с нагрузкой".to_string());
+        assert!(!super::treatment_plan_line_uses_title(&item));
+
+        item.patient_plan_text = None;
+        item.kind = TreatmentPlanLineKind::ConciergeService("transfer");
+        assert!(!super::treatment_plan_line_uses_title(&item));
+
+        item.kind = TreatmentPlanLineKind::OtherAppointment;
+        assert!(super::treatment_plan_line_uses_title(&item));
     }
 
     #[test]
@@ -20027,6 +20073,7 @@ async fn generate_document(
                      AND ($2::uuid IS NULL OR a.order_id = $2)
                      AND ($3::uuid IS NULL OR a.id = $3)
                      AND a.status != 'cancelled'
+                     AND a.appointment_type <> 'internal'
                    ORDER BY a.date ASC, a.time_start ASC NULLS LAST, a.created_at ASC"#,
             )
             .bind(patient_uuid)
@@ -20058,7 +20105,7 @@ async fn generate_document(
                         .filter(|value| !value.is_empty())
                 };
                 match line_language {
-                    "ru" => column("ru").or_else(|| column("de")),
+                    "ru" | "uk" => column("ru").or_else(|| column("de")),
                     "en" => column("en").or_else(|| column("de")),
                     _ => column("de"),
                 }
@@ -20083,7 +20130,7 @@ async fn generate_document(
                     let specialization = localized_specialization(row, "doctor_spec")
                         .or_else(|| {
                             // The free-text Fachbereich is German.
-                            if language == "de" {
+                            if line_language == "de" {
                                 optional_text("doctor_fachbereich")
                             } else {
                                 None
@@ -20118,13 +20165,6 @@ async fn generate_document(
                 })
                 .collect::<Vec<_>>();
 
-            if appointments.is_empty() {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Treatment plan template requires at least one appointment in scope",
-                );
-            }
-
             let loaded_appointment_ids: Vec<Uuid> = appointment_rows
                 .iter()
                 .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
@@ -20136,7 +20176,7 @@ async fn generate_document(
             // Skip services whose linked appointment is already printed above
             // so the same transfer/hotel never appears twice in the PDF.
             let concierge_rows = match sqlx::query(
-                r#"SELECT cs.service_kind, cs.starts_at
+                r#"SELECT cs.service_kind, cs.starts_at, cs.ends_at
                    FROM concierge_services cs
                    WHERE cs.patient_id = $1
                      AND cs.starts_at IS NOT NULL
@@ -20181,11 +20221,15 @@ async fn generate_document(
                     continue;
                 };
                 let local = crate::app_time::local(starts_at).naive_local();
+                let local_end = row
+                    .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("ends_at")
+                    .unwrap_or_default()
+                    .map(|ends_at| crate::app_time::local(ends_at).naive_local());
                 appointments.push(GeneratedAppointmentLine {
                     date: local.date(),
                     time_start: Some(local.time()),
-                    end_date: None,
-                    time_end: None,
+                    end_date: local_end.map(|dt| dt.date()),
+                    time_end: local_end.map(|dt| dt.time()),
                     kind: TreatmentPlanLineKind::ConciergeService(service_kind),
                     title: String::new(),
                     category: None,
@@ -20194,6 +20238,12 @@ async fn generate_document(
                     patient_preparation_note: None,
                     private_names: Vec::new(),
                 });
+            }
+            if appointments.is_empty() {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Treatment plan template requires at least one appointment in scope",
+                );
             }
             // A stable sort keeps the visits' own order within one start time;
             // a line without a time ends its day.
@@ -20206,7 +20256,7 @@ async fn generate_document(
             let mut machine_translated = false;
             if let Some(target) = weekday_second_language.as_deref() {
                 for item in &mut appointments {
-                    if treatment_plan_title_is_printable(&item.title, &item.private_names)
+                    if treatment_plan_line_uses_title(item)
                         && let Some(text) = crate::routes::text_translations::translate_short_text(
                             &state,
                             &item.title,

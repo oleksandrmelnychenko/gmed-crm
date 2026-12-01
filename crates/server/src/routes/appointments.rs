@@ -780,7 +780,7 @@ async fn list_my_appointments(
         r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type,
                   a.care_path_kind, a.followup_milestone,
                   a.status, a.location, a.category, a.created_at,
-                  (a.interpreter_id IS NOT NULL) AS has_interpreter,
+                  (a.interpreter_id IS NOT NULL AND a.interpreter_response IS DISTINCT FROM 'declined') AS has_interpreter,
                   provider.name AS provider_name,
                   doctor.name AS doctor_name
            FROM appointments a
@@ -3476,6 +3476,11 @@ async fn create_appointment(
         skip_concierge_bootstrap,
     } = body;
     let title = normalized_title;
+    let interpreter_needed = if interpreter_id.is_some() {
+        Some(true)
+    } else {
+        interpreter_needed
+    };
     if let Some(order_id) = order_id
         && let Err(resp) =
             ensure_appointment_order_link_allowed(&state, &auth, patient_id, order_id).await
@@ -6843,6 +6848,11 @@ async fn update_appointment(
                        SELECT 1 FROM order_leistungen
                        WHERE source_medical_appointment_id = $1
                          AND status <> 'cancelled'
+                   ) OR EXISTS(
+                       SELECT 1 FROM interpreter_reports
+                       WHERE appointment_id = $1
+                         AND approval_status IN ('pending', 'approved')
+                         AND billing_reversed_at IS NULL
                    )"#,
             )
             .bind(apt_id)
@@ -6861,7 +6871,7 @@ async fn update_appointment(
             if has_old_order_links {
                 return err(
                     StatusCode::CONFLICT,
-                    "Cannot change order while the appointment is linked to clinic invoices or active order services",
+                    "Cannot change order while the appointment is linked to clinic invoices, active order services, or active interpreter reports",
                 );
             }
         }
@@ -8100,11 +8110,17 @@ async fn update_appointment(
         } else {
             None
         };
+    let requested_interpreter_needed = if body.interpreter_id.is_some() {
+        Some(true)
+    } else {
+        body.interpreter_needed
+    };
     // Extended recurring occurrences inherit followup_milestone and the
     // existing interpreter_needed mark when body.interpreter_needed is omitted.
     if !created_targets.is_empty() {
         let created_ids: Vec<Uuid> = created_targets.iter().map(|(id, _, _)| *id).collect();
-        let inherited_interpreter_needed = body.interpreter_needed.or(current_interpreter_needed);
+        let inherited_interpreter_needed =
+            requested_interpreter_needed.or(current_interpreter_needed);
         if (followup_milestone.is_some() || inherited_interpreter_needed.is_some())
             && let Err(e) = sqlx::query(
                 "UPDATE appointments
@@ -8124,7 +8140,7 @@ async fn update_appointment(
     }
     // The visit's own mark «an interpreter is needed», for every visit this
     // save touched; absent keeps what is stored.
-    if let Some(interpreter_needed) = body.interpreter_needed {
+    if let Some(interpreter_needed) = requested_interpreter_needed {
         let marked_ids: Vec<Uuid> = updated_targets
             .iter()
             .map(|(target_id, _, _)| *target_id)
@@ -8225,10 +8241,14 @@ async fn update_appointment(
             }
         }
     }
-    let effective_interpreter_needed = body
-        .interpreter_needed
-        .or(current_interpreter_needed)
-        .unwrap_or(false);
+    let appointment_is_terminal = matches!(current_status.as_str(), "completed" | "cancelled");
+    let effective_interpreter_needed = if appointment_is_terminal {
+        false
+    } else {
+        requested_interpreter_needed
+            .or(current_interpreter_needed)
+            .unwrap_or(false)
+    };
     for (target_id, target_patient_id, target_date) in &updated_targets {
         sync_interpreter_assignment_task(
             &state,
@@ -8329,7 +8349,7 @@ async fn update_appointment(
             "doctor_id": body.doctor_id,
             "owner_user_id": owner_user_id,
             "interpreter_id": body.interpreter_id,
-            "interpreter_needed": body.interpreter_needed.or(current_interpreter_needed),
+            "interpreter_needed": requested_interpreter_needed.or(current_interpreter_needed),
             "date": date,
             "end_date": end_date,
             "time_start": time_start,
@@ -9035,8 +9055,8 @@ async fn assign_interpreter(
         }
     };
     let appointment_ctx = match sqlx::query(
-        r#"SELECT patient_id, doctor_id, date, end_date, time_start, time_end,
-                  interpreter_id, interpreter_response, status
+        r#"SELECT patient_id, order_id, doctor_id, title, date, end_date, time_start, time_end,
+                  interpreter_id, interpreter_needed, interpreter_response, status
            FROM appointments
            WHERE id = $1
            FOR UPDATE"#,
@@ -9063,7 +9083,9 @@ async fn assign_interpreter(
         Ok(value) => value,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
     };
+    let order_id: Option<Uuid> = appointment_ctx.try_get("order_id").unwrap_or_default();
     let doctor_id: Option<Uuid> = appointment_ctx.try_get("doctor_id").unwrap_or_default();
+    let title: String = appointment_ctx.try_get("title").unwrap_or_default();
     let date: chrono::NaiveDate = match appointment_ctx.try_get("date") {
         Ok(value) => value,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
@@ -9076,6 +9098,9 @@ async fn assign_interpreter(
         appointment_ctx.try_get("end_date").unwrap_or_default();
     let previous_interpreter_id: Option<Uuid> = appointment_ctx
         .try_get("interpreter_id")
+        .unwrap_or_default();
+    let interpreter_needed: Option<bool> = appointment_ctx
+        .try_get("interpreter_needed")
         .unwrap_or_default();
     let previous_response: Option<String> = appointment_ctx
         .try_get("interpreter_response")
@@ -9267,9 +9292,29 @@ async fn assign_interpreter(
         tracing::error!(error = %e, appointment_id = %apt_id, "assign interpreter: end previous interpreter patient link");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
+    if body.interpreter_id.is_some()
+        && let Err(e) = complete_interpreter_assignment_tasks_in_tx(&mut tx, &[apt_id]).await
+    {
+        tracing::error!(error = %e, appointment_id = %apt_id, "assign interpreter: complete interpreter assignment tasks");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, appointment_id = %apt_id, "assign interpreter: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if body.interpreter_id.is_none() {
+        sync_interpreter_assignment_task(
+            &state,
+            apt_id,
+            patient_id,
+            order_id,
+            &title,
+            date,
+            interpreter_needed.unwrap_or(false),
+            None,
+            auth.user_id,
+        )
+        .await;
     }
     publish_appointment_notifications(&state, &notifications).await;
     crate::realtime::publish_appointment_event(
@@ -9350,7 +9395,7 @@ async fn interpreter_response(
         }
     };
     let appointment = match sqlx::query(
-        "SELECT patient_id, interpreter_id, interpreter_response, status FROM appointments WHERE id = $1 FOR UPDATE",
+        "SELECT patient_id, order_id, title, date, interpreter_id, interpreter_response, status FROM appointments WHERE id = $1 FOR UPDATE",
     )
     .bind(apt_id)
     .fetch_optional(&mut *tx)
@@ -9521,9 +9566,33 @@ async fn interpreter_response(
     } else {
         Vec::new()
     };
+    if body.response == "accepted"
+        && let Err(e) = complete_interpreter_assignment_tasks_in_tx(&mut tx, &[apt_id]).await
+    {
+        tracing::error!(error = %e, appointment_id = %apt_id, "interpreter response: complete interpreter assignment tasks");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, appointment_id = %apt_id, "interpreter response: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if body.response == "declined" {
+        let order_id: Option<Uuid> = appointment.try_get("order_id").unwrap_or_default();
+        let title: String = appointment.try_get("title").unwrap_or_default();
+        if let Ok(date) = appointment.try_get::<chrono::NaiveDate, _>("date") {
+            sync_interpreter_assignment_task(
+                &state,
+                apt_id,
+                patient_id,
+                order_id,
+                &title,
+                date,
+                true,
+                None,
+                auth.user_id,
+            )
+            .await;
+        }
     }
     state.audit_sender.try_send(audit::domain_event(
         "interpreter_response",
@@ -13599,7 +13668,18 @@ pub(crate) async fn sync_interpreter_assignment_task(
     interpreter_id: Option<Uuid>,
     actor_id: Uuid,
 ) {
-    if !interpreter_needed || interpreter_id.is_some() {
+    let appointment_is_terminal = if interpreter_needed && interpreter_id.is_none() {
+        sqlx::query_scalar::<_, String>("SELECT status FROM appointments WHERE id = $1")
+            .bind(appointment_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|status| matches!(status.as_str(), "completed" | "cancelled"))
+    } else {
+        false
+    };
+    if !interpreter_needed || interpreter_id.is_some() || appointment_is_terminal {
         let target_status = if interpreter_id.is_some() {
             "completed"
         } else {

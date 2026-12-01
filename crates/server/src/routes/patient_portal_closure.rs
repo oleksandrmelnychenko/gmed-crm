@@ -831,7 +831,7 @@ pub(crate) async fn visible_portal_items(
                            AND psp.portal_visible = true)
                  OR EXISTS (SELECT 1 FROM concierge_services cs
                             LEFT JOIN appointments a ON a.id = cs.appointment_id
-                            WHERE cs.order_id = o.id AND cs.patient_id = $1
+                            WHERE COALESCE(cs.order_id, a.order_id) = o.id AND cs.patient_id = $1
                               AND (a.id IS NULL OR a.portal_released_at IS NOT NULL))
                  OR (o.status <> 'cancelled' AND o.phase IN ('closure', 'followup'))
              )

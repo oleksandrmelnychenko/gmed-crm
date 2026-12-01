@@ -282,6 +282,7 @@ struct CreateMyConciergeServiceRequest {
 
 struct NonMedicalAppointmentContext {
     patient_id: Uuid,
+    order_id: Option<Uuid>,
     provider_id: Option<Uuid>,
     title: String,
     category: Option<String>,
@@ -338,11 +339,11 @@ pub(crate) async fn bootstrap_default_service(
 
     let service_id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO concierge_services (
-                patient_id, appointment_id, provider_id, assigned_concierge_id, service_kind, taxonomy_node_id,
+                patient_id, appointment_id, order_id, provider_id, assigned_concierge_id, service_kind, taxonomy_node_id,
                 title, status, starts_at, ends_at, billing_status, service_notes, request_source,
                 created_by
            ) VALUES (
-                $1, $2, $3, $4, $5, $6,
+                $1, $2, $12, $3, $4, $5, $6,
                 $7, 'planned', $8, $9, 'draft', $10, 'appointment_bootstrap', $11
            )
            RETURNING id"#,
@@ -358,6 +359,7 @@ pub(crate) async fn bootstrap_default_service(
     .bind(ctx.ends_at)
     .bind(Some("Automatisch aus nichtmedizinischem Termin erstellt".to_string()))
     .bind(created_by)
+    .bind(ctx.order_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| {
@@ -582,7 +584,7 @@ async fn list_my_concierge_services(
              -- is released to the patient (owner decision 2026-11-02).
              AND (a.id IS NULL OR a.portal_released_at IS NOT NULL)
              -- A closed cabinet shows the services of a kept order only.
-             AND portal_item_visible(cs.patient_id, 'order', cs.order_id::text)
+             AND portal_item_visible(cs.patient_id, 'order', COALESCE(cs.order_id, a.order_id)::text)
            ORDER BY COALESCE(cs.starts_at, cs.created_at) DESC, cs.created_at DESC"#,
     )
     .bind(patient_id)
@@ -5087,6 +5089,10 @@ async fn create_concierge_service(
         );
     }
 
+    let effective_order_id = body
+        .order_id
+        .or_else(|| appointment_ctx.as_ref().and_then(|ctx| ctx.order_id));
+
     match sqlx::query(
         r#"INSERT INTO concierge_services (
                 patient_id, appointment_id, provider_id, provider_service_id, assigned_concierge_id, service_kind, taxonomy_node_id,
@@ -5126,7 +5132,7 @@ async fn create_concierge_service(
     .bind(normalize_optional_text(
         body.patient_visible_note.as_deref(),
     ))
-    .bind(body.order_id)
+    .bind(effective_order_id)
     .bind(service_details)
     .bind(billing_status)
     .fetch_one(&state.db)
@@ -7172,7 +7178,7 @@ async fn load_non_medical_appointment_context(
     appointment_id: Uuid,
 ) -> Result<Option<NonMedicalAppointmentContext>, axum::response::Response> {
     let row = sqlx::query(
-        r#"SELECT patient_id, provider_id, title, category,
+        r#"SELECT patient_id, order_id, provider_id, title, category,
                   appointment_type,
                   CASE
                       WHEN time_start IS NULL THEN NULL
@@ -7211,6 +7217,9 @@ async fn load_non_medical_appointment_context(
 
     Ok(Some(NonMedicalAppointmentContext {
         patient_id,
+        order_id: row
+            .try_get::<Option<Uuid>, _>("order_id")
+            .unwrap_or_default(),
         provider_id: row
             .try_get::<Option<Uuid>, _>("provider_id")
             .unwrap_or_default(),

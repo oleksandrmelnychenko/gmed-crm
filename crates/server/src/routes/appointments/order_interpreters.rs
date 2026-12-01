@@ -48,11 +48,13 @@ struct BatchAppointment {
     patient_id: Uuid,
     doctor_id: Option<Uuid>,
     owner_user_id: Option<Uuid>,
+    title: String,
     date: chrono::NaiveDate,
     end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     interpreter_id: Option<Uuid>,
+    interpreter_needed: Option<bool>,
     interpreter_response: Option<String>,
     status: String,
 }
@@ -64,11 +66,13 @@ fn decode_batch_appointment(row: &sqlx::postgres::PgRow) -> Result<BatchAppointm
         patient_id: row.try_get("patient_id")?,
         doctor_id: row.try_get("doctor_id")?,
         owner_user_id: row.try_get("owner_user_id")?,
+        title: row.try_get("title")?,
         date: row.try_get("date")?,
         end_date: row.try_get("end_date")?,
         time_start: row.try_get("time_start")?,
         time_end: row.try_get("time_end")?,
         interpreter_id: row.try_get("interpreter_id")?,
+        interpreter_needed: row.try_get("interpreter_needed")?,
         interpreter_response: row.try_get("interpreter_response")?,
         status: row.try_get("status")?,
     })
@@ -221,8 +225,9 @@ pub(super) async fn assign_order_interpreter(
         }
     };
     let rows = match sqlx::query(
-        r#"SELECT id, order_id, patient_id, doctor_id, owner_user_id, date, end_date, time_start,
-                  time_end, interpreter_id, interpreter_response, status
+        r#"SELECT id, order_id, patient_id, doctor_id, owner_user_id, title, date, end_date,
+                  time_start, time_end, interpreter_id, interpreter_needed, interpreter_response,
+                  status
            FROM appointments
            WHERE id = ANY($1)
            ORDER BY date, time_start NULLS FIRST, id
@@ -342,6 +347,27 @@ pub(super) async fn assign_order_interpreter(
     if let Err(e) = tx.commit().await {
         tracing::error!(error = %e, %order_id, "batch interpreter: commit");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    if body.interpreter_id.is_none() && !changed.is_empty() {
+        for appointment in &appointments {
+            if !changed.contains(&appointment.id)
+                || matches!(appointment.status.as_str(), "completed" | "cancelled")
+            {
+                continue;
+            }
+            super::sync_interpreter_assignment_task(
+                &state,
+                appointment.id,
+                appointment.patient_id,
+                appointment.order_id,
+                &appointment.title,
+                appointment.date,
+                appointment.interpreter_needed.unwrap_or(false),
+                None,
+                auth.user_id,
+            )
+            .await;
+        }
     }
     publish_appointment_notifications(&state, &notifications).await;
     if !changed.is_empty() {
