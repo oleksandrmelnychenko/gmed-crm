@@ -8456,8 +8456,14 @@ async fn list_assignments(
     }
 
     let can_view_staff_emails = auth.can(Capability::UsersView);
-    // Staff curators only: exclude patient/guardian portal accounts so portal
-    // emails cannot leak around `field_access_policies`.
+    // Portal accounts stay in the list (the card reads the patient's own
+    // login from it), but their e-mail follows the patient `email` field
+    // policy so it cannot leak around `field_access_policies`.
+    let policies = load_patient_field_policies(&state, &auth).await?;
+    let can_view_portal_emails = matches!(
+        field_access(&policies, "email", auth.role.has_full_access()),
+        Some(FieldAccess::Visible)
+    );
     let rows = sqlx::query(
         r#"SELECT pa.user_id, pa.assigned_at, pa.revoked_at, pa.source,
                   u.name AS user_name, u.email AS user_email, u.role AS user_role, u.is_active,
@@ -8466,7 +8472,6 @@ async fn list_assignments(
            JOIN users u ON u.id = pa.user_id
            LEFT JOIN users assigned_by_user ON assigned_by_user.id = pa.assigned_by
            WHERE pa.patient_id = $1
-             AND u.role <> 'patient'
            ORDER BY pa.revoked_at NULLS FIRST, pa.assigned_at DESC"#,
     )
     .bind(patient_uuid)
@@ -8485,7 +8490,15 @@ async fn list_assignments(
         let row_user_id = row
             .try_get::<Uuid, _>("user_id")
             .unwrap_or_else(|_| Uuid::nil());
-        let user_email = if can_view_staff_emails || row_user_id == auth.user_id {
+        let portal_row = row
+            .try_get::<String, _>("user_role")
+            .is_ok_and(|role| role == "patient");
+        let email_visible = if portal_row {
+            can_view_portal_emails
+        } else {
+            can_view_staff_emails
+        };
+        let user_email = if email_visible || row_user_id == auth.user_id {
             row.try_get::<String, _>("user_email").unwrap_or_default()
         } else {
             String::new()

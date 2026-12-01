@@ -1443,10 +1443,20 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert!(linked.len() >= 2, "{checklist}");
+    assert!(!linked.is_empty(), "{checklist}");
 
     // An item resolved as a passed stage (not by the cancellation) stays closed.
-    let (passed_item, _) = linked[0];
+    // Since the eager work-center tasks, stages before the order's phase are
+    // closed as passed without a task of their own.
+    let passed_item: Uuid = sqlx::query_scalar(
+        r#"SELECT id FROM workflow_checklist_items
+           WHERE order_id = $1 AND linked_task_id IS NULL
+           ORDER BY created_at, id LIMIT 1"#,
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE workflow_checklist_items SET not_required_reason = 'phase_passed' WHERE id = $1",
     )
@@ -1467,7 +1477,7 @@ async fn closed_orders_get_no_new_or_reopened_checklist_work() {
 
     // Reopening the cancelled task of an `order_cancelled` item in the work
     // center is refused as a whole: task and item stay closed.
-    let (cancelled_item, task_id) = linked[1];
+    let (cancelled_item, task_id) = linked[0];
     let updated_at: chrono::DateTime<chrono::Utc> =
         sqlx::query_scalar("SELECT updated_at FROM tasks WHERE id = $1")
             .bind(task_id)

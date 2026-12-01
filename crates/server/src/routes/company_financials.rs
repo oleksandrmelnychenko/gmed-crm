@@ -1073,42 +1073,42 @@ mod provider_group_tests {
     #[test]
     fn net_position_subtracts_third_party_payer_credits() {
         let net = calculated_net_position(
-            Decimal::new(1000_00, 2),
-            Decimal::new(500_00, 2),
-            Decimal::new(200_00, 2),
-            Decimal::new(350_00, 2),
-            Decimal::new(100_00, 2),
+            Decimal::new(100000, 2),
+            Decimal::new(50000, 2),
+            Decimal::new(20000, 2),
+            Decimal::new(35000, 2),
+            Decimal::new(10000, 2),
         );
-        assert_eq!(net, Decimal::new(850_00, 2));
+        assert_eq!(net, Decimal::new(85000, 2));
     }
 
     #[test]
     fn reversals_net_against_their_own_cash_side() {
         let entries = [
             // Payment 1000 + reversal -1000 -> net inflow 0, outflow 0
-            ("income", "invoice_payment", Decimal::new(1000_00, 2)),
-            ("income", "invoice_payment", Decimal::new(-1000_00, 2)),
+            ("income", "invoice_payment", Decimal::new(100000, 2)),
+            ("income", "invoice_payment", Decimal::new(-100000, 2)),
             // Refund -250 + refund reversal +250 -> net outflow 0, inflow 0
-            ("income", "invoice_refund", Decimal::new(-250_00, 2)),
-            ("income", "invoice_refund", Decimal::new(250_00, 2)),
+            ("income", "invoice_refund", Decimal::new(-25000, 2)),
+            ("income", "invoice_refund", Decimal::new(25000, 2)),
             // Provider payout 400 + reversal -400 -> net outflow 0, inflow 0
             (
                 "expense",
                 "external_invoice_payment",
-                Decimal::new(400_00, 2),
+                Decimal::new(40000, 2),
             ),
             (
                 "expense",
                 "external_invoice_payment",
-                Decimal::new(-400_00, 2),
+                Decimal::new(-40000, 2),
             ),
             // Real payment 300, real refund -50, real provider payout 120
-            ("income", "invoice_payment", Decimal::new(300_00, 2)),
-            ("income", "invoice_refund", Decimal::new(-50_00, 2)),
+            ("income", "invoice_payment", Decimal::new(30000, 2)),
+            ("income", "invoice_refund", Decimal::new(-5000, 2)),
             (
                 "expense",
                 "external_invoice_payment",
-                Decimal::new(120_00, 2),
+                Decimal::new(12000, 2),
             ),
         ];
         let mut cash_inflow = Decimal::ZERO;
@@ -1123,9 +1123,9 @@ mod provider_group_tests {
                 cash_outflow += -signed;
             }
         }
-        assert_eq!(cash_inflow, Decimal::new(300_00, 2));
-        assert_eq!(cash_outflow, Decimal::new(170_00, 2));
-        assert_eq!(net_cash_flow, Decimal::new(130_00, 2));
+        assert_eq!(cash_inflow, Decimal::new(30000, 2));
+        assert_eq!(cash_outflow, Decimal::new(17000, 2));
+        assert_eq!(net_cash_flow, Decimal::new(13000, 2));
         assert_eq!(cash_inflow - cash_outflow, net_cash_flow);
     }
 }
