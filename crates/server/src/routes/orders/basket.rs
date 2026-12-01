@@ -338,6 +338,13 @@ pub(super) async fn list_basket(
                   added_by.name AS added_by_name,
                   line.performed_by, performer.name AS performed_by_name,
                   {billed} AS on_invoice,
+                  EXISTS (
+                      SELECT 1 FROM quotes quote
+                      WHERE quote.order_id = line.order_id
+                        AND quote.status NOT IN ('superseded', 'rejected', 'expired')
+                        AND quote.line_items @> jsonb_build_array(
+                            jsonb_build_object('source_order_leistung_id', line.id::text))
+                  ) AS quoted,
                   (SELECT external.id FROM external_invoices external
                     WHERE external.order_leistung_id = line.id AND external.status <> 'cancelled'
                     ORDER BY external.created_at LIMIT 1) AS external_invoice_id
@@ -466,6 +473,7 @@ pub(super) async fn list_basket(
             "added_by_name": row.try_get::<Option<String>, _>("added_by_name").unwrap_or_default(),
             "added_at": basket_added_at,
             "on_invoice": on_invoice,
+            "quoted": row.try_get::<bool, _>("quoted").unwrap_or(false),
             // Day, quantity and amount change only on basket items; the note,
             // the discount and «not billed» on any item no invoice bills.
             "editable": !on_invoice,
@@ -1238,6 +1246,8 @@ struct CurrentLine {
     not_billable_reason: Option<String>,
     description: String,
     performed_by: Option<Uuid>,
+    /// An open estimate line bills it: its terms are the estimate's.
+    quoted: bool,
 }
 
 async fn lock_line(
@@ -1252,6 +1262,13 @@ async fn lock_line(
                   line.service_date, line.service_date_to, line.invoice_note, line.outlay_kind,
                   line.patient_billable, line.not_billable_reason, line.description,
                   line.performed_by,
+                  EXISTS (
+                      SELECT 1 FROM quotes quote
+                      WHERE quote.order_id = line.order_id
+                        AND quote.status NOT IN ('superseded', 'rejected', 'expired')
+                        AND quote.line_items @> jsonb_build_array(
+                            jsonb_build_object('source_order_leistung_id', line.id::text))
+                  ) AS quoted,
                   {billed} AS billed
            FROM order_leistungen line
            WHERE line.id = $1 AND line.order_id = $2
@@ -1284,6 +1301,7 @@ async fn lock_line(
         not_billable_reason: row.try_get("not_billable_reason").unwrap_or_default(),
         description: row.try_get("description").unwrap_or_default(),
         performed_by: row.try_get("performed_by").unwrap_or_default(),
+        quoted: row.try_get("quoted").unwrap_or(false),
     })
 }
 
@@ -1430,6 +1448,15 @@ pub(super) async fn update_basket_item(
     };
     if current.pass_through && discount > Decimal::ZERO {
         return unprocessable("A pass-through cost cannot have a discount");
+    }
+    // A service an estimate line bills keeps the estimate's terms; its
+    // discount changes with a new estimate version (signed terms).
+    if current.quoted && discount != current.discount {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "basket_item_quoted_terms",
+            "An estimate line bills this service: change its discount in the order services",
+        );
     }
     let invoice_note = match &body.invoice_note {
         None => current.invoice_note.clone(),

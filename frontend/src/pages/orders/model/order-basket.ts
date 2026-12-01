@@ -43,6 +43,8 @@ export type BasketItem = {
   performed_by_name: string | null;
   added_at: string | null;
   on_invoice: boolean;
+  /** An open estimate line bills it: its discount is the estimate's. */
+  quoted: boolean;
   editable: boolean;
   basket_item: boolean;
 };

@@ -140,6 +140,13 @@ pub(super) async fn update_leistung_terms(
     if status == "cancelled" {
         return err(StatusCode::CONFLICT, "A cancelled service cannot change");
     }
+    // Billing discounts what was delivered (the basket), never the plan.
+    if auth.role == Role::Billing && !matches!(status.as_str(), "delivered" | "approved") {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Billing changes the discount of delivered services only",
+        );
+    }
     if status == "invoiced" || billed {
         return (
             StatusCode::CONFLICT,
@@ -241,7 +248,8 @@ pub(super) async fn update_leistung_terms(
             &mut tx,
             order_id,
             &terms_before,
-            body.confirm_signature_reset,
+            // A signature reset stays with the patient manager.
+            body.confirm_signature_reset && auth.role != Role::Billing,
             Some(auth.user_id),
             "order_service_terms",
         )

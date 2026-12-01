@@ -813,6 +813,44 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
     assert_eq!(refused["error"], "order_service_not_patient_billable");
 
+    // The estimate's own service keeps the estimate's discount; recorded as
+    // not billed, its estimate line is refused as well.
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            case.planned_id,
+            json!({ "discount_percent": 5 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
+    assert_eq!(body["error"], "basket_item_quoted_terms");
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            case.planned_id,
+            json!({ "patient_billable": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_invoices,
+        &case.billing,
+        Some(invoice_body(json!([]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    assert_eq!(refused["error"], "order_service_not_patient_billable");
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            case.planned_id,
+            json!({ "patient_billable": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
     let (status, invoice) = call(
         &case.ctx.app,
         "POST",
@@ -873,6 +911,110 @@ async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     let basket = case.basket(&case.billing).await;
     assert_eq!(item(&basket, organisation)["on_invoice"], true);
     assert_eq!(item(&basket, organisation)["editable"], false);
+}
+
+/// A released interim of basket items: the items are invoiced, the PDF prints
+/// the period (also one ending ahead), the outlay and the notes.
+#[tokio::test]
+async fn a_released_basket_invoice_prints_period_outlay_and_notes() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let organisation = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(2),
+                "service_date_to": days_ahead(6),
+                "invoice_note": "Organisation des Klinikaufenthalts",
+            }),
+        )
+        .await;
+    let outlay = case
+        .add_ok(
+            &case.billing,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Klinikum Rechnung 77",
+                "amount_gross": "250,00",
+                "paid_on": days_ago(1),
+                "outlay_kind": "patient_invoice",
+                "invoice_note": "Klinikum, Rechnung 77",
+            }),
+        )
+        .await;
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [
+                { "order_leistung_id": organisation, "quantity": 1 },
+                { "order_leistung_id": outlay, "quantity": 1 }
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &case.ceo,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    for line in [organisation, outlay] {
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM order_leistungen WHERE id = $1")
+                .bind(line)
+                .fetch_one(&case.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "invoiced");
+    }
+    let basket = case.basket(&case.billing).await;
+    assert!(!has_item(&basket, organisation));
+    assert!(!has_item(&basket, outlay));
+
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/invoices/{invoice_id}/pdf"))
+        .header("Authorization", &case.ceo)
+        .body(Body::empty())
+        .unwrap();
+    let response = case.ctx.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    let german = |day: String| {
+        chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+            .unwrap()
+            .format("%d.%m.%Y")
+            .to_string()
+    };
+    assert!(text.contains(&german(days_ago(2))), "{text}");
+    assert!(text.contains(&german(days_ahead(6))), "{text}");
+    assert!(
+        text.contains("Organisation des Klinikaufenthalts"),
+        "{text}"
+    );
+    assert!(text.contains("Klinikum, Rechnung 77"), "{text}");
+    assert!(text.contains("Kostenübernahme"), "{text}");
 }
 
 /// The order's interim from the basket alone (no estimate line), the way the

@@ -4876,6 +4876,26 @@ async fn build_selected_invoice_snapshot_on(
                     "Invoice line quantity must be greater than zero",
                 ));
             }
+            // «Erfasst, nicht berechnen» (order basket, 2026-12-01): the
+            // service the estimate line links is never billed.
+            let linked_service = quote_items
+                .get(item.line_index)
+                .and_then(|line| line.get("source_order_leistung_id"))
+                .and_then(Value::as_str)
+                .and_then(|raw| Uuid::parse_str(raw).ok());
+            if let Some(service_id) = linked_service
+                && ctx
+                    .order_service_facts
+                    .iter()
+                    .any(|fact| fact.id == service_id && !fact.patient_billable)
+            {
+                return Err(coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    final_delivery::ORDER_SERVICE_NOT_PATIENT_BILLABLE,
+                    "The service is recorded as not billed to the patient",
+                    json!({ "order_leistung_id": service_id, "line_index": item.line_index }),
+                ));
+            }
             if dropped_lines.contains(&item.line_index)
                 || requested.insert(item.line_index, quantity).is_some()
             {

@@ -1190,6 +1190,22 @@ mod tests {
     }
 
     #[test]
+    fn a_position_over_a_period_states_its_last_day() {
+        // A basket item over a period (2026-12-01): BT-135 is its last day.
+        let mut invoice = sample();
+        invoice.lines[0].service_day = NaiveDate::from_ymd_opt(2026, 11, 30);
+        invoice.lines[0].service_day_end = NaiveDate::from_ymd_opt(2026, 12, 8);
+        let xml = build_cii_xml(&invoice);
+        assert!(
+            xml.contains(concat!(
+                r#"<ram:StartDateTime><udt:DateTimeString format="102">20261130</udt:DateTimeString></ram:StartDateTime>"#,
+                r#"<ram:EndDateTime><udt:DateTimeString format="102">20261208</udt:DateTimeString></ram:EndDateTime>"#,
+            )),
+            "{xml}"
+        );
+    }
+
+    #[test]
     fn midpoint_vat_matches_the_stored_invoice_without_rounding_amount() {
         // 2.5 h x 95 EUR: 237.50 net, 19 % VAT 45.125 -> 45.13, gross 282.63,
         // exactly what the stored invoice line and total carry.

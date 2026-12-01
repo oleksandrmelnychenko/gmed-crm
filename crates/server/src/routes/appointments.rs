@@ -12301,6 +12301,7 @@ async fn interpreter_hours_beyond_order_lines(
                           OR EXISTS (
                               SELECT 1 FROM order_leistungen split_parent
                               WHERE split_parent.id = ol.split_from_leistung_id
+                                AND split_parent.status <> 'cancelled'
                                 AND split_parent.source_interpreter_report_id IS NOT NULL
                           )
                           OR (ol.status = 'invoiced'

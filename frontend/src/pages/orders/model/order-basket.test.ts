@@ -48,6 +48,7 @@ function item(overrides: Partial<BasketItem> = {}): BasketItem {
     performed_by_name: null,
     added_at: null,
     on_invoice: false,
+    quoted: false,
     editable: true,
     basket_item: true,
     ...overrides,

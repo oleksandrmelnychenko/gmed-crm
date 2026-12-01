@@ -386,6 +386,7 @@ function BasketTable({
       rowId={(item) => item.id}
       density="comfortable"
       storageKey="orders:basket-v1"
+      rowsGrowWithContent
       mobilePrimaryColumnId="service"
       mobileDetailColumnIds={["date", "performer", "quantity", "unit_price", "discount", "gross", "note", "document"]}
       rowBackground={(item) => (item.patient_billable ? null : "bg-muted/40 text-muted-foreground")}
@@ -531,6 +532,12 @@ function BasketInvoiceColumns({
     setError(null);
     let changed = false;
     try {
+      // The quote first: nothing is stored when there is none to bill.
+      const quoteId = invoiceableQuoteId(await fetchOrderQuotes(orderId));
+      if (!quoteId) {
+        setError(tx("У заказа нет сметы для счёта", "Der Auftrag hat keinen abrechenbaren Kostenvoranschlag"));
+        return;
+      }
       for (const line of lines) {
         const item = byId.get(line.id);
         if (!item || item.is_cost_passthrough) continue;
@@ -546,12 +553,6 @@ function BasketInvoiceColumns({
           await splitOrderBasketItem(orderId, item.id, String(parseBasketAmount(line.quantity)), line.remainder);
           changed = true;
         }
-      }
-      const quoteId = invoiceableQuoteId(await fetchOrderQuotes(orderId));
-      if (!quoteId) {
-        setError(tx("У заказа нет сметы для счёта", "Der Auftrag hat keinen abrechenbaren Kostenvoranschlag"));
-        if (changed) onChanged();
-        return;
       }
       const invoice = await createBasketInvoice({
         requestId,
@@ -660,7 +661,7 @@ function BasketInvoiceColumns({
                   <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
                     disabled={item.is_cost_passthrough} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
-                    disabled={item.is_cost_passthrough} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
+                    disabled={item.is_cost_passthrough || item.quoted} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
                   <Input aria-label={tx("Примечание", "Hinweis")} maxLength={300} value={line.note}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
                 </div>
