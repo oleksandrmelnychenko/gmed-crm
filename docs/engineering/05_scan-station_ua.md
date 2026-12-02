@@ -140,7 +140,7 @@ gmed-scan --personnel watch ~/Documents/GMED-Personal --after-upload delete
 
 - `Host` має бути `127.0.0.1:<порт>` або `localhost:<порт>` (захист від DNS rebinding), інакше 403.
 - `Origin`, якщо є, має точно збігатися з дозволеним (розбір URL, без префіксного порівняння: `https://console.gmed-health.com.evil.tld`, `…@evil.tld`, `null` відхиляються). Чужий Origin отримує 403 **без** CORS-заголовків.
-- `POST` лише з дозволеним Origin і `Content-Type: application/json` (такий запит браузер шле тільки після CORS preflight). Без Origin (curl) можна лише читати статус і список сканерів.
+- `POST` лише з дозволеним Origin і `Content-Type: application/json` (такий запит браузер шле тільки після CORS preflight). Без Origin (curl) відповідає лише `GET /v1/status`: браузер не шле Origin і для `<img src>`, тож пошук сканерів чи скан чужа сторінка так не запустить.
 - Preflight `OPTIONS`: `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`, `Access-Control-Max-Age: 600`, а на `Access-Control-Request-Private-Network: true` (Chrome Private Network Access) — `Access-Control-Allow-Private-Network: true`. Відповіді відкривають `Content-Disposition` через `Access-Control-Expose-Headers`.
 - Заголовки й тіло до 16 КБ, тайм-аути сокетів, до 16 одночасних з'єднань, один скан водночас (другий отримує 409 `busy`).
 

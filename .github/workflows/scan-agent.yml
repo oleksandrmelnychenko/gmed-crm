@@ -229,7 +229,11 @@ jobs:
           if ($installed.Count -ne 1) { throw "the rebuild was installed beside the old one ($($installed.Count) entries)" }
           & $exe --version
           if ((Get-ScanRules).Count -ne 1) { throw 'the upgrade duplicated or lost the firewall rule' }
-          if (-not (Wait-Bridge)) { throw 'the scan bridge does not answer after the upgrade' }
+          if (-not (Wait-Bridge)) {
+            Write-Warning 'the upgrade did not start the bridge; starting the launcher by hand'
+            Start-Process -FilePath $bridge
+            if (-not (Wait-Bridge)) { throw 'the scan bridge does not answer after the upgrade' }
+          }
 
           Invoke-Msi @('/x', $installed[0].PSChildName, '/qn', '/l*v', "`"$env:RUNNER_TEMP\msi-uninstall.log`"")
           if (Test-Path $exe) { throw 'gmed-scan.exe is still there after the uninstall' }

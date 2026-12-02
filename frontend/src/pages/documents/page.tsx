@@ -5093,7 +5093,7 @@ function StaffDocumentsPage({
         <Dialog
           open={intakeUploadOpen}
           onOpenChange={(open) => {
-            if (intakeUploadBusy || intakeScanBusy) return;
+            if (intakeUploadBusy) return;
             setIntakeUploadOpen(open);
             if (!open) {
               setIntakeDragActive(false);

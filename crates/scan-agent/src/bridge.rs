@@ -906,11 +906,15 @@ impl Shared {
             }
             return response;
         }
-        if request.method != "GET" && origin.is_none() {
+        // Without an Origin (curl, monitoring) only the status may be read:
+        // browsers also omit it on no-cors GETs such as <img src>, and
+        // anything else (a Bonjour search, a scan) must not be triggerable
+        // by an arbitrary page.
+        if origin.is_none() && !(request.method == "GET" && request.path == "/v1/status") {
             return Response::error(
                 403,
                 "origin_required",
-                "requests that change something need an allowed Origin",
+                "this request needs an allowed Origin",
             );
         }
         let response = self.route(request);
@@ -1325,6 +1329,16 @@ mod tests {
         assert_eq!(scan.status, 403);
         assert_eq!(json_body(&scan)["error"], "origin_required");
 
+        // Nor a network search (an <img src> sends no Origin either).
+        let search = shared.handle(&Request::new(
+            "GET",
+            "/v1/scanners",
+            &[("Host", host.as_str())],
+            b"",
+        ));
+        assert_eq!(search.status, 403);
+        assert_eq!(json_body(&search)["error"], "origin_required");
+
         // A form post (no preflight) is refused before anything happens.
         let form = shared.handle(&Request::new(
             "POST",
@@ -1620,7 +1634,9 @@ mod tests {
 
         let (status, _, _) = send(
             port,
-            &format!("GET /v1/nothing HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+            &format!(
+                "GET /v1/nothing HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {CONSOLE}\r\n\r\n"
+            ),
         );
         assert_eq!(status, 404);
     }

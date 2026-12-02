@@ -13,6 +13,7 @@ test("document queue navigation and translation status filters stay usable on a 
   await page.getByRole("button", { name: "Hochladen", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Eingehende Dokumente hochladen" });
   await expect(upload.getByRole("heading").locator('[data-slot="heading-marker"]')).toBeVisible();
+  await expect(upload.getByRole("button", { name: "Scannen", exact: true })).toBeVisible();
   await upload.getByRole("button", { name: "Schließen", exact: true }).first().click();
   await expect(upload).toHaveCount(0);
 
