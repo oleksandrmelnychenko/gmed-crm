@@ -11,7 +11,7 @@ use gmed_scan::api::{ApiError, Destination, Gmed, LoginPrompt, set_default_desti
 use gmed_scan::config::{Paths, Session};
 use gmed_scan::discovery::{self, FoundScanner};
 use gmed_scan::escl::{ColorMode, Paper, ScanRequest, Scanner, Source};
-use gmed_scan::{scan, watch};
+use gmed_scan::{bridge, choice, scan, watch};
 
 /// Scan station for GMED: scans on an eSCL (AirScan) network scanner such as
 /// the Epson DS-790WN and files every scan into the GMED document intake
@@ -119,6 +119,27 @@ enum Command {
         #[arg(long)]
         note: Option<String>,
     },
+    /// Local bridge for the GMED web console: listens on 127.0.0.1 only,
+    /// scans when the Documents page asks and hands it the PDF. Needs no
+    /// GMED sign-in; the page uploads with the user's own session.
+    Serve {
+        #[arg(long, env = "GMED_SCAN_BRIDGE_PORT", default_value_t = bridge::DEFAULT_PORT)]
+        port: u16,
+        /// Another web origin (e.g. https://gmed.example.de) that may use the
+        /// bridge, besides the GMED consoles, the remembered GMED server and
+        /// localhost development servers. Repeatable; the variable takes a
+        /// comma-separated list.
+        #[arg(
+            long = "allow-origin",
+            env = "GMED_SCAN_BRIDGE_ORIGINS",
+            value_delimiter = ','
+        )]
+        allow_origin: Vec<String>,
+        /// Stop when standard input closes (used by the Windows autostart
+        /// launcher, so the bridge ends with it).
+        #[arg(long, hide = true)]
+        exit_on_stdin_close: bool,
+    },
 }
 
 /// GMED address baked in at build time (repository variable in CI), offered
@@ -132,6 +153,11 @@ fn main() -> ExitCode {
     let interactive = matches!(cli.command, None | Some(Command::Station));
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
+        // A distinct code, so the Windows launcher stops retrying.
+        Err(error) if error.downcast_ref::<bridge::PortInUse>().is_some() => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(bridge::PORT_IN_USE_EXIT_CODE)
+        }
         Err(error) => {
             eprintln!("error: {error:#}");
             if interactive && io::stdin().is_terminal() {
@@ -207,6 +233,11 @@ fn run(cli: Cli) -> Result<()> {
             note,
             delete,
         } => upload(paths, files, title, note, delete),
+        Command::Serve {
+            port,
+            allow_origin,
+            exit_on_stdin_close,
+        } => serve(paths, port, &allow_origin, exit_on_stdin_close),
         Command::Watch {
             folder,
             interval,
@@ -244,6 +275,33 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn serve(
+    paths: Paths,
+    port: u16,
+    allow_origin: &[String],
+    exit_on_stdin_close: bool,
+) -> Result<()> {
+    let remembered = paths.load_config()?.server;
+    let origins = bridge::OriginPolicy::new(
+        allow_origin,
+        remembered.as_deref().into_iter().chain(default_server()),
+    )?;
+    let bridge = bridge::Bridge::bind(bridge::Options {
+        port,
+        origins,
+        paths,
+        discover: std::sync::Arc::new(discovery::discover),
+        monitor: true,
+    })?;
+    if exit_on_stdin_close {
+        std::thread::spawn(|| {
+            let _ = io::copy(&mut io::stdin(), &mut io::sink());
+            std::process::exit(0);
+        });
+    }
+    bridge.run()
 }
 
 struct TerminalPrompt;
@@ -368,34 +426,27 @@ fn scanners(paths: &Paths, timeout: u64, save: Option<usize>) -> Result<()> {
 /// HTTPS when the scanner's TLS works with this client, otherwise its plain
 /// HTTP service. `id` is the Bonjour identity (`None` for a typed address).
 fn save_first_answering(paths: &Paths, candidates: &[String], id: Option<&str>) -> Result<String> {
-    let mut failures = Vec::new();
-    for candidate in candidates {
-        let probe = Scanner::new(candidate)
-            .and_then(|scanner| scanner.capabilities().map(|caps| (scanner, caps)));
-        match probe {
-            Ok((scanner, caps)) => {
-                if !failures.is_empty() {
-                    eprintln!(
-                        "warning: HTTPS did not work ({}); using unencrypted HTTP inside the local network",
-                        failures.join("; ")
-                    );
-                }
-                let url = scanner.base().to_string();
-                let mut config = paths.load_config()?;
-                config.scanner = Some(url.clone());
-                config.scanner_id = id.map(str::to_string);
-                paths.save_config(&config)?;
-                println!(
-                    "Default scanner: {} ({})",
-                    url,
-                    caps.make_and_model.as_deref().unwrap_or("eSCL scanner")
-                );
-                return Ok(url);
-            }
-            Err(error) => failures.push(format!("{candidate}: {error:#}")),
-        }
+    let answering = choice::save_first_answering(paths, candidates, id)?;
+    announce_saved(&answering);
+    Ok(answering.url)
+}
+
+fn announce_saved(answering: &choice::Answering) {
+    if !answering.failures.is_empty() {
+        eprintln!(
+            "warning: HTTPS did not work ({}); using unencrypted HTTP inside the local network",
+            answering.failures.join("; ")
+        );
     }
-    bail!("the scanner does not answer: {}", failures.join("; "))
+    println!(
+        "Default scanner: {} ({})",
+        answering.url,
+        answering
+            .caps
+            .make_and_model
+            .as_deref()
+            .unwrap_or("eSCL scanner")
+    );
 }
 
 struct FileOptions {
@@ -442,19 +493,15 @@ fn run_scan(
 /// The saved scanner's address, or its new one when it moved (a new DHCP
 /// lease) and Bonjour still finds it under the same identity.
 fn reachable_scanner(paths: &Paths, target: &str) -> Result<String> {
-    let error = match Scanner::new(target).and_then(|scanner| scanner.capabilities()) {
-        Ok(_) => return Ok(target.to_string()),
-        Err(error) => error,
-    };
-    let Some(id) = paths.load_config()?.scanner_id else {
-        return Err(error);
-    };
-    eprintln!("The scanner does not answer at {target}; searching for it on the network...");
-    let found = discovery::discover(Duration::from_secs(5)).unwrap_or_default();
-    let Some(scanner) = found.iter().find(|scanner| scanner.id == id) else {
-        return Err(error.context("the scanner was not found on the network either"));
-    };
-    save_first_answering(paths, &scanner.urls, Some(&scanner.id))
+    let mut searched = false;
+    let answering = choice::reachable_scanner(paths, target, discovery::discover, || {
+        searched = true;
+        eprintln!("The scanner does not answer at {target}; searching for it on the network...");
+    })?;
+    if searched {
+        announce_saved(&answering);
+    }
+    Ok(answering.url)
 }
 
 fn scan_and_file(
@@ -743,10 +790,7 @@ fn station(paths: Paths) -> Result<()> {
     };
     let mut color = ColorMode::Color;
     loop {
-        let mode = match color {
-            ColorMode::Color => "color",
-            ColorMode::Gray => "gray",
-        };
+        let mode = color.label();
         let waiting = waiting_scans(&paths);
         println!();
         if !waiting.is_empty() {
@@ -770,7 +814,7 @@ fn station(paths: Paths) -> Result<()> {
             "g" => {
                 color = match color {
                     ColorMode::Color => ColorMode::Gray,
-                    ColorMode::Gray => ColorMode::Color,
+                    ColorMode::Gray | ColorMode::Bw => ColorMode::Color,
                 };
                 continue;
             }

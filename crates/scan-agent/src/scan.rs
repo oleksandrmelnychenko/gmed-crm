@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
 
 use crate::api::MAX_UPLOAD_BYTES;
-use crate::escl::{ColorMode, ScanRequest, Scanner, Source};
+use crate::escl::{ScanRequest, Scanner, Source};
 use crate::pdf::{self, PdfPart};
 
 pub struct ScannedDocument {
@@ -65,10 +65,7 @@ pub fn scan_note(
         (Source::Adf, false) => "feeder",
         (Source::Flatbed, _) => "flatbed",
     };
-    let color = match request.color {
-        ColorMode::Color => "color",
-        ColorMode::Gray => "gray",
-    };
+    let color = request.color.label();
     let mut note = format!(
         "gmed-scan: {} · {} page(s) · {} dpi · {color} · {source}",
         document.model.as_deref().unwrap_or("eSCL scanner"),
@@ -131,8 +128,8 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escl::Paper;
     use crate::escl::tests::EPSON_CAPS;
+    use crate::escl::{ColorMode, Paper};
     use crate::pdf::tests::fake_jpeg;
     use crate::test_support::{MockReply, MockServer, temp_dir};
     use chrono::TimeZone;

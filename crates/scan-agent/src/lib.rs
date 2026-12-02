@@ -6,9 +6,12 @@
 //! (`manual_intake`: status `draft`, no patient link) where staff review,
 //! name and link them. A folder watcher covers the
 //! vendor tools (Epson Scan 2, Scan to Network Folder) that already write
-//! files to disk.
+//! files to disk. The local bridge (`gmed-scan serve`) lets the GMED web
+//! console start a scan on this computer and take the PDF itself.
 
 pub mod api;
+pub mod bridge;
+pub mod choice;
 pub mod config;
 pub mod discovery;
 pub mod escl;

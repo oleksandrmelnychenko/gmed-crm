@@ -1,6 +1,6 @@
 [package]
 name = "gmed-scan"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 description = "Scan station agent: drives an eSCL (AirScan) network scanner and files the scans into the GMED document intake queue"
@@ -12,6 +12,11 @@ path = "src/lib.rs"
 [[bin]]
 name = "gmed-scan"
 path = "src/main.rs"
+
+# Windowless autostart launcher for `gmed-scan serve` (Windows MSI).
+[[bin]]
+name = "gmed-scan-bridge"
+path = "src/bridge_launcher.rs"
 
 [dependencies]
 anyhow = "1"

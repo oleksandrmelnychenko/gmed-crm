@@ -38,6 +38,8 @@ pub enum Source {
 pub enum ColorMode {
     Color,
     Gray,
+    /// Black and white (1 bit), where the scanner offers it.
+    Bw,
 }
 
 impl ColorMode {
@@ -45,9 +47,31 @@ impl ColorMode {
         match self {
             Self::Color => "RGB24",
             Self::Gray => "Grayscale8",
+            Self::Bw => "BlackAndWhite1",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Color => "color",
+            Self::Gray => "gray",
+            Self::Bw => "black and white",
         }
     }
 }
+
+/// The document feeder holds no paper. A type of its own so the local
+/// bridge can tell it from other scanner errors without reading messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdfEmpty;
+
+impl std::fmt::Display for AdfEmpty {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the document feeder is empty; load the pages and try again")
+    }
+}
+
+impl std::error::Error for AdfEmpty {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Paper {
@@ -462,9 +486,7 @@ impl Scanner {
             let status = self.status()?;
             if source == Source::Adf {
                 match status.adf_state.as_deref() {
-                    Some("ScannerAdfEmpty") => {
-                        bail!("the document feeder is empty; load the pages and try again")
-                    }
+                    Some("ScannerAdfEmpty") => return Err(AdfEmpty.into()),
                     Some(
                         state @ ("ScannerAdfJam"
                         | "ScannerAdfDoorOpen"
@@ -595,6 +617,9 @@ impl Scanner {
             }
         }
         if pages.is_empty() {
+            if request.source == Source::Adf {
+                return Err(AdfEmpty.into());
+            }
             bail!("the scanner returned no pages (is the document loaded?)");
         }
         Ok(pages)
@@ -781,5 +806,6 @@ pub(crate) mod tests {
             .scan_pages(&caps, &adf_request(), |_| {})
             .unwrap_err();
         assert!(error.to_string().contains("feeder is empty"), "{error}");
+        assert!(error.downcast_ref::<AdfEmpty>().is_some());
     }
 }
