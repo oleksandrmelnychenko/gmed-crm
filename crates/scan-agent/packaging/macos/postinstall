@@ -1,7 +1,13 @@
 #!/bin/sh
-# postinstall of the GMED Scan package: put the command line tool on the
-# default PATH. A symlink into the app, so the installer never changes
-# /usr/local/bin itself (Homebrew on Intel Macs owns that folder).
+# postinstall of the GMED Scan package.
+#
+# 1. Put the command line tool on the default PATH. A symlink into the app,
+#    so the installer never changes /usr/local/bin itself (Homebrew on Intel
+#    Macs owns that folder).
+# 2. Install the LaunchAgent of the local scan bridge (`gmed-scan serve` on
+#    127.0.0.1:47913, used by the scan button of the GMED console): it starts
+#    at every login and is restarted when it stops. It is (re)loaded for the
+#    user logged in now, so an update runs the new binary at once.
 #
 # $3 is the target volume ("/" for the startup disk).
 set -eu
@@ -9,4 +15,52 @@ volume="${3%/}"
 mkdir -p "$volume/usr/local/bin"
 # Replaces the plain binary that GMED Scan 0.1.0 installed there.
 ln -sfn "/Applications/GMED Scan.app/Contents/MacOS/gmed-scan" "$volume/usr/local/bin/gmed-scan"
+
+label="com.gmed.scan-bridge"
+agents="$volume/Library/LaunchAgents"
+plist="$agents/$label.plist"
+mkdir -p "$agents"
+cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/GMED Scan.app/Contents/MacOS/gmed-scan</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+EOF
+chown root:wheel "$plist"
+chmod 644 "$plist"
+
+# Load it for the user at the screen now; later logins load it by
+# themselves. Only on the startup disk and with someone logged in.
+if [ -z "$volume" ]; then
+  user_id="$(stat -f %u /dev/console 2>/dev/null || echo 0)"
+  if [ "$user_id" != 0 ]; then
+    # An older bridge (update): stop it so the new binary starts.
+    if launchctl print "gui/$user_id/$label" >/dev/null 2>&1; then
+      launchctl bootout "gui/$user_id/$label" >/dev/null 2>&1 || true
+      sleep 1
+    fi
+    launchctl bootstrap "gui/$user_id" "$plist" >/dev/null 2>&1 \
+      || launchctl asuser "$user_id" launchctl load -w "$plist" >/dev/null 2>&1 \
+      || echo "GMED Scan: the scan bridge starts at the next login" >&2
+  fi
+fi
 exit 0

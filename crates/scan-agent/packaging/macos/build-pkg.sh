@@ -7,7 +7,9 @@
 # everything: a native launcher (launcher.c) that opens Terminal with the
 # interactive station, station.command, and the universal gmed-scan binary.
 # The postinstall script links /usr/local/bin/gmed-scan (on the default
-# PATH) to that binary, so the installer never rewrites /usr/local/bin.
+# PATH) to that binary, so the installer never rewrites /usr/local/bin, and
+# installs the LaunchAgent /Library/LaunchAgents/com.gmed.scan-bridge.plist
+# that runs `gmed-scan serve` (the local scan bridge) at every login.
 # Runs on a macOS host (clang, lipo, pkgbuild, PlistBuddy); used by
 # .github/workflows/scan-agent.yml.
 set -euo pipefail

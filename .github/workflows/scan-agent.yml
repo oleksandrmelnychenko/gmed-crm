@@ -3,7 +3,9 @@ name: Scan Agent
 # Cross-platform build of the gmed-scan station agent (crates/scan-agent)
 # and its installers: a Windows MSI, a macOS package (the "GMED Scan" app
 # with a universal binary) and a Linux tarball. Each installer is installed
-# on its runner before it is kept as a workflow artifact. A tag
+# on its runner before it is kept as a workflow artifact; every platform
+# also smoke-tests the local scan bridge (`gmed-scan serve`, CORS/origin
+# checks) with packaging/check-bridge.sh. A tag
 # `scan-agent-v<crate version>` also publishes them as a GitHub release.
 # Linux clippy and tests also run in the CI `rust` job as part of the
 # workspace. This workflow builds only this crate and never touches the
@@ -59,6 +61,9 @@ jobs:
       - name: Build release binary
         run: cargo build -p gmed-scan --locked --release
 
+      - name: Check the local scan bridge
+        run: bash crates/scan-agent/packaging/check-bridge.sh target/release/gmed-scan
+
       # A tarball keeps the executable bit that a bare artifact file loses.
       - name: Package binary
         run: |
@@ -107,16 +112,21 @@ jobs:
       - name: Build release binary
         run: cargo build -p gmed-scan --locked --release
 
-      - name: Check that the binary needs no Visual C++ runtime
+      - name: Check that the binaries need no Visual C++ runtime
         run: |
           sysroot="$(cygpath -u "$(rustc --print sysroot)")"
           readobj="$sysroot/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-readobj.exe"
-          imports="$("$readobj" --coff-imports target/release/gmed-scan.exe | sed -n 's/^ *Name: //p' | sort -u)"
-          echo "$imports"
-          if grep -qiE '^(vcruntime|msvcp|api-ms-win-crt-)' <<<"$imports"; then
-            echo "::error::gmed-scan.exe still loads the dynamic Visual C++ runtime"
-            exit 1
-          fi
+          for exe in gmed-scan.exe gmed-scan-bridge.exe; do
+            imports="$("$readobj" --coff-imports "target/release/$exe" | sed -n 's/^ *Name: //p' | sort -u)"
+            echo "$exe: $imports"
+            if grep -qiE '^(vcruntime|msvcp|api-ms-win-crt-)' <<<"$imports"; then
+              echo "::error::$exe still loads the dynamic Visual C++ runtime"
+              exit 1
+            fi
+          done
+
+      - name: Check the local scan bridge
+        run: bash crates/scan-agent/packaging/check-bridge.sh target/release/gmed-scan.exe
 
       - name: Build MSI
         run: |
@@ -124,13 +134,16 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           export PATH="$HOME/.dotnet/tools:$PATH"
           wix extension add -g WixToolset.Firewall.wixext/5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
           # WiX is a Windows program: hand it Windows paths.
           build_msi() {
             wix build "$(cygpath -w crates/scan-agent/packaging/windows/gmed-scan.wxs)" \
               -arch x64 \
               -ext WixToolset.Firewall.wixext \
+              -ext WixToolset.Util.wixext \
               -d Version="$version" \
               -d BinaryPath="$(cygpath -w "$PWD/target/release/gmed-scan.exe")" \
+              -d BridgePath="$(cygpath -w "$PWD/target/release/gmed-scan-bridge.exe")" \
               -o "$(cygpath -w "$1")"
           }
           build_msi "gmed-scan-$version-windows-x64.msi"
@@ -158,10 +171,44 @@ jobs:
           $msi = (Resolve-Path gmed-scan-*-windows-x64.msi).Path
           $rebuild = Join-Path $env:RUNNER_TEMP 'gmed-scan-rebuild.msi'
           $exe = 'C:\Program Files\GMED Scan\gmed-scan.exe'
+          $bridge = 'C:\Program Files\GMED Scan\gmed-scan-bridge.exe'
+          $runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+          function Get-BridgeAutostart {
+            (Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).'GMED Scan Bridge'
+          }
+          # The local scan bridge as the console calls it; $null when it does not answer.
+          function Get-BridgeStatus([string] $origin = 'https://console.gmed-health.com') {
+            try {
+              Invoke-WebRequest -Uri 'http://127.0.0.1:47913/v1/status' -Headers @{ Origin = $origin } -TimeoutSec 3 -SkipHttpErrorCheck
+            } catch { $null }
+          }
+          function Wait-Bridge {
+            for ($i = 0; $i -lt 30; $i++) {
+              $response = Get-BridgeStatus
+              if ($response -and $response.StatusCode -eq 200) { return $response }
+              Start-Sleep -Seconds 1
+            }
+            $null
+          }
 
           Invoke-Msi @('/i', "`"$msi`"", '/qn', '/l*v', "`"$env:RUNNER_TEMP\msi-install.log`"")
           & $exe --version
           if ($LASTEXITCODE -ne 0) { throw 'the installed gmed-scan.exe does not run' }
+          if (-not (Test-Path $bridge)) { throw 'gmed-scan-bridge.exe is missing' }
+          $autostart = Get-BridgeAutostart
+          "Run value: $autostart"
+          if ($autostart -ne "`"$bridge`"") { throw 'the bridge is not started at logon' }
+          # The installer starts the bridge for the installing user.
+          $status = Wait-Bridge
+          if (-not $status) {
+            Write-Warning 'the installer did not start the bridge; starting the launcher by hand'
+            Start-Process -FilePath $bridge
+            $status = Wait-Bridge
+          }
+          if (-not $status) { throw 'the scan bridge does not answer on 127.0.0.1:47913' }
+          "bridge: $($status.Content)"
+          if ($status.Headers['Access-Control-Allow-Origin'] -ne 'https://console.gmed-health.com') { throw 'the bridge sent no CORS header' }
+          if ((Get-BridgeStatus 'https://evil.example').StatusCode -ne 403) { throw 'the bridge answered a foreign origin' }
           if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -notlike '*GMED Scan*') { throw 'the install folder is not on the system PATH' }
           foreach ($shortcut in "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\GMED Scan.lnk", "$env:PUBLIC\Desktop\GMED Scan.lnk") {
             if (-not (Test-Path $shortcut)) { throw "missing shortcut $shortcut" }
@@ -182,13 +229,18 @@ jobs:
           if ($installed.Count -ne 1) { throw "the rebuild was installed beside the old one ($($installed.Count) entries)" }
           & $exe --version
           if ((Get-ScanRules).Count -ne 1) { throw 'the upgrade duplicated or lost the firewall rule' }
+          if (-not (Wait-Bridge)) { throw 'the scan bridge does not answer after the upgrade' }
 
           Invoke-Msi @('/x', $installed[0].PSChildName, '/qn', '/l*v', "`"$env:RUNNER_TEMP\msi-uninstall.log`"")
           if (Test-Path $exe) { throw 'gmed-scan.exe is still there after the uninstall' }
+          if (Test-Path $bridge) { throw 'gmed-scan-bridge.exe is still there after the uninstall' }
+          if (Get-BridgeAutostart) { throw 'the bridge autostart was left behind' }
+          Start-Sleep -Seconds 2
+          if (Get-Process -Name gmed-scan-bridge, gmed-scan -ErrorAction SilentlyContinue) { throw 'a bridge process still runs after the uninstall' }
           if ((Get-ScanRules).Count -ne 0) { throw 'the firewall rule was left behind' }
           if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like '*GMED Scan*') { throw 'the PATH entry was left behind' }
           if ((Get-Installed).Count -ne 0) { throw 'GMED Scan is still registered after the uninstall' }
-          'MSI install, same-version upgrade and uninstall work.'
+          'MSI install, bridge autostart, same-version upgrade and uninstall work.'
 
       - name: Upload installer logs
         if: failure()
@@ -206,6 +258,7 @@ jobs:
           path: |
             gmed-scan-*-windows-x64.msi
             target/release/gmed-scan.exe
+            target/release/gmed-scan-bridge.exe
           if-no-files-found: error
           retention-days: 90
 
@@ -234,6 +287,10 @@ jobs:
         run: |
           cargo build -p gmed-scan --locked --release --target aarch64-apple-darwin
           cargo build -p gmed-scan --locked --release --target x86_64-apple-darwin
+
+      # Spare port: the installed LaunchAgent may already hold 47913.
+      - name: Check the local scan bridge
+        run: bash crates/scan-agent/packaging/check-bridge.sh target/aarch64-apple-darwin/release/gmed-scan 47999
 
       - name: Build installer package
         run: |
@@ -272,9 +329,24 @@ jobs:
           echo "$output"
           grep -F "GMED Scan $version" <<<"$output"
           grep -F "Sign in to GMED." <<<"$output"
+          # The LaunchAgent of the local scan bridge.
+          plist=/Library/LaunchAgents/com.gmed.scan-bridge.plist
+          plutil -lint "$plist"
+          test "$(stat -f '%Su:%Sg %Lp' "$plist")" = "root:wheel 644"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist")" = "$app/Contents/MacOS/gmed-scan"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$plist")" = "serve"
+          # Whether launchd could start it depends on the runner's login
+          # session; report it without failing.
+          for _ in $(seq 1 10); do
+            curl -fsS -H "Origin: https://console.gmed-health.com" http://127.0.0.1:47913/v1/status && break
+            sleep 1
+          done || true
+          echo
+          launchctl print "gui/$(stat -f %u /dev/console)/com.gmed.scan-bridge" 2>&1 | head -20 || true
           # Installing again (an update) keeps one app and the link.
           sudo installer -pkg "$pkg" -target /
           test -L /usr/local/bin/gmed-scan
+          plutil -lint "$plist"
           pkgutil --pkg-info com.gmedhealth.scan
 
       - name: Upload installer

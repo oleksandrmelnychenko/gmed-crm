@@ -6,16 +6,27 @@
   the system PATH (for the command line and folder watching), opens the
   Windows firewall for Bonjour answers from the local subnet (scanner
   discovery), and creates "GMED Scan" shortcuts in the Start menu and on the
-  desktop that open the interactive station. Built by
-  .github/workflows/scan-agent.yml:
+  desktop that open the interactive station.
+
+  Local scan bridge for the GMED console (the scan button in Documents):
+  gmed-scan-bridge.exe is a windowless launcher that runs
+  `gmed-scan.exe serve` (127.0.0.1:47913 only) without a console window.
+  The HKLM Run value starts it at every user logon, the installer also
+  starts it right after installing, and it is stopped before an upgrade or
+  uninstall replaces or removes the files. The bridge itself is
+  gmed-scan.exe, so the firewall rule below covers its scanner discovery.
+
+  Built by .github/workflows/scan-agent.yml:
 
     wix extension add -g WixToolset.Firewall.wixext/5.0.2
-    wix build gmed-scan.wxs -arch x64 -ext WixToolset.Firewall.wixext -d Version=0.2.0 -d BinaryPath=...\gmed-scan.exe -o gmed-scan.msi
+    wix extension add -g WixToolset.Util.wixext/5.0.2
+    wix build gmed-scan.wxs -arch x64 -ext WixToolset.Firewall.wixext -ext WixToolset.Util.wixext -d Version=0.3.0 -d BinaryPath=...\gmed-scan.exe -d BridgePath=...\gmed-scan-bridge.exe -o gmed-scan.msi
 
   The UpgradeCode must never change: it lets a newer MSI replace an older one.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="GMED Scan"
            Manufacturer="GMED"
            Version="$(var.Version)"
@@ -51,6 +62,16 @@
                        Part="last"
                        System="yes"
                        Permanent="no" />
+        </Component>
+        <!-- The bridge launcher and its logon autostart for every user. The
+             bridge listens on loopback only and needs no firewall rule. -->
+        <Component Id="ScanBridge">
+          <File Id="GmedScanBridgeExe" Source="$(var.BridgePath)" Name="gmed-scan-bridge.exe" KeyPath="yes" />
+          <RegistryValue Root="HKLM"
+                         Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                         Name="GMED Scan Bridge"
+                         Type="string"
+                         Value="&quot;[INSTALLFOLDER]gmed-scan-bridge.exe&quot;" />
         </Component>
       </Directory>
     </StandardDirectory>
@@ -89,8 +110,29 @@
       </Component>
     </StandardDirectory>
 
+    <!-- A running bridge locks its files: end every user's launcher before
+         files are replaced or removed. The `gmed-scan.exe serve` it started
+         reads its standard input from the launcher and exits with it. -->
+    <util:CloseApplication Id="StopScanBridge"
+                           Target="gmed-scan-bridge.exe"
+                           CloseMessage="no"
+                           RebootPrompt="no"
+                           TerminateProcess="1" />
+
+    <!-- Start the bridge for the installing user at once instead of at the
+         next logon (not when uninstalling). -->
+    <CustomAction Id="StartScanBridge"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]gmed-scan-bridge.exe&quot;"
+                  Execute="immediate"
+                  Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="StartScanBridge" After="InstallFinalize" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="GMED Scan">
       <ComponentRef Id="ScanAgent" />
+      <ComponentRef Id="ScanBridge" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>

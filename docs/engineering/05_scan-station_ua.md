@@ -4,6 +4,8 @@
 
 Код: [`crates/scan-agent`](../../crates/scan-agent). Збірки під усі платформи: workflow [Scan Agent](../../.github/workflows/scan-agent.yml).
 
+З версії 0.3.0 агент також працює як **локальний міст** для вебконсолі: кнопка «Сканировать» у вікні завантаження вхідних документів просить агента на цьому комп'ютері відсканувати, і PDF потрапляє в той самий список, що й перетягнуті файли (див. [Міст для кнопки «Сканировать»](#міст-для-кнопки-сканировать-gmed-scan-serve)).
+
 ## Що відбувається з документом
 
 1. `gmed-scan scan` запускає скан через eSCL: `ScannerCapabilities` → `ScannerStatus` → `POST ScanJobs` → `NextDocument` до кінця сторінок. Сторінки приходять як JPEG і вкладаються в PDF без перекодування.
@@ -28,16 +30,16 @@
 
 | Платформа | Файл | Що ставить |
 |---|---|---|
-| Windows 10/11 x64 | `gmed-scan-<версія>-windows-x64.msi` | `C:\Program Files\GMED Scan\gmed-scan.exe`, запис у системний PATH, правило брандмауера для пошуку сканера, ярлики «GMED Scan» у меню Пуск і на робочому столі |
-| macOS 11+ (Apple silicon та Intel) | `gmed-scan-<версія>-macos-universal.pkg` | `/Applications/GMED Scan.app` (усередині універсальний `gmed-scan`), посилання `/usr/local/bin/gmed-scan` на нього |
-| Linux x86_64 | `gmed-scan-<версія>-linux-x86_64.tar.gz` | лише бінарник |
+| Windows 10/11 x64 | `gmed-scan-<версія>-windows-x64.msi` | `C:\Program Files\GMED Scan\gmed-scan.exe` і `gmed-scan-bridge.exe` (запуск мосту без вікна), автозапуск мосту при вході (`HKLM\...\CurrentVersion\Run`, значення «GMED Scan Bridge»), запис у системний PATH, правило брандмауера для пошуку сканера, ярлики «GMED Scan» у меню Пуск і на робочому столі |
+| macOS 11+ (Apple silicon та Intel) | `gmed-scan-<версія>-macos-universal.pkg` | `/Applications/GMED Scan.app` (усередині універсальний `gmed-scan`), посилання `/usr/local/bin/gmed-scan` на нього, LaunchAgent мосту `/Library/LaunchAgents/com.gmed.scan-bridge.plist` |
+| Linux x86_64 | `gmed-scan-<версія>-linux-x86_64.tar.gz` | лише бінарник (міст запускати вручну або своїм systemd user unit) |
 
-Кожен інсталятор CI перед публікацією справді встановлює на своєму раннері: MSI — встановлення, заміна перезбіркою тієї самої версії, видалення (файли, PATH, правило брандмауера); PKG — встановлення, запуск станції з `station.command`, повторне встановлення.
+Кожен інсталятор CI перед публікацією справді встановлює на своєму раннері: MSI — встановлення, автозапуск і відповідь мосту, заміна перезбіркою тієї самої версії, видалення (файли, автозапуск, процеси мосту, PATH, правило брандмауера); PKG — встановлення, запуск станції з `station.command`, plist мосту, повторне встановлення. На всіх трьох платформах CI запускає `serve` і перевіряє CORS/Origin ([`check-bridge.sh`](../../crates/scan-agent/packaging/check-bridge.sh)).
 
 Інсталятори поки **не підписані**, тому система попередить при першому запуску:
 
 - Windows: SmartScreen «Windows protected your PC» → «More info» → «Run anyway». MSI ставиться для всіх користувачів і просить права адміністратора. Visual C++ Redistributable не потрібен (runtime зашитий у `gmed-scan.exe`). Новий MSI, зокрема перезбірка тієї самої версії, замінює встановлений; видалення через «Apps & features».
-- macOS 15+: «Apple could not verify…» → System Settings → Privacy & Security → «Open Anyway» (на старіших версіях: правий клік по `.pkg` → Open). Новий `.pkg` просто встановлюється поверх. Видалення: `sudo rm -rf "/Applications/GMED Scan.app" /usr/local/bin/gmed-scan && sudo pkgutil --forget com.gmedhealth.scan`.
+- macOS 15+: «Apple could not verify…» → System Settings → Privacy & Security → «Open Anyway» (на старіших версіях: правий клік по `.pkg` → Open). Новий `.pkg` просто встановлюється поверх. Видалення: `launchctl bootout gui/$(id -u)/com.gmed.scan-bridge; sudo rm -rf "/Applications/GMED Scan.app" /usr/local/bin/gmed-scan /Library/LaunchAgents/com.gmed.scan-bridge.plist && sudo pkgutil --forget com.gmedhealth.scan`.
 
 Підпис (Apple Developer ID з нотаризацією, Windows Authenticode) прибере ці попередження. Для нього потрібні сертифікати організації.
 
@@ -97,6 +99,59 @@ gmed-scan --personnel watch ~/Documents/GMED-Personal --after-upload delete
 - Обліковий запис станції (CEO або Patient manager) може лише здати скан. Переглядати чергу, розподіляти скани по працівниках і категоріях може тільки CEO у розділі «Особові справи → Черга сканів». Там файл отримує архівну назву за правилами (`Stundenzettel_2026_05_Mustermann_Gabriele.pdf`), а час надходження скану зберігається як `received_at` для перевірки своєчасності.
 - Для `watch` використовуйте окрему теку (`GMED-Personal`), щоб кадрові й медичні скани не змішувались.
 
+## Міст для кнопки «Сканировать» (`gmed-scan serve`)
+
+Браузер не може звернутися до сканера сам: сканер говорить plain HTTP у локальній мережі, консоль працює по HTTPS, а CORS сканер не знає. Тому агент на робочому комп'ютері слухає **лише `http://127.0.0.1:47913`** (ніколи не `0.0.0.0`) і сканує на прохання сторінки.
+
+Як це виглядає для співробітника:
+
+1. **Документи → «Загрузить входящие документы»**. Кнопка «Сканировать» / «Scannen» стоїть поруч із «Выбрать файлы». Коли міст відповідає і знає сканер, кнопка зелена; інакше контурна, але натиснути її можна, і тоді з'являється причина.
+2. Натискання: сторінка питає `GET /v1/status`, потім `POST /v1/scan` (ADF, одна сторона, колір, 300 dpi, A4, як у станції). Поки сканер працює, на кнопці «Сканирование…».
+3. PDF приходить на сторінку і стає в той самий список, що й перетягнуті файли (`scan-РРРРММДД-ГГХХСС.pdf`). Далі звичайне «Загрузить», з сесією самого співробітника і з тими самими правами (CEO, Patient manager).
+
+Міст **не входить у GMED** і не бачить жодного токена: сторінка звертається до нього звичайним `fetch` без cookies і без `Authorization`. Скан не ділиться на частини до 25 МБ: файл понад 25 МБ список одразу позначає помилкою, тоді треба сканувати пачку частинами або в сірому.
+
+Сканер: той, що збережений станцією або `gmed-scan scanners --save N`; якщо змінилась IP-адреса, міст знаходить його через Bonjour за UUID. Якщо нічого не збережено і в мережі рівно один сканер, міст бере його й зберігає. Якщо сканерів кілька, треба один раз вибрати: `gmed-scan scanners --save N`.
+
+| Запит | Відповідь |
+|---|---|
+| `GET /v1/status` | `{version, scanner: {name, uuid, reachable} \| null, busy}`; відповідає одразу з кешу, сканер перевіряється у фоні (раз на хвилину і на запит, якщо дані старші за 15 с) |
+| `GET /v1/scanners` | знайдені через Bonjour сканери (`uuid`, `name`, `model`, `urls`) |
+| `POST /v1/scanner` `{uuid}` | зберегти вибір |
+| `POST /v1/scan` `{source: "adf"\|"flatbed", duplex, color: "color"\|"grayscale"\|"bw", resolution}` | `application/pdf`, `Content-Disposition: attachment; filename="scan-….pdf"`; помилки JSON `{error, message}` |
+
+Коди помилок: `busy` (409, вже йде скан), `adf_empty` (422, у лотку немає аркушів), `unsupported` (422, сканер не вміє, наприклад дуплекс або ч/б на склі), `no_scanner` / `scanner_not_chosen` (503), `scanner_unreachable` / `scan_failed` (502), `bad_request` (400), `forbidden_origin` / `forbidden_host` / `origin_required` (403).
+
+### Автозапуск
+
+- **Windows (MSI)**: `gmed-scan-bridge.exe` — маленька програма без вікна (GUI subsystem), яка запускає `gmed-scan.exe serve` з `CREATE_NO_WINDOW`, тож консольне вікно не з'являється. Запускається значенням «GMED Scan Bridge» у `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` при вході кожного користувача, а також одразу після встановлення для того, хто встановлює. Сама робота (і пошук сканера через Bonjour) лишається в `gmed-scan.exe`, тому наявне правило брандмауера діє й для мосту; на loopback брандмауер не питає. Якщо `serve` завершився, лаунчер запускає його знову з паузою до 60 с; якщо порт зайнятий (міст уже працює), після 5 спроб лаунчер виходить. `serve` читає stdin від лаунчера і завершується разом із ним. Перед оновленням і видаленням MSI зупиняє всі `gmed-scan-bridge.exe` (`util:CloseApplication`), видалення прибирає і значення `Run`.
+- **macOS (PKG)**: `postinstall` пише `/Library/LaunchAgents/com.gmed.scan-bridge.plist` (`RunAtLoad`, `KeepAlive`, лише сесія Aqua), який запускає `/Applications/GMED Scan.app/Contents/MacOS/gmed-scan serve` при кожному вході. Для користувача, що зараз за екраном, агент одразу (пере)завантажується: `launchctl bootout` старого, `launchctl bootstrap gui/<uid>` (запасний варіант `launchctl asuser … load -w`).
+- **Linux**: без автозапуску; `gmed-scan serve` вручну або власним systemd user unit.
+
+### Налаштування
+
+- Порт: `--port` або `GMED_SCAN_BRIDGE_PORT` (за замовчуванням 47913). Сторінка завжди звертається до `http://127.0.0.1:47913` (`frontend/src/pages/documents/data/scan-bridge.ts`), а CSP консолі дозволяє саме цю адресу (`connect-src` у [`Caddyfile`](../../Caddyfile)), тож інший порт лише для тестів.
+- Дозволені Origin: `https://console.gmed-health.com`, `https://console-dev.gmed-health.com`, збережена адреса GMED з `gmed-scan login` (і вшита `GMED_SCAN_DEFAULT_SERVER`), а для розробки `http(s)://localhost:<будь-який порт>`, `*.localhost` і `127.0.0.1`. Додаткові: `--allow-origin https://… ` (можна кілька) або `GMED_SCAN_BRIDGE_ORIGINS` через кому (на Windows — системна змінна середовища, лаунчер її передає).
+- Лог: `bridge.log` у теці `gmed-scan` (`%APPDATA%\gmed-scan`, `~/Library/Application Support/gmed-scan`, `~/.config/gmed-scan`), понад 1 МБ при старті переходить у `bridge.log.1`. Лише метод, шлях, Origin, статус, кількість сторінок і байтів, без вмісту.
+
+### Захист
+
+Будь-яка відкрита в браузері сторінка може слати запити на loopback-порт, тому кожен запит перевіряється:
+
+- `Host` має бути `127.0.0.1:<порт>` або `localhost:<порт>` (захист від DNS rebinding), інакше 403.
+- `Origin`, якщо є, має точно збігатися з дозволеним (розбір URL, без префіксного порівняння: `https://console.gmed-health.com.evil.tld`, `…@evil.tld`, `null` відхиляються). Чужий Origin отримує 403 **без** CORS-заголовків.
+- `POST` лише з дозволеним Origin і `Content-Type: application/json` (такий запит браузер шле тільки після CORS preflight). Без Origin (curl) можна лише читати статус і список сканерів.
+- Preflight `OPTIONS`: `Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`, `Access-Control-Max-Age: 600`, а на `Access-Control-Request-Private-Network: true` (Chrome Private Network Access) — `Access-Control-Allow-Private-Network: true`. Відповіді відкривають `Content-Disposition` через `Access-Control-Expose-Headers`.
+- Заголовки й тіло до 16 КБ, тайм-аути сокетів, до 16 одночасних з'єднань, один скан водночас (другий отримує 409 `busy`).
+
+### Якщо не працює
+
+- **«Сканер не подключен: запустите GMED Scan на этом компьютере»** — сторінка не дістала міст. Перевірка: `curl http://127.0.0.1:47913/v1/status`. Windows: у Диспетчері задач мають бути `gmed-scan-bridge.exe` і `gmed-scan.exe`; запустити вручну `"C:\Program Files\GMED Scan\gmed-scan-bridge.exe"` або вийти й увійти. macOS: `launchctl print gui/$(id -u)/com.gmed.scan-bridge`, перезапуск `launchctl kickstart -k gui/$(id -u)/com.gmed.scan-bridge`. Якщо порт зайнятий, у `bridge.log` буде «already in use» (код виходу 3). На Windows з кількома одночасними сесіями (RDP, швидке перемикання) порт спільний: міст працює лише для першого користувача.
+- **Браузер**: Chrome/Edge при першому зверненні можуть спитати дозвіл на доступ до пристроїв у локальній мережі (Local Network Access) — треба дозволити; якщо відхилили: налаштування сайту консолі → «Local network access». У консолі браузера помилка CSP означає, що `connect-src` у Caddyfile не містить `http://127.0.0.1:47913`. Safari може блокувати `http://127.0.0.1` зі сторінки HTTPS — не перевірено, рекомендовано Chrome, Edge або Firefox.
+- У `bridge.log` `403` з `origin=…` — консоль відкрита під іншою адресою: додати її через `--allow-origin` / `GMED_SCAN_BRIDGE_ORIGINS`.
+- **«Сканер не найден в сети»** — те саме, що для станції: Bonjour/AirPrint на сканері, та сама мережа, за потреби `gmed-scan scanners --save 1`. На macOS 15+ процес `gmed-scan`, запущений launchd, може потребувати дозволу Local Network (System Settings → Privacy & Security → Local Network); для непідписаної збірки це ще не перевірено.
+- **«В лотке нет листов»** — покласти аркуші в ADF. **«Сканер занят»** — міст ще виконує попередній скан.
+
 ## Безпека
 
 - Сесія лежить у теці користувача: `%APPDATA%\gmed-scan` (Windows), `~/Library/Application Support/gmed-scan` (macOS), `~/.config/gmed-scan` (Linux); інше місце задає `GMED_SCAN_HOME`. На Unix файл має права `0600`.
@@ -108,6 +163,7 @@ gmed-scan --personnel watch ~/Documents/GMED-Personal --after-upload delete
 ## Обмеження та що не перевірено
 
 - Перевірено автотестами з імітацією eSCL-сканера та GMED API. **На фізичному DS-790WN ще не запускалось.** Перший запуск на місці: `gmed-scan scanners`, потім `gmed-scan scan --no-upload` і відкрити PDF.
+- Міст перевірено автотестами (повний `POST /v1/scan` з імітацією сканера, 409, Origin/Host, preflight) і `curl` проти справжнього `serve`. Не перевірено: справжній браузер на `console.gmed-health.com` (Local Network Access у Chrome, Safari), фізичний сканер через міст, LaunchAgent і дозвіл Local Network на справжньому Mac (CI лише перевіряє plist).
 - Область скану задається розміром паперу (A4 за замовчуванням). Автовизначення розміру з Epson Scan 2 через eSCL не використовується, тому менші документи будуть з полями.
 - Немає пропуску порожніх сторінок і скасування скану по Ctrl+C (завдання на сканері завершиться саме).
 - Потрібен звичайний обліковий запис CEO або Patient manager. Окремий «пристроєвий» токен, обмежений лише чергою «на розбір», — можливе продовження.
@@ -117,10 +173,11 @@ gmed-scan --personnel watch ~/Documents/GMED-Personal --after-upload delete
 ```bash
 cargo test -p gmed-scan --locked
 cargo clippy -p gmed-scan --all-targets --locked -- -D warnings
+bash crates/scan-agent/packaging/check-bridge.sh target/debug/gmed-scan 47999   # міст: CORS/Origin/Host
 ```
 
 Crate входить у Cargo workspace, тому Linux clippy/тести йдуть і в CI-job `rust`. Windows/macOS-збірку, тести та встановлення інсталяторів перевіряє workflow Scan Agent. Серверну частину crate не змінює.
 
-Пакування: [`packaging/windows/gmed-scan.wxs`](../../crates/scan-agent/packaging/windows/gmed-scan.wxs) (WiX 5 з `WixToolset.Firewall.wixext`), [`packaging/macos/build-pkg.sh`](../../crates/scan-agent/packaging/macos/build-pkg.sh) з нативним лаунчером [`launcher.c`](../../crates/scan-agent/packaging/macos/launcher.c) і [`postinstall`](../../crates/scan-agent/packaging/macos/postinstall). Windows-бінарник збирається зі статичним CRT (`+crt-static`), CI перевіряє, що він не імпортує `VCRUNTIME140.dll`.
+Пакування: [`packaging/windows/gmed-scan.wxs`](../../crates/scan-agent/packaging/windows/gmed-scan.wxs) (WiX 5 з `WixToolset.Firewall.wixext` і `WixToolset.Util.wixext`; лаунчер мосту — [`src/bridge_launcher.rs`](../../crates/scan-agent/src/bridge_launcher.rs)), [`packaging/macos/build-pkg.sh`](../../crates/scan-agent/packaging/macos/build-pkg.sh) з нативним лаунчером [`launcher.c`](../../crates/scan-agent/packaging/macos/launcher.c) і [`postinstall`](../../crates/scan-agent/packaging/macos/postinstall). Windows-бінарник збирається зі статичним CRT (`+crt-static`), CI перевіряє, що він не імпортує `VCRUNTIME140.dll`.
 
 Випуск для клінік: підняти `version` у `crates/scan-agent/Cargo.toml`, злити в `main`, поставити тег `scan-agent-v<версія>` на цей коміт і запушити його. Workflow збере й перевірить інсталятори та опублікує GitHub release (не позначається як «Latest», тег продукту `v*` не зачіпається).
