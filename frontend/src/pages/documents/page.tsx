@@ -57,6 +57,7 @@ import {
   NotebookPen,
   RefreshCw,
   RotateCcw,
+  ScanLine,
   Search,
   Send,
   Share2,
@@ -307,6 +308,12 @@ import {
 import { DocumentTemplateBindingFields } from "./ui/document-template-binding-fields";
 import { DocumentWorkspaceNav } from "./ui/document-workspace-nav";
 import { TemplateImportDialog } from "./ui/template-import-dialog";
+import {
+  ScanBridgeError,
+  fetchScanBridgeStatus,
+  scanBridgeErrorMessage,
+  scanViaBridge,
+} from "./data/scan-bridge";
 
 /**
  * The categories a picker offers: a legacy duplicate (medical_report,
@@ -1133,6 +1140,8 @@ function StaffDocumentsPage({
         : "Mehrere Dateien möglich, bis zu 25 MB pro Datei.",
     intakeBrowse:
       lang === "ru" ? "Выбрать файлы" : "Dateien auswählen",
+    intakeScan: lang === "ru" ? "Сканировать" : "Scannen",
+    intakeScanning: lang === "ru" ? "Сканирование…" : "Scannen…",
     intakeNoFiles:
       lang === "ru" ? "Добавьте хотя бы один документ." : "Fügen Sie mindestens ein Dokument hinzu.",
     intakeTooLarge: (name: string) =>
@@ -1278,6 +1287,21 @@ function StaffDocumentsPage({
   const [intakeUploadBusy, setIntakeUploadBusy] = useState(false);
   const [intakeUploadError, setIntakeUploadError] = useState("");
   const [intakeDragActive, setIntakeDragActive] = useState(false);
+  const [intakeScanBusy, setIntakeScanBusy] = useState(false);
+  const [scanBridgeReady, setScanBridgeReady] = useState(false);
+
+  // Ask the local GMED Scan bridge only while the intake dialog is open,
+  // so staff without the agent never get loopback requests.
+  useEffect(() => {
+    if (!intakeUploadOpen) return;
+    let cancelled = false;
+    void fetchScanBridgeStatus().then((status) => {
+      if (!cancelled) setScanBridgeReady(Boolean(status?.scanner));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [intakeUploadOpen]);
 
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateImportOpen, setTemplateImportOpen] = useState(false);
@@ -2380,6 +2404,24 @@ function StaffDocumentsPage({
       });
       return [...current, ...additions];
     });
+  }
+
+  async function handleIntakeScan() {
+    if (intakeScanBusy || intakeUploadBusy) return;
+    setIntakeScanBusy(true);
+    setIntakeUploadError("");
+    try {
+      const status = await fetchScanBridgeStatus();
+      setScanBridgeReady(Boolean(status?.scanner));
+      if (!status) throw new ScanBridgeError("unreachable", "");
+      if (!status.scanner) throw new ScanBridgeError("no_scanner", "");
+      if (status.busy) throw new ScanBridgeError("busy", "");
+      addIntakeUploadFiles([await scanViaBridge()]);
+    } catch (scanError) {
+      setIntakeUploadError(scanBridgeErrorMessage(scanError, lang));
+    } finally {
+      setIntakeScanBusy(false);
+    }
   }
 
   function handleIntakeDrop(event: DragEvent<HTMLDivElement>) {
@@ -5051,7 +5093,7 @@ function StaffDocumentsPage({
         <Dialog
           open={intakeUploadOpen}
           onOpenChange={(open) => {
-            if (intakeUploadBusy) return;
+            if (intakeUploadBusy || intakeScanBusy) return;
             setIntakeUploadOpen(open);
             if (!open) {
               setIntakeDragActive(false);
@@ -5138,9 +5180,25 @@ function StaffDocumentsPage({
                   event.target.value = "";
                 }}
               />
-              <Button type="button" variant="outline" size="sm" className="mt-3" disabled={intakeUploadBusy} onClick={() => intakeFileInput.current?.click()}>
-                {metaText.intakeBrowse}
-              </Button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <Button type="button" variant="outline" size="sm" disabled={intakeUploadBusy} onClick={() => intakeFileInput.current?.click()}>
+                  {metaText.intakeBrowse}
+                </Button>
+                <Button
+                  type="button"
+                  variant={scanBridgeReady ? "default" : "outline"}
+                  size="sm"
+                  disabled={intakeUploadBusy || intakeScanBusy}
+                  onClick={() => void handleIntakeScan()}
+                >
+                  {intakeScanBusy ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <ScanLine className="size-3.5" />
+                  )}
+                  {intakeScanBusy ? metaText.intakeScanning : metaText.intakeScan}
+                </Button>
+              </div>
             </div>
 
             {intakeUploadItems.length > 0 ? (
