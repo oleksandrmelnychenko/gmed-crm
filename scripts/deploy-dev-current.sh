@@ -475,6 +475,14 @@ if [[ "$backend_healthy" -ne 1 ]]; then
 fi
 
 compose "$REPO_DIR" up -d --no-build --remove-orphans
+# The Caddyfile is a single-file bind mount: a rewritten file stays invisible
+# to the running container. Recreate Caddy when the served file differs.
+repo_caddyfile_sum="$(sha256sum "$REPO_DIR/Caddyfile" | cut -d" " -f1)"
+served_caddyfile_sum="$(compose "$REPO_DIR" exec -T caddy sha256sum /etc/caddy/Caddyfile 2>/dev/null | cut -d" " -f1 || true)"
+if [[ -n "$repo_caddyfile_sum" && "$repo_caddyfile_sum" != "$served_caddyfile_sum" ]]; then
+  echo "Caddyfile changed: recreating caddy."
+  compose "$REPO_DIR" up -d --no-build --no-deps --force-recreate caddy
+fi
 
 healthy=0
 for _attempt in $(seq 1 30); do

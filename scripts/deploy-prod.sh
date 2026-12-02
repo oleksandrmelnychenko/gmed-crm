@@ -796,6 +796,16 @@ fi
 # Bring (or keep) services up only after any first-deploy sanitization. No
 # --build: production pulls cosign-verified images and never builds locally.
 compose_up_or_diagnose
+# Caddy reads the Caddyfile through a single-file bind mount: `git reset`
+# writes a new file, the running container keeps the old one (and Compose
+# does not recreate it). Recreate Caddy when the served file differs, so a
+# changed CSP or route reaches production.
+repo_caddyfile_sum="$(sha256sum "$REPO_DIR/Caddyfile" | cut -d" " -f1)"
+served_caddyfile_sum="$("${compose_cmd[@]}" exec -T caddy sha256sum /etc/caddy/Caddyfile 2>/dev/null | cut -d" " -f1 || true)"
+if [[ -n "$repo_caddyfile_sum" && "$repo_caddyfile_sum" != "$served_caddyfile_sum" ]]; then
+  echo "Caddyfile changed: recreating caddy."
+  "${compose_cmd[@]}" up -d --no-deps --force-recreate caddy
+fi
 wait_for_compose_service_healthy backend
 wait_for_compose_service_healthy invoice-parser
 wait_for_compose_service_healthy machine-translation
