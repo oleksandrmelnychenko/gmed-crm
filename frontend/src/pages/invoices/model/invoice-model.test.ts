@@ -8,6 +8,9 @@ import {
   invoiceLineQuantityAvailable,
   invoiceLineSelectionPayload,
   isInvoiceSelectionValid,
+  interimServiceRest,
+  interimServiceSplits,
+  isInterimServiceQuantityValid,
   isOverageOnlyInvoice,
   isQuoteAvailableForInvoice,
   isClosingFinalPossible,
@@ -436,6 +439,28 @@ describe("quotes available for invoicing", () => {
     // Not for an advance, and not beside an issued final invoice.
     expect(isQuoteAvailableForInvoice({ ...billed, delivered_services_outside_quote: [extra] }, "advance")).toBe(false);
     expect(isQuoteAvailableForInvoice({ ...billed, active_invoice_types: ["final"], delivered_services_outside_quote: [extra] }, "interim")).toBe(false);
+  });
+
+  it("bills part of a basket service on an interim and splits off the rest (owner 2026-12-03)", () => {
+    const hours = { order_leistung_id: "hours", quantity: "5", unit_price: "71.40", vat_rate: "19", is_cost_passthrough: false } as never;
+    const outlay = { order_leistung_id: "outlay", quantity: "1", unit_price: "95.40", vat_rate: "0", is_cost_passthrough: true } as never;
+    expect(isInterimServiceQuantityValid(hours, 2)).toBe(true);
+    expect(isInterimServiceQuantityValid(hours, 5)).toBe(true);
+    expect(isInterimServiceQuantityValid(hours, 5.5)).toBe(false);
+    expect(isInterimServiceQuantityValid(hours, -1)).toBe(false);
+    // A Kostenübernahme is billed at its amount, never in parts.
+    expect(isInterimServiceQuantityValid(outlay, 0.5)).toBe(false);
+    expect(isInterimServiceQuantityValid(outlay, 1)).toBe(true);
+    expect(interimServiceRest(hours, 2)).toBe(3);
+    expect(interimServiceRest(hours, 5)).toBe(0);
+    expect(interimServiceRest(hours, 0)).toBe(0);
+    const form = { ...blankCreateForm(""), invoiceType: "interim" as const, selectedLineIndexes: [], orderServiceQuantities: { hours: "2", outlay: "1" } };
+    expect(isInvoiceSelectionValid([], form, [hours, outlay])).toBe(true);
+    expect(interimServiceSplits(form, [hours, outlay])).toEqual([{ orderLeistungId: "hours", quantity: "2", remainder: "open" }]);
+    expect(interimServiceSplits({ ...form, orderServiceRemainders: { hours: "not_billable" } }, [hours, outlay]))
+      .toEqual([{ orderLeistungId: "hours", quantity: "2", remainder: "not_billable" }]);
+    // A final invoice splits nothing.
+    expect(interimServiceSplits({ ...form, invoiceType: "final" }, [hours, outlay])).toEqual([]);
   });
 
   it("names the unreleased draft that reserves the positions (owner 2026-11-28)", () => {

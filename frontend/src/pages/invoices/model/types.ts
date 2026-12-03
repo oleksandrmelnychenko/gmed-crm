@@ -740,7 +740,12 @@ export type CreateForm = {
   orderServiceQuantities?: Record<string, string>;
   /** Final invoice: remarks printed on the services outside the quote, by order service id. */
   orderServiceComments?: Record<string, string>;
+  /** Interim: what happens to the rest of a service billed in part, by order service id (owner 2026-12-03). */
+  orderServiceRemainders?: Record<string, InterimServiceRemainder>;
 };
+
+/** The rest of a service an interim bills in part: stays open, or recorded as not billed. */
+export type InterimServiceRemainder = "open" | "not_billable";
 
 export type StatusForm = {
   status: InvoiceStatus;

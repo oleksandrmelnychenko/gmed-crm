@@ -108,6 +108,7 @@ import { PdfPreview } from "@/components/pdf-pages-preview";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { openDocumentPreview, pdfPreviewBlob } from "@/pages/documents/data/document-api";
 import { describeCashMovement } from "@/pages/company-finance/table-model";
+import { splitOrderBasketItem } from "@/pages/orders/data/order-basket-api";
 import { seedTaxProfileNameByText, seedTaxProfileText } from "@/lib/tax-profile-labels";
 import { InvoiceImportSheet } from "./ui/invoice-import-sheet";
 import { IncomingInvoices } from "./ui/incoming-invoices";
@@ -236,6 +237,7 @@ import {
   invoiceLineSelectionPayload,
   isOverageOnlyInvoice,
   isClosingFinalPossible,
+  interimServiceSplits,
   isInvoiceSelectionValid,
   formatCurrency,
   formatDate,
@@ -2205,6 +2207,11 @@ function useStaffInvoicesPageContent() {
       // A period staff entered is sent as entered; left empty, the server
       // computes it (verify2-A S2-4).
       const documentTerms = createDocumentTermsPayload(createForm);
+      // An interim billing part of a basket item splits it first: the rest
+      // stays in the basket, open or recorded as not billed (owner 2026-12-03).
+      for (const split of interimServiceSplits(createForm, deliveredServices)) {
+        await splitOrderBasketItem(selectedCreateQuote.order_id, split.orderLeistungId, split.quantity, split.remainder);
+      }
       const created = await createInvoice(createForm.quoteId, prepaymentAdvance
         ? {
             invoice_type: "advance",

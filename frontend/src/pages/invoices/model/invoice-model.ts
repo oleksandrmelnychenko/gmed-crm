@@ -468,6 +468,41 @@ export function lineBlockedText(line: InvoiceLineItem, invoiceType: InvoiceType,
   return null;
 }
 
+/**
+ * An interim bills a service outside the estimate from 0 up to what was
+ * delivered; a Kostenübernahme only whole (it is never split).
+ */
+export function isInterimServiceQuantityValid(extra: DeliveredOrderService, quantity: number) {
+  if (!Number.isFinite(quantity) || quantity < 0) return false;
+  const delivered = Number(extra.quantity);
+  if (extra.is_cost_passthrough) return quantity === 0 || quantity === delivered;
+  return Math.round(quantity * 100) <= Math.round(delivered * 100);
+}
+
+/** What stays of the service when the interim bills `quantity` of it; 0 for none. */
+export function interimServiceRest(extra: DeliveredOrderService, quantity: number) {
+  if (extra.is_cost_passthrough || !(quantity > 0) || !isInterimServiceQuantityValid(extra, quantity)) return 0;
+  const rest = (Math.round(Number(extra.quantity) * 10000) - Math.round(quantity * 10000)) / 10000;
+  return rest > 0 ? rest : 0;
+}
+
+/**
+ * The basket splits an interim makes before it is created: the item keeps the
+ * billed part, the rest becomes an item of its own (open by default).
+ */
+export function interimServiceSplits(form: CreateForm, extras: DeliveredOrderService[] = []) {
+  if (form.invoiceType !== "interim") return [];
+  return extras.flatMap((extra) => {
+    const quantity = finalServiceQuantity(form, extra.order_leistung_id);
+    if (!(interimServiceRest(extra, quantity) > 0)) return [];
+    return [{
+      orderLeistungId: extra.order_leistung_id,
+      quantity: String(quantity),
+      remainder: form.orderServiceRemainders?.[extra.order_leistung_id] ?? "open",
+    }];
+  });
+}
+
 export function isInvoiceSelectionValid(lines: InvoiceLineItem[], form: CreateForm, extras: DeliveredOrderService[] = []) {
   if (form.invoiceType === "final") return isFinalSelectionValid(lines, form, extras);
   const selected = new Set(form.selectedLineIndexes);
@@ -475,8 +510,8 @@ export function isInvoiceSelectionValid(lines: InvoiceLineItem[], form: CreateFo
   const extraQuantities = form.invoiceType === "interim"
     ? extras.map((extra) => ({ extra, quantity: finalServiceQuantity(form, extra.order_leistung_id) }))
     : [];
-  // Whole or not at all: a part would leave the rest unbillable (server `interim_order_service_whole`).
-  if (extraQuantities.some(({ extra, quantity }) => !Number.isFinite(quantity) || (quantity !== 0 && quantity !== Number(extra.quantity)))) return false;
+  // A part splits the item first, so its rest stays in the basket (owner 2026-12-03).
+  if (extraQuantities.some(({ extra, quantity }) => !isInterimServiceQuantityValid(extra, quantity))) return false;
   const billsExtras = extraQuantities.some(({ quantity }) => quantity > 0);
   if ((!selected.size && !billsExtras) || selected.size !== form.selectedLineIndexes.length) return false;
   for (const index of selected) {
