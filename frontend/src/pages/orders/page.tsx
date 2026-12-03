@@ -344,7 +344,7 @@ import {
   OrderPatientInvoicesPanel,
   OrderQuotesEmbeddedPanel,
 } from "./ui/order-commercial-panels";
-import { OrderBasketPanel } from "./ui/order-basket-panel";
+import { OrderBasketPanel, type BasketOutlayDraft } from "./ui/order-basket-panel";
 import { OrderFullEconomicsCard } from "./ui/order-full-economics-card";
 import { OrderFollowupSubNav } from "./ui/order-followup-subnav";
 import { OrderExistingPatientDocuments } from "./ui/order-existing-patient-documents";
@@ -1468,6 +1468,8 @@ function useOrdersPageContent() {
     setOrdersPageField("leistungError", nextValue);
   const setExternalInvoiceOpen = (nextValue: SetStateAction<boolean>) =>
     setOrdersPageField("externalInvoiceOpen", nextValue);
+  const [basketOutlayDraft, setBasketOutlayDraft] = useState<BasketOutlayDraft | null>(null);
+  const clearBasketOutlayDraft = useCallback(() => setBasketOutlayDraft(null), []);
   const setExternalInvoiceForm = (
     nextValue: SetStateAction<ExternalInvoiceFormState>,
   ) => setOrdersPageField("externalInvoiceForm", nextValue);
@@ -3223,6 +3225,20 @@ function useOrdersPageContent() {
   // The steps of a completed or cancelled order are locked on the server.
   const orderStepsLocked =
     orderDetail?.status === "completed" || orderDetail?.status === "cancelled";
+  const basketEditable =
+    !orderStepsLocked &&
+    (user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing");
+
+  // A supplier invoice GMED paid is a Kostenübernahme: it continues in the basket,
+  // which files the supplier invoice itself and puts the amount 1:1 on the patient invoice.
+  function moveExternalInvoiceToBasket() {
+    const provider = providers.find((candidate) => candidate.id === externalInvoiceForm.providerId);
+    const number = externalInvoiceForm.externalInvoiceNumber.trim();
+    const description = [provider?.name, number ? `Nr. ${number}` : ""].filter(Boolean).join(", ");
+    resetExternalInvoiceDialog(false);
+    setBasketOutlayDraft({ key: Date.now(), description, amount: externalInvoiceForm.amountGross.trim() });
+    syncQuery({ section: "commercial", sub: "basket" });
+  }
 
   async function handleSavePlanningPreparation() {
     if (!selectedOrderId || planningBusy || !planningDirty) return;
@@ -5647,13 +5663,12 @@ function useOrdersPageContent() {
                     currency={orderDetail.currency || "EUR"}
                     lang={lang}
                     currentUserId={user?.id ?? null}
-                    canEdit={
-                      !orderStepsLocked &&
-                      (user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing")
-                    }
+                    canEdit={basketEditable}
                     billingView={user?.role === "ceo" || user?.role === "billing"}
                     reloadNonce={reloadNonce}
                     onChanged={() => setReloadNonce((current) => current + 1)}
+                    outlayDraft={basketOutlayDraft}
+                    onOutlayDraftUsed={clearBasketOutlayDraft}
                   />
                 ) : null}
 
@@ -7300,12 +7315,16 @@ function useOrdersPageContent() {
                       id="order-external-invoice-paidBy"
                       value={externalInvoiceForm.paidBy}
                       disabled={externalInvoiceForm.status !== "paid"}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        if (event.target.value === "agency") {
+                          moveExternalInvoiceToBasket();
+                          return;
+                        }
                         setExternalInvoiceForm((current) => ({
                           ...current,
                           paidBy: event.target.value as ExternalInvoicePaidBy,
-                        }))
-                      }
+                        }));
+                      }}
                       className={selectClassName}
                     >
                       <option value="unpaid">
@@ -7314,6 +7333,7 @@ function useOrdersPageContent() {
                       <option value="patient">
                         {lang === "de" ? "Patient" : "Пациент"}
                       </option>
+                      {basketEditable ? <option value="agency">GMED</option> : null}
                     </NativeComboboxSelect>
                   </Field>
                   <label className="flex items-center gap-3 rounded-lg border border-border px-3 py-2 text-sm text-foreground md:col-span-2">

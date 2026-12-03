@@ -67,6 +67,9 @@ function errorText(reason: unknown, fallback: string) {
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }
 
+/** A supplier invoice GMED paid, handed over from «Счета клиник и партнёров». */
+export type BasketOutlayDraft = { key: number; description: string; amount: string };
+
 /** The «Корзина» sub-tab of the order's commercial section. */
 export function OrderBasketPanel({
   orderId,
@@ -78,6 +81,8 @@ export function OrderBasketPanel({
   billingView,
   reloadNonce,
   onChanged,
+  outlayDraft,
+  onOutlayDraftUsed,
 }: {
   orderId: string;
   patientId: string | null;
@@ -90,6 +95,8 @@ export function OrderBasketPanel({
   billingView: boolean;
   reloadNonce?: number;
   onChanged?: () => void;
+  outlayDraft?: BasketOutlayDraft | null;
+  onOutlayDraftUsed?: () => void;
 }) {
   const de = lang === "de";
   const tx: Tx = (ru, german) => (de ? german : ru);
@@ -98,6 +105,7 @@ export function OrderBasketPanel({
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [dialog, setDialog] = useState<"service" | "outlay" | null>(null);
+  const [draft, setDraft] = useState<BasketOutlayDraft | null>(null);
   const [editing, setEditing] = useState<BasketItem | null>(null);
   const [removing, setRemoving] = useState<BasketItem | null>(null);
   const [view, setView] = useState<"invoice" | "table">(billingView ? "invoice" : "table");
@@ -121,6 +129,13 @@ export function OrderBasketPanel({
       active = false;
     };
   }, [orderId, revision, reloadNonce, lang]);
+
+  useEffect(() => {
+    if (!outlayDraft || !basket || !canEdit) return;
+    setDraft(outlayDraft);
+    setDialog("outlay");
+    onOutlayDraftUsed?.();
+  }, [outlayDraft, basket, canEdit, onOutlayDraftUsed]);
 
   const reload = useCallback(() => {
     if (onChanged) onChanged();
@@ -211,13 +226,17 @@ export function OrderBasketPanel({
         <BasketItemDialog
           mode={dialog}
           item={null}
+          draft={dialog === "outlay" ? draft : null}
           basket={basket}
           orderId={orderId}
           patientId={patientId}
           currentUserId={currentUserId}
           tx={tx}
           de={de}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            setDraft(null);
+          }}
           onSaved={reload}
         />
       ) : null}
@@ -787,6 +806,7 @@ function RemoveBasketItemDialog({ item, orderId, tx, onClose, onRemoved }: {
 function BasketItemDialog({
   mode,
   item,
+  draft = null,
   basket,
   orderId,
   patientId,
@@ -798,6 +818,7 @@ function BasketItemDialog({
 }: {
   mode: "service" | "outlay";
   item: BasketItem | null;
+  draft?: BasketOutlayDraft | null;
   basket: OrderBasket;
   orderId: string;
   patientId: string | null;
@@ -827,8 +848,8 @@ function BasketItemDialog({
   const [performer, setPerformer] = useState(item?.performed_by ?? currentUserId ?? "");
   const [billable, setBillable] = useState(item?.patient_billable ?? true);
   const [reason, setReason] = useState(item?.not_billable_reason ?? "");
-  const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : "");
-  const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : "");
+  const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : draft?.description ?? "");
+  const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : draft?.amount ?? "");
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
