@@ -62,17 +62,24 @@ const NOTE_MAX_CHARS: usize = 300;
 /// Error code: an active invoice already bills the item.
 pub(crate) const BASKET_ITEM_INVOICED: &str = "basket_item_invoiced";
 
-/// The service is on an active (not cancelled) invoice, draft included.
+/// The service is on an active settlement invoice, draft included: the rule
+/// invoices bill by (`final_delivery`). An advance asks for money ahead and
+/// bills no delivery, an invoice credited in full gives the service back, so
+/// neither keeps it out of the basket or out of Billing's queue.
 pub(crate) const LINE_BILLED_SQL: &str = r#"(
     EXISTS (
         SELECT 1 FROM invoice_order_line_allocations allocation
         JOIN invoices invoice ON invoice.id = allocation.invoice_id
         WHERE allocation.order_leistung_id = line.id
           AND invoice.status <> 'cancelled'
+          AND invoice.invoice_type <> 'advance'
+          AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
     ) OR EXISTS (
         SELECT 1 FROM invoices invoice
         WHERE invoice.order_id = line.order_id
           AND invoice.status <> 'cancelled'
+          AND invoice.invoice_type <> 'advance'
+          AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
           AND invoice.line_items @> jsonb_build_array(
               jsonb_build_object('source_order_leistung_id', line.id::text))
     )
@@ -126,9 +133,10 @@ pub(super) struct CreateBasketItemRequest {
     patient_billable: Option<bool>,
     #[serde(default)]
     not_billable_reason: Option<String>,
-    /// Staff member who performed the work; default the author.
-    #[serde(default)]
-    performed_by: Option<Uuid>,
+    /// Staff member who performed the work; default the author, explicit
+    /// `null` records none.
+    #[serde(default, deserialize_with = "double_option")]
+    performed_by: Option<Option<Uuid>>,
 }
 
 #[derive(Deserialize)]
@@ -157,8 +165,9 @@ pub(super) struct UpdateBasketItemRequest {
     patient_billable: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
     not_billable_reason: Option<Option<String>>,
-    #[serde(default)]
-    performed_by: Option<Uuid>,
+    /// Explicit `null` removes the performer.
+    #[serde(default, deserialize_with = "double_option")]
+    performed_by: Option<Option<Uuid>>,
 }
 
 #[derive(Deserialize)]
@@ -702,19 +711,30 @@ async fn writable_order(
     ))
 }
 
-/// The basket item a client request id already added (idempotency).
+/// The basket item a client request id already added (idempotency), as the
+/// first answer gave it: the item and the supplier invoice of an outlay.
 async fn existing_request(
     state: &AppState,
     order_id: Uuid,
     reference: &str,
-) -> Result<Option<Uuid>, axum::response::Response> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM order_leistungen WHERE order_id = $1 AND client_reference = $2",
+) -> Result<Option<Value>, axum::response::Response> {
+    sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        r#"SELECT line.id,
+                  (SELECT external.id FROM external_invoices external
+                    WHERE external.order_leistung_id = line.id AND external.status <> 'cancelled'
+                    ORDER BY external.created_at LIMIT 1)
+           FROM order_leistungen line
+           WHERE line.order_id = $1 AND line.client_reference = $2"#,
     )
     .bind(order_id)
     .bind(reference)
     .fetch_optional(&state.db)
     .await
+    .map(|found| {
+        found.map(|(id, external_invoice_id)| {
+            json!({ "id": id, "external_invoice_id": external_invoice_id, "duplicate": true })
+        })
+    })
     .map_err(|error| failed(error, "check basket request id"))
 }
 
@@ -845,10 +865,7 @@ pub(super) async fn create_basket_item(
     let reference = body.request_id.map(|id| format!("basket:{id}"));
     if let Some(reference) = reference.as_deref() {
         match existing_request(&state, order_id, reference).await {
-            Ok(Some(id)) => {
-                return (StatusCode::OK, Json(json!({ "id": id, "duplicate": true })))
-                    .into_response();
-            }
+            Ok(Some(existing)) => return (StatusCode::OK, Json(existing)).into_response(),
             Ok(None) => {}
             Err(response) => return response,
         }
@@ -884,9 +901,12 @@ pub(super) async fn create_basket_item(
     {
         return response;
     }
-    let performed_by = body.performed_by.unwrap_or(auth.user_id);
-    if body.performed_by.is_some()
-        && let Err(response) = check_performer(&state, performed_by).await
+    let performed_by = match body.performed_by {
+        None => Some(auth.user_id),
+        Some(chosen) => chosen,
+    };
+    if let Some(Some(chosen)) = body.performed_by
+        && let Err(response) = check_performer(&state, chosen).await
     {
         return response;
     }
@@ -965,14 +985,18 @@ pub(super) async fn create_basket_item(
         Ok(None) => {
             // A concurrent request with the same id won.
             drop(tx);
-            let id = match reference.as_deref() {
+            let existing = match reference.as_deref() {
                 Some(reference) => existing_request(&state, order_id, reference)
                     .await
                     .ok()
                     .flatten(),
                 None => None,
             };
-            return (StatusCode::OK, Json(json!({ "id": id, "duplicate": true }))).into_response();
+            return (
+                StatusCode::OK,
+                Json(existing.unwrap_or_else(|| json!({ "id": null, "duplicate": true }))),
+            )
+                .into_response();
         }
         Err(error) => return failed(error, "insert basket item"),
     };
@@ -1625,13 +1649,15 @@ pub(super) async fn update_basket_item(
         Some(text) => text.to_string(),
     };
     let performed_by = match body.performed_by {
-        Some(user_id) if Some(user_id) != current.performed_by => {
+        None => current.performed_by,
+        Some(None) => None,
+        Some(Some(user_id)) if Some(user_id) != current.performed_by => {
             if let Err(response) = check_performer(&state, user_id).await {
                 return response;
             }
             Some(user_id)
         }
-        _ => current.performed_by,
+        Some(Some(user_id)) => Some(user_id),
     };
     let patient_billable = body.patient_billable.unwrap_or(current.patient_billable);
     let not_billable_reason = if patient_billable {

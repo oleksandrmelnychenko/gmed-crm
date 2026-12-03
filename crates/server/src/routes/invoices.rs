@@ -10065,13 +10065,30 @@ async fn create_patient_billing_invoice(
         );
     }
 
+    let external_ids = body
+        .external_invoice_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let concierge_ids = body
+        .concierge_service_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let mut extra_service_ids = Vec::new();
     let mut snapshot = if let Some(context) = quote_context.as_ref() {
         // An interim of delivered services outside the estimate only, as the
         // quote route takes it (QA3 C S3-13): the order basket bills its
-        // items this way (client requirement 2026-12-01).
+        // items this way (client requirement 2026-12-01), also a concierge
+        // service or a paid receipt alone.
         let only_extra_services = invoice_type == "interim"
-            && !body.order_services.is_empty()
+            && (!body.order_services.is_empty()
+                || !concierge_ids.is_empty()
+                || !external_ids.is_empty())
             && body
                 .line_items
                 .as_ref()
@@ -10124,20 +10141,6 @@ async fn create_patient_billing_invoice(
         }
     };
 
-    let external_ids = body
-        .external_invoice_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let concierge_ids = body
-        .concierge_service_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
     // A final invoice after interim invoices billed every estimate line
     // closes the order with one informational line at 0,00 € (QA2 D S2-2).
     if invoice_type == "final"

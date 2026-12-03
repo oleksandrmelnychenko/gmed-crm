@@ -447,6 +447,16 @@ async fn a_service_over_a_period_is_in_the_basket_with_its_note_performer_and_su
     assert_eq!(hours["service_date"], days_ago(3));
     assert_eq!(money(&hours["quantity"]), dec("4.5"));
     assert_eq!(hours["performed_by"], case.manager_id.to_string());
+
+    // «—» in the dialog removes the performer and nothing else.
+    let (status, body) = case
+        .patch(&case.manager, hours_id, json!({ "performed_by": null }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let basket = case.basket(&case.manager).await;
+    let hours = item(&basket, hours_id);
+    assert!(hours["performed_by"].is_null(), "{hours:?}");
+    assert_eq!(money(&hours["quantity"]), dec("4.5"));
 }
 
 #[tokio::test]
@@ -457,6 +467,7 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
     case.sign().await;
     let document_id = case.seed_document("Apotheke Rechnung 4711.pdf").await;
     let outlay = json!({
+        "request_id": Uuid::new_v4(),
         "kind": "kostenuebernahme",
         "description": "Apotheke am Markt, Rechnung 4711",
         "amount_gross": "123,45",
@@ -472,10 +483,18 @@ async fn a_kostenuebernahme_files_its_supplier_invoice_and_keeps_the_signature()
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
     assert_eq!(body["error"], "outlay_kind_required");
 
-    let (status, created) = case.add(&case.billing, outlay).await;
+    let (status, created) = case.add(&case.billing, outlay.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created:?}");
     let outlay_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
     assert_eq!(created["signature_reset"], false);
+    // A repeated request (the first answer was lost) names the same supplier
+    // invoice, so GMED's payment can still be recorded.
+    let (status, again) = case.add(&case.billing, outlay).await;
+    assert_eq!(status, StatusCode::OK, "{again:?}");
+    assert_eq!(again["duplicate"], true);
+    assert_eq!(again["id"], created["id"]);
+    assert!(created["external_invoice_id"].is_string(), "{created:?}");
+    assert_eq!(again["external_invoice_id"], created["external_invoice_id"]);
     assert!(case.signed().await, "a delivered fact keeps the signature");
 
     let line: (
@@ -1517,4 +1536,161 @@ async fn the_basket_billing_queue_lists_orders_with_unbilled_items() {
     assert_eq!(rows.len(), 1, "{after:?}");
     assert_eq!(rows[0]["open_items"], 1, "{after:?}");
     assert_eq!(money(&rows[0]["total_gross"]), dec("95.40"), "{after:?}");
+}
+
+/// The basket lists the order's ready concierge services next to the
+/// delivered ones; Billing bills one alone on an interim, without an estimate
+/// line or a delivered service (review 2026-12-03: the request was refused
+/// with «At least one invoice line must be selected»).
+#[tokio::test]
+async fn an_interim_bills_a_concierge_service_of_the_basket_alone() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let service_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO concierge_services (
+               patient_id, order_id, service_kind, title, status, billing_status,
+               currency, quantity, unit_price, starts_at, completed_at, created_by
+           ) VALUES (
+               $1, $2, 'transfer', 'Transfer Flughafen', 'completed', 'ready',
+               'EUR', 1, 120, now() - interval '1 day', now(), $3
+           )
+           RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(case.order_id)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let basket = case.basket(&case.billing).await;
+    let listed = item(&basket, service_id);
+    assert_eq!(listed["source"], "concierge_service", "{listed:?}");
+    assert_eq!(listed["on_invoice"], false, "{listed:?}");
+
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [],
+            "concierge_service_ids": [service_id],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let lines = invoice["line_items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{invoice:?}");
+    assert_eq!(lines[0]["description"], "Transfer Flughafen", "{invoice:?}");
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(item(&basket, service_id)["on_invoice"], true);
+
+    // Nothing chosen at all is still refused.
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+}
+
+/// An advance asks for money ahead and bills no delivery: the estimate
+/// service it names stays open in the basket and in Billing's queue once it
+/// is delivered, like in «Счета» (review 2026-12-03: the basket showed it as
+/// «В счёте» and the queue left the order out).
+#[tokio::test]
+async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (status, advance) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{}/invoices", case.quote_id),
+        &case.billing,
+        Some(json!({
+            "invoice_type": "advance",
+            "advance_basis": "positions",
+            "line_items": [{ "line_index": 0, "quantity": 4 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{advance:?}");
+    assert_eq!(
+        advance["line_items"][0]["source_order_leistung_id"],
+        case.planned_id.to_string(),
+        "{advance:?}"
+    );
+    sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'approved', delivered_at = now(), approved_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    let basket = case.basket(&case.billing).await;
+    let hours = item(&basket, case.planned_id);
+    assert_eq!(hours["on_invoice"], false, "{hours:?}");
+    assert_eq!(hours["editable"], true, "{hours:?}");
+    let queue_path = format!(
+        "/api/v1/basket-billing-queue?patient_id={}",
+        case.patient_id
+    );
+    let (status, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{queue:?}");
+    let rows = queue["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{queue:?}");
+    assert_eq!(rows[0]["open_items"], 1, "{queue:?}");
+    // The note for the invoice is still free to set.
+    let (status, body) = case
+        .patch(
+            &case.billing,
+            case.planned_id,
+            json!({ "invoice_note": "Begleitung am Aufnahmetag" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    // An interim (draft included) takes it out of both.
+    let (status, interim) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [{ "line_index": 0, "quantity": 4 }],
+            "external_invoice_ids": [],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{interim:?}");
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(item(&basket, case.planned_id)["on_invoice"], true);
+    let (_, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
+    assert_eq!(queue["items"].as_array().unwrap().len(), 0, "{queue:?}");
 }

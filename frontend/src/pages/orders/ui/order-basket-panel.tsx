@@ -863,7 +863,8 @@ function BasketItemDialog({
   const [from, setFrom] = useState(item?.service_date ?? (outlay ? "" : today));
   const [to, setTo] = useState(item?.service_date_to ?? "");
   const [note, setNote] = useState(item?.invoice_note ?? "");
-  const [performer, setPerformer] = useState(item?.performed_by ?? currentUserId ?? "");
+  // A new item defaults to the author; an item without a performer keeps none.
+  const [performer, setPerformer] = useState(item ? item.performed_by ?? "" : currentUserId ?? "");
   const [billable, setBillable] = useState(item?.patient_billable ?? true);
   const [reason, setReason] = useState(item?.not_billable_reason ?? "");
   const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : draft?.description ?? "");
@@ -935,7 +936,7 @@ function BasketItemDialog({
         invoice_note: note.trim() || null,
         patient_billable: billable,
         not_billable_reason: billable ? null : reason.trim() || null,
-        ...(performer ? { performed_by: performer } : {}),
+        performed_by: performer || null,
       };
       if (!editing) {
         if (outlay) {
@@ -1128,7 +1129,7 @@ function BasketItemDialog({
               </Field>
               {editing ? (
                 <Field htmlFor={ids.discount} label={tx("Скидка, %", "Rabatt, %")}>
-                  <Input id={ids.discount} className={NUMBER} inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} />
+                  <Input id={ids.discount} className={NUMBER} inputMode="decimal" value={discount} disabled={item.quoted} onChange={(event) => setDiscount(event.target.value)} />
                 </Field>
               ) : null}
             </>
