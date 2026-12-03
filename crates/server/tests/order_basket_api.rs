@@ -1694,3 +1694,255 @@ async fn an_advance_leaves_the_delivered_estimate_service_open_in_the_basket() {
     let (_, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
     assert_eq!(queue["items"].as_array().unwrap().len(), 0, "{queue:?}");
 }
+
+/// A cancelled order settles what was delivered and is billed. Work recorded
+/// as «Erfasst, nicht berechnen» accrued like billable work and went onto the
+/// settlement invoice, whose release then failed on the constraint that such
+/// work is never invoiced.
+#[tokio::test]
+async fn a_cancelled_order_settles_without_the_work_recorded_as_not_billed() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let organisation = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(2),
+            }),
+        )
+        .await;
+    let internal = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.interpreter_hours,
+                "quantity": 1,
+                "unit_price": "80,00",
+                "service_date": days_ago(1),
+                "patient_billable": false,
+                "not_billable_reason": "in der Organisation enthalten",
+            }),
+        )
+        .await;
+    let basket = case.basket(&case.billing).await;
+    let organisation_gross = money(&item(&basket, organisation)["gross"]);
+    assert!(organisation_gross > Decimal::ZERO, "{basket:?}");
+
+    let (status, cancelled) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/status", case.order_id),
+        &case.ceo,
+        Some(json!({ "status": "cancelled", "reason": "Patient reist ab" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled:?}");
+
+    let settlement_path = format!("/api/v1/orders/{}/termination-settlement", case.order_id);
+    let (status, settlement) = call(&case.ctx.app, "GET", &settlement_path, &case.ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{settlement:?}");
+    assert_eq!(
+        money(&settlement["current"]["accrued_gross"]),
+        organisation_gross,
+        "{settlement:?}"
+    );
+    assert!(
+        !settlement.to_string().contains(&internal.to_string()),
+        "{settlement:?}"
+    );
+
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("{settlement_path}/final-invoice"),
+        &case.ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    assert_eq!(money(&invoice["total_gross"]), organisation_gross);
+    assert!(
+        !invoice["line_items"]
+            .to_string()
+            .contains(&internal.to_string()),
+        "{invoice:?}"
+    );
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!(
+            "/api/v1/invoices/{}/status",
+            invoice["id"].as_str().unwrap()
+        ),
+        &case.ceo,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    let statuses: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, status FROM order_leistungen WHERE id = ANY($1) ORDER BY created_at",
+    )
+    .bind(vec![organisation, internal])
+    .fetch_all(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        statuses,
+        vec![
+            (organisation, "invoiced".to_string()),
+            (internal, "delivered".to_string())
+        ]
+    );
+}
+
+/// The day of a service over a period is changed in the order services too:
+/// a day after the period's last day was a server error (period constraint).
+#[tokio::test]
+async fn the_day_of_a_period_item_cannot_pass_its_last_day() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let organisation = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(5),
+                "service_date_to": days_ago(2),
+            }),
+        )
+        .await;
+    let path = format!(
+        "/api/v1/orders/{}/leistungen/{organisation}/service-date",
+        case.order_id
+    );
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.manager,
+        Some(json!({ "service_date": days_ago(1) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    assert_eq!(refused["error"], "service_date_after_period");
+    let (status, moved) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.manager,
+        Some(json!({ "service_date": days_ago(3) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved:?}");
+    let basket = case.basket(&case.manager).await;
+    let organisation = item(&basket, organisation);
+    assert_eq!(organisation["service_date"], days_ago(3));
+    assert_eq!(organisation["service_date_to"], days_ago(2));
+}
+
+/// A Kostenübernahme goes only through the basket, which cancels the supplier
+/// invoice it filed: cancelled in the order services, that invoice stayed
+/// active and came back as a cost to re-bill.
+#[tokio::test]
+async fn a_basket_kostenuebernahme_is_cancelled_only_in_the_basket() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let outlay = case
+        .add_ok(
+            &case.billing,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Taxi Rechnung 12",
+                "amount_gross": "60,00",
+                "paid_on": days_ago(1),
+                "outlay_kind": "patient_invoice",
+            }),
+        )
+        .await;
+    async fn supplier_status(pool: &PgPool, outlay: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE order_leistung_id = $1")
+            .bind(outlay)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &format!(
+            "/api/v1/orders/{}/leistungen/{outlay}/cancel",
+            case.order_id
+        ),
+        &case.billing,
+        Some(json!({ "reason": "Irrtum" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "basket_outlay_cancel_in_basket");
+    assert_eq!(supplier_status(&case.ctx.pool, outlay).await, "received");
+    assert!(has_item(&case.basket(&case.billing).await, outlay));
+
+    let (status, removed) = case.delete(&case.billing, outlay).await;
+    assert_eq!(status, StatusCode::OK, "{removed:?}");
+    assert_eq!(supplier_status(&case.ctx.pool, outlay).await, "cancelled");
+    assert!(!has_item(&case.basket(&case.billing).await, outlay));
+}
+
+/// A new estimate version lists what the patient is billed for. Work recorded
+/// as «Erfasst, nicht berechnen» was listed too, while the order total leaves
+/// it out: that estimate could never be accepted.
+#[tokio::test]
+async fn a_new_estimate_leaves_out_work_recorded_as_not_billed() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let internal = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.interpreter_hours,
+                "quantity": 1,
+                "unit_price": "80,00",
+                "service_date": days_ago(1),
+                "patient_billable": false,
+                "not_billable_reason": "in der Organisation enthalten",
+            }),
+        )
+        .await;
+    let (status, quote) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/quotes", case.order_id),
+        &case.ceo,
+        Some(json!({ "notes": "Neue Fassung" })),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {quote:?}");
+    let lines = quote["line_items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{quote:?}");
+    assert_eq!(
+        lines[0]["source_order_leistung_id"],
+        case.planned_id.to_string()
+    );
+    assert!(
+        !quote["line_items"]
+            .to_string()
+            .contains(&internal.to_string())
+    );
+    let order_total: Decimal = sqlx::query_scalar("SELECT order_service_total_gross($1)")
+        .bind(case.order_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap();
+    assert_eq!(money(&quote["total_gross"]), order_total);
+}

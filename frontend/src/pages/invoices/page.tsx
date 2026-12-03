@@ -2202,6 +2202,7 @@ function useStaffInvoicesPageContent() {
     }
     setCreateBusy(true);
     setCreateError(null);
+    let basketSplit = false;
     try {
       const selectedLines = invoiceLineSelectionPayload(createForm);
       // A period staff entered is sent as entered; left empty, the server
@@ -2211,6 +2212,7 @@ function useStaffInvoicesPageContent() {
       // stays in the basket, open or recorded as not billed (owner 2026-12-03).
       for (const split of interimServiceSplits(createForm, deliveredServices)) {
         await splitOrderBasketItem(selectedCreateQuote.order_id, split.orderLeistungId, split.quantity, split.remainder);
+        basketSplit = true;
       }
       const created = await createInvoice(createForm.quoteId, prepaymentAdvance
         ? {
@@ -2243,6 +2245,12 @@ function useStaffInvoicesPageContent() {
       showInvoice(created.id, { create: null });
     } catch (error) {
       setCreateError(invoiceCreationErrorMessage(error, lang, t.common_error));
+      // A split is stored even when the invoice is not: the dialog shows the
+      // basket as it is now (the item at the billed part, the rest apart).
+      if (basketSplit) {
+        clearApiCache();
+        setReloadToken((current) => current + 1);
+      }
     } finally {
       setCreateBusy(false);
     }

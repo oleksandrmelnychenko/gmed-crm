@@ -85,6 +85,10 @@ pub(crate) const LINE_BILLED_SQL: &str = r#"(
     )
 )"#;
 
+/// The supplier invoice of a Kostenübernahme is approved or paid: the item
+/// changes or goes only after that is undone in the incoming invoices.
+const OUTLAY_SUPPLIER_INVOICE_SETTLED: &str = "basket_outlay_supplier_invoice_settled";
+
 fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -1724,8 +1728,9 @@ pub(super) async fn update_basket_item(
             match updated {
                 Ok(result) if result.rows_affected() == 1 => {}
                 Ok(_) => {
-                    return err(
+                    return coded_err(
                         StatusCode::CONFLICT,
+                        OUTLAY_SUPPLIER_INVOICE_SETTLED,
                         "The supplier invoice of this outlay is already approved or paid: change its amount there first",
                     );
                 }
@@ -1879,8 +1884,9 @@ pub(super) async fn delete_basket_item(
         let external_id: Uuid = row.try_get("id").unwrap_or_default();
         let status: String = row.try_get("status").unwrap_or_default();
         if status == "paid" {
-            return err(
+            return coded_err(
                 StatusCode::CONFLICT,
+                OUTLAY_SUPPLIER_INVOICE_SETTLED,
                 "The supplier invoice of this outlay is paid: reverse the payment first",
             );
         }
@@ -1901,8 +1907,9 @@ pub(super) async fn delete_basket_item(
                 .await
         {
             tracing::warn!(error = %error, %external_id, "cancel basket supplier invoice");
-            return err(
+            return coded_err(
                 StatusCode::CONFLICT,
+                OUTLAY_SUPPLIER_INVOICE_SETTLED,
                 "The supplier invoice of this outlay has payments: reverse them first",
             );
         }

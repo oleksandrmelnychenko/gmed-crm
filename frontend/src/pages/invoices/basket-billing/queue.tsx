@@ -111,10 +111,13 @@ export function BasketBillingQueue({
       label: tx("Пациент", "Patient"),
       accessor: (row) => basketQueuePatientLabel(row),
       width: 220,
+      // The row opens the order basket: the patient link must not reach it.
       render: (row) => (
-        <StaffLink className="hover:text-primary hover:underline" to={`/patients/${encodeURIComponent(row.patient_id)}`}>
-          {basketQueuePatientLabel(row)}
-        </StaffLink>
+        <span onClick={(event) => event.stopPropagation()}>
+          <StaffLink className="hover:text-primary hover:underline" to={`/patients/${encodeURIComponent(row.patient_id)}`}>
+            {basketQueuePatientLabel(row)}
+          </StaffLink>
+        </span>
       ),
     },
     {

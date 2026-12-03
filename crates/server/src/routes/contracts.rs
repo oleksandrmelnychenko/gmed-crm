@@ -4724,6 +4724,11 @@ async fn load_order_quote_lines_tx(
            WHERE line.order_id = $1
              AND line.status <> 'cancelled'
              AND ($2 OR line.status <> 'invoiced')
+             -- «Erfasst, nicht berechnen» (order basket): work the patient is
+             -- never billed for is no part of an estimate. The order total
+             -- leaves it out as well, so a quote listing it could not be
+             -- accepted (`quote_outdated`).
+             AND line.patient_billable
            ORDER BY (line.is_cost_passthrough AND line.description = 'Voraussichtliche Auslagen'),
                     line.created_at, line.id
            FOR SHARE OF line"#,

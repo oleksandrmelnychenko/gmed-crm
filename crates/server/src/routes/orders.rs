@@ -13230,6 +13230,7 @@ async fn set_leistung_service_date(
            AND line.source_interpreter_report_id IS NULL
            AND line.source_medical_appointment_id IS NULL
            AND line.source_service_group_id IS NULL
+           AND (line.service_date_to IS NULL OR line.service_date_to >= $3)
            AND NOT EXISTS (
                SELECT 1
                FROM invoice_order_line_allocations allocation
@@ -13249,6 +13250,25 @@ async fn set_leistung_service_date(
             .try_get::<Option<chrono::NaiveDate>, _>("previous_service_date")
             .unwrap_or_default(),
         Ok(None) => {
+            // A service over a period (order basket) keeps its last day: the
+            // first day cannot pass it (it failed on the period constraint).
+            let after_period = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM order_leistungen
+                                WHERE id = $2 AND order_id = $1 AND service_date_to < $3)",
+            )
+            .bind(order_id)
+            .bind(leistung_id)
+            .bind(service_date)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap_or(false);
+            if after_period {
+                return coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "service_date_after_period",
+                    "The day lies after the last day of the service period: change the period in the basket",
+                );
+            }
             return err(
                 StatusCode::CONFLICT,
                 "The service date can be set only for a service delivered by hand that is on no issued invoice",
@@ -13518,7 +13538,9 @@ async fn cancel_leistung(
         }
     };
     let leistung_row = match sqlx::query(
-        "SELECT order_id, status FROM order_leistungen WHERE id = $1",
+        "SELECT order_id, status,
+                (basket_added_at IS NOT NULL AND is_cost_passthrough) AS basket_outlay
+         FROM order_leistungen WHERE id = $1",
     )
     .bind(leistung_id)
     .fetch_optional(&mut *transaction)
@@ -13537,6 +13559,20 @@ async fn cancel_leistung(
     let leistung_status = leistung_row
         .try_get::<String, _>("status")
         .unwrap_or_default();
+    // A Kostenübernahme of the basket filed a supplier invoice: only the
+    // basket removes both together. Cancelled here, the supplier invoice
+    // stayed active and came back as a cost to re-bill.
+    if matches!(leistung_status.as_str(), "delivered" | "approved")
+        && leistung_row
+            .try_get::<bool, _>("basket_outlay")
+            .unwrap_or(false)
+    {
+        return coded_err(
+            StatusCode::CONFLICT,
+            "basket_outlay_cancel_in_basket",
+            "A Kostenübernahme is removed in the order basket, together with its supplier invoice",
+        );
+    }
     let allows_closed_order_credit_reversal =
         leistung_status == "invoiced" && body.issue_credit_note.unwrap_or(false);
     if !allows_closed_order_credit_reversal

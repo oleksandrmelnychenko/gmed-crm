@@ -32,6 +32,13 @@ export const billingUiDe = {
     "Die erbrachten Leistungen übersteigen dieses Angebot ({services_label}). Bitte ein neues Angebot mit den tatsächlichen Mengen erstellen.",
   "api_billing_final_order_service_not_billable":
     "Eine Leistung außerhalb des Angebots ist bereits abgerechnet oder nicht mehr erbracht. Bitte die Daten aktualisieren.",
+  "api_billing_interim_order_service_whole":
+    "Eine Leistung außerhalb des Kostenvoranschlags wird in der Zwischenrechnung mit der ganzen erbrachten Menge berechnet.",
+  "api_billing_order_service_quantity_above_delivered": "Die berechnete Menge übersteigt die erbrachte Menge.",
+  "api_billing_order_service_not_patient_billable":
+    "Die Leistung ist als „Erfasst, nicht berechnen“ vermerkt und wird nicht berechnet.",
+  "api_billing_basket_outlay_cancel_in_basket":
+    "Eine Kostenübernahme wird im Leistungskorb entfernt, zusammen mit ihrer Lieferantenrechnung.",
   "api_billing_concierge_service_not_ready":
     "Die Concierge-Leistung „{service_label}“ ist nicht (mehr) abrechnungsbereit. Bitte die Daten aktualisieren.",
   "api_billing_concierge_service_without_price":
@@ -87,6 +94,13 @@ export const billingUiRu = {
     "Оказанные услуги превышают это предложение ({services_label}). Создайте новое предложение с фактическими количествами.",
   "api_billing_final_order_service_not_billable":
     "Услуга вне сметы уже выставлена или больше не оказана. Обновите данные.",
+  "api_billing_interim_order_service_whole":
+    "Услуга вне сметы идёт в промежуточный счёт целиком, всем выполненным количеством.",
+  "api_billing_order_service_quantity_above_delivered": "Количество в счёте больше выполненного.",
+  "api_billing_order_service_not_patient_billable":
+    "Услуга отмечена «Учтено, не выставлять» и в счёт не идёт.",
+  "api_billing_basket_outlay_cancel_in_basket":
+    "Возмещение расходов удаляется в корзине заказа, вместе со счётом поставщика.",
   "api_billing_concierge_service_not_ready":
     "Услуга Concierge «{service_label}» не готова (уже не готова) к выставлению счёта. Обновите данные.",
   "api_billing_concierge_service_without_price":

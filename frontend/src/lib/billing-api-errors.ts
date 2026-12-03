@@ -24,6 +24,12 @@ export const BILLING_API_ERROR_KEYS: Record<string, string> = {
   quote_behind_actual_services: "api_billing_quote_behind_actual_services",
   // A service outside the quote is billed once (final_delivery.rs, owner 2026-11-17).
   final_order_service_not_billable: "api_billing_final_order_service_not_billable",
+  // Delivered services outside the estimate and the order basket (final_delivery.rs, invoices.rs).
+  interim_order_service_whole: "api_billing_interim_order_service_whole",
+  order_service_quantity_above_delivered: "api_billing_order_service_quantity_above_delivered",
+  order_service_not_patient_billable: "api_billing_order_service_not_patient_billable",
+  // A Kostenübernahme of the basket is cancelled there, with its supplier invoice (orders.rs).
+  basket_outlay_cancel_in_basket: "api_billing_basket_outlay_cancel_in_basket",
   // A draft advance is not released beside a final invoice (QA 2026-11-01).
   advance_beside_final_invoice: "api_billing_advance_beside_final_invoice",
   // An advance takes only what the quote has left to bill (QA 2026-11-01, Y2 B1).

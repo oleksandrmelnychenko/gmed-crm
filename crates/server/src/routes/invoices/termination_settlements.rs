@@ -377,6 +377,10 @@ pub(crate) async fn compute_order_settlement(
            FROM order_leistungen service
            LEFT JOIN agency_service_catalog catalog ON catalog.id = service.agency_service_id
            WHERE service.order_id = $1
+             -- «Erfasst, nicht berechnen» (order basket, 2026-12-01): work the
+             -- patient is never billed for accrues nothing and reaches no
+             -- settlement invoice.
+             AND (service.patient_billable OR service.status = 'cancelled')
            ORDER BY service.created_at, service.id"#,
     )
     .bind(order_id)

@@ -12,6 +12,13 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   prepayment_exceeds_order_total: "api_orders_prepayment_exceeds_order_total",
   order_period_invalid: "api_orders_period_invalid",
   order_closed_for_new_services: "api_orders_closed_for_new_services",
+  // The order basket (orders/basket.rs) and the day of a delivered service.
+  basket_item_invoiced: "api_orders_basket_item_invoiced",
+  basket_quantity_above_delivered: "api_orders_basket_quantity_above_delivered",
+  basket_item_quoted_terms: "api_orders_basket_item_quoted_terms",
+  outlay_kind_required: "api_orders_basket_outlay_kind_required",
+  basket_outlay_supplier_invoice_settled: "api_orders_basket_outlay_supplier_invoice_settled",
+  service_date_after_period: "api_orders_service_date_after_period",
   // A cancelled or completed order takes no new or reopened checklist work (workflow_checklists.rs, QA F05).
   order_checklist_closed: "api_orders_checklist_closed",
   // A draft invoice reserves planned services: it is cancelled before the order.
