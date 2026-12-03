@@ -63,7 +63,7 @@ const NOTE_MAX_CHARS: usize = 300;
 pub(crate) const BASKET_ITEM_INVOICED: &str = "basket_item_invoiced";
 
 /// The service is on an active (not cancelled) invoice, draft included.
-const LINE_BILLED_SQL: &str = r#"(
+pub(crate) const LINE_BILLED_SQL: &str = r#"(
     EXISTS (
         SELECT 1 FROM invoice_order_line_allocations allocation
         JOIN invoices invoice ON invoice.id = allocation.invoice_id
@@ -263,7 +263,7 @@ fn maximum_amount() -> Decimal {
 }
 
 /// The amounts of one basket line as the invoice will bill it.
-fn line_amounts(
+pub(crate) fn line_amounts(
     quantity: Decimal,
     unit_price: Decimal,
     vat_rate: Decimal,

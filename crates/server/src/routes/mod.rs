@@ -6,6 +6,7 @@ pub mod admin_settings;
 pub mod announcements;
 pub mod appointments;
 pub mod auth;
+pub mod basket_billing_queue;
 pub mod bmp_imports;
 pub mod cases;
 pub mod clinical_document_imports;
@@ -128,6 +129,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(company_financial_accounts::router())
         .merge(company_financial_account_transfers::router())
         .merge(company_provider_settlements::router())
+        .merge(basket_billing_queue::router())
         .merge(concierge_billing_queue::router())
         .merge(concierge_expenses::router())
         .merge(concierge_services::router())

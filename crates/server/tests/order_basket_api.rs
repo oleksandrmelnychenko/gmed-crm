@@ -1425,3 +1425,96 @@ async fn basket_items_leave_the_accepted_estimate_current() {
     assert_eq!(status, StatusCode::OK, "{order:?}");
     assert!(outdated(&order).is_null(), "{:?}", order["process_gates"]);
 }
+
+/// Billing's queue of orders whose basket waits for an invoice (owner
+/// 2026-12-03): open items count with their sums, billed items leave it, an
+/// unassigned PM and a concierge do not read it.
+#[tokio::test]
+async fn the_basket_billing_queue_lists_orders_with_unbilled_items() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let queue_path = format!(
+        "/api/v1/basket-billing-queue?patient_id={}",
+        case.patient_id
+    );
+    let (status, empty) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{empty:?}");
+    assert_eq!(empty["items"].as_array().unwrap().len(), 0, "{empty:?}");
+
+    let hours = case
+        .add_ok(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 2, "service_date": days_ago(3) }),
+        )
+        .await;
+    case.add_ok(
+        &case.manager,
+        json!({ "kind": "kostenuebernahme", "description": "Radiologie",
+                "amount_gross": "95.40", "paid_on": days_ago(2),
+                "outlay_kind": "patient_invoice" }),
+    )
+    .await;
+    case.add_ok(
+        &case.manager,
+        json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                "quantity": 1, "service_date": days_ago(1),
+                "patient_billable": false, "not_billable_reason": "Inklusive" }),
+    )
+    .await;
+
+    let (status, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{queue:?}");
+    let rows = queue["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{queue:?}");
+    let row = &rows[0];
+    assert_eq!(row["order_id"], case.order_id.to_string());
+    assert_eq!(row["open_items"], 2, "{row:?}");
+    assert_eq!(row["outlay_items"], 1, "{row:?}");
+    let hours_gross = money(&item(&case.basket(&case.billing).await, hours)["gross"]);
+    assert!(hours_gross > Decimal::ZERO);
+    assert_eq!(money(&row["services_gross"]), hours_gross, "{row:?}");
+    assert_eq!(money(&row["outlays_gross"]), dec("95.40"), "{row:?}");
+    assert_eq!(
+        money(&row["total_gross"]),
+        hours_gross + dec("95.40"),
+        "{row:?}"
+    );
+    assert_eq!(row["first_day"], days_ago(3));
+
+    let (status, _) = call(&case.ctx.app, "GET", &queue_path, &case.manager, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&case.ctx.app, "GET", &queue_path, &case.concierge, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let stranger = bearer(
+        seed_user(&case.ctx.pool, "patient_manager").await,
+        "patient_manager",
+    );
+    let (status, foreign) = call(&case.ctx.app, "GET", &queue_path, &stranger, None).await;
+    assert_eq!(status, StatusCode::OK, "{foreign:?}");
+    assert_eq!(foreign["items"].as_array().unwrap().len(), 0, "{foreign:?}");
+
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": hours, "quantity": 2 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let (_, after) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
+    let rows = after["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{after:?}");
+    assert_eq!(rows[0]["open_items"], 1, "{after:?}");
+    assert_eq!(money(&rows[0]["total_gross"]), dec("95.40"), "{after:?}");
+}
