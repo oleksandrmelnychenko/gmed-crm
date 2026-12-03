@@ -5669,6 +5669,9 @@ function useOrdersPageContent() {
                     onChanged={() => setReloadNonce((current) => current + 1)}
                     outlayDraft={basketOutlayDraft}
                     onOutlayDraftUsed={clearBasketOutlayDraft}
+                    canRecordPayment={
+                      (user?.role === "ceo" || user?.role === "billing") && hasCapability(user, "company_finance.edit")
+                    }
                   />
                 ) : null}
 

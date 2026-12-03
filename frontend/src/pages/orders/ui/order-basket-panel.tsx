@@ -28,6 +28,8 @@ import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { approveProviderInvoice, createCompanyProviderPayment, fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
+import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
 import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
@@ -70,6 +72,15 @@ function errorText(reason: unknown, fallback: string) {
 /** A supplier invoice GMED paid, handed over from «Счета клиник и партнёров». */
 export type BasketOutlayDraft = { key: number; description: string; amount: string };
 
+type PaymentMethod = "bank_transfer" | "cash" | "card" | "other";
+
+function accountPaymentMethod(account: CompanyFinancialAccount | undefined): PaymentMethod {
+  if (account?.account_type === "bank") return "bank_transfer";
+  if (account?.account_type === "cash") return "cash";
+  if (account?.account_type === "card") return "card";
+  return "other";
+}
+
 /** The «Корзина» sub-tab of the order's commercial section. */
 export function OrderBasketPanel({
   orderId,
@@ -83,6 +94,7 @@ export function OrderBasketPanel({
   onChanged,
   outlayDraft,
   onOutlayDraftUsed,
+  canRecordPayment = false,
 }: {
   orderId: string;
   patientId: string | null;
@@ -97,6 +109,8 @@ export function OrderBasketPanel({
   onChanged?: () => void;
   outlayDraft?: BasketOutlayDraft | null;
   onOutlayDraftUsed?: () => void;
+  /** CEO and Billing record GMED's payment of a Kostenübernahme in the company balance. */
+  canRecordPayment?: boolean;
 }) {
   const de = lang === "de";
   const tx: Tx = (ru, german) => (de ? german : ru);
@@ -227,6 +241,7 @@ export function OrderBasketPanel({
           mode={dialog}
           item={null}
           draft={dialog === "outlay" ? draft : null}
+          canRecordPayment={canRecordPayment && dialog === "outlay"}
           basket={basket}
           orderId={orderId}
           patientId={patientId}
@@ -807,6 +822,7 @@ function BasketItemDialog({
   mode,
   item,
   draft = null,
+  canRecordPayment = false,
   basket,
   orderId,
   patientId,
@@ -819,6 +835,7 @@ function BasketItemDialog({
   mode: "service" | "outlay";
   item: BasketItem | null;
   draft?: BasketOutlayDraft | null;
+  canRecordPayment?: boolean;
   basket: OrderBasket;
   orderId: string;
   patientId: string | null;
@@ -831,6 +848,7 @@ function BasketItemDialog({
   const ids = {
     catalog: useId(), quantity: useId(), price: useId(), from: useId(), to: useId(), note: useId(),
     performer: useId(), description: useId(), amount: useId(), file: useId(), discount: useId(), reason: useId(),
+    account: useId(), method: useId(),
   };
   const today = appDateKey(new Date());
   const editing = item !== null;
@@ -856,6 +874,31 @@ function BasketItemDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requestId] = useState(() => crypto.randomUUID());
+  const [paymentRequestId] = useState(() => crypto.randomUUID());
+  const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [method, setMethod] = useState<PaymentMethod>("bank_transfer");
+  const recordsPayment = outlay && !editing && canRecordPayment;
+  const currency = basket.currency || "EUR";
+
+  useEffect(() => {
+    if (!recordsPayment) return;
+    let active = true;
+    fetchCompanyFinancialAccounts(currency)
+      .then((payload) => {
+        if (!active) return;
+        const usable = payload.items.filter((account) => account.is_active && account.currency === currency);
+        setAccounts(usable);
+        if (usable.length === 1) {
+          setAccountId(usable[0].id);
+          setMethod(accountPaymentMethod(usable[0]));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [recordsPayment, currency]);
 
   useEffect(() => {
     if (outlay || editing) return;
@@ -901,7 +944,7 @@ function BasketItemDialog({
             const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
             documentId = uploaded.id;
           }
-          await addOrderBasketItem(orderId, {
+          const created = await addOrderBasketItem(orderId, {
             request_id: requestId,
             kind: "kostenuebernahme",
             description: description.trim(),
@@ -911,6 +954,28 @@ function BasketItemDialog({
             document_id: documentId,
             ...common,
           });
+          // GMED paid this invoice: approve the supplier invoice the basket
+          // filed and record the payment in the company balance (owner 2026-12-03).
+          const externalInvoiceId = created.external_invoice_id;
+          if (recordsPayment && accountId && externalInvoiceId && amountValue !== null) {
+            try {
+              await approveProviderInvoice(externalInvoiceId).catch(() => undefined);
+              await createCompanyProviderPayment(externalInvoiceId, {
+                request_id: paymentRequestId,
+                financial_account_id: accountId,
+                amount_gross: amountValue.toFixed(2),
+                paid_on: from || today,
+                payment_method: method,
+                reference: null,
+                note: description.trim().slice(0, 1000),
+              });
+            } catch (paymentError) {
+              toast.error(
+                `${tx("Расход добавлен, оплата GMED не записана", "Kostenübernahme erfasst, Zahlung von GMED nicht gebucht")}: ${errorText(paymentError, "")}`,
+                8000,
+              );
+            }
+          }
         } else {
           await addOrderBasketItem(orderId, {
             request_id: requestId,
@@ -997,6 +1062,31 @@ function BasketItemDialog({
                 <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
                   onChange={(event) => setFrom(event.target.value)} onRefusedChange={setDateRefused} />
               </Field>
+              {recordsPayment ? (
+                <>
+                  <Field htmlFor={ids.account} label={tx("Оплачено GMED со счёта", "Von GMED bezahlt über Konto")}>
+                    <NativeComboboxSelect id={ids.account} value={accountId}
+                      onChange={(event) => {
+                        setAccountId(event.target.value);
+                        setMethod(accountPaymentMethod(accounts.find((account) => account.id === event.target.value)));
+                      }}>
+                      <option value="">—</option>
+                      {accounts.map((account) => (
+                        <option key={account.id} value={account.id}>{account.name}</option>
+                      ))}
+                    </NativeComboboxSelect>
+                  </Field>
+                  <Field htmlFor={ids.method} label={tx("Способ оплаты", "Zahlungsart")}>
+                    <NativeComboboxSelect id={ids.method} value={method} disabled={!accountId}
+                      onChange={(event) => setMethod(event.target.value as PaymentMethod)}>
+                      <option value="bank_transfer">{tx("Банковский перевод", "Überweisung")}</option>
+                      <option value="cash">{tx("Наличные", "Bar")}</option>
+                      <option value="card">{tx("Карта", "Karte")}</option>
+                      <option value="other">{tx("Другое", "Sonstiges")}</option>
+                    </NativeComboboxSelect>
+                  </Field>
+                </>
+              ) : null}
               {!editing ? (
                 <Field htmlFor={ids.file} label={tx("Счёт (PDF)", "Rechnung (PDF)")} className="sm:col-span-2">
                   <FilePicker id={ids.file} accept="application/pdf" selected={file}
