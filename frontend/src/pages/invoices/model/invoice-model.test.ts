@@ -425,6 +425,19 @@ describe("quotes available for invoicing", () => {
     expect(isClosingFinalPossible({ ...billed, delivered_services_outside_quote: [{ order_leistung_id: "s" } as never] }, { invoiceType: "final" })).toBe(false);
   });
 
+  it("offers an interim for delivered basket services once the estimate is billed (owner 2026-12-03)", () => {
+    const extra = { order_leistung_id: "basket-1" } as never;
+    const billed = { ...quote, active_invoice_types: ["interim"], line_items: [line({ remaining_quantity: "0" })] };
+    expect(isQuoteAvailableForInvoice({ ...billed, delivered_services_outside_quote: [extra] }, "interim")).toBe(true);
+    const draft = { id: "draft-1", invoice_type: "interim", line_indexes: [0] };
+    const held = { ...billed, draft_invoices: [draft], line_items: [line({ remaining_quantity: "0", invoiced_quantity: "2", final_quantity: "0" })], delivered_services_outside_quote: [extra] };
+    expect(isQuoteAvailableForInvoice(held, "interim")).toBe(true);
+    expect(quoteUnavailableReason(held, "interim", "ru")).toBeNull();
+    // Not for an advance, and not beside an issued final invoice.
+    expect(isQuoteAvailableForInvoice({ ...billed, delivered_services_outside_quote: [extra] }, "advance")).toBe(false);
+    expect(isQuoteAvailableForInvoice({ ...billed, active_invoice_types: ["final"], delivered_services_outside_quote: [extra] }, "interim")).toBe(false);
+  });
+
   it("names the unreleased draft that reserves the positions (owner 2026-11-28)", () => {
     const draft = { id: "draft-1", invoice_type: "interim", line_indexes: [0] };
     // DEV A-20261124-0008: the only line waits in an interim draft.

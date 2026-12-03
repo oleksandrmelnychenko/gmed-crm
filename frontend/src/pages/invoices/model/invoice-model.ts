@@ -587,6 +587,9 @@ export function isQuoteAvailableForInvoice(quote: QuoteOption, invoiceType: Invo
     return supplementaryAdvancePossible(quote);
   }
   return quote.line_items.some((line) => invoiceLineQuantityAvailable(line, "final") > 0)
+    // An interim bills the order basket's delivered services also once every
+    // estimate line is billed or waits in a draft (owner 2026-12-03).
+    || (invoiceType === "interim" && Boolean(quote.delivered_services_outside_quote?.length))
     // A final invoice bills what was delivered, also beyond the estimate.
     || (invoiceType === "final" && (
       quote.line_items.some((line) => Number(line.final_quantity ?? 0) > 0)
