@@ -536,6 +536,7 @@ async fn get_order_budget(
     // The order lines: the plan, and which are billed already.
     let services = match sqlx::query(
         r#"SELECT service.id, service.status, service.is_cost_passthrough,
+                  service.patient_billable,
                   UPPER(service.currency) AS currency,
                   service.quantity, service.unit_price_snapshot, service.vat_rate_snapshot,
                   service.discount_percent,
@@ -583,7 +584,10 @@ async fn get_order_budget(
         if row.try_get::<bool, _>("billed").unwrap_or(false) {
             billed_lines.insert(id);
         }
-        if cancelled || !valid {
+        // «Erfasst, nicht berechnen»: work done, nothing owed — no part of
+        // the money the budget compares with the contract sum.
+        let billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        if cancelled || !valid || !billable {
             continue;
         }
         let amounts = Amounts::of(money::line_amounts(

@@ -85,6 +85,36 @@ pub(crate) const LINE_BILLED_SQL: &str = r#"(
     )
 )"#;
 
+/// The quantity of the service active invoices bill, drafts included, read
+/// like the invoiced quantity of an estimate line
+/// (`quote_line_invoiced_quantities`): a credited line gives its quantity
+/// back.
+pub(crate) const LINE_BILLED_QUANTITY_SQL: &str = r#"COALESCE((
+    SELECT SUM(billing.quantity)
+    FROM invoice_service_billings billing
+    JOIN invoices invoice ON invoice.id = billing.invoice_id
+    WHERE billing.order_leistung_id = line.id
+      AND billing.order_id = line.order_id
+      AND billing.quantity > 0
+      AND invoice.status <> 'cancelled'
+      AND invoice.invoice_type <> 'advance'
+      AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
+      AND (billing.quote_line_index IS NULL
+           OR NOT invoice_quote_line_credited(invoice.id, billing.quote_line_index))
+), 0)"#;
+
+/// The quantity still to bill. An interim from «Счета» may bill part of an
+/// estimate line: the line is on an invoice and its rest is still open.
+pub(crate) fn open_quantity(quantity: Decimal, on_invoice: bool, billed: Decimal) -> Decimal {
+    if !on_invoice {
+        quantity
+    } else if billed > Decimal::ZERO && billed < quantity {
+        quantity - billed
+    } else {
+        Decimal::ZERO
+    }
+}
+
 /// The supplier invoice of a Kostenübernahme is approved or paid: the item
 /// changes or goes only after that is undone in the incoming invoices.
 const OUTLAY_SUPPLIER_INVOICE_SETTLED: &str = "basket_outlay_supplier_invoice_settled";
@@ -130,6 +160,9 @@ pub(super) struct CreateBasketItemRequest {
     supplier_name: Option<String>,
     #[serde(default)]
     external_invoice_number: Option<String>,
+    /// The date on the paid invoice; without it the payment day stands in.
+    #[serde(default)]
+    invoice_date: Option<String>,
     // Both.
     #[serde(default)]
     invoice_note: Option<String>,
@@ -216,6 +249,23 @@ fn decimal_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>
             .map_err(|_| invalid()),
         Some(_) => Err(invalid()),
     }
+}
+
+/// A quantity as the forms send it. Unlike an amount it has no thousands
+/// groups: «1.255» is 1,255 units (hours with three decimals), not 1255.
+fn quantity_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>, String> {
+    if let Some(Value::String(text)) = value {
+        let text = text.trim();
+        if !text.contains(',') && text.matches('.').count() == 1 {
+            return text
+                .parse::<Decimal>()
+                .ok()
+                .filter(|quantity| !quantity.is_sign_negative())
+                .map(Some)
+                .ok_or_else(|| format!("Invalid {subject}"));
+        }
+    }
+    decimal_input(value, subject)
 }
 
 fn parse_day(raw: Option<&str>, field: &str) -> Result<Option<NaiveDate>, String> {
@@ -351,6 +401,7 @@ pub(super) async fn list_basket(
                   added_by.name AS added_by_name,
                   line.performed_by, performer.name AS performed_by_name,
                   {billed} AS on_invoice,
+                  {billed_quantity} AS billed_quantity,
                   EXISTS (
                       SELECT 1 FROM quotes quote
                       WHERE quote.order_id = line.order_id
@@ -373,6 +424,7 @@ pub(super) async fn list_basket(
            ORDER BY COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date),
                     line.created_at, line.id"#,
         billed = LINE_BILLED_SQL,
+        billed_quantity = LINE_BILLED_QUANTITY_SQL,
     );
     let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(order_id)
@@ -454,6 +506,11 @@ pub(super) async fn list_basket(
             "order"
         };
         let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
+        let billed_quantity = row
+            .try_get::<Decimal, _>("billed_quantity")
+            .unwrap_or_default();
+        let open = open_quantity(quantity, on_invoice, billed_quantity);
+        let open_amounts = line_amounts(open, unit_price, vat_rate, discount, pass_through);
         let service_date = row
             .try_get::<Option<NaiveDate>, _>("service_date")
             .unwrap_or_default()
@@ -496,6 +553,9 @@ pub(super) async fn list_basket(
             "added_by_name": row.try_get::<Option<String>, _>("added_by_name").unwrap_or_default(),
             "added_at": basket_added_at,
             "on_invoice": on_invoice,
+            "billed_quantity": money::money_string(billed_quantity.round_commercial(2)),
+            "open_quantity": money::money_string(open.round_commercial(2)),
+            "open_gross": money::money_string(open_amounts.gross),
             "quoted": row.try_get::<bool, _>("quoted").unwrap_or(false),
             // Day, quantity and amount change only on basket items; the note,
             // the discount and «not billed» on any item no invoice bills.
@@ -677,11 +737,22 @@ pub(super) async fn list_basket(
     .into_response()
 }
 
-/// The patient and status of an order the basket may write to.
+/// What a basket request changes: what was delivered, or only how the
+/// delivered work is billed (note, discount, «not billed», billing a part).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BasketWrite {
+    Facts,
+    Billing,
+}
+
+/// The patient and currency of an order the basket may write to. A completed
+/// order takes no new facts, but what it delivered is still billed; a
+/// cancelled one is settled by its termination.
 async fn writable_order(
     state: &AppState,
     auth: &AuthUser,
     order_id: Uuid,
+    write: BasketWrite,
 ) -> Result<(Uuid, String), axum::response::Response> {
     match super::can_access_order(state, auth, order_id, None).await {
         Ok(true) => {}
@@ -699,7 +770,7 @@ async fn writable_order(
         return Err(err(StatusCode::NOT_FOUND, "Order not found"));
     };
     let status = row.try_get::<String, _>("status").unwrap_or_default();
-    if matches!(status.as_str(), "completed" | "cancelled") {
+    if status == "cancelled" || (status == "completed" && write == BasketWrite::Facts) {
         return Err(super::order_closed_for_new_services());
     }
     let Some(patient_id) = row
@@ -862,10 +933,11 @@ pub(super) async fn create_basket_item(
         Ok(body) => body,
         Err(rejection) => return rejection,
     };
-    let (patient_id, order_currency) = match writable_order(&state, &auth, order_id).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (patient_id, order_currency) =
+        match writable_order(&state, &auth, order_id, BasketWrite::Facts).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let reference = body.request_id.map(|id| format!("basket:{id}"));
     if let Some(reference) = reference.as_deref() {
         match existing_request(&state, order_id, reference).await {
@@ -1125,6 +1197,7 @@ struct NewItem {
     document_id: Option<Uuid>,
     supplier_name: Option<String>,
     external_invoice_number: Option<String>,
+    invoice_date: Option<NaiveDate>,
 }
 
 async fn service_item(
@@ -1146,7 +1219,7 @@ async fn service_item(
     let until = parse_day(body.service_date_to.as_deref(), "service_date_to")
         .map_err(|m| unprocessable(&m))?;
     let (service_date, service_date_to) = period(day, until, today).map_err(unprocessable)?;
-    let quantity = decimal_input(body.quantity.as_ref(), "quantity")
+    let quantity = quantity_input(body.quantity.as_ref(), "quantity")
         .map_err(|m| unprocessable(&m))?
         .unwrap_or(Decimal::ONE)
         .round_commercial(4);
@@ -1205,6 +1278,7 @@ async fn service_item(
         document_id: None,
         supplier_name: None,
         external_invoice_number: None,
+        invoice_date: None,
     })
 }
 
@@ -1247,6 +1321,11 @@ fn outlay_item(
     if paid_on.is_some_and(|day| day > today) {
         return Err(unprocessable("The payment date cannot lie in the future"));
     }
+    let invoice_date =
+        parse_day(body.invoice_date.as_deref(), "invoice_date").map_err(|m| unprocessable(&m))?;
+    if invoice_date.is_some_and(|day| day > today) {
+        return Err(unprocessable("The invoice date cannot lie in the future"));
+    }
     let text =
         |value: &Option<String>, max: usize| -> Result<Option<String>, axum::response::Response> {
             match value
@@ -1276,6 +1355,7 @@ fn outlay_item(
         document_id: body.document_id,
         supplier_name: text(&body.supplier_name, 500)?,
         external_invoice_number: text(&body.external_invoice_number, 120)?,
+        invoice_date,
     })
 }
 
@@ -1305,7 +1385,9 @@ async fn insert_outlay_supplier_invoice(
         .supplier_name
         .clone()
         .unwrap_or_else(|| what.chars().take(500).collect::<String>());
-    let invoice_date = (item.service_date <= crate::app_time::today()).then_some(item.service_date);
+    let invoice_date = item
+        .invoice_date
+        .or_else(|| (item.service_date <= crate::app_time::today()).then_some(item.service_date));
     let id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO external_invoices (
                order_id, patient_id, order_leistung_id, external_invoice_number, invoice_date,
@@ -1511,7 +1593,19 @@ pub(super) async fn update_basket_item(
         Ok(body) => body,
         Err(rejection) => return rejection,
     };
-    if let Err(response) = writable_order(&state, &auth, order_id).await {
+    let changes_terms = body.service_date.is_some()
+        || body.service_date_to.is_some()
+        || body.quantity.is_some()
+        || body.unit_price.is_some()
+        || body.amount_gross.is_some()
+        || body.description.is_some()
+        || body.outlay_kind.is_some();
+    let write = if changes_terms {
+        BasketWrite::Facts
+    } else {
+        BasketWrite::Billing
+    };
+    if let Err(response) = writable_order(&state, &auth, order_id, write).await {
         return response;
     }
     let today = crate::app_time::today();
@@ -1531,13 +1625,6 @@ pub(super) async fn update_basket_item(
     if let Err(response) = ensure_open(&current) {
         return response;
     }
-    let changes_terms = body.service_date.is_some()
-        || body.service_date_to.is_some()
-        || body.quantity.is_some()
-        || body.unit_price.is_some()
-        || body.amount_gross.is_some()
-        || body.description.is_some()
-        || body.outlay_kind.is_some();
     if changes_terms && !current.basket_item {
         return err(
             StatusCode::CONFLICT,
@@ -1587,7 +1674,7 @@ pub(super) async fn update_basket_item(
         if body.amount_gross.is_some() || body.outlay_kind.is_some() {
             return unprocessable("A service changes quantity and price, not an outlay amount");
         }
-        match decimal_input(body.quantity.as_ref(), "quantity") {
+        match quantity_input(body.quantity.as_ref(), "quantity") {
             Ok(Some(value)) if value > Decimal::ZERO && value <= Decimal::new(1_000_000, 0) => {
                 quantity = value.round_commercial(4);
             }
@@ -1842,7 +1929,7 @@ pub(super) async fn delete_basket_item(
     if !crate::routes::invoices::service_reversal::is_valid_reason(&reason) {
         return unprocessable("A cancellation reason of 3 to 1000 characters is required");
     }
-    if let Err(response) = writable_order(&state, &auth, order_id).await {
+    if let Err(response) = writable_order(&state, &auth, order_id, BasketWrite::Facts).await {
         return response;
     }
     let mut tx = match state.db.begin().await {
@@ -2009,7 +2096,7 @@ pub(super) async fn split_basket_item(
         Ok(body) => body,
         Err(rejection) => return rejection,
     };
-    let billed = match decimal_input(Some(&body.quantity), "quantity") {
+    let billed = match quantity_input(Some(&body.quantity), "quantity") {
         Ok(Some(value)) if value > Decimal::ZERO => value.round_commercial(4),
         Ok(_) => return unprocessable("The billed quantity must be greater than zero"),
         Err(message) => return unprocessable(&message),
@@ -2027,7 +2114,7 @@ pub(super) async fn split_basket_item(
             Err(message) => return unprocessable(&message),
         }
     };
-    if let Err(response) = writable_order(&state, &auth, order_id).await {
+    if let Err(response) = writable_order(&state, &auth, order_id, BasketWrite::Billing).await {
         return response;
     }
     let mut tx = match state.db.begin().await {
@@ -2206,6 +2293,20 @@ mod tests {
         );
         assert_eq!(decimal_input(Some(&json!("")), "quantity").unwrap(), None);
         assert!(decimal_input(Some(&json!("-3")), "quantity").is_err());
+        // A quantity has no thousands groups (an amount has).
+        assert_eq!(
+            quantity_input(Some(&json!("1.255")), "quantity").unwrap(),
+            Some(Decimal::new(1255, 3))
+        );
+        assert_eq!(
+            quantity_input(Some(&json!("0.125")), "quantity").unwrap(),
+            Some(Decimal::new(125, 3))
+        );
+        assert_eq!(
+            quantity_input(Some(&json!("1,5")), "quantity").unwrap(),
+            Some(Decimal::new(15, 1))
+        );
+        assert!(quantity_input(Some(&json!("-1.5")), "quantity").is_err());
     }
 
     #[test]

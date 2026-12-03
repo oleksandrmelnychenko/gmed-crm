@@ -4729,6 +4729,18 @@ async fn load_order_quote_lines_tx(
              -- leaves it out as well, so a quote listing it could not be
              -- accepted (`quote_outdated`).
              AND line.patient_billable
+             -- Basket items are delivered actuals billed at the end, not terms
+             -- the client signs (client 2026-12-01, owner 2026-12-03): an
+             -- estimate version leaves them out and invoices bill them beside
+             -- the estimate. An order holding nothing but basket items keeps
+             -- listing them: its invoices are made from a quote.
+             AND (line.basket_added_at IS NULL
+                  OR NOT EXISTS (
+                      SELECT 1 FROM order_leistungen planned
+                      WHERE planned.order_id = line.order_id
+                        AND planned.basket_added_at IS NULL
+                        AND planned.status <> 'cancelled'
+                        AND planned.patient_billable))
            ORDER BY (line.is_cost_passthrough AND line.description = 'Voraussichtliche Auslagen'),
                     line.created_at, line.id
            FOR SHARE OF line"#,

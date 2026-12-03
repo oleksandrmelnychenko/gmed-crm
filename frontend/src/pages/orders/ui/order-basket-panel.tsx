@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -38,6 +38,7 @@ import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 import {
   addOrderBasketItem,
   createBasketInvoice,
+  createOrderEstimate,
   fetchOrderBasket,
   fetchOrderQuotes,
   removeOrderBasketItem,
@@ -47,6 +48,9 @@ import {
 } from "../data/order-basket-api";
 import {
   basketDateLabel,
+  basketItemBillable,
+  basketItemPartlyBilled,
+  basketOpenQuantity,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -70,7 +74,15 @@ function errorText(reason: unknown, fallback: string) {
 }
 
 /** A supplier invoice GMED paid, handed over from «Счета клиник и партнёров». */
-export type BasketOutlayDraft = { key: number; description: string; amount: string };
+export type BasketOutlayDraft = {
+  key: number;
+  description: string;
+  amount: string;
+  /** From the supplier invoice form: who issued the invoice, its number and date. */
+  supplierName?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
+};
 
 type PaymentMethod = "bank_transfer" | "cash" | "card" | "other";
 
@@ -89,6 +101,7 @@ export function OrderBasketPanel({
   lang,
   currentUserId,
   canEdit,
+  canBill = canEdit,
   billingView,
   reloadNonce,
   onChanged,
@@ -103,6 +116,8 @@ export function OrderBasketPanel({
   currentUserId: string | null;
   /** PM, Billing and CEO on an open order. */
   canEdit: boolean;
+  /** What a completed order delivered is still billed: defaults to `canEdit`. */
+  canBill?: boolean;
   /** Billing and the CEO work in two columns: done → into the invoice. */
   billingView: boolean;
   reloadNonce?: number;
@@ -214,6 +229,7 @@ export function OrderBasketPanel({
           orderId={orderId}
           patientId={patientId}
           canEdit={canEdit}
+          canBill={canBill}
           tx={tx}
           de={de}
           money={money}
@@ -300,7 +316,14 @@ function ItemChips({ item, tx, de }: { item: BasketItem; tx: Tx; de: boolean }) 
           {tx("Не выставляется пациенту", "Nicht an Patient")}
         </StatusChip>
       ) : null}
-      {item.on_invoice ? (
+      {basketItemPartlyBilled(item) ? (
+        <StatusChip tone="warning" className="text-[10px] leading-4">
+          {tx("В счёте", "In Rechnung")}{" "}
+          <span className={NUMBER}>
+            {Number(item.billed_quantity ?? 0).toLocaleString("de-DE")} / {Number(item.quantity).toLocaleString("de-DE")}
+          </span>
+        </StatusChip>
+      ) : item.on_invoice ? (
         <StatusChip tone="success" className="text-[10px] leading-4">{tx("В счёте", "In Rechnung")}</StatusChip>
       ) : null}
     </span>
@@ -500,6 +523,7 @@ function BasketInvoiceColumns({
   orderId,
   patientId,
   canEdit,
+  canBill,
   tx,
   de,
   money,
@@ -510,6 +534,7 @@ function BasketInvoiceColumns({
   orderId: string;
   patientId: string | null;
   canEdit: boolean;
+  canBill: boolean;
   tx: Tx;
   de: boolean;
   money: (value: unknown) => string;
@@ -521,13 +546,15 @@ function BasketInvoiceColumns({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  // The order has no estimate an invoice is made from: Billing creates it here.
+  const [estimateMissing, setEstimateMissing] = useState(false);
   const byId = useMemo(() => new Map(basket.items.map((item) => [item.id, item])), [basket.items]);
 
   // Items that left the basket (invoiced elsewhere, removed) leave the column.
   useEffect(() => {
     setLines((current) => current.filter((line) => {
       const item = byId.get(line.id);
-      return item && item.patient_billable && !item.on_invoice;
+      return item && basketItemBillable(item);
     }));
   }, [byId]);
 
@@ -565,21 +592,24 @@ function BasketInvoiceColumns({
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...patch } : line)));
   }
 
-  async function createInvoice() {
+  async function createInvoice(withEstimate = false) {
     if (!patientId || lines.length === 0 || busy || hasProblem) return;
     setBusy(true);
     setError(null);
     let changed = false;
     try {
       // The quote first: nothing is stored when there is none to bill.
-      const quoteId = invoiceableQuoteId(await fetchOrderQuotes(orderId));
-      if (!quoteId) {
+      let quoteId = invoiceableQuoteId(await fetchOrderQuotes(orderId));
+      if (!quoteId && !withEstimate) {
+        setEstimateMissing(true);
         setError(tx("У заказа нет сметы для счёта", "Der Auftrag hat keinen abrechenbaren Kostenvoranschlag"));
         return;
       }
+      if (quoteId) setEstimateMissing(false);
       for (const line of lines) {
         const item = byId.get(line.id);
-        if (!item || item.is_cost_passthrough || item.source === "concierge_service") continue;
+        // An estimate line billed in part keeps its terms: only its rest is billed.
+        if (!item || item.is_cost_passthrough || item.source === "concierge_service" || item.on_invoice) continue;
         // A changed discount is the item's: it is stored before billing.
         const discount = parseBasketAmount(line.discount) ?? 0;
         if (discount !== Number(item.discount_percent)) {
@@ -592,6 +622,12 @@ function BasketInvoiceColumns({
           await splitOrderBasketItem(orderId, item.id, String(parseBasketAmount(line.quantity)), line.remainder);
           changed = true;
         }
+      }
+      // A missing estimate is made once discounts and parts are stored: it
+      // lists the items as they are billed.
+      if (!quoteId) {
+        quoteId = (await createOrderEstimate(orderId)).id;
+        changed = true;
       }
       const invoice = await createBasketInvoice({
         requestId,
@@ -606,6 +642,7 @@ function BasketInvoiceColumns({
       toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       setLines([]);
       setRequestId(crypto.randomUUID());
+      setEstimateMissing(false);
       onChanged();
     } catch (reason) {
       setError(errorText(reason, tx("Счёт не создан", "Rechnung nicht erstellt")));
@@ -629,29 +666,29 @@ function BasketInvoiceColumns({
                 <div className="text-xs text-muted-foreground">
                   <span className={NUMBER}>{basketDateLabel(item)}</span>
                   {" · "}
-                  <span className={NUMBER}>{Number(item.quantity).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
+                  <span className={NUMBER}>{basketOpenQuantity(item).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
                   {item.performed_by_name ? ` · ${item.performed_by_name}` : ""}
                 </div>
                 <ItemChips item={item} tx={tx} de={de} />
               </div>
-              <span className={cn(NUMBER, "text-sm font-semibold")}>{money(item.gross)}</span>
-              {canEdit ? (
+              <span className={cn(NUMBER, "text-sm font-semibold")}>{money(item.on_invoice ? item.open_gross : item.gross)}</span>
+              {canBill ? (
                 <div className="flex flex-col gap-1">
                   <Button type="button" size="sm" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
                     {tx("В счёт", "Abrechnen")}
                     <ArrowRight className="size-3.5" />
                   </Button>
                   {item.editable ? (
-                    <>
-                      <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
-                        <Ban className="size-3.5" />
-                        {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
-                        <Pencil className="size-3.5" />
-                        {tx("Изменить", "Bearbeiten")}
-                      </Button>
-                    </>
+                    <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
+                      <Ban className="size-3.5" />
+                      {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
+                    </Button>
+                  ) : null}
+                  {item.editable && canEdit ? (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
+                      <Pencil className="size-3.5" />
+                      {tx("Изменить", "Bearbeiten")}
+                    </Button>
                   ) : null}
                 </div>
               ) : null}
@@ -665,7 +702,7 @@ function BasketInvoiceColumns({
               <div key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground opacity-80">
                 <span className="min-w-0 flex-1 truncate">{basketDateLabel(item)} · {item.description}{item.not_billable_reason ? ` · ${item.not_billable_reason}` : ""}</span>
                 <span className={NUMBER}>{money(item.gross)}</span>
-                {canEdit ? (
+                {canBill ? (
                   <Button type="button" size="xs" variant="ghost" onClick={() => void reopen(item)}>
                     {tx("Вернуть", "Zurück")}
                   </Button>
@@ -704,14 +741,14 @@ function BasketInvoiceColumns({
                   <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
                     disabled={item.is_cost_passthrough || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
-                    disabled={item.is_cost_passthrough || item.quoted || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
+                    disabled={item.is_cost_passthrough || item.quoted || item.on_invoice || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
                   <Input aria-label={tx("Примечание", "Hinweis")} maxLength={300} value={line.note}
                     disabled={item.source === "concierge_service"}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
                 </div>
                 {problem === "above_delivered" ? (
                   <p role="alert" className="text-xs text-destructive">
-                    {tx(`Больше выполненного (${Number(item.quantity).toLocaleString("ru-RU")})`, `Mehr als erbracht (${Number(item.quantity).toLocaleString("de-DE")})`)}
+                    {tx(`Больше выполненного (${basketOpenQuantity(item).toLocaleString("ru-RU")})`, `Mehr als erbracht (${basketOpenQuantity(item).toLocaleString("de-DE")})`)}
                   </p>
                 ) : problem === "invalid" ? (
                   <p role="alert" className="text-xs text-destructive">{tx("Неверное количество", "Ungültige Menge")}</p>
@@ -749,7 +786,7 @@ function BasketInvoiceColumns({
           <div className="flex justify-between"><dt>{tx("НДС", "USt.")}</dt><dd className={NUMBER}>{money(totals.vat)}</dd></div>
           <div className="flex justify-between text-sm font-semibold"><dt>{tx("Брутто", "Brutto")}</dt><dd className={NUMBER}>{money(totals.gross)}</dd></div>
         </dl>
-        {canEdit ? (
+        {canBill ? (
           <div className="flex flex-wrap items-center justify-end gap-2">
             <NativeComboboxSelect
               aria-label={tx("Тип счёта", "Rechnungsart")}
@@ -767,6 +804,15 @@ function BasketInvoiceColumns({
           </div>
         ) : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {estimateMissing && canBill ? (
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" disabled={busy || lines.length === 0 || !patientId || hasProblem}
+              onClick={() => void createInvoice(true)} data-testid="basket-create-estimate-and-invoice">
+              <ReceiptText className="size-4" />
+              {tx("Создать смету и счёт", "Kostenvoranschlag und Rechnung erstellen")}
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -871,6 +917,8 @@ function BasketItemDialog({
   const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : draft?.amount ?? "");
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
+  // The PDF is filed once: a retry after a refused item reuses the upload.
+  const uploadedFile = useRef<{ file: File; id: string } | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -940,10 +988,16 @@ function BasketItemDialog({
       };
       if (!editing) {
         if (outlay) {
+          // Supplier, number and date of the supplier invoice form belong to
+          // the invoice it named: another one typed here takes none of them.
+          const handedOver = draft && description.trim() === draft.description.trim() ? draft : null;
           let documentId: string | null = null;
           if (file && patientId) {
-            const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
-            documentId = uploaded.id;
+            if (uploadedFile.current?.file !== file) {
+              const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
+              uploadedFile.current = { file, id: uploaded.id };
+            }
+            documentId = uploadedFile.current.id;
           }
           const created = await addOrderBasketItem(orderId, {
             request_id: requestId,
@@ -953,6 +1007,9 @@ function BasketItemDialog({
             paid_on: from || null,
             outlay_kind: outlayKind,
             document_id: documentId,
+            ...(handedOver?.supplierName ? { supplier_name: handedOver.supplierName } : {}),
+            ...(handedOver?.invoiceNumber ? { external_invoice_number: handedOver.invoiceNumber } : {}),
+            ...(handedOver?.invoiceDate && handedOver.invoiceDate <= today ? { invoice_date: handedOver.invoiceDate } : {}),
             ...common,
           });
           // GMED paid this invoice: approve the supplier invoice the basket

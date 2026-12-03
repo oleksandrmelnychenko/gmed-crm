@@ -62,6 +62,18 @@ export function fetchOrderQuotes(orderId: string) {
   );
 }
 
+/**
+ * The order's estimate, made when the basket is billed and the order has none
+ * yet: it lists the planned services, or the basket items of an order that
+ * holds nothing else.
+ */
+export function createOrderEstimate(orderId: string) {
+  return apiFetch<{ id: string }>(`/orders/${encodeURIComponent(orderId)}/quotes`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
 export function fetchQuoteLines(quoteId: string) {
   return apiFetch<{ line_items?: Array<{ source_order_leistung_id?: string | null }> }>(
     `/quotes/${encodeURIComponent(quoteId)}`,

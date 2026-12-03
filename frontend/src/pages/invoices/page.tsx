@@ -1008,7 +1008,10 @@ function useStaffInvoicesPageContent() {
   // Orders whose basket waits for an invoice (owner 2026-12-03).
   const basketQueueCount = useBasketBillingQueueCount(reloadToken);
   const [basketQueueLiveCount, setBasketQueueLiveCount] = useState<number | null>(null);
-  const basketBadge = conciergeQueueBadge(basketQueueLiveCount ?? basketQueueCount);
+  // The open list counts live; closed, its last number is stale.
+  const basketBadge = conciergeQueueBadge(
+    (basketsActive ? basketQueueLiveCount : null) ?? basketQueueCount,
+  );
   // "Refunds to the patient" lists money paid out. Moving credit to another
   // invoice is shown under the credit balance, not as a refund (QA D3-05).
   const cashRefundTransactions = refundTransactions.filter(
@@ -2855,7 +2858,7 @@ function useStaffInvoicesPageContent() {
         {incomingActive ? <IncomingInvoices key={`${filters.patientId}:${filters.orderId}`} canManage={access.canManage} patientId={filters.patientId} orderId={filters.orderId} reloadToken={reloadToken} onChanged={() => { clearApiCache("/invoices/accounting-ledger"); setReloadToken(current => current + 1); }} /> : null}
         {settlementsActive ? <TerminationSettlementQueue onOpenInvoice={(invoiceId) => syncQuery({ source: null, invoice: invoiceId }, { replace: false })} /> : null}
         {conciergeActive ? <ConciergeBillingQueue initialPatientId={filters.patientId} onCount={setConciergeQueueLiveCount} /> : null}
-        {basketsActive ? <BasketBillingQueue onCount={setBasketQueueLiveCount} /> : null}
+        {basketsActive ? <BasketBillingQueue reloadToken={reloadToken} onCount={setBasketQueueLiveCount} /> : null}
         <div hidden={datevActive || incomingActive || settlementsActive || conciergeActive || basketsActive} className="space-y-5">
         {optionsError ? <ShellBanner tone="error">{optionsError}</ShellBanner> : null}
 

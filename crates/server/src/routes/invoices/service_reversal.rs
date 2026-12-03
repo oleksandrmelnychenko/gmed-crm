@@ -38,6 +38,8 @@ pub(crate) const ON_DRAFT_INVOICE_CODE: &str = "order_service_on_draft_invoice";
 pub(crate) const REQUIRES_CREDIT_NOTE_CODE: &str = "order_service_cancel_requires_credit_note";
 pub(crate) const REQUIRES_FINANCE_CODE: &str = "order_service_reversal_requires_finance";
 pub(crate) const INVOICE_LINE_UNKNOWN_CODE: &str = "order_service_invoice_line_unknown";
+/// A rest Billing split from the service is on an invoice of its own.
+pub(crate) const SPLIT_REST_BILLED_CODE: &str = "order_service_split_rest_billed";
 
 /// Reason bounds (trimmed, Unicode scalars), as for planned services.
 pub(crate) fn is_valid_reason(reason: &str) -> bool {
@@ -80,6 +82,8 @@ pub(crate) struct ServiceReversalPreview {
     pub credits: Vec<InvoiceCredit>,
     /// The service is `invoiced` but no invoice line names it.
     pub invoice_line_unknown: bool,
+    /// Rests split from the service that an active invoice bills.
+    pub billed_split_rest_ids: Vec<Uuid>,
 }
 
 impl ServiceReversalPreview {
@@ -96,6 +100,8 @@ impl ServiceReversalPreview {
             Some(ALREADY_CANCELLED_CODE)
         } else if !self.draft_invoice_ids.is_empty() {
             Some(ON_DRAFT_INVOICE_CODE)
+        } else if !self.billed_split_rest_ids.is_empty() {
+            Some(SPLIT_REST_BILLED_CODE)
         } else if self.invoice_line_unknown {
             Some(INVOICE_LINE_UNKNOWN_CODE)
         } else {
@@ -110,6 +116,7 @@ impl ServiceReversalPreview {
             "line_gross": decimal_to_string(self.line_gross),
             "currency": self.currency,
             "draft_invoice_ids": self.draft_invoice_ids,
+            "billed_split_rest_ids": self.billed_split_rest_ids,
             "requires_credit_note": self.needs_credit_note(),
             "credit_total_gross": decimal_to_string(self.credit_total()),
             "prepayment_released_gross": decimal_to_string(
@@ -146,6 +153,40 @@ fn names_service(item: &Value, leistung_id: Uuid) -> bool {
         .and_then(Value::as_str)
         .and_then(|value| Uuid::parse_str(value.trim()).ok())
         == Some(leistung_id)
+}
+
+/// The open rests Billing split from a report, visit or estimate service
+/// (basket, 2026-12-01) that an active invoice bills, draft included; with
+/// `lock` every open rest is locked. A rest has no report or visit of its
+/// own and is cancelled with the service. The rest of an item added by hand
+/// in the basket is an item of its own and stays out.
+async fn billed_split_rests(
+    conn: &mut PgConnection,
+    leistung_id: Uuid,
+    lock: bool,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let sql = format!(
+        r#"SELECT line.id, (line.status = 'invoiced' OR {billed}) AS billed
+           FROM order_leistungen line
+           WHERE line.split_from_leistung_id = $1
+             AND line.status <> 'cancelled'
+             AND line.basket_added_at IS NULL
+           ORDER BY line.created_at, line.id
+           {lock}"#,
+        billed = crate::routes::orders::basket::LINE_BILLED_SQL,
+        lock = if lock { "FOR UPDATE OF line" } else { "" },
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(leistung_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut billed = Vec::new();
+    for row in rows {
+        if row.try_get::<bool, _>("billed")? {
+            billed.push(row.try_get::<Uuid, _>("id")?);
+        }
+    }
+    Ok(billed)
 }
 
 /// Reads (and with `lock` locks) the service and every non-cancelled
@@ -202,6 +243,7 @@ async fn plan(
         draft_invoice_ids: Vec::new(),
         credits: Vec::new(),
         invoice_line_unknown: false,
+        billed_split_rest_ids: Vec::new(),
     };
     // Advance invoices bill a prepayment, not the service; cancelled
     // invoices bill nothing. Only the patient's invoices can bill the service.
@@ -296,6 +338,7 @@ async fn plan(
         && preview.credits.is_empty()
         && preview.draft_invoice_ids.is_empty()
         && !fully_credited_line_exists(conn, leistung_id, patient_id).await?;
+    preview.billed_split_rest_ids = billed_split_rests(conn, leistung_id, lock).await?;
     Ok(Some(Plan { preview, contexts }))
 }
 
@@ -385,6 +428,8 @@ pub(crate) struct ServiceReversal {
     pub previous_status: String,
     pub cancelled_at: chrono::DateTime<chrono::Utc>,
     pub reason: String,
+    /// Open rests split from the service, cancelled with it.
+    pub cancelled_split_rests: Vec<Uuid>,
     credit_notes: Vec<IssuedCreditNote>,
 }
 
@@ -433,6 +478,7 @@ impl ServiceReversal {
             "previous_status": self.previous_status,
             "cancelled_at": self.cancelled_at.to_rfc3339(),
             "cancellation_reason": self.reason,
+            "cancelled_split_rests": self.cancelled_split_rests,
             "credit_notes": self.credit_notes_json(),
         })
     }
@@ -483,6 +529,17 @@ pub(crate) async fn reverse_order_service_in_tx(
             json!({
                 "order_leistung_id": leistung_id,
                 "draft_invoice_ids": preview.draft_invoice_ids,
+            }),
+        ));
+    }
+    if !preview.billed_split_rest_ids.is_empty() {
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            SPLIT_REST_BILLED_CODE,
+            "A rest split from this service is on an invoice; cancel that rest first, then the service",
+            json!({
+                "order_leistung_id": leistung_id,
+                "billed_split_rest_ids": preview.billed_split_rest_ids,
             }),
         ));
     }
@@ -562,6 +619,7 @@ pub(crate) async fn reverse_order_service_in_tx(
         previous_status: preview.status.clone(),
         cancelled_at: chrono::Utc::now(),
         reason: reason.to_string(),
+        cancelled_split_rests: Vec::new(),
         credit_notes: issued,
     };
     let cancelled_at = match sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
@@ -587,6 +645,32 @@ pub(crate) async fn reverse_order_service_in_tx(
         }
     };
     reversal.cancelled_at = cancelled_at;
+    // The open rests split from the service go with it. Left behind, a rest
+    // stayed billable for work the order no longer records: the report that
+    // replaces a cancelled one was billed in full beside it.
+    reversal.cancelled_split_rests = match sqlx::query_scalar::<_, Uuid>(
+        r#"UPDATE order_leistungen
+           SET status = 'cancelled',
+               cancelled_at = now(),
+               cancelled_by = $2,
+               cancellation_reason = $3
+           WHERE split_from_leistung_id = $1
+             AND status <> 'cancelled'
+             AND basket_added_at IS NULL
+           RETURNING id"#,
+    )
+    .bind(leistung_id)
+    .bind(request.actor.user_id)
+    .bind(reason)
+    .fetch_all(&mut **tx)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(error) => {
+            reversal.discard_documents().await;
+            return Err(failed(error, leistung_id, "cancel split rests"));
+        }
+    };
     // Keep interpreter report billing facts consistent whenever an order line
     // is cancelled directly (from Orders or Concierge reversal):
     // 1) If the cancelled line was an approved report's own line and no other
@@ -653,6 +737,7 @@ pub(crate) async fn reverse_order_service_in_tx(
                 "reason": reason,
                 "origin": request.origin,
                 "origin_id": request.origin_id,
+                "cancelled_split_rests": reversal.cancelled_split_rests,
                 "credit_notes": reversal.credit_notes_json(),
             }),
         ),

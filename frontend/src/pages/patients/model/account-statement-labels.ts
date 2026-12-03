@@ -57,6 +57,7 @@ const STATEMENT_STATE_LABELS: Record<string, Pair> = {
   ],
   provider_unpaid: ["Anbieter noch nicht bezahlt", "Поставщику ещё не оплачено"],
   not_invoiced: ["Noch nicht fakturiert", "Ещё не выставлено в счёт"],
+  not_billable: ["Erfasst, nicht berechnet", "Учтено, не выставляется"],
   partially_invoiced: ["Teilweise fakturiert", "Частично выставлено в счёт"],
   invoiced: ["Fakturiert", "Выставлено в счёт"],
 };

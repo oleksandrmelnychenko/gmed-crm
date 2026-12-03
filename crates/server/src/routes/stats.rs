@@ -5674,6 +5674,8 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
                 FROM order_leistungen ol
                 WHERE ol.status IN ('delivered', 'approved', 'invoiced')
                   AND UPPER(ol.currency) = 'EUR'
+                  -- «Erfasst, nicht berechnen»: nothing is owed, no exposure.
+                  AND ol.patient_billable
                 GROUP BY ol.order_id
             ),
             invoice_stats AS (

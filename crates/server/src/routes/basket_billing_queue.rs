@@ -29,7 +29,9 @@ use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::orders::basket::{LINE_BILLED_SQL, line_amounts};
+use super::orders::basket::{
+    LINE_BILLED_QUANTITY_SQL, LINE_BILLED_SQL, line_amounts, open_quantity,
+};
 use crate::{auth::middleware::AuthUser, money, money::CommercialRounding, state::AppState};
 use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
@@ -98,7 +100,8 @@ async fn list_open_baskets(
 
     // The same open items the order's «Корзина» offers for an invoice:
     // delivered or approved, not waived, billed to the patient and on no
-    // active invoice (draft included).
+    // active invoice (draft included), or the rest of an estimate line an
+    // interim billed in part.
     let sql = format!(
         r#"SELECT line.order_id, linked_order.order_number, linked_order.status AS order_status,
                   linked_order.patient_id, patient.patient_id AS patient_pid,
@@ -107,6 +110,7 @@ async fn list_open_baskets(
                   line.quantity, line.unit_price_snapshot AS unit_price,
                   line.vat_rate_snapshot AS vat_rate, line.discount_percent,
                   line.is_cost_passthrough,
+                  {billed} AS on_invoice, {billed_quantity} AS billed_quantity,
                   COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date) AS first_day,
                   COALESCE(line.service_date_to, line.service_date,
                            (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date) AS last_day
@@ -117,7 +121,8 @@ async fn list_open_baskets(
              AND line.billing_waived_at IS NULL
              AND COALESCE(line.patient_billable, true)
              AND linked_order.status <> 'cancelled'
-             AND NOT {billed}
+             AND (NOT {billed}
+                  OR ({billed_quantity} > 0 AND {billed_quantity} < line.quantity))
              AND ($1::uuid IS NULL OR linked_order.patient_id = $1::uuid)
              AND (NOT $2 OR EXISTS (
                  SELECT 1
@@ -128,6 +133,7 @@ async fn list_open_baskets(
              ))
            ORDER BY line.order_id"#,
         billed = LINE_BILLED_SQL,
+        billed_quantity = LINE_BILLED_QUANTITY_SQL,
     );
     let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(query.patient_id)
@@ -165,7 +171,12 @@ async fn list_open_baskets(
             .try_get::<bool, _>("is_cost_passthrough")
             .unwrap_or(false);
         let amounts = line_amounts(
-            row.try_get::<Decimal, _>("quantity").unwrap_or_default(),
+            open_quantity(
+                row.try_get::<Decimal, _>("quantity").unwrap_or_default(),
+                row.try_get::<bool, _>("on_invoice").unwrap_or(false),
+                row.try_get::<Decimal, _>("billed_quantity")
+                    .unwrap_or_default(),
+            ),
             row.try_get::<Decimal, _>("unit_price").unwrap_or_default(),
             row.try_get::<Decimal, _>("vat_rate").unwrap_or_default(),
             row.try_get::<Decimal, _>("discount_percent")

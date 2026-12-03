@@ -54,9 +54,12 @@ export function useBasketBillingQueueCount(reloadToken: number): number {
 /** Billing work list: orders whose basket holds items no invoice bills yet. */
 export function BasketBillingQueue({
   patientId = "",
+  reloadToken = 0,
   onCount,
 }: {
   patientId?: string;
+  /** Changes when an invoice was created or changed on the page: the list is read again. */
+  reloadToken?: number;
   onCount?: (count: number) => void;
 }) {
   const { lang, t } = useLang();
@@ -96,7 +99,7 @@ export function BasketBillingQueue({
     return () => {
       active = false;
     };
-  }, [allowed, patientId, revision, loadFailed, onCount]);
+  }, [allowed, patientId, revision, reloadToken, loadFailed, onCount]);
 
   if (!allowed) return null;
 

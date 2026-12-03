@@ -1765,7 +1765,7 @@ async fn load_patient_account_statement(
                       service.is_cost_passthrough,
                       service.discount_percent,
                       COALESCE(service.currency_snapshot, service.currency) AS currency,
-                      service.status, orders.order_number,
+                      service.status, orders.order_number, service.patient_billable,
                       -- What released invoices bill of the service: estimate
                       -- allocations and lines outside the estimate
                       -- (`invoice_service_billings`, QA3 B S3: the row of an
@@ -1868,7 +1868,12 @@ async fn load_patient_account_statement(
             } else {
                 gross
             };
-            let financial_state = if invoiced_quantity <= Decimal::ZERO {
+            // «Erfasst, nicht berechnen»: the work is listed, nothing is owed.
+            let financial_state = if invoiced_quantity <= Decimal::ZERO
+                && !row.try_get::<bool, _>("patient_billable").unwrap_or(true)
+            {
+                "not_billable"
+            } else if invoiced_quantity <= Decimal::ZERO {
                 "not_invoiced"
             } else if invoiced_quantity < quantity {
                 "partially_invoiced"

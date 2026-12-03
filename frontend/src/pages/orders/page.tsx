@@ -596,6 +596,7 @@ function leistungBillingStatusClass(status: LeistungBillingStatus) {
     case "partially_invoiced":
       return "border-violet-200 bg-violet-50 text-violet-700";
     case "not_invoiced":
+    case "not_billable":
       return "border-slate-200 bg-slate-50 text-slate-600";
     case "credited":
       return "border-rose-200 bg-rose-50 text-rose-700";
@@ -912,6 +913,7 @@ function useOrdersPageContent() {
   const leistungBillingStatusLabel = (value: LeistungBillingStatus) =>
     labelFor(value, {
       not_invoiced: lang === "de" ? "Noch nicht abgerechnet" : "Счёт не выставлен",
+      not_billable: lang === "de" ? "Erfasst, nicht berechnet" : "Учтено, не выставляется",
       partially_invoiced:
         lang === "de" ? "Teilweise abgerechnet" : "Частично выставлено",
       awaiting_payment:
@@ -3225,9 +3227,12 @@ function useOrdersPageContent() {
   // The steps of a completed or cancelled order are locked on the server.
   const orderStepsLocked =
     orderDetail?.status === "completed" || orderDetail?.status === "cancelled";
-  const basketEditable =
-    !orderStepsLocked &&
-    (user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing");
+  const basketRole =
+    user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing";
+  const basketEditable = !orderStepsLocked && basketRole;
+  // What a completed order delivered is still billed; a cancelled order is
+  // settled by its termination.
+  const basketBillable = basketRole && orderDetail?.status !== "cancelled";
 
   // A supplier invoice GMED paid is a Kostenübernahme: it continues in the basket,
   // which files the supplier invoice itself and puts the amount 1:1 on the patient invoice.
@@ -3236,7 +3241,14 @@ function useOrdersPageContent() {
     const number = externalInvoiceForm.externalInvoiceNumber.trim();
     const description = [provider?.name, number ? `Nr. ${number}` : ""].filter(Boolean).join(", ");
     resetExternalInvoiceDialog(false);
-    setBasketOutlayDraft({ key: Date.now(), description, amount: externalInvoiceForm.amountGross.trim() });
+    setBasketOutlayDraft({
+      key: Date.now(),
+      description,
+      amount: externalInvoiceForm.amountGross.trim(),
+      supplierName: provider?.name?.trim() || undefined,
+      invoiceNumber: number || undefined,
+      invoiceDate: externalInvoiceForm.invoiceDate || undefined,
+    });
     syncQuery({ section: "commercial", sub: "basket" });
   }
 
@@ -5664,6 +5676,7 @@ function useOrdersPageContent() {
                     lang={lang}
                     currentUserId={user?.id ?? null}
                     canEdit={basketEditable}
+                    canBill={basketBillable}
                     billingView={user?.role === "ceo" || user?.role === "billing"}
                     reloadNonce={reloadNonce}
                     onChanged={() => setReloadNonce((current) => current + 1)}

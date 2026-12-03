@@ -5267,7 +5267,13 @@ async fn scrub_patient_free_text_in_tx(
         ),
         scrub_statement(
             "order_leistungen",
-            &[("notes", None), ("cancellation_reason", None)],
+            &[
+                ("notes", None),
+                ("cancellation_reason", None),
+                // Basket remarks (≤ 300 characters by constraint).
+                ("invoice_note", Some(300)),
+                ("not_billable_reason", Some(300)),
+            ],
             order_filter,
         ),
         scrub_statement(

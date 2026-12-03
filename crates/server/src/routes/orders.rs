@@ -4635,6 +4635,7 @@ async fn get_order(
 
     let leistungen = match sqlx::query(
         r#"SELECT ol.id, ol.description, ol.quantity, ol.unit_price, ol.currency, ol.vat_rate,
+                  ol.patient_billable, ol.not_billable_reason,
                   ol.discount_percent,
                   ol.is_cost_passthrough, ol.status, ol.delivered_at, ol.service_date,
                   ol.approved_at, ol.notes,
@@ -4866,7 +4867,12 @@ async fn get_order(
         let any_payment = l.try_get::<bool, _>("any_payment").unwrap_or(false);
         // Payment state from the invoices that still bill the service after
         // credit notes, never from a credited invoice's stored status.
-        let billing_status = if invoice_count == 0 {
+        // «Erfasst, nicht berechnen»: nothing is owed for the service, so it
+        // is not a service still waiting for an invoice.
+        let patient_billable = l.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        let billing_status = if !patient_billable && billing_invoice_count == 0 {
+            "not_billable"
+        } else if invoice_count == 0 {
             "not_invoiced"
         } else if billing_invoice_count == 0 {
             "credited"
@@ -4950,6 +4956,10 @@ async fn get_order(
             "planned_partner_cost_vat": can_view_order_costs.then(|| l.try_get::<rust_decimal::Decimal, _>("planned_partner_cost_vat").unwrap_or(rust_decimal::Decimal::ZERO)),
             "planned_partner_cost_gross": can_view_order_costs.then(|| l.try_get::<rust_decimal::Decimal, _>("planned_partner_cost_gross").unwrap_or(rust_decimal::Decimal::ZERO)),
             "billing_status": can_view_line_billing.then_some(billing_status),
+            "patient_billable": patient_billable,
+            "not_billable_reason": can_view_line_billing
+                .then(|| l.try_get::<Option<String>, _>("not_billable_reason").unwrap_or_default())
+                .flatten(),
             "invoiced_quantity": can_view_line_billing.then_some(invoiced_quantity),
             "invoice_references": if can_view_line_billing {
                 l.try_get::<serde_json::Value, _>("invoice_references").unwrap_or_else(|_| serde_json::json!([]))

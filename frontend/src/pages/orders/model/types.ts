@@ -10,6 +10,8 @@ export type OrderStatus = "active" | "paused" | "completed" | "cancelled";
 export type LeistungStatus = "planned" | "delivered" | "approved" | "invoiced" | "cancelled";
 export type LeistungBillingStatus =
   | "not_invoiced"
+  /** «Учтено, не выставлять»: recorded work the patient is not billed for. */
+  | "not_billable"
   | "partially_invoiced"
   | "awaiting_payment"
   | "partially_paid"

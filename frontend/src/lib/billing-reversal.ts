@@ -26,6 +26,7 @@ export type BillingReversalCreditPreview = {
 export type BillingReversalBlockedReason =
   | "order_service_already_cancelled"
   | "order_service_on_draft_invoice"
+  | "order_service_split_rest_billed"
   | "order_service_invoice_line_unknown";
 
 export type BillingReversalPreview = {
@@ -93,6 +94,11 @@ export function billingReversalBlockedMessage(
       return tx(
         "Услуга входит в черновик счёта. Позиции черновика не редактируются: сначала отмените черновик, затем услугу.",
         "Die Leistung steht in einem Rechnungsentwurf. Entwurfspositionen sind nicht änderbar: zuerst den Entwurf stornieren, dann die Leistung.",
+      );
+    case "order_service_split_rest_billed":
+      return tx(
+        "Остаток этой услуги после разделения уже в счёте. Сначала отмените остаток, затем услугу.",
+        "Der abgeteilte Rest dieser Leistung steht in einer Rechnung. Zuerst den Rest stornieren, dann die Leistung.",
       );
     case "order_service_invoice_line_unknown":
       return tx(

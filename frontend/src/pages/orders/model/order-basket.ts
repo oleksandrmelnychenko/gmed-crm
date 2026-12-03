@@ -43,6 +43,11 @@ export type BasketItem = {
   performed_by_name: string | null;
   added_at: string | null;
   on_invoice: boolean;
+  /** What active invoices bill of the quantity, drafts included. */
+  billed_quantity?: string;
+  /** Still to bill: the whole quantity, or the rest of an estimate line billed in part. */
+  open_quantity?: string;
+  open_gross?: string;
   /** An open estimate line bills it: its discount is the estimate's. */
   quoted: boolean;
   editable: boolean;
@@ -79,23 +84,37 @@ export type InvoiceDraftLine = {
   remainder: "open" | "not_billable";
 };
 
+type BilledState = Pick<BasketItem, "quantity" | "on_invoice" | "open_quantity">;
+
+/** The quantity no invoice bills yet. */
+export function basketOpenQuantity(item: BilledState): number {
+  const open = item.on_invoice ? Number(item.open_quantity ?? 0) : Number(item.quantity);
+  return Number.isFinite(open) && open > 0 ? open : 0;
+}
+
+/** An interim from «Счета» billed part of the estimate line: its rest is still to bill. */
+export function basketItemPartlyBilled(item: BilledState): boolean {
+  return item.on_invoice && basketOpenQuantity(item) > 0;
+}
+
 /** Why the line cannot be billed as typed; `null` when it can. */
 export function invoiceDraftLineProblem(
   line: Pick<InvoiceDraftLine, "quantity">,
-  item: Pick<BasketItem, "quantity">,
+  item: BilledState,
 ): "invalid" | "above_delivered" | null {
   const quantity = parseBasketAmount(line.quantity);
   if (quantity === null || quantity <= 0) return "invalid";
-  if (quantity > Number(item.quantity) + 1e-9) return "above_delivered";
+  if (quantity > basketOpenQuantity(item) + 1e-9) return "above_delivered";
   return null;
 }
 
 /** The part not billed when the line takes less than was delivered (0 when none). */
 export function invoiceDraftRest(
   line: Pick<InvoiceDraftLine, "quantity">,
-  item: Pick<BasketItem, "quantity" | "is_cost_passthrough">,
+  item: BilledState & Pick<BasketItem, "is_cost_passthrough">,
 ): number {
-  if (item.is_cost_passthrough) return 0;
+  // The rest of an estimate line billed in part stays on that line.
+  if (item.is_cost_passthrough || item.on_invoice) return 0;
   const quantity = parseBasketAmount(line.quantity);
   if (quantity === null || quantity <= 0) return 0;
   const rest = Math.round((Number(item.quantity) - quantity) * 10_000) / 10_000;
@@ -127,9 +146,14 @@ export function parseBasketAmount(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** Items still open in column «Выполнено»: billable, on no invoice, not moved. */
+/** Billed to the patient with a quantity no invoice bills yet. */
+export function basketItemBillable(item: BilledState & Pick<BasketItem, "patient_billable">): boolean {
+  return item.patient_billable && basketOpenQuantity(item) > 0;
+}
+
+/** Items still open in column «Выполнено»: billable, with a quantity on no invoice, not moved. */
 export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet<string>): BasketItem[] {
-  return items.filter((item) => item.patient_billable && !item.on_invoice && !moved.has(item.id));
+  return items.filter((item) => basketItemBillable(item) && !moved.has(item.id));
 }
 
 /** The draft line an item starts with when it moves into the invoice. */
@@ -137,7 +161,7 @@ export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
   return {
     id: item.id,
     source: item.source,
-    quantity: item.quantity,
+    quantity: item.on_invoice ? item.open_quantity ?? "0" : item.quantity,
     discount: item.is_cost_passthrough ? "0" : item.discount_percent,
     note: item.invoice_note ?? "",
     remainder: "open",

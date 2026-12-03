@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   basketDateLabel,
   basketInvoiceSelection,
+  basketItemPartlyBilled,
+  basketOpenQuantity,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -123,6 +125,23 @@ describe("order basket", () => {
     expect(selection.line_items).toEqual([{ line_index: 1, quantity: "4.5" }]);
     expect(selection.order_services).toEqual([{ order_leistung_id: "extra", quantity: "1", comment: "Apotheke" }]);
     expect(selection.concierge_service_ids).toEqual(["concierge-1"]);
+  });
+
+  it("keeps the rest of an estimate line billed in part open and bills it without a split", () => {
+    const partly = item({ id: "p", on_invoice: true, editable: false, quoted: true, billed_quantity: "2.00", open_quantity: "3.00", open_gross: "285.60" });
+    const whole = item({ id: "w", on_invoice: true, editable: false, billed_quantity: "5.00", open_quantity: "0.00", open_gross: "0.00" });
+    expect(basketOpenQuantity(item())).toBe(5);
+    expect(basketOpenQuantity(partly)).toBe(3);
+    expect(basketOpenQuantity(whole)).toBe(0);
+    expect(basketItemPartlyBilled(partly)).toBe(true);
+    expect(basketItemPartlyBilled(whole)).toBe(false);
+    expect(openBasketItems([partly, whole], new Set()).map((entry) => entry.id)).toEqual(["p"]);
+    const line = invoiceDraftLine(partly);
+    expect(line.quantity).toBe("3.00");
+    expect(invoiceDraftLineProblem(line, partly)).toBeNull();
+    expect(invoiceDraftLineProblem({ quantity: "4" }, partly)).toBe("above_delivered");
+    // Less than the rest leaves it on the estimate line: no split.
+    expect(invoiceDraftRest({ quantity: "1" }, partly)).toBe(0);
   });
 
   it("picks the newest invoiceable quote", () => {
