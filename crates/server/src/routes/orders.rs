@@ -2812,29 +2812,16 @@ async fn load_order_planning_readiness(
         !interpreter_required || interpreter_briefing_status == "completed";
     let preparation_documents_ready = preparation_documents_status != "pending";
 
-    let mut blocking_reasons = Vec::new();
-    if !treatment_plan_ready {
-        blocking_reasons.push("Treatment plan must be finalized before execution".to_string());
-    }
-    if !medical_bookings_ready {
-        blocking_reasons.push("At least one confirmed medical appointment is required".to_string());
-    }
-    if !non_medical_bookings_ready {
-        blocking_reasons
-            .push("Required non-medical services still need a confirmed booking".to_string());
-    }
-    if interpreter_required {
-        if !interpreter_assignment_ready {
-            blocking_reasons.push("Interpreter is required but not assigned yet".to_string());
-        } else if !interpreter_confirmation_ready {
-            blocking_reasons.push("Assigned interpreter has not confirmed yet".to_string());
-        } else if !interpreter_briefing_ready {
-            blocking_reasons.push("Interpreter briefing is still pending".to_string());
-        }
-    }
-    if !preparation_documents_ready {
-        blocking_reasons.push("Preparation documents still need to be sent".to_string());
-    }
+    let blocking_reasons = build_planning_blocking_reasons(
+        medical_bookings_ready,
+        non_medical_bookings_ready,
+        treatment_plan_ready,
+        interpreter_required,
+        interpreter_assignment_ready,
+        interpreter_confirmation_ready,
+        preparation_documents_ready,
+        interpreter_briefing_ready,
+    );
 
     let planning_ready = blocking_reasons.is_empty();
 
@@ -16526,6 +16513,52 @@ async fn ensure_order_service_patient_allowed(
     }
 }
 
+/// Order planning blockers in the 1 → 2 → 3 workflow order shown in
+/// «План и приёмы» and «Сейчас сделать»: clinic/non-medical bookings first,
+/// then treatment-plan finalization, then interpreter booking/confirmation,
+/// preparation documents, and interpreter briefing.
+#[allow(clippy::too_many_arguments)]
+fn build_planning_blocking_reasons(
+    medical_bookings_ready: bool,
+    non_medical_bookings_ready: bool,
+    treatment_plan_ready: bool,
+    interpreter_required: bool,
+    interpreter_assignment_ready: bool,
+    interpreter_confirmation_ready: bool,
+    preparation_documents_ready: bool,
+    interpreter_briefing_ready: bool,
+) -> Vec<String> {
+    let mut blocking_reasons = Vec::new();
+    if !medical_bookings_ready {
+        blocking_reasons.push("At least one confirmed medical appointment is required".to_string());
+    }
+    if !non_medical_bookings_ready {
+        blocking_reasons
+            .push("Required non-medical services still need a confirmed booking".to_string());
+    }
+    if !treatment_plan_ready {
+        blocking_reasons.push("Treatment plan must be finalized before execution".to_string());
+    }
+    if interpreter_required {
+        if !interpreter_assignment_ready {
+            blocking_reasons.push("Interpreter is required but not assigned yet".to_string());
+        } else if !interpreter_confirmation_ready {
+            blocking_reasons.push("Assigned interpreter has not confirmed yet".to_string());
+        }
+    }
+    if !preparation_documents_ready {
+        blocking_reasons.push("Preparation documents still need to be sent".to_string());
+    }
+    if interpreter_required
+        && interpreter_assignment_ready
+        && interpreter_confirmation_ready
+        && !interpreter_briefing_ready
+    {
+        blocking_reasons.push("Interpreter briefing is still pending".to_string());
+    }
+    blocking_reasons
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -16946,6 +16979,36 @@ mod tests {
         assert_eq!(
             concierge_billing_closure_reason(2),
             Some("2 billable concierge service(s) are not invoiced yet".to_string())
+        );
+    }
+
+    #[test]
+    fn planning_blocking_reasons_follow_planning_steps_order() {
+        assert_eq!(
+            build_planning_blocking_reasons(false, false, false, true, true, true, false, false),
+            vec![
+                "At least one confirmed medical appointment is required",
+                "Required non-medical services still need a confirmed booking",
+                "Treatment plan must be finalized before execution",
+                "Preparation documents still need to be sent",
+                "Interpreter briefing is still pending",
+            ]
+        );
+        assert_eq!(
+            build_planning_blocking_reasons(false, true, false, true, false, false, false, false),
+            vec![
+                "At least one confirmed medical appointment is required",
+                "Treatment plan must be finalized before execution",
+                "Interpreter is required but not assigned yet",
+                "Preparation documents still need to be sent",
+            ]
+        );
+        assert_eq!(
+            build_planning_blocking_reasons(true, true, true, true, true, false, false, false),
+            vec![
+                "Assigned interpreter has not confirmed yet",
+                "Preparation documents still need to be sent",
+            ]
         );
     }
 }
