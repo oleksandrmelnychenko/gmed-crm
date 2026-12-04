@@ -377,6 +377,26 @@ export function OrderInterpretersByDay({
   const hasAssignedSelected = selectedDayAppointments.some(
     (appointment) => Boolean(appointment.interpreter_id),
   );
+  const sheetInterpreterOptions = (() => {
+    const base = assignableInterpreterOptions(interpreters, sheet?.interpreterId);
+    if (!sheet?.interpreterId || base.some((member) => member.id === sheet.interpreterId)) {
+      return base;
+    }
+    const booked = sheetDay?.appointments.find(
+      (appointment) =>
+        appointment.interpreter_id === sheet.interpreterId && appointment.interpreter_name,
+    );
+    if (!booked?.interpreter_id || !booked.interpreter_name) return base;
+    return [
+      ...base,
+      {
+        id: booked.interpreter_id,
+        name: booked.interpreter_name,
+        role: "ceo",
+        assignable: false,
+      },
+    ];
+  })();
 
   return (
     <div data-testid="order-interpreters-by-day" className="overflow-hidden rounded-xl border border-border bg-card">
@@ -447,7 +467,7 @@ export function OrderInterpretersByDay({
                 className={appointmentSelectControlClassName}
               >
                 <option value="">{tx("Не выбран", "Nicht gewählt")}</option>
-                {assignableInterpreterOptions(interpreters, sheet.interpreterId).map((member) => (
+                {sheetInterpreterOptions.map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.name}
                   </option>

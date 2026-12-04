@@ -20,7 +20,7 @@ use crate::file_sniff::validate_upload_magic_bytes;
 use crate::routes::documents::{
     MAX_FILE_SIZE, NewStoredDocument, persist_document_file, read_document_storage_bytes,
 };
-use crate::services::interpreter_suggestions::load_appointment_interpreter_suggestions;
+use crate::services::interpreter_suggestions::load_appointment_interpreter_suggestions_for_actor;
 use crate::state::AppState;
 use crate::{access, audit};
 use gmed_domain::access::capabilities::Capability;
@@ -961,7 +961,14 @@ async fn get_interpreter_suggestions(
         }
     }
 
-    match load_appointment_interpreter_suggestions(&state.db, appointment_id).await {
+    let include_ceo_user_id = (auth.role == Role::Ceo).then_some(auth.user_id);
+    match load_appointment_interpreter_suggestions_for_actor(
+        &state.db,
+        appointment_id,
+        include_ceo_user_id,
+    )
+    .await
+    {
         Ok(suggestions) => Json(suggestions).into_response(),
         Err(error) => {
             tracing::error!(error = %error, appointment_id = %appointment_id, "load interpreter suggestions");

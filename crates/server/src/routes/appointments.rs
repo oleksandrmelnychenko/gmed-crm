@@ -1759,7 +1759,7 @@ async fn convert_appointment_request(
         return resp;
     }
     if let Some(interpreter_id) = body.interpreter_id {
-        match load_active_interpreter_role(&state, interpreter_id).await {
+        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return err(
@@ -1935,7 +1935,7 @@ async fn convert_appointment_request(
     .bind(category.clone())
     .bind(notes.clone())
     .bind(auth.user_id)
-    .bind(body.interpreter_id.map(|_| "pending"))
+    .bind(initial_interpreter_response(&auth, body.interpreter_id))
     .bind(end_date)
     .fetch_one(&mut *tx)
     .await
@@ -2912,10 +2912,15 @@ async fn list_interpreters(
         r#"SELECT u.id, u.name, u.role, ({}) AS assignable
                FROM users u
                WHERE u.is_active = true
-                 AND u.role IN ('interpreter', 'teamlead_interpreter')
+                 AND (
+                     u.role IN ('interpreter', 'teamlead_interpreter')
+                     OR ($1::boolean AND u.id = $2)
+                 )
                ORDER BY u.name"#,
         crate::services::assignment_eligibility::INTERPRETER_ASSIGNABLE_SQL
     )))
+    .bind(auth.role == Role::Ceo)
+    .bind(auth.user_id)
     .fetch_all(&state.db)
     .await
     {
@@ -3332,7 +3337,7 @@ async fn create_appointment(
         return resp;
     }
     if let Some(interpreter_id) = body.interpreter_id {
-        match load_active_interpreter_role(&state, interpreter_id).await {
+        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return err(
@@ -3574,7 +3579,7 @@ async fn create_appointment(
         .bind(recurrence.as_ref().map(|value| value.end_mode.as_str()))
         .bind(index as i32)
         .bind(auth.user_id)
-        .bind(interpreter_id.map(|_| "pending"))
+        .bind(initial_interpreter_response(&auth, interpreter_id))
         // A visit over several days never recurs, so there is one row.
         .bind(end_date)
         .fetch_one(&mut *tx)
@@ -7022,7 +7027,7 @@ async fn update_appointment(
     if let Some(interpreter_id) = body.interpreter_id
         && body.interpreter_id != current_interpreter_id
     {
-        match load_active_interpreter_role(&state, interpreter_id).await {
+        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return err(
@@ -7554,7 +7559,9 @@ async fn update_appointment(
             {
                 Some("declined")
             }
-            Some(_) if interpreter_changed || schedule_changed => Some("pending"),
+            Some(id) if interpreter_changed || schedule_changed => {
+                initial_interpreter_response(&auth, Some(id))
+            }
             Some(_) => target.interpreter_response.as_deref(),
             None => None,
         };
@@ -7826,7 +7833,7 @@ async fn update_appointment(
                 resolved_recurrence_end_mode,
                 0,
                 auth.user_id,
-                body.interpreter_id.map(|_| "pending"),
+                initial_interpreter_response(&auth, body.interpreter_id),
                 &care_path_kind,
             )
             .await
@@ -9035,7 +9042,7 @@ async fn assign_interpreter(
     }
 
     if let Some(target_interpreter_id) = body.interpreter_id {
-        match load_active_interpreter_role(&state, target_interpreter_id).await {
+        match load_active_interpreter_role(&state, &auth, target_interpreter_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return err(
@@ -9166,8 +9173,10 @@ async fn assign_interpreter(
 
     // Booking another interpreter, or booking again the interpreter who
     // declined, asks for a new answer; re-assigning an interpreter who has
-    // accepted or asked for clarification keeps that answer. Unbooking
-    // (`interpreter_id = NULL`) clears response and comment.
+    // accepted or asked for clarification keeps that answer. When the CEO
+    // books themselves as interpreter, the booking is immediately accepted.
+    // Unbooking (`interpreter_id = NULL`) clears response and comment.
+    let target_response = initial_interpreter_response(&auth, body.interpreter_id);
     let result = sqlx::query(
         "UPDATE appointments
             SET interpreter_id = $2,
@@ -9179,13 +9188,15 @@ async fn assign_interpreter(
                     WHEN $2::uuid IS NULL THEN NULL
                     WHEN interpreter_id IS DISTINCT FROM $2
                       OR interpreter_response IS NULL
-                      OR interpreter_response = 'declined' THEN 'pending'
+                      OR interpreter_response = 'declined' THEN $3
+                    WHEN $3 = 'accepted' AND interpreter_response IS DISTINCT FROM 'accepted' THEN 'accepted'
                     ELSE interpreter_response
                 END,
                 interpreter_response_comment = CASE
                     WHEN $2::uuid IS NULL THEN NULL
                     WHEN interpreter_id IS DISTINCT FROM $2
-                      OR interpreter_response = 'declined' THEN NULL
+                      OR interpreter_response = 'declined'
+                      OR $3 = 'accepted' THEN NULL
                     ELSE interpreter_response_comment
                 END,
                 updated_at = now()
@@ -9193,6 +9204,7 @@ async fn assign_interpreter(
     )
     .bind(apt_id)
     .bind(body.interpreter_id)
+    .bind(target_response)
     .execute(&mut *tx)
     .await;
     match result {
@@ -9351,23 +9363,21 @@ async fn interpreter_response(
 ) -> axum::response::Response {
     // The CEO may answer in the interpreter's place (owner 2026-11-28): the
     // interpreter said yes or no by phone. A clarification stays the
-    // interpreter's own question.
-    let on_behalf = auth.role == Role::Ceo;
-    if !on_behalf
-        && let Err(e) = auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter])
+    // interpreter's own question (including when the CEO is booked as the
+    // interpreter themselves).
+    if let Err(e) =
+        auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter, Role::Ceo])
     {
         return e;
     }
-    match body.response.as_str() {
-        "accepted" => {}
-        "declined" => {}
-        "discussion_requested" if !on_behalf => {}
-        _ => {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Use: accepted, declined, discussion_requested",
-            );
-        }
+    if !matches!(
+        body.response.as_str(),
+        "accepted" | "declined" | "discussion_requested"
+    ) {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Use: accepted, declined, discussion_requested",
+        );
     }
     let comment = if body.response == "accepted" {
         None
@@ -9410,6 +9420,13 @@ async fn interpreter_response(
     };
     let assigned_interpreter: Option<Uuid> =
         appointment.try_get("interpreter_id").unwrap_or_default();
+    let on_behalf = auth.role == Role::Ceo && assigned_interpreter != Some(auth.user_id);
+    if on_behalf && body.response == "discussion_requested" {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Use: accepted, declined, discussion_requested",
+        );
+    }
     let interpreter_id = match assigned_interpreter {
         Some(id) if on_behalf || id == auth.user_id => id,
         Some(_) => return err(StatusCode::FORBIDDEN, "Not assigned to you"),
@@ -10496,8 +10513,11 @@ async fn submit_report(
     Json(body): Json<SubmitReport>,
 ) -> axum::response::Response {
     // The booked interpreter reports the visit, also when it is a team lead
-    // (owner decision 2026-09-28); someone else then reviews the report.
-    if let Err(e) = auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter]) {
+    // (owner decision 2026-09-28) or the CEO booked as interpreter (owner
+    // decision 2026-12-04); someone else then reviews the report.
+    if let Err(e) =
+        auth.require_exact_role(&[Role::Interpreter, Role::TeamleadInterpreter, Role::Ceo])
+    {
         return e;
     }
     if !body.hours.is_finite() {
@@ -10993,7 +11013,7 @@ async fn insert_interpreter_booking_notifications(
            JOIN appointments a ON a.id = target.appointment_id
            JOIN users interpreter ON interpreter.id = target.interpreter_id
            WHERE interpreter.is_active
-             AND interpreter.role IN ('interpreter', 'teamlead_interpreter')
+             AND interpreter.role IN ('interpreter', 'teamlead_interpreter', 'ceo')
              AND interpreter.id <> $6
            ORDER BY target.position
            RETURNING id, user_id, entity_id"#,
@@ -14758,8 +14778,25 @@ fn reminder_recipient_refusal(
     }
 }
 
+/// Initial `interpreter_response` when booking `interpreter_id`: `accepted`
+/// immediately when the CEO books themselves as interpreter, `pending` for all
+/// other assignments.
+pub(super) fn initial_interpreter_response(
+    auth: &AuthUser,
+    interpreter_id: Option<Uuid>,
+) -> Option<&'static str> {
+    interpreter_id.map(|id| {
+        if auth.role == Role::Ceo && id == auth.user_id {
+            "accepted"
+        } else {
+            "pending"
+        }
+    })
+}
+
 async fn load_active_interpreter_role(
     state: &AppState,
+    auth: &AuthUser,
     user_id: Uuid,
 ) -> Result<Option<String>, axum::response::Response> {
     match load_active_user_role(state, user_id).await? {
@@ -14781,6 +14818,11 @@ async fn load_active_interpreter_role(
                     ))
                 }
             }
+        }
+        // The CEO may assign themselves as interpreter; other roles cannot
+        // assign a CEO as interpreter (owner decision 2026-12-04).
+        Some(role) if role == "ceo" && auth.role == Role::Ceo && user_id == auth.user_id => {
+            Ok(Some(role))
         }
         _ => Ok(None),
     }

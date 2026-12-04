@@ -54,8 +54,8 @@ const LEGACY_CONCIERGE_TRANSFER_COMPLETED_SOURCES = [
  * Appointment screen permissions from the capability registry. Only the two
  * assignment-side flags stay role-bound: responding to an interpreter
  * assignment and submitting the visit report are the assignee's own actions
- * (the server accepts both from the booked `interpreter` or
- * `teamlead_interpreter`).
+ * (the server accepts both from the booked `interpreter`,
+ * `teamlead_interpreter`, or `ceo`).
  */
 export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
   const role = actorRole(actor);
@@ -84,9 +84,11 @@ export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
     canViewReminders: canView,
     canManageReminders: coordinates,
     canRespondToAssignment:
-      submitsReports && (role === "interpreter" || role === "teamlead_interpreter"),
+      submitsReports &&
+      (role === "interpreter" || role === "teamlead_interpreter" || role === "ceo"),
     canSubmitReport:
-      submitsReports && (role === "interpreter" || role === "teamlead_interpreter"),
+      submitsReports &&
+      (role === "interpreter" || role === "teamlead_interpreter" || role === "ceo"),
     canViewReport: approvesReports || submitsReports || assistant,
     canApproveReport: approvesReports,
     canRejectReport: approvesReports,

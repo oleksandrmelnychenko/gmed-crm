@@ -31,6 +31,14 @@ pub async fn load_appointment_interpreter_suggestions(
     pool: &gmed_db::DbPool,
     appointment_id: Uuid,
 ) -> Result<Vec<InterpreterSuggestion>, sqlx::Error> {
+    load_appointment_interpreter_suggestions_for_actor(pool, appointment_id, None).await
+}
+
+pub async fn load_appointment_interpreter_suggestions_for_actor(
+    pool: &gmed_db::DbPool,
+    appointment_id: Uuid,
+    include_ceo_user_id: Option<Uuid>,
+) -> Result<Vec<InterpreterSuggestion>, sqlx::Error> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH target AS (
                 SELECT a.id, a.patient_id, a.date, a.end_date, a.time_start, a.time_end,
@@ -123,7 +131,10 @@ pub async fn load_appointment_interpreter_suggestions(
                   (busy.interpreter_id IS NOT NULL) AS is_busy
            FROM target
            JOIN users u ON u.is_active = true
-                       AND u.role IN ('interpreter', 'teamlead_interpreter')
+                       AND (
+                           u.role IN ('interpreter', 'teamlead_interpreter')
+                           OR ($2::uuid IS NOT NULL AND u.id = $2)
+                       )
            LEFT JOIN interpreter_patient_preferences pref
                   ON pref.patient_id = target.patient_id
                  AND pref.interpreter_id = u.id
@@ -140,6 +151,7 @@ pub async fn load_appointment_interpreter_suggestions(
         assignable = crate::services::assignment_eligibility::INTERPRETER_ASSIGNABLE_SQL
     )))
     .bind(appointment_id)
+    .bind(include_ceo_user_id)
     .fetch_all(pool)
     .await?;
 

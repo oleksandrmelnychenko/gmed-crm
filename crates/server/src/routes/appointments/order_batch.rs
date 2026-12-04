@@ -352,10 +352,11 @@ pub(super) async fn create_order_appointments(
             let active = match interpreters_ok.get(&interpreter_id) {
                 Some(value) => *value,
                 None => {
-                    let value = match load_active_interpreter_role(&state, interpreter_id).await {
-                        Ok(role) => role.is_some(),
-                        Err(resp) => return resp,
-                    };
+                    let value =
+                        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
+                            Ok(role) => role.is_some(),
+                            Err(resp) => return resp,
+                        };
                     interpreters_ok.insert(interpreter_id, value);
                     value
                 }
@@ -510,7 +511,7 @@ pub(super) async fn create_order_appointments(
         .bind(item.location.as_deref().map(str::trim).filter(|value| !value.is_empty()))
         .bind(item.notes.as_deref().map(str::trim).filter(|value| !value.is_empty()))
         .bind(auth.user_id)
-        .bind(slot.interpreter_id.map(|_| "pending"))
+        .bind(super::initial_interpreter_response(&auth, slot.interpreter_id))
         .bind(interpreter_needed)
         .bind(trimmed(item.patient_plan_text.as_deref()))
         .bind(trimmed(item.patient_preparation_note.as_deref()))

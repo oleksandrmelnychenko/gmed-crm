@@ -203,6 +203,19 @@ async fn replace_visit_drafts(
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
         }
     }
+    let existing_draft_interpreters: std::collections::HashSet<Uuid> = match sqlx::query_scalar(
+        "SELECT DISTINCT interpreter_id FROM order_visit_drafts WHERE order_id = $1 AND interpreter_id IS NOT NULL",
+    )
+    .bind(order_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(ids) => ids.into_iter().collect(),
+        Err(e) => {
+            tracing::error!(error = %e, %order_id, "visit drafts: load existing interpreters");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
     let mut validated_interpreters = std::collections::HashSet::new();
     for item in &body.items {
         if let Some(interpreter_id) = item.interpreter_id
@@ -221,26 +234,33 @@ async fn replace_visit_drafts(
                     return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
                 }
             };
-            if !matches!(
-                role.as_deref(),
-                Some("interpreter" | "teamlead_interpreter")
-            ) {
+            let allowed_ceo = role.as_deref() == Some("ceo")
+                && ((auth.role == Role::Ceo && interpreter_id == auth.user_id)
+                    || existing_draft_interpreters.contains(&interpreter_id));
+            if !allowed_ceo
+                && !matches!(
+                    role.as_deref(),
+                    Some("interpreter" | "teamlead_interpreter")
+                )
+            {
                 return err(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Selected interpreter must be an active interpreter",
                 );
             }
-            match crate::services::assignment_eligibility::interpreter_block_reason(
-                &state.db,
-                interpreter_id,
-            )
-            .await
-            {
-                Ok(None) => {}
-                Ok(Some(reason)) => return err(StatusCode::UNPROCESSABLE_ENTITY, reason),
-                Err(e) => {
-                    tracing::error!(error = %e, %order_id, %interpreter_id, "visit drafts: check interpreter eligibility");
-                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            if !allowed_ceo {
+                match crate::services::assignment_eligibility::interpreter_block_reason(
+                    &state.db,
+                    interpreter_id,
+                )
+                .await
+                {
+                    Ok(None) => {}
+                    Ok(Some(reason)) => return err(StatusCode::UNPROCESSABLE_ENTITY, reason),
+                    Err(e) => {
+                        tracing::error!(error = %e, %order_id, %interpreter_id, "visit drafts: check interpreter eligibility");
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                    }
                 }
             }
         }

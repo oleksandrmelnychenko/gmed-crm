@@ -192,7 +192,7 @@ pub(super) async fn assign_order_interpreter(
     }
 
     if let Some(interpreter_id) = body.interpreter_id {
-        match load_active_interpreter_role(&state, interpreter_id).await {
+        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return err(
@@ -517,8 +517,11 @@ async fn book_interpreter_in_tx(
 
         let previous = appointment.interpreter_id;
         let previous_response = appointment.interpreter_response.as_deref();
+        let target_response =
+            super::initial_interpreter_response(auth, Some(interpreter_id)).unwrap_or("pending");
         let newly_booked = previous != Some(interpreter_id)
-            || matches!(previous_response, None | Some("declined"));
+            || matches!(previous_response, None | Some("declined"))
+            || (target_response == "accepted" && previous_response != Some("accepted"));
         if !newly_booked {
             // Already booked with a standing answer (a repeated click, or a
             // day where only some visits are new): no write, no audit row.
@@ -527,7 +530,8 @@ async fn book_interpreter_in_tx(
         }
 
         // Same rule as the single assignment: a new interpreter, or the one
-        // who declined, is asked again; a standing answer is kept.
+        // who declined, is asked again; a standing answer is kept. When the
+        // CEO books themselves as interpreter, the booking is accepted at once.
         if let Err(e) = sqlx::query(
             "UPDATE appointments
                 SET interpreter_id = $2,
@@ -535,12 +539,14 @@ async fn book_interpreter_in_tx(
                     interpreter_response = CASE
                         WHEN interpreter_id IS DISTINCT FROM $2
                           OR interpreter_response IS NULL
-                          OR interpreter_response = 'declined' THEN 'pending'
+                          OR interpreter_response = 'declined' THEN $3
+                        WHEN $3 = 'accepted' AND interpreter_response IS DISTINCT FROM 'accepted' THEN 'accepted'
                         ELSE interpreter_response
                     END,
                     interpreter_response_comment = CASE
                         WHEN interpreter_id IS DISTINCT FROM $2
-                          OR interpreter_response = 'declined' THEN NULL
+                          OR interpreter_response = 'declined'
+                          OR $3 = 'accepted' THEN NULL
                         ELSE interpreter_response_comment
                     END,
                     updated_at = now()
@@ -548,6 +554,7 @@ async fn book_interpreter_in_tx(
         )
         .bind(appointment.id)
         .bind(interpreter_id)
+        .bind(target_response)
         .execute(&mut **tx)
         .await
         {

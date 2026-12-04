@@ -307,8 +307,10 @@ describe("appointments model", () => {
         canViewChecklist: status || (edit && has("services.edit")) || role === "ceo_assistant",
         canViewReminders: view,
         canManageReminders: status,
-        canRespondToAssignment: submit && ["interpreter", "teamlead_interpreter"].includes(role),
-        canSubmitReport: submit && ["interpreter", "teamlead_interpreter"].includes(role),
+        canRespondToAssignment:
+          submit && ["interpreter", "teamlead_interpreter", "ceo"].includes(role),
+        canSubmitReport:
+          submit && ["interpreter", "teamlead_interpreter", "ceo"].includes(role),
         canViewReport: approve || submit || role === "ceo_assistant",
         canApproveReport: approve,
         canRejectReport: approve,

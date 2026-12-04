@@ -13,7 +13,7 @@ import {
 import { getRequiredAppointmentDetailResourceGroups } from "./detail-resource-needs";
 
 describe("appointment role contracts", () => {
-  it("keeps CEO and Patient Manager operational controls while reserving report submission for interpreters", () => {
+  it("keeps CEO and Patient Manager operational controls while reserving report submission for roles that can be booked as interpreter", () => {
     for (const role of ["ceo", "patient_manager"] as const) {
       const permissions = appointmentPermissions(role);
       expect(permissions).toEqual(
@@ -27,7 +27,8 @@ describe("appointment role contracts", () => {
           canManageReminders: true,
           canApproveReport: true,
           canRejectReport: true,
-          canSubmitReport: false,
+          canSubmitReport: role === "ceo",
+          canRespondToAssignment: role === "ceo",
           canManageConciergeServices: true,
           canManageConciergeBilling: true,
         }),
@@ -328,44 +329,52 @@ describe("appointment report actions", () => {
       }).canSubmitInterpreterReport,
     ).toBe(false);
 
-    // A team lead booked as the interpreter reports its visit too.
-    expect(
-      appointmentReportActions({
-        permissions: appointmentPermissions("teamlead_interpreter"),
-        currentUserId: interpreterId,
-        interpreterId,
-        report: null,
-      }).canSubmitInterpreterReport,
-    ).toBe(true);
-    expect(
-      appointmentReportActions({
-        permissions: appointmentPermissions("teamlead_interpreter"),
-        currentUserId: interpreterId,
-        interpreterId: "interpreter-2",
-        report: null,
-      }).canSubmitInterpreterReport,
-    ).toBe(false);
+    // A team lead or CEO booked as the interpreter reports their visit too.
+    for (const role of ["teamlead_interpreter", "ceo"] as const) {
+      expect(
+        appointmentReportActions({
+          permissions: appointmentPermissions(role),
+          currentUserId: interpreterId,
+          interpreterId,
+          report: null,
+        }).canSubmitInterpreterReport,
+        role,
+      ).toBe(true);
+      expect(
+        appointmentReportActions({
+          permissions: appointmentPermissions(role),
+          currentUserId: interpreterId,
+          interpreterId: "interpreter-2",
+          report: null,
+        }).canSubmitInterpreterReport,
+        role,
+      ).toBe(false);
+    }
   });
 
-  it("leaves the review of a team lead's own report to someone else", () => {
-    const permissions = appointmentPermissions("teamlead_interpreter");
-    const ownPending = { approval_status: "pending", interpreter_id: interpreterId };
-    expect(
-      appointmentReportActions({
-        permissions,
-        currentUserId: interpreterId,
-        interpreterId,
-        report: ownPending,
-      }).showReportReviewActions,
-    ).toBe(false);
-    expect(
-      appointmentReportActions({
-        permissions,
-        currentUserId: "teamlead-2",
-        interpreterId,
-        report: ownPending,
-      }).showReportReviewActions,
-    ).toBe(true);
+  it("leaves the review of a team lead's or CEO's own report to someone else", () => {
+    for (const role of ["teamlead_interpreter", "ceo"] as const) {
+      const permissions = appointmentPermissions(role);
+      const ownPending = { approval_status: "pending", interpreter_id: interpreterId };
+      expect(
+        appointmentReportActions({
+          permissions,
+          currentUserId: interpreterId,
+          interpreterId,
+          report: ownPending,
+        }).showReportReviewActions,
+        role,
+      ).toBe(false);
+      expect(
+        appointmentReportActions({
+          permissions,
+          currentUserId: "reviewer-2",
+          interpreterId,
+          report: ownPending,
+        }).showReportReviewActions,
+        role,
+      ).toBe(true);
+    }
   });
 
   it("offers the review decision to approvers while the report is pending", () => {

@@ -326,10 +326,15 @@ async fn set_interpreter_patient_preference(
                 FROM users
                 WHERE id = $1
                   AND is_active = true
-                  AND role IN ('interpreter', 'teamlead_interpreter')
+                  AND (
+                      role IN ('interpreter', 'teamlead_interpreter')
+                      OR ($2::boolean AND id = $3)
+                  )
            )"#,
     )
     .bind(body.interpreter_id)
+    .bind(auth.role == Role::Ceo)
+    .bind(auth.user_id)
     .fetch_one(&state.db)
     .await
     {

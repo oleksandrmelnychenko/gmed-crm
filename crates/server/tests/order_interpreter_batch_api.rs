@@ -557,3 +557,165 @@ async fn readiness_needs_an_interpreter_on_every_open_medical_appointment() {
     assert_eq!(planning["interpreter_assignment_ready"], false);
     assert_eq!(planning["interpreter_missing"], 1);
 }
+
+#[tokio::test]
+async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let ceo_id = seed_user(&fx.pool, &fx.tag, "ceo").await;
+    let other_ceo_id = seed_user(&fx.pool, &fx.tag, "ceo").await;
+    let teamlead_id = seed_user(&fx.pool, &fx.tag, "teamlead_interpreter").await;
+    let ceo_bearer = bearer(ceo_id, "ceo");
+    let teamlead_bearer = bearer(teamlead_id, "teamlead_interpreter");
+
+    let visit = seed_visit(&fx, fx.order_id, "medical", day(-1), "09:00", "10:00").await;
+    let second = seed_visit(&fx, fx.order_id, "medical", day(-1), "11:00", "12:00").await;
+
+    // Only the CEO themselves appears in the interpreter picker and suggestions.
+    let (status, ceo_meta) = json_request(
+        &fx.app,
+        "GET",
+        "/api/v1/appointments/meta/interpreters",
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ceo_meta}");
+    let ceo_meta_items = ceo_meta.as_array().unwrap();
+    assert!(
+        ceo_meta_items
+            .iter()
+            .any(|item| item["id"] == ceo_id.to_string() && item["assignable"] == true)
+    );
+    assert!(
+        !ceo_meta_items
+            .iter()
+            .any(|item| item["id"] == other_ceo_id.to_string())
+    );
+
+    let (status, pm_meta) = json_request(
+        &fx.app,
+        "GET",
+        "/api/v1/appointments/meta/interpreters",
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pm_meta}");
+    assert!(
+        !pm_meta
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == ceo_id.to_string())
+    );
+
+    let (status, ceo_suggestions) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/appointments/{visit}/interpreter-suggestions"),
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ceo_suggestions}");
+    assert!(
+        ceo_suggestions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["interpreter_id"] == ceo_id.to_string())
+    );
+
+    let (status, pm_suggestions) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/appointments/{visit}/interpreter-suggestions"),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pm_suggestions}");
+    assert!(
+        !pm_suggestions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["interpreter_id"] == ceo_id.to_string())
+    );
+
+    // PM and Teamlead cannot assign CEO; CEO cannot assign another CEO.
+    let (status, _) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[visit]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = assign_batch(&fx, &teamlead_bearer, Some(ceo_id), &[visit]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = assign_batch(&fx, &ceo_bearer, Some(other_ceo_id), &[visit]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // CEO self-assignment on the order batch immediately marks the booking accepted.
+    let (status, body) = assign_batch(&fx, &ceo_bearer, Some(ceo_id), &[visit]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(interpreter_of(&fx, visit).await, Some(ceo_id));
+    let response: Option<String> =
+        sqlx::query_scalar("SELECT interpreter_response FROM appointments WHERE id = $1")
+            .bind(visit)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(response.as_deref(), Some("accepted"));
+
+    // Single-appointment endpoint also accepts CEO self-assignment and auto-accepts.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{second}/assign-interpreter"),
+        &ceo_bearer,
+        Some(json!({ "interpreter_id": ceo_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second_response: Option<String> =
+        sqlx::query_scalar("SELECT interpreter_response FROM appointments WHERE id = $1")
+            .bind(second)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(second_response.as_deref(), Some("accepted"));
+
+    // CEO booked as interpreter can submit a visit report, cannot self-approve,
+    // and PM approves it instead.
+    let (status, report) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{visit}/report"),
+        &ceo_bearer,
+        Some(json!({
+            "hours": 1.5,
+            "report_text": "CEO interpreter visit report",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{report}");
+
+    let (status, self_approve) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{visit}/report/approve"),
+        &ceo_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{self_approve}");
+    assert_eq!(self_approve["code"], "interpreter_report_self_review");
+
+    let (status, approved) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{visit}/report/approve"),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+}
