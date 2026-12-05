@@ -84,6 +84,10 @@ export type PatientEditFormState = {
   emergencyContactRelation: string;
   passportNumber: string;
   passportExpiry: string;
+  idDocumentType: string;
+  idIssuingAuthority: string;
+  idIssuingCountry: string;
+  idIssuedOn: string;
   legalStatus: PatientLegalStatus;
   clinicalWarnings: string;
   notes: string;
@@ -239,6 +243,26 @@ export function buildPatientDocumentUploadFormData(
   return formData;
 }
 
+/** Multipart body for uploading the patient's own passport/identity scan from the profile editor. */
+export function buildPatientIdentityDocumentUploadFormData(
+  patientId: string,
+  file: Blob,
+): FormData {
+  return buildPatientDocumentUploadFormData(
+    {
+      ...blankDocumentUploadForm(),
+      autoName: "Ausweisdokument",
+      art: "identity",
+      category: "identity",
+      isMedical: false,
+      status: "active",
+      visibility: "internal",
+    },
+    patientId,
+    file,
+  );
+}
+
 export function blankDocumentUploadForm(): DocumentUploadFormState {
   return {
     file: null,
@@ -311,6 +335,10 @@ export function patientToEditForm(detail: PatientDetail): PatientEditFormState {
     emergencyContactRelation: detail.emergency_contact_relation ?? "",
     passportNumber: detail.passport_number ?? "",
     passportExpiry: detail.passport_expiry ?? "",
+    idDocumentType: detail.id_document_type ?? "",
+    idIssuingAuthority: detail.id_issuing_authority ?? "",
+    idIssuingCountry: countryCodeFromStoredValue(detail.id_issuing_country),
+    idIssuedOn: detail.id_issued_on ?? "",
     legalStatus: normalizePatientLegalStatus(detail.legal_status),
     clinicalWarnings: detail.clinical_warnings ?? "",
     notes: detail.notes ?? "",

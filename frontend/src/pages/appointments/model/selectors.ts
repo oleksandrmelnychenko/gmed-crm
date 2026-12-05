@@ -92,6 +92,7 @@ export function appointmentPermissions(actor?: Actor): AppointmentPermissions {
     canViewReport: approvesReports || submitsReports || assistant,
     canApproveReport: approvesReports,
     canRejectReport: approvesReports,
+    canSelfReviewOwnReport: approvesReports && role === "ceo",
     canViewNotes: canView && can("patients.medical.view"),
     canViewTasks: canView && can("tasks.use"),
     canCreateTasks: coordinates && can("tasks.use"),
@@ -512,18 +513,20 @@ export function canResubmitInterpreterReport(params: {
 }
 
 /**
- * Report controls for one appointment. Submitting a report (or resubmitting
- * a returned one) belongs to the interpreter assigned to the visit: the
- * server accepts `POST /appointments/{id}/report` from that user only.
- * Reviewers see approve/reject while the latest report is pending, except on
- * their own report: a team lead booked as the interpreter leaves the review
- * to someone else (the server answers 403).
+ * Report controls for one appointment. Submitting a report, updating one while
+ * it is still pending review, or resubmitting a returned one belongs to the
+ * interpreter assigned to the visit: the server accepts
+ * `POST /appointments/{id}/report` from that user only. Reviewers see
+ * approve/reject while the latest report is pending; a team lead booked as the
+ * interpreter leaves the review to someone else (the server answers 403),
+ * while the CEO may review their own report directly.
  */
 export function appointmentReportActions(params: {
   permissions: Pick<
     AppointmentPermissions,
     "canSubmitReport" | "canApproveReport" | "canRejectReport"
-  >;
+  > &
+    Partial<Pick<AppointmentPermissions, "canSelfReviewOwnReport">>;
   currentUserId?: string | null;
   interpreterId?: string | null;
   interpreterResponse?: string | null;
@@ -533,6 +536,10 @@ export function appointmentReportActions(params: {
   const isAssignedInterpreter =
     Boolean(currentUserId) && currentUserId === interpreterId;
   const isDeclined = interpreterResponse === "declined";
+  const isOwnPendingReport =
+    report?.approval_status === "pending" &&
+    isAssignedInterpreter &&
+    (!report.interpreter_id || report.interpreter_id === currentUserId);
   const canResubmitRejectedReport =
     permissions.canSubmitReport &&
     !isDeclined &&
@@ -546,12 +553,13 @@ export function appointmentReportActions(params: {
       permissions.canSubmitReport &&
       isAssignedInterpreter &&
       !isDeclined &&
-      (!report || report.approval_status === "rejected"),
+      (!report || report.approval_status === "rejected" || isOwnPendingReport),
     canResubmitRejectedReport,
     showReportReviewActions:
       (permissions.canApproveReport || permissions.canRejectReport) &&
       report?.approval_status === "pending" &&
-      !(Boolean(currentUserId) && report?.interpreter_id === currentUserId),
+      (Boolean(permissions.canSelfReviewOwnReport) ||
+        !(Boolean(currentUserId) && report?.interpreter_id === currentUserId)),
   };
 }
 

@@ -85,6 +85,7 @@ export function AppointmentEditorSheet({
   description,
   maxWidthClassName = "sm:max-w-[560px]",
   onSubmit,
+  noValidate,
   children,
   footerError,
   footer,
@@ -101,6 +102,7 @@ export function AppointmentEditorSheet({
   description?: ReactNode;
   maxWidthClassName?: string;
   onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  noValidate?: boolean;
   children: ReactNode;
   footerError?: ReactNode;
   footer: ReactNode;
@@ -132,7 +134,11 @@ export function AppointmentEditorSheet({
         className={cn("w-full border-l border-border p-0", maxWidthClassName)}
       >
         {onSubmit ? (
-          <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={onSubmit}
+            noValidate={noValidate}
+          >
             {content}
           </form>
         ) : (

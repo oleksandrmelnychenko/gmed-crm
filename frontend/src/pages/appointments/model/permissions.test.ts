@@ -290,17 +290,36 @@ describe("appointment report actions", () => {
       canResubmitRejectedReport: false,
       showReportReviewActions: false,
     });
-    for (const status of ["pending", "approved"]) {
-      expect(
-        appointmentReportActions({
-          permissions,
-          currentUserId: interpreterId,
-          interpreterId,
-          report: reportFor(status),
-        }).canSubmitInterpreterReport,
-        status,
-      ).toBe(false);
-    }
+    // Assigned interpreter can edit their own pending report, but not after approval
+    // and not a pending report submitted by someone else.
+    expect(
+      appointmentReportActions({
+        permissions,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: reportFor("pending"),
+      }),
+    ).toEqual({
+      canSubmitInterpreterReport: true,
+      canResubmitRejectedReport: false,
+      showReportReviewActions: false,
+    });
+    expect(
+      appointmentReportActions({
+        permissions,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: { approval_status: "pending", interpreter_id: "previous-interpreter" },
+      }).canSubmitInterpreterReport,
+    ).toBe(false);
+    expect(
+      appointmentReportActions({
+        permissions,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: reportFor("approved"),
+      }).canSubmitInterpreterReport,
+    ).toBe(false);
   });
 
   it("keeps report submission with the assigned interpreter only", () => {
@@ -352,29 +371,44 @@ describe("appointment report actions", () => {
     }
   });
 
-  it("leaves the review of a team lead's or CEO's own report to someone else", () => {
-    for (const role of ["teamlead_interpreter", "ceo"] as const) {
-      const permissions = appointmentPermissions(role);
-      const ownPending = { approval_status: "pending", interpreter_id: interpreterId };
-      expect(
-        appointmentReportActions({
-          permissions,
-          currentUserId: interpreterId,
-          interpreterId,
-          report: ownPending,
-        }).showReportReviewActions,
-        role,
-      ).toBe(false);
-      expect(
-        appointmentReportActions({
-          permissions,
-          currentUserId: "reviewer-2",
-          interpreterId,
-          report: ownPending,
-        }).showReportReviewActions,
-        role,
-      ).toBe(true);
-    }
+  it("leaves the review of a team lead's own report to someone else while letting the CEO review their own pending report", () => {
+    const ownPending = { approval_status: "pending", interpreter_id: interpreterId };
+
+    const teamlead = appointmentPermissions("teamlead_interpreter");
+    expect(
+      appointmentReportActions({
+        permissions: teamlead,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: ownPending,
+      }),
+    ).toEqual({
+      canSubmitInterpreterReport: true,
+      canResubmitRejectedReport: false,
+      showReportReviewActions: false,
+    });
+    expect(
+      appointmentReportActions({
+        permissions: teamlead,
+        currentUserId: "reviewer-2",
+        interpreterId,
+        report: ownPending,
+      }).showReportReviewActions,
+    ).toBe(true);
+
+    const ceo = appointmentPermissions("ceo");
+    expect(
+      appointmentReportActions({
+        permissions: ceo,
+        currentUserId: interpreterId,
+        interpreterId,
+        report: ownPending,
+      }),
+    ).toEqual({
+      canSubmitInterpreterReport: true,
+      canResubmitRejectedReport: false,
+      showReportReviewActions: true,
+    });
   });
 
   it("offers the review decision to approvers while the report is pending", () => {

@@ -990,3 +990,78 @@ async fn lead_readiness_counts_a_child_form_for_both_and_ignores_consents_older_
         "{revoked}"
     );
 }
+
+#[tokio::test]
+async fn patient_profile_update_persists_full_identity_document_fields() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id, json!({})).await;
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({
+            "id_document_type": "passport",
+            "passport_number": "FA123456",
+            "id_issuing_authority": "Stadt München",
+            "id_issuing_country": "Deutschland",
+            "id_issued_on": "2022-04-15",
+            "passport_expiry": "2032-04-14",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, detail) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["id_document_type"], "passport");
+    assert_eq!(detail["passport_number"], "FA123456");
+    assert_eq!(detail["id_issuing_authority"], "Stadt München");
+    assert_eq!(detail["id_issuing_country"], "DE");
+    assert_eq!(detail["id_issued_on"], "2022-04-15");
+    assert_eq!(detail["passport_expiry"], "2032-04-14");
+
+    // Reject unsupported document types, invalid countries, and inverted dates.
+    let (status, bad_type) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({ "id_document_type": "driver_license" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_type}");
+
+    let (status, bad_country) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({ "id_issuing_country": "Atlantis" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_country}");
+
+    let (status, bad_dates) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({
+            "id_issued_on": "2025-05-01",
+            "passport_expiry": "2024-05-01",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_dates}");
+}

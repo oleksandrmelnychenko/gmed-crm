@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { RelationItem } from "./detail-tab-types";
+import type { PatientDetail } from "./list-model";
 import {
   blankDocumentUploadForm,
   blankRelationForm,
   buildPatientDocumentUploadFormData,
+  buildPatientIdentityDocumentUploadFormData,
+  patientToEditForm,
   relationFormToPayload,
   relationNameSuggestsOrganisation,
   relationToForm,
@@ -148,5 +151,41 @@ describe("relation organisation box (sanctions screening, 2026-10-12)", () => {
     for (const name of ["Viktor Zahler", "Polartek", "Anna Agnes Muster", "Sa Ko", "Anna Bankowski", "Ben Fondel", ""]) {
       expect(relationNameSuggestsOrganisation(name), name).toBe(false);
     }
+  });
+});
+
+describe("patient profile identity document fields and scan upload", () => {
+  it("loads all six identity document fields into the profile edit form", () => {
+    const form = patientToEditForm({
+      id: "patient-1",
+      patient_id: "P-1",
+      first_name: "Mia",
+      last_name: "Muster",
+      passport_number: "FA123456",
+      passport_expiry: "2032-04-14",
+      id_document_type: "passport",
+      id_issuing_authority: "Stadt München",
+      id_issuing_country: "Deutschland",
+      id_issued_on: "2022-04-15",
+    } as PatientDetail);
+
+    expect(form.idDocumentType).toBe("passport");
+    expect(form.passportNumber).toBe("FA123456");
+    expect(form.idIssuingAuthority).toBe("Stadt München");
+    expect(form.idIssuingCountry).toBe("DE");
+    expect(form.idIssuedOn).toBe("2022-04-15");
+    expect(form.passportExpiry).toBe("2032-04-14");
+  });
+
+  it("builds a non-medical identity scan upload body for the profile editor", () => {
+    const file = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+    const body = buildPatientIdentityDocumentUploadFormData("patient-1", file);
+    expect(body.get("patient_id")).toBe("patient-1");
+    expect(body.get("art")).toBe("identity");
+    expect(body.get("category")).toBe("identity");
+    expect(body.get("auto_name")).toBe("Ausweisdokument");
+    expect(body.get("is_medical")).toBe("false");
+    expect(body.get("visibility")).toBe("internal");
+    expect(body.get("status")).toBe("active");
   });
 });

@@ -683,8 +683,8 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
             .unwrap();
     assert_eq!(second_response.as_deref(), Some("accepted"));
 
-    // CEO booked as interpreter can submit a visit report, cannot self-approve,
-    // and PM approves it instead.
+    // CEO booked as interpreter can submit a visit report, edit it while
+    // pending, and approve it directly; editing after approval is refused.
     let (status, report) = json_request(
         &fx.app,
         "POST",
@@ -697,6 +697,32 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{report}");
+    let report_id = report["id"].as_str().unwrap().to_string();
+
+    let (status, updated_report) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{visit}/report"),
+        &ceo_bearer,
+        Some(json!({
+            "hours": 2.5,
+            "report_text": "CEO updated pending visit report",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated_report}");
+    assert_eq!(updated_report["id"], report_id);
+    let (stored_hours, stored_text): (rust_decimal::Decimal, Option<String>) =
+        sqlx::query_as("SELECT hours, report_text FROM interpreter_reports WHERE id = $1::uuid")
+            .bind(&report_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored_hours, rust_decimal::Decimal::new(25, 1));
+    assert_eq!(
+        stored_text.as_deref(),
+        Some("CEO updated pending visit report")
+    );
 
     let (status, self_approve) = json_request(
         &fx.app,
@@ -706,13 +732,69 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{self_approve}");
-    assert_eq!(self_approve["code"], "interpreter_report_self_review");
+    assert_eq!(status, StatusCode::OK, "{self_approve}");
+
+    let (status, edit_after_approve) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{visit}/report"),
+        &ceo_bearer,
+        Some(json!({
+            "hours": 3.0,
+            "report_text": "Cannot edit after approval",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{edit_after_approve}");
+
+    // Team lead can also edit their own pending report, but still cannot
+    // self-approve it (4-eyes separation stays enforced for non-CEO roles).
+    let (status, body) = assign_batch(&fx, &teamlead_bearer, Some(teamlead_id), &[second]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, tl_report) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{second}/report"),
+        &teamlead_bearer,
+        Some(json!({
+            "hours": 1.0,
+            "report_text": "Teamlead initial report",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{tl_report}");
+    let tl_report_id = tl_report["id"].as_str().unwrap().to_string();
+
+    let (status, tl_updated) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{second}/report"),
+        &teamlead_bearer,
+        Some(json!({
+            "hours": 1.5,
+            "report_text": "Teamlead edited pending report",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tl_updated}");
+    assert_eq!(tl_updated["id"], tl_report_id);
+
+    let (status, tl_self_approve) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{second}/report/approve"),
+        &teamlead_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{tl_self_approve}");
+    assert_eq!(tl_self_approve["code"], "interpreter_report_self_review");
 
     let (status, approved) = json_request(
         &fx.app,
         "POST",
-        &format!("/api/v1/appointments/{visit}/report/approve"),
+        &format!("/api/v1/appointments/{second}/report/approve"),
         &fx.pm,
         None,
     )

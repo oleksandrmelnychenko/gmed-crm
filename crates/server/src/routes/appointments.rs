@@ -4240,14 +4240,15 @@ const INTERPRETER_REPORT_REJECTION_REASON_REQUIRED_CODE: &str =
 
 /// A team lead booked as the interpreter reports its own visit; approving or
 /// returning that report is left to another team lead, a patient manager or
-/// the CEO (owner decision 2026-09-28).
+/// the CEO (owner decision 2026-09-28). The CEO may review their own report
+/// directly (owner decision 2026-12-05).
 fn ensure_not_own_report(
     appointment_id: Uuid,
     report_id: Uuid,
     report_interpreter_id: Uuid,
     auth: &AuthUser,
 ) -> Result<(), axum::response::Response> {
-    if report_interpreter_id != auth.user_id {
+    if report_interpreter_id != auth.user_id || auth.role == Role::Ceo {
         return Ok(());
     }
     Err(err_with_details(
@@ -10608,6 +10609,99 @@ async fn submit_report(
         "Interpreter reports cannot be submitted before the appointment date",
     ) {
         return resp;
+    }
+
+    let existing_active = match sqlx::query(
+        r#"SELECT id, interpreter_id, approval_status
+           FROM interpreter_reports
+           WHERE appointment_id = $1
+             AND approval_status IN ('pending', 'approved')
+           FOR UPDATE"#,
+    )
+    .bind(apt_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(error = %e, appointment_id = %apt_id, "load active interpreter report");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+
+    if let Some(existing_row) = existing_active {
+        let existing_id: Uuid = match existing_row.try_get("id") {
+            Ok(value) => value,
+            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
+        };
+        let existing_interpreter_id: Uuid = match existing_row.try_get("interpreter_id") {
+            Ok(value) => value,
+            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
+        };
+        let existing_status: String = existing_row.try_get("approval_status").unwrap_or_default();
+
+        if existing_status != "pending" || existing_interpreter_id != auth.user_id {
+            return err(
+                StatusCode::CONFLICT,
+                "An active interpreter report already exists for this appointment",
+            );
+        }
+
+        if let Err(e) = sqlx::query(
+            r#"UPDATE interpreter_reports
+               SET hours = $2,
+                   report_text = $3,
+                   updated_at = now()
+               WHERE id = $1"#,
+        )
+        .bind(existing_id)
+        .bind(hours)
+        .bind(body.report_text)
+        .execute(&mut *tx)
+        .await
+        {
+            if let sqlx::Error::Database(db_error) = &e
+                && db_error.code().as_deref() == Some("23514")
+                && db_error.constraint() == Some("interpreter_reports_hours_check")
+            {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "hours must be between 0.25 and 24 in quarter-hour increments",
+                );
+            }
+            tracing::error!(error = %e, appointment_id = %apt_id, report_id = %existing_id, "update pending interpreter report");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+
+        if let Err(e) = tx.commit().await {
+            tracing::error!(error = %e, appointment_id = %apt_id, report_id = %existing_id, "update report: commit");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+        state.audit_sender.try_send(audit::domain_event(
+            "update_interpreter_report",
+            Some(auth.user_id),
+            "appointment",
+            Some(apt_id),
+            serde_json::json!({
+                "report_id": existing_id,
+                "status": "pending",
+                "hours": hours.to_string(),
+            }),
+        ));
+        crate::realtime::publish_appointment_event(
+            &state,
+            Some(auth.user_id),
+            "appointment.updated",
+            apt_id,
+            serde_json::json!({
+                "action": "update_interpreter_report",
+                "report_id": existing_id,
+            }),
+        )
+        .await;
+
+        tracing::info!(by = %auth.user_id, apt = %apt_id, report_id = %existing_id, hours = %hours, "Pending interpreter report updated");
+        return (StatusCode::OK, Json(serde_json::json!({"id": existing_id}))).into_response();
     }
 
     let report_id = match sqlx::query_scalar::<_, Uuid>(

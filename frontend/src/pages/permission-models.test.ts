@@ -314,6 +314,7 @@ describe("appointments model", () => {
         canViewReport: approve || submit || role === "ceo_assistant",
         canApproveReport: approve,
         canRejectReport: approve,
+        canSelfReviewOwnReport: approve && role === "ceo",
         canViewNotes: view && has("patients.medical.view"),
         canViewTasks: view && has("tasks.use"),
         canCreateTasks: status && has("tasks.use"),

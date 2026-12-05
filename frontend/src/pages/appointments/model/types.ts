@@ -874,6 +874,7 @@ export type AppointmentPermissions = {
   canViewReport: boolean;
   canApproveReport: boolean;
   canRejectReport: boolean;
+  canSelfReviewOwnReport: boolean;
   canViewNotes: boolean;
   canViewTasks: boolean;
   canCreateTasks: boolean;

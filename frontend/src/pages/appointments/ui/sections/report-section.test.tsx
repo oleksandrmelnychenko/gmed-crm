@@ -17,14 +17,16 @@ vi.mock("@/pages/appointments/ui/shared/workspace-primitives", async (importOrig
     ...actual,
     AppointmentEditorSheet: ({
       title,
+      noValidate,
       children,
       footer,
     }: {
       title: ReactNode;
+      noValidate?: boolean;
       children: ReactNode;
       footer: ReactNode;
     }) => (
-      <form data-testid="report-editor">
+      <form data-testid="report-editor" noValidate={noValidate}>
         <h2>{title}</h2>
         {children}
         <footer>{footer}</footer>
@@ -174,12 +176,42 @@ describe("AppointmentReportSection review decision", () => {
     expect(html).toContain("Accompanied the consultation.");
   });
 
-  it("leaves the limits to the form's own message: no native refusal without a word (W2 N4)", () => {
+  it("uses half-hour arrow steps while leaving validation to the form handler (W2 N4)", () => {
     const html = renderReadOnly(null, { ...noActions, canSubmitInterpreterReport: true });
+    expect(html).toContain('noValidate=""');
     expect(hoursInput(html)).not.toMatch(/\b(max|min|required)=/);
-    expect(hoursInput(html)).toContain('step="any"');
+    expect(hoursInput(html)).toContain('step="0.5"');
     // An empty field keeps the button live, so the submit handler can say why (U-1).
     expect(tagDisabled(submitButton(html))).toBe(false);
+  });
+
+  it("prefills an own pending report for editing and supports CEO self-review without duplicate summary", () => {
+    const pendingEditHtml = renderReadOnly(report(), {
+      ...noActions,
+      canSubmitInterpreterReport: true,
+    });
+    expect(hoursInput(pendingEditHtml)).toContain('value="2.5"');
+    expect(pendingEditHtml).toContain("Редактировать отчёт");
+
+    const ceoSelfReviewHtml = renderToStaticMarkup(
+      <MemoizedAppointmentReportSection
+        detail={{ ...detail, interpreter_id: "interpreter-1" }}
+        detailReport={report()}
+        reportReviewMeta=""
+        reportActions={{
+          ...noActions,
+          canSubmitInterpreterReport: true,
+          showReportReviewActions: true,
+          canApproveReport: true,
+          canRejectReport: true,
+        }}
+        onRefresh={() => {}}
+        onError={() => {}}
+      />,
+    );
+    expect(hoursInput(ceoSelfReviewHtml)).toContain('value="2.5"');
+    expect(ceoSelfReviewHtml).toContain("Согласовать часы и отчёт");
+    expect(ceoSelfReviewHtml).not.toContain('data-testid="report-review-hours"');
   });
 
   it("labels the hours in both catalogs", () => {

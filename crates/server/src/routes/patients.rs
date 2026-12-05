@@ -443,6 +443,10 @@ struct UpdatePatientRequest {
     emergency_contact_relation: Option<Value>,
     passport_number: Option<Value>,
     passport_expiry: Option<String>,
+    id_document_type: Option<Value>,
+    id_issuing_authority: Option<Value>,
+    id_issuing_country: Option<Value>,
+    id_issued_on: Option<String>,
     legal_status: Option<Value>,
     clinical_warnings: Option<String>,
     notes: Option<Value>,
@@ -3766,6 +3770,7 @@ async fn update_patient(
                   insurance_provider, insurance_number, insurance_type,
                   emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
                   passport_number, passport_expiry,
+                  id_document_type, id_issuing_authority, id_issuing_country, id_issued_on,
                   notes, clinical_warnings, citizenships, legal_status
            FROM patients
            WHERE id = $1"#,
@@ -3818,6 +3823,14 @@ async fn update_patient(
         "passport_number": stored_text("passport_number"),
         "passport_expiry": current
             .try_get::<Option<chrono::NaiveDate>, _>("passport_expiry")
+            .ok()
+            .flatten()
+            .map(|date| date.to_string()),
+        "id_document_type": stored_text("id_document_type"),
+        "id_issuing_authority": stored_text("id_issuing_authority"),
+        "id_issuing_country": stored_text("id_issuing_country"),
+        "id_issued_on": current
+            .try_get::<Option<chrono::NaiveDate>, _>("id_issued_on")
             .ok()
             .flatten()
             .map(|date| date.to_string()),
@@ -4206,6 +4219,92 @@ async fn update_patient(
         }
         None => current.try_get("passport_expiry").unwrap_or_default(),
     };
+    let id_document_type = match normalize_patient_text_patch(
+        body.id_document_type,
+        current.try_get("id_document_type").unwrap_or_default(),
+        "id_document_type",
+    ) {
+        Ok(Some(value)) => {
+            let normalized = value.to_ascii_lowercase();
+            if !matches!(
+                normalized.as_str(),
+                "passport" | "id_card" | "residence_permit"
+            ) {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "id_document_type must be passport, id_card, or residence_permit",
+                );
+            }
+            Some(normalized)
+        }
+        Ok(None) => None,
+        Err(response) => return response,
+    };
+    let id_issuing_authority = match normalize_patient_text_patch(
+        body.id_issuing_authority,
+        current.try_get("id_issuing_authority").unwrap_or_default(),
+        "id_issuing_authority",
+    ) {
+        Ok(Some(value)) => {
+            if value.chars().count() > 200 {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "id_issuing_authority is too long",
+                );
+            }
+            Some(value)
+        }
+        Ok(None) => None,
+        Err(response) => return response,
+    };
+    let id_issuing_country_supplied = body.id_issuing_country.is_some();
+    let id_issuing_country = match normalize_patient_text_patch(
+        body.id_issuing_country,
+        current.try_get("id_issuing_country").unwrap_or_default(),
+        "id_issuing_country",
+    ) {
+        Ok(Some(value)) if id_issuing_country_supplied => {
+            match crate::services::identity_document::issuing_country(&value, "id_issuing_country")
+            {
+                Ok(normalized) => normalized,
+                Err(field_error) => {
+                    return err(StatusCode::UNPROCESSABLE_ENTITY, field_error.message);
+                }
+            }
+        }
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let id_issued_on_supplied = body.id_issued_on.is_some();
+    let id_issued_on: Option<chrono::NaiveDate> = match body.id_issued_on.as_deref() {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                match chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                    Ok(parsed) => Some(parsed),
+                    Err(_) => {
+                        return err(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "Invalid id_issued_on format (YYYY-MM-DD)",
+                        );
+                    }
+                }
+            }
+        }
+        None => current.try_get("id_issued_on").unwrap_or_default(),
+    };
+    if id_issued_on_supplied
+        && let Err(field_error) = crate::services::identity_document::check_dates(
+            id_issued_on,
+            passport_expiry,
+            Some(birth_date),
+            crate::app_time::today(),
+        )
+    {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, field_error.message);
+    }
     // DSGVO consent and the confidentiality release follow signed documents
     // only (owner decision 2026-10-12): a changed value is refused for every
     // role, and the stored one is kept.
@@ -4309,6 +4408,10 @@ async fn update_patient(
         "emergency_contact_relation": &emergency_contact_relation,
         "passport_number": &passport_number,
         "passport_expiry": passport_expiry.map(|date| date.to_string()),
+        "id_document_type": &id_document_type,
+        "id_issuing_authority": &id_issuing_authority,
+        "id_issuing_country": &id_issuing_country,
+        "id_issued_on": id_issued_on.map(|date| date.to_string()),
         "notes": &notes,
     });
     if let Some(warnings) = clinical_warnings.as_ref() {
@@ -4415,6 +4518,10 @@ async fn update_patient(
                 | "address_zip"
                 | "passport_number"
                 | "passport_expiry"
+                | "id_document_type"
+                | "id_issuing_authority"
+                | "id_issuing_country"
+                | "id_issued_on"
         )
     }) || legal_status_changed_keys
         .iter()
@@ -4470,6 +4577,10 @@ async fn update_patient(
             clinical_warnings = CASE WHEN $26 THEN $27 ELSE clinical_warnings END,
             passport_number = $28,
             passport_expiry = $29,
+            id_document_type = $30,
+            id_issuing_authority = $31,
+            id_issuing_country = $32,
+            id_issued_on = $33,
             updated_at = now()
         WHERE id = $1"#,
     )
@@ -4502,6 +4613,10 @@ async fn update_patient(
     .bind(clinical_warnings.flatten())
     .bind(passport_number)
     .bind(passport_expiry)
+    .bind(id_document_type)
+    .bind(id_issuing_authority)
+    .bind(id_issuing_country)
+    .bind(id_issued_on)
     .execute(&mut *tx)
     .await;
 

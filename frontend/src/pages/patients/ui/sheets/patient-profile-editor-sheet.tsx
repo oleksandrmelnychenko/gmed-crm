@@ -3,11 +3,14 @@ import {
   memo,
   useCallback,
   useEffect,
+  useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
 } from "react";
 import {
   ContactRound,
+  FileText,
   IdCard,
   LoaderCircle,
   Mail,
@@ -21,6 +24,7 @@ import {
   ShieldCheck,
   Trash2,
   TriangleAlert,
+  Upload,
   UserRoundPen,
 } from "lucide-react";
 
@@ -47,10 +51,12 @@ import {
   inputClass as formInputClassName,
   textareaClass as formTextareaClassName,
 } from "@/components/ui-shell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
-import type { RecognizedDocumentField } from "@/pages/leads/model/identity-recognition";
+import { RECOGNIZED_DOCUMENT_FIELDS } from "@/pages/leads/model/identity-recognition";
+import { idDocumentTypeLabel } from "@/pages/leads/model/lead-gwg-statements";
+import { ID_DOCUMENT_TYPES } from "@/pages/leads/model/lead-identity-document-data";
 import { LeadIdentityRecognition, type RecognitionScan } from "@/pages/leads/ui/lead-identity-recognition";
 
 import type { DocumentItem } from "../../model/detail-tab-types";
@@ -61,6 +67,7 @@ import {
   deletePatientRelation,
   fetchPatientRelations,
   PATIENT_RELATIONS_UPDATED_EVENT,
+  uploadPatientDocument,
   upsertPatientRelation,
 } from "../../data/patient-detail-mutations";
 import {
@@ -84,6 +91,7 @@ import {
   validatePatientProfileForm,
 } from "../../model/profile-validation";
 import {
+  buildPatientIdentityDocumentUploadFormData,
   patientToEditForm,
   type PatientEditFormState,
 } from "../../model/sheet-forms";
@@ -316,17 +324,22 @@ type PatientProfileEditorFormSectionsProps = {
   idDocumentType?: string | null;
   /** The patient's own identity scans, offered for «Распознать со скана». */
   identityScans?: readonly RecognitionScan[];
+  /** Upload one or more passport/identity scans directly from the profile editor. */
+  onUploadIdentityScans?: (files: FileList) => void;
+  uploadingIdentityScan?: boolean;
+  identityScanUploadError?: string;
 };
-
-/** The patient card keeps number and "valid until" of the document; type and country stay with the lead's data. */
-const PATIENT_CARD_RECOGNIZED_FIELDS: readonly RecognizedDocumentField[] = ["number", "validUntil"];
 
 /**
  * The patient's own identity scans while the editor is open (owner
  * 2026-11-13: recognition wherever ID data are typed). A role that may not
  * list the documents gets none, and no reading is offered.
  */
-export function usePatientIdentityScans(open: boolean, patientId: string | undefined): RecognitionScan[] {
+export function usePatientIdentityScans(
+  open: boolean,
+  patientId: string | undefined,
+  revision = 0,
+): RecognitionScan[] {
   const [scans, setScans] = useState<RecognitionScan[]>([]);
   useEffect(() => {
     if (!open || !patientId) {
@@ -349,7 +362,7 @@ export function usePatientIdentityScans(open: boolean, patientId: string | undef
     return () => {
       active = false;
     };
-  }, [open, patientId]);
+  }, [open, patientId, revision]);
   return scans;
 }
 
@@ -358,6 +371,9 @@ function PatientProfileEditorFormSections({
   lang,
   idDocumentType,
   identityScans = [],
+  onUploadIdentityScans,
+  uploadingIdentityScan = false,
+  identityScanUploadError = "",
   form,
   fieldErrors,
   trustedContacts,
@@ -369,9 +385,11 @@ function PatientProfileEditorFormSections({
   updateLegalStatusField,
   complianceNote,
 }: PatientProfileEditorFormSectionsProps) {
+  const identityUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const age = computeAge(form.birthDate);
   const isMinor = age !== null && age < 18;
-  const identityLabels = identityDocumentLabels(idDocumentType, lang, {
+  const identityLabels = identityDocumentLabels(form.idDocumentType || idDocumentType, lang, {
     patient_profile_editor_passport: dictionary.patient_profile_editor_passport,
     patient_profile_editor_passport_number: dictionary.patient_profile_editor_passport_number,
   });
@@ -757,22 +775,81 @@ function PatientProfileEditorFormSections({
                 </div>
               </FormSection>
               <FormSection icon={IdCard} title={identityLabels.title}>
+                {onUploadIdentityScans ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                    <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+                      {identityScans.length > 0 ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 text-foreground">
+                          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">
+                            {identityScans.map((scan) => scan.name).filter(Boolean).join(", ")}
+                          </span>
+                        </span>
+                      ) : (
+                        <span>
+                          {tx(
+                            "Скан паспорта или удостоверения личности пока не загружен",
+                            "Noch kein Ausweis- oder Passscan hochgeladen",
+                          )}
+                        </span>
+                      )}
+                      {identityScanUploadError ? (
+                        <p className="mt-1 text-destructive">{identityScanUploadError}</p>
+                      ) : null}
+                    </div>
+                    <input
+                      ref={identityUploadInputRef}
+                      type="file"
+                      accept="application/pdf,image/jpeg,image/png,image/webp"
+                      multiple
+                      className="hidden"
+                      data-testid="patient-profile-identity-upload-input"
+                      onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                        const files = event.target.files;
+                        if (files && files.length > 0) {
+                          onUploadIdentityScans(files);
+                        }
+                        event.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 rounded-lg"
+                      disabled={uploadingIdentityScan}
+                      data-testid="patient-profile-identity-upload-button"
+                      onClick={() => identityUploadInputRef.current?.click()}
+                    >
+                      {uploadingIdentityScan ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="size-3.5" />
+                      )}
+                      {tx("Загрузить скан паспорта", "Ausweisscan hochladen")}
+                    </Button>
+                  </div>
+                ) : null}
                 {/* A proposal from the scan's machine readable zone: nothing is taken
                     before «Подставить отмеченное», the editor's own save stores it. */}
                 <LeadIdentityRecognition
                   scans={identityScans}
                   draft={{
-                    type: idDocumentType ?? "",
+                    type: form.idDocumentType,
                     number: form.passportNumber,
-                    authority: "",
-                    country: "",
-                    issuedOn: "",
+                    authority: form.idIssuingAuthority,
+                    country: form.idIssuingCountry,
+                    issuedOn: form.idIssuedOn,
                     validUntil: form.passportExpiry,
                     unreadable: false,
                   }}
-                  documentFields={PATIENT_CARD_RECOGNIZED_FIELDS}
+                  documentFields={RECOGNIZED_DOCUMENT_FIELDS}
                   onApply={(patch) => {
+                    if (patch.type !== undefined) updateField("idDocumentType", patch.type);
                     if (patch.number !== undefined) updateField("passportNumber", patch.number);
+                    if (patch.authority !== undefined) updateField("idIssuingAuthority", patch.authority);
+                    if (patch.country !== undefined) updateField("idIssuingCountry", patch.country);
+                    if (patch.issuedOn !== undefined) updateField("idIssuedOn", patch.issuedOn);
                     if (patch.validUntil !== undefined) updateField("passportExpiry", patch.validUntil);
                   }}
                   holder={{
@@ -781,14 +858,31 @@ function PatientProfileEditorFormSections({
                     birthDate: form.birthDate,
                     citizenships: form.citizenships,
                   }}
-                  tx={lang === "de" ? (_ru, de) => de : (ru) => ru}
+                  tx={tx}
                   lang={lang}
                   testId="patient-profile-id-recognition"
                 />
                 <div className="grid gap-2.5 md:grid-cols-2">
-                  <FormField
-                    label={identityLabels.number}
-                  >
+                  <FormField label={tx("Вид документа", "Dokumentart")}>
+                    <NativeComboboxSelect
+                      value={form.idDocumentType || "__unset__"}
+                      onChange={(event) =>
+                        updateField(
+                          "idDocumentType",
+                          event.target.value === "__unset__" ? "" : event.target.value ?? "",
+                        )
+                      }
+                      className={cn("w-full", formInputClassName)}
+                    >
+                      <option value="__unset__">{dictionary.common_not_set}</option>
+                      {ID_DOCUMENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {idDocumentTypeLabel(type, tx)}
+                        </option>
+                      ))}
+                    </NativeComboboxSelect>
+                  </FormField>
+                  <FormField label={identityLabels.number}>
                     <Input
                       value={form.passportNumber}
                       onChange={(event) =>
@@ -797,9 +891,34 @@ function PatientProfileEditorFormSections({
                       className={formInputClassName}
                     />
                   </FormField>
-                  <FormField
-                    label={dictionary.patient_profile_editor_passport_expiry}
-                  >
+                  <FormField label={tx("Кем выдан", "Ausstellende Behörde")}>
+                    <Input
+                      value={form.idIssuingAuthority}
+                      maxLength={200}
+                      onChange={(event) =>
+                        updateField("idIssuingAuthority", event.target.value)
+                      }
+                      className={formInputClassName}
+                    />
+                  </FormField>
+                  <FormField label={tx("Страна выдачи", "Ausstellungsstaat")}>
+                    <CountrySelect
+                      value={form.idIssuingCountry}
+                      onChange={(value) => updateField("idIssuingCountry", value)}
+                      placeholder={dictionary.common_not_set}
+                    />
+                  </FormField>
+                  <FormField label={tx("Дата выдачи", "Ausstellungsdatum")}>
+                    <Input
+                      type="date"
+                      value={form.idIssuedOn}
+                      onChange={(event) =>
+                        updateField("idIssuedOn", event.target.value)
+                      }
+                      className={formInputClassName}
+                    />
+                  </FormField>
+                  <FormField label={dictionary.patient_profile_editor_passport_expiry}>
                     <Input
                       type="date"
                       value={form.passportExpiry}
@@ -1205,12 +1324,65 @@ function PatientProfileEditorSheetContent({
   const [trustedContactsLoading, setTrustedContactsLoading] = useState(Boolean(open && patientId));
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [scansRevision, setScansRevision] = useState(0);
+  const [uploadingIdentityScan, setUploadingIdentityScan] = useState(false);
+  const [identityScanUploadError, setIdentityScanUploadError] = useState("");
   // Field errors appear after the first save attempt and then follow the input.
   const [validationAttempted, setValidationAttempted] = useState(false);
   const fieldErrors = validationAttempted && form
     ? patientProfileFieldErrors(form, trustedContacts, dictionary, lang)
     : {};
-  const identityScans = usePatientIdentityScans(open, patientId);
+  const identityScans = usePatientIdentityScans(open, patientId, scansRevision);
+
+  const handleUploadIdentityScans = useCallback(
+    async (files: FileList) => {
+      if (!patientId || uploadingIdentityScan) return;
+      const list = Array.from(files);
+      if (list.length === 0) return;
+      setUploadingIdentityScan(true);
+      setIdentityScanUploadError("");
+      let uploadedCount = 0;
+      const errors: string[] = [];
+      try {
+        for (const file of list) {
+          if (file.size > 25 * 1024 * 1024) {
+            errors.push(
+              `${file.name}: ${lang === "de" ? "die Datei darf höchstens 25 MB groß sein" : "размер файла не должен превышать 25 МБ"}`,
+            );
+            continue;
+          }
+          try {
+            const formData = buildPatientIdentityDocumentUploadFormData(patientId, file);
+            await uploadPatientDocument(formData);
+            uploadedCount += 1;
+          } catch (error) {
+            const message =
+              error instanceof Error
+                ? error.message
+                : lang === "de"
+                  ? "Scan konnte nicht hochgeladen werden"
+                  : "Не удалось загрузить скан";
+            errors.push(`${file.name}: ${message}`);
+          }
+        }
+        if (uploadedCount > 0) {
+          clearApiCache("/documents");
+          clearApiCache(`/patients/${patientId}/documents`);
+          setScansRevision((current) => current + 1);
+          toast.success(
+            lang === "de" ? "Ausweisscan hochgeladen" : "Скан документа загружен",
+          );
+          onSaved();
+        }
+        if (errors.length > 0) {
+          setIdentityScanUploadError(errors.join("; "));
+        }
+      } finally {
+        setUploadingIdentityScan(false);
+      }
+    },
+    [lang, onSaved, patientId, uploadingIdentityScan],
+  );
 
   useEffect(() => {
     if (!open || !patientId) {
@@ -1342,6 +1514,10 @@ function PatientProfileEditorSheetContent({
           emergency_contact_relation: primaryTrustedContact?.relation ?? "",
           passport_number: form.passportNumber,
           passport_expiry: form.passportExpiry,
+          id_document_type: form.idDocumentType,
+          id_issuing_authority: form.idIssuingAuthority,
+          id_issuing_country: form.idIssuingCountry,
+          id_issued_on: form.idIssuedOn,
           legal_status: serializePatientLegalStatus(form.legalStatus),
           clinical_warnings: form.clinicalWarnings,
           notes: form.notes,
@@ -1470,6 +1646,9 @@ function PatientProfileEditorSheetContent({
           complianceNote={detail ? complianceRevocationNote(detail.legal_status) : null}
           idDocumentType={detail?.id_document_type}
           identityScans={identityScans}
+          onUploadIdentityScans={patientId ? handleUploadIdentityScans : undefined}
+          uploadingIdentityScan={uploadingIdentityScan}
+          identityScanUploadError={identityScanUploadError}
         />
         </fieldset>
       ) : null}

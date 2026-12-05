@@ -110,21 +110,22 @@ type ReportSectionPatch =
   | Partial<ReportSectionState>
   | ((current: ReportSectionState) => Partial<ReportSectionState>);
 
-/** A returned report opens prefilled only for its own interpreter so a newly assigned interpreter never inherits a previous interpreter's rejected draft. */
+/** A pending or returned report opens prefilled only for its own interpreter so a newly assigned interpreter never inherits a previous interpreter's draft. */
 function createReportSectionState(
   detailReport: ReportSummary | null,
   assignedInterpreterId?: string | null,
   appointmentId = "",
 ): ReportSectionState {
-  const isOwnRejectedReport =
+  const isOwnEditableReport =
     detailReport !== null &&
-    detailReport.approval_status === "rejected" &&
+    (detailReport.approval_status === "rejected" ||
+      detailReport.approval_status === "pending") &&
     (!detailReport.interpreter_id ||
       !assignedInterpreterId ||
       detailReport.interpreter_id === assignedInterpreterId);
   return {
     syncedAppointmentId: appointmentId,
-    form: isOwnRejectedReport
+    form: isOwnEditableReport
       ? {
           hours: detailReport.hours,
           reportText: detailReport.report_text ?? "",
@@ -175,6 +176,8 @@ function useAppointmentReportSectionContent({
 
   const detailReportId = detailReport?.id ?? null;
   const detailReportStatus = detailReport?.approval_status ?? null;
+  const detailReportHours = detailReport?.hours ?? null;
+  const detailReportText = detailReport?.report_text ?? null;
 
   useEffect(() => {
     dispatchReportState((current) => {
@@ -183,7 +186,14 @@ function useAppointmentReportSectionContent({
       }
       return createReportSectionState(detailReport, detail.interpreter_id, detail.id);
     });
-  }, [detail.id, detail.interpreter_id, detailReportId, detailReportStatus]);
+  }, [
+    detail.id,
+    detail.interpreter_id,
+    detailReportId,
+    detailReportStatus,
+    detailReportHours,
+    detailReportText,
+  ]);
 
   async function handleReportSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -203,7 +213,6 @@ function useAppointmentReportSectionContent({
         }),
       });
       dispatchReportState({
-        form: blankReportForm(),
         editorOpen: false,
         formError: "",
       });
@@ -221,8 +230,34 @@ function useAppointmentReportSectionContent({
   }
 
   async function handleApproveReport() {
+    const canEditCurrentPending =
+      canSubmitInterpreterReport && detailReport?.approval_status === "pending";
+    const pendingEdited =
+      canEditCurrentPending &&
+      (form.hours.trim() !== detailReport.hours.trim() ||
+        form.reportText.trim() !== (detailReport.report_text ?? "").trim());
+    let editedHours: number | null = null;
+    if (pendingEdited) {
+      editedHours = parseValidInterpreterReportHours(form.hours);
+      if (editedHours === null) {
+        dispatchReportState({ formError: t.appointments_report_hours_validation });
+        return;
+      }
+    }
+
     dispatchReportState({ busyAction: "report-approve", formError: "" });
     try {
+      // Save unsaved edits to the own pending report before approving it so the
+      // approved hours and text always match what is shown in the sheet.
+      if (pendingEdited && editedHours !== null) {
+        await apiFetch<{ id: string }>(`/appointments/${detail.id}/report`, {
+          method: "POST",
+          body: JSON.stringify({
+            hours: editedHours,
+            report_text: form.reportText.trim() || null,
+          }),
+        });
+      }
       // The review note belongs to the decision either way: an approval keeps it too.
       await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
         method: "POST",
@@ -298,14 +333,24 @@ function useAppointmentReportSectionContent({
     (canSubmitInterpreterReport || (showReportReviewActions && canApproveReport));
   const disableOpenNewReportEditor =
     !detailReport && canSubmitInterpreterReport && !showReportReviewActions && reportStatusClosed;
+  const canEditPendingReport =
+    canSubmitInterpreterReport && detailReport?.approval_status === "pending";
   const reportEditorTitle = showReportReviewActions
     ? appointmentText("appointments_review_decision")
     : canResubmitRejectedReport
       ? appointmentText("appointments_revise_report")
-      : appointmentText("appointments_submit_report");
+      : canEditPendingReport
+        ? de
+          ? "Bericht bearbeiten"
+          : "Редактировать отчёт"
+        : appointmentText("appointments_submit_report");
   const reportOpenButtonLabel = showReportReviewActions
     ? appointmentText("appointments_open_review")
-    : appointmentText("appointments_open_report");
+    : canEditPendingReport
+      ? de
+        ? "Bericht bearbeiten"
+        : "Редактировать отчёт"
+      : appointmentText("appointments_open_report");
   const reportTextLabel = de ? "Berichtstext" : "Текст отчёта";
   const reportTextPlaceholder = withEllipsis(
     de ? "Kurze Beschreibung des Einsatzes" : "Краткое описание приёма и сопровождения",
@@ -504,6 +549,7 @@ function useAppointmentReportSectionContent({
             onSubmit={
               canSubmitInterpreterReport ? handleReportSubmit : (event) => event.preventDefault()
             }
+            noValidate
             footerError={formError || undefined}
             footer={
               <>
@@ -593,11 +639,12 @@ function useAppointmentReportSectionContent({
             {canSubmitInterpreterReport ? (
               <div className="grid gap-4 md:grid-cols-[180px_minmax(0,1fr)]">
                 <Field label={appointmentText("appointments_report_hours")}>
-                  {/* No native limits: the browser refused 120 without a word
-                      (QA 2026-11-01, W2 N4); the submit handler says why. */}
+                  {/* Half-hour arrow step with form noValidate: the browser never
+                      silently blocks 0.25 or 120 (QA 2026-11-01, W2 N4); the
+                      submit handler validates and explains any error. */}
                   <Input
                     type="number"
-                    step="any"
+                    step="0.5"
                     value={form.hours}
                     onChange={(event) =>
                       dispatchReportState((current) => ({
@@ -632,24 +679,26 @@ function useAppointmentReportSectionContent({
 
             {showReportReviewActions && detailReport ? (
               <>
-                <div className={cn("rounded-xl px-4 py-3", tokens.surface.mutedCard)}>
-                  <p className={tokens.text.label}>
-                    {appointmentText("appointments_report_hours")}
-                  </p>
-                  <p
-                    data-testid="report-review-hours"
-                    className="mt-2 font-mono text-sm tabular-nums text-foreground"
-                  >
-                    {reportHoursText(detailReport.hours)}
-                  </p>
-                  <p className={cn(tokens.text.label, "mt-4")}>
-                    {reportTextLabel}
-                  </p>
-                  <p className="mt-2 whitespace-pre-wrap text-sm text-foreground">
-                    {detailReport.report_text ||
-                      appointmentText("appointments_no_free_text_report_submitted")}
-                  </p>
-                </div>
+                {!canSubmitInterpreterReport ? (
+                  <div className={cn("rounded-xl px-4 py-3", tokens.surface.mutedCard)}>
+                    <p className={tokens.text.label}>
+                      {appointmentText("appointments_report_hours")}
+                    </p>
+                    <p
+                      data-testid="report-review-hours"
+                      className="mt-2 font-mono text-sm tabular-nums text-foreground"
+                    >
+                      {reportHoursText(detailReport.hours)}
+                    </p>
+                    <p className={cn(tokens.text.label, "mt-4")}>
+                      {reportTextLabel}
+                    </p>
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-foreground">
+                      {detailReport.report_text ||
+                        appointmentText("appointments_no_free_text_report_submitted")}
+                    </p>
+                  </div>
+                ) : null}
                 <Field label={reviewCommentLabel}>
                   <textarea
                     value={rejectReason}
