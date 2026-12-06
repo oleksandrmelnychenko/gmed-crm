@@ -9987,18 +9987,22 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
     assert_eq!(copies[0]["reviewed"], true);
     assert_eq!(father["identity_documents"], json!([]), "{father}");
 
-    // Only the father's document is asked again.
+    // With mother as the single contracting parent, her valid document is not
+    // asked again and the father's expired document does not block contracts.
     let (status, lead) =
         json_request(&app, "GET", &format!("/api/v1/leads/{repeat}"), &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{lead}");
-    let missing: Vec<String> = lead["readiness"]["contract_details_missing"]
-        .as_array()
-        .map(|keys| {
-            keys.iter()
-                .filter_map(|key| key.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let read_missing = |lead: &Value| -> Vec<String> {
+        lead["readiness"]["contract_details_missing"]
+            .as_array()
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|key| key.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let missing = read_missing(&lead);
     let (mother_slot, father_slot) = (
         mother["slot"].as_str().unwrap().to_string(),
         father["slot"].as_str().unwrap().to_string(),
@@ -10009,6 +10013,30 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
             .any(|key| key.starts_with(&format!("{mother_slot}_id_"))),
         "the mother's valid document is not asked again: {missing:?}"
     );
+    assert!(
+        !missing
+            .iter()
+            .any(|key| key.starts_with(&format!("{father_slot}_"))),
+        "the non-contracting parent's expired document does not block contracts: {missing:?}"
+    );
+
+    // When the father is the paying/contracting parent, his expired document
+    // IS asked again while the mother's valid document stays taken over.
+    sqlx::query(
+        "INSERT INTO lead_payer_declarations (lead_id, payer_kind, payer_representative_id)
+         VALUES ($1, 'representative', $2)
+         ON CONFLICT (lead_id) DO UPDATE
+           SET payer_kind = 'representative', payer_representative_id = $2",
+    )
+    .bind(repeat)
+    .bind(ben_relation)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, lead) =
+        json_request(&app, "GET", &format!("/api/v1/leads/{repeat}"), &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{lead}");
+    let father_missing = read_missing(&lead);
     for field in [
         "id_document_type",
         "id_document_number",
@@ -10018,8 +10046,8 @@ async fn a_minors_repeat_request_takes_over_the_parents_valid_identity_documents
         "id_upload",
     ] {
         assert!(
-            missing.contains(&format!("{father_slot}_{field}")),
-            "the father's expired document is asked again ({field}): {missing:?}"
+            father_missing.contains(&format!("{father_slot}_{field}")),
+            "the father's expired document is asked again ({field}): {father_missing:?}"
         );
     }
 }
