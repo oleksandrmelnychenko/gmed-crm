@@ -1,6 +1,6 @@
-import type { FormEvent } from "react";
+import { useRef, type ChangeEvent, type FormEvent } from "react";
 
-import { BellRing, FilePenLine, FileSignature, LoaderCircle, NotebookPen, ReceiptText } from "lucide-react";
+import { BellRing, FilePenLine, FileSignature, FileText, LoaderCircle, NotebookPen, ReceiptText, Upload, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -65,8 +65,10 @@ type PatientFinancialDialogsProps = {
   contractError?: string;
   contractCreateForm: ContractFormState & { validFrom: string };
   contractCreateOpen: boolean;
+  contractSignedScanFile?: File | null;
   contractStatusForm: ContractFormState;
   contractStatusId: string;
+  contractStatusScanFile?: File | null;
   contractStatusOptions: readonly string[];
   dunningBusy: boolean;
   dunningError?: string;
@@ -93,7 +95,9 @@ type PatientFinancialDialogsProps = {
   onContractCreateValidFromChange: (value: string) => void;
   onContractCreateStatusChange: (value: string) => void;
   onContractCreateSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onContractSignedScanFileChange?: (file: File | null) => void;
   onContractStatusSignedAtChange: (value: string) => void;
+  onContractStatusScanFileChange?: (file: File | null) => void;
   onContractStatusSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
   onContractStatusValueChange: (value: string) => void;
   onCreateDunning: () => void | Promise<void>;
@@ -114,14 +118,14 @@ type PatientFinancialDialogsProps = {
 type ContractCreateFooterProps = {
   busy: boolean;
   cancelLabel: string;
-  l: LocalizeFn;
+  submitLabel: string;
   onCancel: () => void;
 };
 
 function ContractCreateFooter({
   busy,
   cancelLabel,
-  l,
+  submitLabel,
   onCancel,
 }: ContractCreateFooterProps) {
   return (
@@ -137,9 +141,88 @@ function ContractCreateFooter({
       </Button>
       <Button type="submit" size="sm" className="h-8 rounded-lg gap-1.5" disabled={busy}>
         {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-        {l("patients_create_contract")}
+        {submitLabel}
       </Button>
     </>
+  );
+}
+
+function SignedContractScanPicker({
+  file,
+  disabled,
+  label,
+  hint,
+  onChange,
+  testId,
+}: {
+  file: File | null | undefined;
+  disabled: boolean;
+  label: string;
+  hint: string;
+  onChange: (file: File | null) => void;
+  testId: string;
+}) {
+  const { lang } = useLang();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const de = lang === "de";
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-foreground">{label}</span>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="application/pdf,image/jpeg,image/png,image/webp"
+          className="hidden"
+          data-testid={`${testId}-input`}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => {
+            onChange(event.target.files?.[0] ?? null);
+            event.target.value = "";
+          }}
+        />
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 rounded-lg text-xs"
+            disabled={disabled}
+            data-testid={`${testId}-button`}
+            onClick={() => inputRef.current?.click()}
+          >
+            <Upload className="size-3.5" />
+            {file
+              ? de
+                ? "Andere Datei wählen"
+                : "Выбрать другой файл"
+              : de
+                ? "PDF / Scan auswählen"
+                : "Выбрать PDF / скан"}
+          </Button>
+          {file ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+              disabled={disabled}
+              aria-label={de ? "Datei entfernen" : "Удалить файл"}
+              onClick={() => onChange(null)}
+            >
+              <X className="size-3.5" />
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {file ? (
+        <p className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          <FileText className="size-3.5 shrink-0" />
+          <span className="truncate">{file.name}</span>
+        </p>
+      ) : null}
+      <p className="text-[11px] leading-4 text-muted-foreground">{hint}</p>
+    </div>
   );
 }
 
@@ -199,6 +282,7 @@ type ContractCreateDialogProps = Pick<
   | "contractError"
   | "contractCreateForm"
   | "contractCreateOpen"
+  | "contractSignedScanFile"
   | "contractStatusOptions"
   | "l"
   | "onContractCreateOpenChange"
@@ -206,6 +290,7 @@ type ContractCreateDialogProps = Pick<
   | "onContractCreateValidFromChange"
   | "onContractCreateStatusChange"
   | "onContractCreateSubmit"
+  | "onContractSignedScanFileChange"
   | "patientDetailStatusLabel"
 >;
 
@@ -215,6 +300,7 @@ function ContractCreateDialog({
   contractError,
   contractCreateForm,
   contractCreateOpen,
+  contractSignedScanFile,
   contractStatusOptions,
   l,
   onContractCreateOpenChange,
@@ -222,9 +308,12 @@ function ContractCreateDialog({
   onContractCreateValidFromChange,
   onContractCreateStatusChange,
   onContractCreateSubmit,
+  onContractSignedScanFileChange,
   patientDetailStatusLabel,
 }: ContractCreateDialogProps) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const de = lang === "de";
+  const hasSignedScan = Boolean(contractSignedScanFile);
   return (
     <PatientSheetScaffold icon={FileSignature} presentation="dialog" open={contractCreateOpen} onOpenChange={onContractCreateOpenChange} width="narrow" onSubmit={onContractCreateSubmit}
       title={l("patients_create_framework_contract")}
@@ -233,7 +322,13 @@ function ContractCreateDialog({
         <ContractCreateFooter
           busy={contractBusy}
           cancelLabel={cancelLabel}
-          l={l}
+          submitLabel={
+            hasSignedScan
+              ? de
+                ? "Unterschriebenen Vertrag importieren"
+                : "Импортировать подписанный договор"
+              : l("patients_create_contract")
+          }
           onCancel={() => onContractCreateOpenChange(false)}
         />
       }
@@ -254,12 +349,16 @@ function ContractCreateDialog({
           <FormField label={l("patients_status")} htmlFor="contract-status">
           <NativeComboboxSelect
             id="contract-status"
-            value={contractCreateForm.status}
+            value={hasSignedScan ? "signed" : contractCreateForm.status}
+            disabled={hasSignedScan}
             onChange={(event) => onContractCreateStatusChange(event.target.value ?? contractCreateForm.status)}
             className={selectClass}
           >
               {/* A new contract is signed only through its signed document (owner decision 2026-10-11). */}
-              {contractStatusOptions.filter((status) => status !== "signed").map((status) => (
+              {(hasSignedScan
+                ? ["signed"]
+                : contractStatusOptions.filter((status) => status !== "signed")
+              ).map((status) => (
                 <option key={status} value={status}>
                   {patientDetailStatusLabel(status)}
                 </option>
@@ -279,6 +378,28 @@ function ContractCreateDialog({
           />
           </FormField>
         </div>
+        {onContractSignedScanFileChange ? (
+          <SignedContractScanPicker
+            file={contractSignedScanFile}
+            disabled={contractBusy}
+            label={
+              de
+                ? "Scan eines bereits unterschriebenen Vertrags (Migration, optional)"
+                : "Скан подписанного старого договора (миграция, опционально)"
+            }
+            hint={
+              hasSignedScan
+                ? de
+                  ? "Der Scan wird als unterschriebener Rahmenvertrag abgelegt und der Vertrag direkt auf «Unterschrieben» gesetzt."
+                  : "Скан сохранится в документах как подписанный рамочный договор, а договор сразу перейдёт в статус «Подписан»."
+                : de
+                  ? "Für Bestandspatienten: hängen Sie den Scan des bereits unterschriebenen Altvertrags an, um ihn in einem Schritt als unterschrieben anzulegen."
+                  : "Для существующих пациентов: прикрепите скан уже подписанного старого договора, чтобы перенести его в систему в один шаг."
+            }
+            onChange={onContractSignedScanFileChange}
+            testId="contract-create-signed-scan"
+          />
+        ) : null}
       </PatientFormSection>
     </PatientSheetScaffold>
   );
@@ -286,14 +407,17 @@ function ContractCreateDialog({
 
 type ContractStatusDialogProps = Pick<
   PatientFinancialDialogsProps,
+  | "cancelLabel"
   | "contractBusy"
   | "contractError"
   | "contractStatusForm"
   | "contractStatusId"
+  | "contractStatusScanFile"
   | "contractStatusOptions"
   | "l"
   | "onCloseContractStatus"
   | "onContractStatusSignedAtChange"
+  | "onContractStatusScanFileChange"
   | "onContractStatusSubmit"
   | "onContractStatusValueChange"
   | "patientDetailStatusLabel"
@@ -304,14 +428,18 @@ function ContractStatusDialog({
   contractError,
   contractStatusForm,
   contractStatusId,
+  contractStatusScanFile,
   contractStatusOptions,
   l,
   onCloseContractStatus,
   onContractStatusSignedAtChange,
+  onContractStatusScanFileChange,
   onContractStatusSubmit,
   onContractStatusValueChange,
   patientDetailStatusLabel,
 }: ContractStatusDialogProps) {
+  const { lang } = useLang();
+  const de = lang === "de";
   return (
     <PatientSheetScaffold
       icon={FilePenLine}
@@ -373,6 +501,24 @@ function ContractStatusDialog({
             />
           </FormField>
         </div>
+        {contractStatusForm.status === "signed" && onContractStatusScanFileChange ? (
+          <SignedContractScanPicker
+            file={contractStatusScanFile}
+            disabled={contractBusy}
+            label={
+              de
+                ? "Scan des unterschriebenen Vertrags (optional, falls noch nicht hochgeladen)"
+                : "Скан подписанного договора (опционально, если ещё не загружен)"
+            }
+            hint={
+              de
+                ? "Wird vor der Statusänderung als unterschriebener Rahmenvertrag hochgeladen."
+                : "Будет загружен как подписанный рамочный договор перед сменой статуса на «Подписан»."
+            }
+            onChange={onContractStatusScanFileChange}
+            testId="contract-status-signed-scan"
+          />
+        ) : null}
       </FormSection>
     </PatientSheetScaffold>
   );

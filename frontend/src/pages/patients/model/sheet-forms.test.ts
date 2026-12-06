@@ -6,6 +6,7 @@ import {
   blankDocumentUploadForm,
   blankRelationForm,
   buildPatientDocumentUploadFormData,
+  buildPatientFrameworkContractUploadFormData,
   buildPatientIdentityDocumentUploadFormData,
   patientToEditForm,
   relationFormToPayload,
@@ -184,6 +185,18 @@ describe("patient profile identity document fields and scan upload", () => {
     expect(body.get("art")).toBe("identity");
     expect(body.get("category")).toBe("identity");
     expect(body.get("auto_name")).toBe("Ausweisdokument");
+    expect(body.get("is_medical")).toBe("false");
+    expect(body.get("visibility")).toBe("internal");
+    expect(body.get("status")).toBe("active");
+  });
+
+  it("builds a signed framework contract scan upload body for legacy contract migration", () => {
+    const file = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+    const body = buildPatientFrameworkContractUploadFormData("patient-1", file);
+    expect(body.get("patient_id")).toBe("patient-1");
+    expect(body.get("art")).toBe("framework_contract");
+    expect(body.get("category")).toBe("contract");
+    expect(body.get("auto_name")).toBe("Rahmenvertrag");
     expect(body.get("is_medical")).toBe("false");
     expect(body.get("visibility")).toBe("internal");
     expect(body.get("status")).toBe("active");

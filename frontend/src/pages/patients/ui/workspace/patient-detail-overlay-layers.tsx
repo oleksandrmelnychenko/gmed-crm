@@ -56,8 +56,10 @@ type PatientDetailOverlayLayersProps = {
   contractError?: string;
   contractCreateForm: ContractFormState & { validFrom: string };
   contractCreateOpen: boolean;
+  contractSignedScanFile?: File | null;
   contractStatusForm: ContractFormState;
   contractStatusId: string;
+  contractStatusScanFile?: File | null;
   contractStatusOptions: readonly string[];
   detail: PatientDetail;
   dictionary: PatientsDictionary;
@@ -90,7 +92,9 @@ type PatientDetailOverlayLayersProps = {
   onContractCreateValidFromChange: (value: string) => void;
   onContractCreateStatusChange: (value: string) => void;
   onContractCreateSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onContractSignedScanFileChange?: (file: File | null) => void;
   onContractStatusSignedAtChange: (value: string) => void;
+  onContractStatusScanFileChange?: (file: File | null) => void;
   onContractStatusSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
   onContractStatusValueChange: (value: string) => void;
   onCreateDunning: () => void | Promise<void>;
@@ -124,8 +128,10 @@ export function PatientDetailOverlayLayers({
   contractError,
   contractCreateForm,
   contractCreateOpen,
+  contractSignedScanFile,
   contractStatusForm,
   contractStatusId,
+  contractStatusScanFile,
   contractStatusOptions,
   detail,
   dictionary,
@@ -157,7 +163,9 @@ export function PatientDetailOverlayLayers({
   onContractCreateValidFromChange,
   onContractCreateStatusChange,
   onContractCreateSubmit,
+  onContractSignedScanFileChange,
   onContractStatusSignedAtChange,
+  onContractStatusScanFileChange,
   onContractStatusSubmit,
   onContractStatusValueChange,
   onCreateDunning,
@@ -250,8 +258,10 @@ export function PatientDetailOverlayLayers({
             contractError={contractError}
             contractCreateForm={contractCreateForm}
             contractCreateOpen={contractCreateOpen}
+            contractSignedScanFile={contractSignedScanFile}
             contractStatusForm={contractStatusForm}
             contractStatusId={contractStatusId}
+            contractStatusScanFile={contractStatusScanFile}
             contractStatusOptions={contractStatusOptions}
             dunningBusy={dunningBusy}
             dunningError={dunningError}
@@ -276,7 +286,9 @@ export function PatientDetailOverlayLayers({
             onContractCreateValidFromChange={onContractCreateValidFromChange}
             onContractCreateStatusChange={onContractCreateStatusChange}
             onContractCreateSubmit={onContractCreateSubmit}
+            onContractSignedScanFileChange={onContractSignedScanFileChange}
             onContractStatusSignedAtChange={onContractStatusSignedAtChange}
+            onContractStatusScanFileChange={onContractStatusScanFileChange}
             onContractStatusSubmit={onContractStatusSubmit}
             onContractStatusValueChange={onContractStatusValueChange}
             onCreateDunning={onCreateDunning}

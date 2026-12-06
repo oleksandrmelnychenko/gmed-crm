@@ -1189,7 +1189,41 @@ pub(crate) fn missing_for_contract(loaded: &Loaded, today: NaiveDate) -> Vec<Str
     representation_missing(loaded, today, true)
 }
 
+/// Missing fields for a contract or order document (owner decision 2026-12-06):
+/// under joint custody of a minor, only the one contracting legal representative
+/// (`contract_parent_id`, i.e., paying parent else form/first parent) must be
+/// complete. Both parents remain required for DSGVO consent and confidentiality
+/// release (`missing_for_contract` / `SignatureDetails::ConsentBothParents`).
+pub(crate) fn missing_for_contract_party(
+    loaded: &Loaded,
+    today: NaiveDate,
+    contract_parent_id: Option<Uuid>,
+) -> Vec<String> {
+    representation_missing_scoped(loaded, today, true, Some(contract_parent_id))
+}
+
 pub(crate) async fn contract_details_missing(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let Some(loaded) = load(conn, lead_id).await? else {
+        return Ok(Vec::new());
+    };
+    if !loaded.representation.minor {
+        return Ok(Vec::new());
+    }
+    let contract_parent =
+        crate::routes::documents::contracting_parent_contact(conn, lead_id).await?;
+    Ok(missing_for_contract_party(
+        &loaded,
+        crate::app_time::today(),
+        contract_parent,
+    ))
+}
+
+/// Both parents' completeness for a minor's DSGVO consent and confidentiality
+/// release (`SignatureDetails::ConsentBothParents`).
+pub(crate) async fn consent_details_missing(
     conn: &mut PgConnection,
     lead_id: Uuid,
 ) -> Result<Vec<String>, sqlx::Error> {
@@ -1212,6 +1246,21 @@ pub(crate) async fn contract_subject_details_missing(
 ) -> Result<Vec<String>, sqlx::Error> {
     for lead_id in open_subject_leads(conn, lead_id, patient_id, order_id).await? {
         let missing = contract_details_missing(conn, lead_id).await?;
+        if !missing.is_empty() {
+            return Ok(missing);
+        }
+    }
+    Ok(Vec::new())
+}
+
+pub(crate) async fn consent_subject_details_missing(
+    conn: &mut PgConnection,
+    lead_id: Option<Uuid>,
+    patient_id: Option<Uuid>,
+    order_id: Option<Uuid>,
+) -> Result<Vec<String>, sqlx::Error> {
+    for lead_id in open_subject_leads(conn, lead_id, patient_id, order_id).await? {
+        let missing = consent_details_missing(conn, lead_id).await?;
         if !missing.is_empty() {
             return Ok(missing);
         }
@@ -1281,9 +1330,13 @@ async fn subject_leads_where(
 /// GwG sheet of one parent was refused for the other parent's data).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureDetails {
-    /// Contracts and every other document of the client side: the
-    /// representatives who contract (both parents only under joint custody).
+    /// Contracts, orders and other single-parent documents: for a minor under
+    /// joint custody, only the one contracting legal representative must be
+    /// complete (owner decision 2026-12-06).
     Contract,
+    /// A minor's DSGVO data-release consent or confidentiality release: both
+    /// parents with joint custody must be complete.
+    ConsentBothParents,
     /// The own document of one representative (its GwG sheet): that person's
     /// data only.
     Representative(Uuid),
@@ -1319,7 +1372,13 @@ impl SignatureDetails {
             None => art == "gwg_identification",
         };
         if !gwg_sheet {
-            return Self::Contract;
+            return if crate::document_signatures::defaults::minor_signers(template, art)
+                == crate::document_signatures::defaults::MinorSigners::BothParents
+            {
+                Self::ConsentBothParents
+            } else {
+                Self::Contract
+            };
         }
         let binding = bindings.and_then(|bindings| bindings.get("gwg_identification"));
         let subject = binding
@@ -1358,6 +1417,9 @@ pub(crate) async fn signature_details_missing(
     match details {
         SignatureDetails::Contract => {
             contract_subject_details_missing(conn, lead_id, patient_id, order_id).await
+        }
+        SignatureDetails::ConsentBothParents => {
+            consent_subject_details_missing(conn, lead_id, patient_id, order_id).await
         }
         SignatureDetails::Nobody => Ok(Vec::new()),
         SignatureDetails::PayerOrganisation => {
@@ -1628,6 +1690,15 @@ fn place_missing(loaded: &Loaded, today: NaiveDate, slot: &str, required: &[&str
 }
 
 fn representation_missing(loaded: &Loaded, today: NaiveDate, full_minor: bool) -> Vec<String> {
+    representation_missing_scoped(loaded, today, full_minor, None)
+}
+
+fn representation_missing_scoped(
+    loaded: &Loaded,
+    today: NaiveDate,
+    full_minor: bool,
+    single_contract_parent: Option<Option<Uuid>>,
+) -> Vec<String> {
     let representation = &loaded.representation;
     // Every person who signs for the patient answers PEP and sanctions for
     // themselves before the request goes out (owner 2026-11-03).
@@ -1648,6 +1719,32 @@ fn representation_missing(loaded: &Loaded, today: NaiveDate, full_minor: bool) -
         } else {
             &MINOR_INTAKE_REQUIRED
         };
+        if let Some(contract_parent_id) = single_contract_parent {
+            // For contracts and orders under joint custody, only the one
+            // contracting legal representative must be complete; sole parent
+            // and guardian still use rep1 (guardian with appointment deed).
+            let slot = match representation.answers.custody() {
+                CUSTODY_JOINT => {
+                    let rep2_contracts = contract_parent_id.is_some_and(|id| {
+                        representation
+                            .in_slot(SLOT_REP2)
+                            .is_some_and(|person| person.id == id)
+                    });
+                    if rep2_contracts { SLOT_REP2 } else { SLOT_REP1 }
+                }
+                _ => SLOT_REP1,
+            };
+            missing.extend(place(slot, required));
+            if representation.answers.custody() == CUSTODY_GUARDIAN && full_minor {
+                missing.extend(place_missing(
+                    loaded,
+                    today,
+                    SLOT_REP1,
+                    &["authority_upload"],
+                ));
+            }
+            return missing;
+        }
         missing.extend(place(SLOT_REP1, required));
         match representation.answers.custody() {
             CUSTODY_JOINT => missing.extend(place(SLOT_REP2, required)),
@@ -6364,13 +6461,77 @@ mod tests {
             SignatureDetails::of_document(None, "enhanced_due_diligence", None),
             SignatureDetails::Nobody
         );
-        // A contract keeps the check of the contracting representatives.
-        for template in ["framework_contract", "single_order", "cost_estimate"] {
+        // A contract or order keeps the single contracting parent check;
+        // DSGVO consent and confidentiality release require both parents.
+        for template in [
+            "framework_contract",
+            "single_order",
+            "order_cost_estimate",
+            "cost_estimate",
+        ] {
             assert_eq!(
                 SignatureDetails::of_document(Some(template), "contract", Some(&bindings)),
                 SignatureDetails::Contract
             );
         }
+        for (template, art) in [
+            (Some("consent_data_release_child"), "consent_data_release"),
+            (Some("consent_data_release_single"), "consent_data_release"),
+            (Some("consent_data_release"), "consent_data_release"),
+            (Some("confidentiality_release"), "confidentiality_release"),
+            (None, "confidentiality_release"),
+        ] {
+            assert_eq!(
+                SignatureDetails::of_document(template, art, Some(&bindings)),
+                SignatureDetails::ConsentBothParents
+            );
+        }
+    }
+
+    #[test]
+    fn a_minor_contract_party_needs_only_one_legal_representative_while_consents_need_both() {
+        let mut second = complete_person(2, SLOT_REP2, ROLE_LEGAL_REPRESENTATIVE);
+        second.email = None;
+        second.extras.id_valid_until = None;
+        let mut joint = loaded(
+            true,
+            Answers {
+                custody: Some(CUSTODY_JOINT.into()),
+                ..Default::default()
+            },
+            vec![
+                complete_person(1, SLOT_REP1, ROLE_LEGAL_REPRESENTATIVE),
+                second,
+            ],
+        );
+        joint.uploads = vec![upload(1, UPLOAD_IDENTITY)];
+
+        // Contract/order gate checks only the contracting parent (rep1): rep2's
+        // missing e-mail or ID scan does not block contracts or orders.
+        assert!(missing_for_contract_party(&joint, today(), Some(id(1))).is_empty());
+        assert!(missing_for_contract_party(&joint, today(), None).is_empty());
+
+        // If rep2 is explicitly the paying/contracting parent, rep2 must be complete.
+        let rep2_missing = missing_for_contract_party(&joint, today(), Some(id(2)));
+        assert!(
+            rep2_missing.contains(&"rep2_email".to_string()),
+            "{rep2_missing:?}"
+        );
+        assert!(
+            rep2_missing.iter().all(|key| key.starts_with("rep2_")),
+            "{rep2_missing:?}"
+        );
+
+        // Consents (DSGVO & confidentiality release) still require both parents.
+        let consent_missing = missing_for_contract(&joint, today());
+        assert!(
+            consent_missing.contains(&"rep2_email".to_string()),
+            "{consent_missing:?}"
+        );
+        assert!(
+            consent_missing.contains(&"rep2_id_upload".to_string()),
+            "{consent_missing:?}"
+        );
     }
 
     #[test]

@@ -22466,6 +22466,7 @@ async fn gwg_sheet_signature_details(
         super::lead_representatives::SignatureDetails::Representative(_)
         | super::lead_representatives::SignatureDetails::Patient => "person",
         super::lead_representatives::SignatureDetails::Contract
+        | super::lead_representatives::SignatureDetails::ConsentBothParents
         | super::lead_representatives::SignatureDetails::Nobody => "contract",
     };
     Ok(if missing.is_empty() {

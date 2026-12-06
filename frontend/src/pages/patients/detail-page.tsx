@@ -11,7 +11,10 @@ import {
   type FormEvent,
   type SetStateAction,
 } from "react";
-import type { DocumentUploadFormState } from "./model/sheet-forms";
+import {
+  buildPatientFrameworkContractUploadFormData,
+  type DocumentUploadFormState,
+} from "./model/sheet-forms";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -111,9 +114,11 @@ import {
   linkPatientRelation,
   exportPatientComplianceArchive,
   fetchPatientLabelPdf,
+  markPatientDocumentSigned,
   revokePatientAssignment,
   updateFrameworkContractStatus,
   updateInvoiceStatus,
+  uploadPatientDocument,
 } from "./data/patient-detail-mutations";
 import {
   assignPatient,
@@ -1706,6 +1711,9 @@ function usePatientDetailPageContent() {
   const workflowAddInFlightRef = useRef(false);
   const contractCreateInFlightRef = useRef(false);
   const contractCreateClientRef = useRef<string | null>(null);
+  const contractCreateDraftIdRef = useRef<string | null>(null);
+  const [contractSignedScanFile, setContractSignedScanFile] = useState<File | null>(null);
+  const [contractStatusScanFile, setContractStatusScanFile] = useState<File | null>(null);
   const invoiceStatusInFlightRef = useRef(false);
   const dunningCreateInFlightRef = useRef(false);
 
@@ -1829,6 +1837,14 @@ function usePatientDetailPageContent() {
     event.preventDefault();
     if (contractBusy || contractCreateInFlightRef.current) return;
     if (!id) return;
+    if (contractSignedScanFile && contractSignedScanFile.size > 25 * 1024 * 1024) {
+      setContractError(
+        lang === "de"
+          ? "Die Datei darf höchstens 25 MB groß sein."
+          : "Размер файла не должен превышать 25 МБ.",
+      );
+      return;
+    }
     const validationError = validateCreateContractForm(
       { ...contractCreateForm, patientId: id, conditionsText: "" },
       contractValidationMessages,
@@ -1844,15 +1860,48 @@ function usePatientDetailPageContent() {
     setContractError("");
     setTabActionError("");
     try {
-      await createFrameworkContract({
-        patient_id: id,
-        status: contractCreateForm.status,
-        valid_from: contractCreateForm.validFrom,
-        signed_at: berlinLocalInputToIso(contractCreateForm.signedAt),
-        client_reference: clientReference,
-      });
+      if (contractSignedScanFile) {
+        const signedAtIso =
+          berlinLocalInputToIso(contractCreateForm.signedAt) ??
+          berlinLocalInputToIso(`${contractCreateForm.validFrom}T12:00`);
+        const contractId =
+          contractCreateDraftIdRef.current ??
+          (
+            await createFrameworkContract({
+              patient_id: id,
+              status: "draft",
+              valid_from: contractCreateForm.validFrom,
+              client_reference: clientReference,
+            })
+          ).id;
+        contractCreateDraftIdRef.current = contractId;
+        const uploaded = await uploadPatientDocument(
+          buildPatientFrameworkContractUploadFormData(id, contractSignedScanFile),
+        );
+        await markPatientDocumentSigned(uploaded.id, {
+          compliance_kind: "framework_contract",
+          signed_at: signedAtIso,
+        });
+        await updateFrameworkContractStatus(contractId, {
+          status: "signed",
+          signed_at: signedAtIso,
+        });
+        clearApiCache("/documents");
+        clearApiCache(`/patients/${id}/documents`);
+        clearApiCache(`/patients/${id}/framework-contracts`);
+      } else {
+        await createFrameworkContract({
+          patient_id: id,
+          status: contractCreateForm.status,
+          valid_from: contractCreateForm.validFrom,
+          signed_at: berlinLocalInputToIso(contractCreateForm.signedAt),
+          client_reference: clientReference,
+        });
+      }
       toast.success(t.common_active);
       contractCreateClientRef.current = null;
+      contractCreateDraftIdRef.current = null;
+      setContractSignedScanFile(null);
       setContractCreateOpen(false);
       setContractCreateForm(blankContractForm());
       reload();
@@ -1873,6 +1922,7 @@ function usePatientDetailPageContent() {
   function openContractStatusEditor(contract: ContractItem) {
     preloadPatientDetailOverlayLayers();
     setContractError("");
+    setContractStatusScanFile(null);
     setContractStatusId(contract.id);
     setContractStatusForm(contractToForm(contract));
   }
@@ -1880,6 +1930,8 @@ function usePatientDetailPageContent() {
   function openCreateContract() {
     preloadPatientDetailOverlayLayers();
     contractCreateClientRef.current = crypto.randomUUID();
+    contractCreateDraftIdRef.current = null;
+    setContractSignedScanFile(null);
     setContractError("");
     setContractCreateOpen(true);
   }
@@ -1887,6 +1939,14 @@ function usePatientDetailPageContent() {
   async function handleSaveContractStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!contractStatusId) return;
+    if (contractStatusScanFile && contractStatusScanFile.size > 25 * 1024 * 1024) {
+      setContractError(
+        lang === "de"
+          ? "Die Datei darf höchstens 25 MB groß sein."
+          : "Размер файла не должен превышать 25 МБ.",
+      );
+      return;
+    }
     const validationError = validateContractStatusForm(
       { ...contractStatusForm, conditionsText: "" },
       contractValidationMessages,
@@ -1899,11 +1959,25 @@ function usePatientDetailPageContent() {
     setContractError("");
     setTabActionError("");
     try {
+      const signedAtIso = berlinLocalInputToIso(contractStatusForm.signedAt);
+      if (id && contractStatusForm.status === "signed" && contractStatusScanFile) {
+        const uploaded = await uploadPatientDocument(
+          buildPatientFrameworkContractUploadFormData(id, contractStatusScanFile),
+        );
+        await markPatientDocumentSigned(uploaded.id, {
+          compliance_kind: "framework_contract",
+          signed_at: signedAtIso,
+        });
+        clearApiCache("/documents");
+        clearApiCache(`/patients/${id}/documents`);
+      }
       await updateFrameworkContractStatus(contractStatusId, {
         status: contractStatusForm.status,
-        signed_at: berlinLocalInputToIso(contractStatusForm.signedAt),
+        signed_at: signedAtIso,
       });
+      if (id) clearApiCache(`/patients/${id}/framework-contracts`);
       toast.success(t.common_active);
+      setContractStatusScanFile(null);
       setContractStatusId("");
       setContractStatusForm(blankContractForm());
       reload();
@@ -2372,8 +2446,10 @@ function usePatientDetailPageContent() {
             contractError={contractError}
             contractCreateForm={contractCreateForm}
             contractCreateOpen={contractCreateOpen}
+            contractSignedScanFile={contractSignedScanFile}
             contractStatusForm={contractStatusForm}
             contractStatusId={contractStatusId}
+            contractStatusScanFile={contractStatusScanFile}
             contractStatusOptions={CONTRACT_STATUS_OPTIONS}
             detail={detail}
             dictionary={tr}
@@ -2405,6 +2481,7 @@ function usePatientDetailPageContent() {
             nextDunningLevel={nextDunningLevel}
             onCloseContractStatus={() => {
               setContractError("");
+              setContractStatusScanFile(null);
               setContractStatusId("");
             }}
             onCloseInvoiceManager={() => {
@@ -2413,7 +2490,11 @@ function usePatientDetailPageContent() {
               setInvoiceManageId("");
             }}
             onContractCreateOpenChange={(open) => {
-              if (!open) contractCreateClientRef.current = null;
+              if (!open) {
+                contractCreateClientRef.current = null;
+                contractCreateDraftIdRef.current = null;
+                setContractSignedScanFile(null);
+              }
               setContractError("");
               setContractCreateOpen(open);
             }}
@@ -2421,7 +2502,9 @@ function usePatientDetailPageContent() {
             onContractCreateValidFromChange={(value) => setContractCreateForm((current) => ({ ...current, validFrom: value }))}
             onContractCreateStatusChange={(value) => setContractCreateForm((current) => ({ ...current, status: value as ContractStatus }))}
             onContractCreateSubmit={handleCreateContract}
+            onContractSignedScanFileChange={setContractSignedScanFile}
             onContractStatusSignedAtChange={(value) => setContractStatusForm((current) => ({ ...current, signedAt: value }))}
+            onContractStatusScanFileChange={setContractStatusScanFile}
             onContractStatusSubmit={handleSaveContractStatus}
             onContractStatusValueChange={(value) => setContractStatusForm((current) => ({ ...current, status: value as ContractStatus }))}
             onCreateDunning={handleCreateDunning}

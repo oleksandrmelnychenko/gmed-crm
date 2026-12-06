@@ -263,6 +263,26 @@ export function buildPatientIdentityDocumentUploadFormData(
   );
 }
 
+/** Multipart body for uploading a signed legacy framework contract scan during patient migration. */
+export function buildPatientFrameworkContractUploadFormData(
+  patientId: string,
+  file: Blob,
+): FormData {
+  return buildPatientDocumentUploadFormData(
+    {
+      ...blankDocumentUploadForm(),
+      autoName: "Rahmenvertrag",
+      art: "framework_contract",
+      category: "contract",
+      isMedical: false,
+      status: "active",
+      visibility: "internal",
+    },
+    patientId,
+    file,
+  );
+}
+
 export function blankDocumentUploadForm(): DocumentUploadFormState {
   return {
     file: null,

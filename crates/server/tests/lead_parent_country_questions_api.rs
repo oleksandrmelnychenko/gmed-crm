@@ -886,7 +886,9 @@ async fn a_short_parent_form_can_send_the_child_request_but_cannot_create_a_cont
         blocked["missing"]
             .as_array()
             .unwrap()
-            .contains(&json!("rep2_date_of_birth"))
+            .iter()
+            .all(|item| item.as_str().is_some_and(|key| !key.starts_with("rep2_"))),
+        "contract gate should check only the single contracting parent, not rep2: {blocked}"
     );
     let records: i64 =
         sqlx::query_scalar("SELECT count(*) FROM framework_contracts WHERE lead_id=$1")
@@ -937,13 +939,53 @@ async fn paper_signatures_and_countersigning_cannot_bypass_the_full_parent_stage
             body["code"], "representative_details_incomplete",
             "{path}: {body}"
         );
+        // In `fixture`, `second` (rep2) is the paying/contracting parent, so
+        // `framework_contract` checks only rep2 and does not ask for rep1.
         assert!(
             body["missing"]
                 .as_array()
                 .unwrap()
                 .contains(&json!("rep2_id_upload"))
         );
+        assert!(
+            body["missing"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item.as_str().is_some_and(|key| !key.starts_with("rep1_"))),
+            "framework_contract should check only the paying/contracting parent (rep2): {path}: {body}"
+        );
     }
+    // Single-order documents also check only the single contracting parent, not both.
+    let order_doc = Uuid::new_v4();
+    sqlx::query("INSERT INTO documents(id,version_root_document_id,lead_id,auto_name,art,category,status,visibility,is_medical,uploaded_by,generated_template_id) VALUES($1,$1,$2,'Synthetic single order','single_order','contract','active','internal',false,$3,'single_order')")
+        .bind(order_doc).bind(app.lead).bind(app.pm).execute(&app.suite.pool).await.unwrap();
+    let (order_status, order_body) =
+        paper_request(&app, order_doc, app.pm, "patient_manager").await;
+    assert_eq!(
+        order_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{order_body}"
+    );
+    assert_eq!(
+        order_body["code"], "representative_details_incomplete",
+        "{order_body}"
+    );
+    assert!(
+        order_body["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rep2_id_upload")),
+        "{order_body}"
+    );
+    assert!(
+        order_body["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item.as_str().is_some_and(|key| !key.starts_with("rep1_"))),
+        "single_order should check only the paying/contracting parent (rep2): {order_body}"
+    );
     let contract = Uuid::new_v4();
     sqlx::query("INSERT INTO framework_contracts(id,lead_id,contract_number,status,created_by) VALUES($1,$2,$3,'draft',$4)")
         .bind(contract).bind(app.lead).bind(format!("FC-SYN-{contract}")).bind(app.pm).execute(&app.suite.pool).await.unwrap();
@@ -1037,7 +1079,8 @@ async fn a_parents_gwg_sheet_checks_only_that_parents_data() {
     .await;
     assert_ne!(body["code"], "representative_details_incomplete", "{body}");
 
-    // A contract still needs both parents under joint custody.
+    // A contract checks only the contracting parent (in `fixture`, `second` =
+    // rep2 is the paying parent), while consents require both parents under joint custody.
     let contract = Uuid::new_v4();
     sqlx::query("INSERT INTO documents(id,version_root_document_id,lead_id,auto_name,art,category,status,visibility,is_medical,uploaded_by,generated_template_id) VALUES($1,$1,$2,'Synthetic contract','report','administrative','active','internal',false,$3,'framework_contract')")
         .bind(contract).bind(app.lead).bind(app.pm).execute(&app.suite.pool).await.unwrap();
@@ -1053,8 +1096,11 @@ async fn a_parents_gwg_sheet_checks_only_that_parents_data() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["scope"], "contract", "{body}");
     let missing = keys_of(&body);
-    assert!(missing.iter().any(|key| key.starts_with("rep1_")), "{body}");
     assert!(missing.iter().any(|key| key.starts_with("rep2_")), "{body}");
+    assert!(
+        missing.iter().all(|key| !key.starts_with("rep1_")),
+        "{body}"
+    );
 }
 
 #[tokio::test]

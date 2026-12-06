@@ -30,9 +30,19 @@ export async function upsertPatientRelation(
 }
 
 export async function uploadPatientDocument(formData: FormData) {
-  return apiFetch("/documents/upload", {
+  return apiFetch<{ id: string }>("/documents/upload", {
     method: "POST",
     body: formData,
+  });
+}
+
+export async function markPatientDocumentSigned(
+  documentId: string,
+  payload: { compliance_kind: string; signed_at?: string | null },
+) {
+  return apiFetch<{ ok?: boolean }>(`/documents/${documentId}/mark-signed`, {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 
