@@ -12361,3 +12361,170 @@ async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
         "{me_b}"
     );
 }
+
+#[tokio::test]
+async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pm = app.staff("patient_manager");
+
+    let parent_email = format!("oksana.fields.{}@example.com", Uuid::new_v4().simple());
+    let (parent_lead, _parent_user, parent_auth) =
+        lead_with_login(&app, "Oksana", &parent_email).await;
+    give_consent(router, parent_lead, &parent_auth, "lead_inquiry_processing").await;
+
+    // Parent fills basic personal & identification data on her own open lead.
+    let (status, body) = json_request(
+        router,
+        "PATCH",
+        &format!("/api/v1/me/lead-requests/{parent_lead}/personal-data"),
+        &parent_auth,
+        Some(json!({
+            "date_of_birth": "1986-07-14",
+            "citizenships": ["UA"],
+            "street_address": "Friedrichstr. 42",
+            "zip_code": "10117",
+            "city": "Berlin",
+            "country": "DE",
+            "phone": "+491701234567",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        router,
+        "PATCH",
+        &format!("/api/v1/me/lead-requests/{parent_lead}/identification"),
+        &parent_auth,
+        Some(json!({
+            "birth_place": "Kyiv",
+            "birth_country": "UA",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let child_a_contact = Uuid::new_v4();
+    let (status, created_a) = json_request(
+        router,
+        "POST",
+        "/api/v1/leads",
+        &pm,
+        Some(json!({
+            "first_name": "Elizaveta",
+            "last_name": "Portal",
+            "date_of_birth": "2017-03-11",
+            "email": format!("eliza.fields.{}@example.com", Uuid::new_v4().simple()),
+            "trusted_contacts": [{
+                "id": child_a_contact,
+                "name": "Oksana Portal",
+                "relation": "mother",
+                "email": parent_email,
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created_a}");
+    let child_a: Uuid = created_a["id"].as_str().unwrap().parse().unwrap();
+
+    // Child A's request automatically surfaces parent's basic identity fields.
+    let (status, child_a_view) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{child_a}"),
+        &parent_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_a_view}");
+    let me_a = child_a_view["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["mine"] == json!(true))
+        .expect("parent representative on child A");
+    assert_eq!(me_a["date_of_birth"], "1986-07-14", "{me_a}");
+    assert_eq!(me_a["phone"], "+491701234567", "{me_a}");
+    assert_eq!(me_a["citizenships"], json!(["UA"]), "{me_a}");
+    assert_eq!(me_a["street"], "Friedrichstr. 42", "{me_a}");
+    assert_eq!(me_a["zip"], "10117", "{me_a}");
+    assert_eq!(me_a["city"], "Berlin", "{me_a}");
+    assert_eq!(me_a["country"], "DE", "{me_a}");
+    assert_eq!(me_a["birth_place"], "Kyiv", "{me_a}");
+    assert_eq!(me_a["birth_country"], "UA", "{me_a}");
+
+    // Staff intake on Child A sees the same canonical parent identity fields.
+    let (status, staff_a) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/leads/{child_a}/portal-intake"),
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staff_a}");
+    let staff_me = staff_a["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == json!(child_a_contact))
+        .expect("staff parent on child A");
+    assert_eq!(staff_me["date_of_birth"], "1986-07-14", "{staff_me}");
+    assert_eq!(staff_me["street"], "Friedrichstr. 42", "{staff_me}");
+    assert_eq!(staff_me["birth_place"], "Kyiv", "{staff_me}");
+
+    // Local edit on Child A wins locally and fills a sibling Child B when
+    // Child B lacks that field on the parent's own lead.
+    give_consent(router, child_a, &parent_auth, "lead_inquiry_processing").await;
+    let (status, patched_a) = json_request(
+        router,
+        "PATCH",
+        &format!("/api/v1/me/lead-requests/{child_a}/representatives/{child_a_contact}"),
+        &parent_auth,
+        Some(json!({ "address_supplement": "c/o Family Portal" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched_a}");
+
+    let child_b_contact = Uuid::new_v4();
+    let (status, created_b) = json_request(
+        router,
+        "POST",
+        "/api/v1/leads",
+        &pm,
+        Some(json!({
+            "first_name": "Maksym",
+            "last_name": "Portal",
+            "date_of_birth": "2019-08-22",
+            "email": format!("maksym.fields.{}@example.com", Uuid::new_v4().simple()),
+            "trusted_contacts": [{
+                "id": child_b_contact,
+                "name": "Oksana Portal",
+                "relation": "mother",
+                "email": parent_email,
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created_b}");
+    let child_b: Uuid = created_b["id"].as_str().unwrap().parse().unwrap();
+
+    let (status, child_b_view) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{child_b}"),
+        &parent_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_b_view}");
+    let me_b = child_b_view["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["mine"] == json!(true))
+        .expect("parent representative on child B");
+    assert_eq!(me_b["date_of_birth"], "1986-07-14", "{me_b}");
+    assert_eq!(me_b["street"], "Friedrichstr. 42", "{me_b}");
+    assert_eq!(me_b["address_supplement"], "c/o Family Portal", "{me_b}");
+}

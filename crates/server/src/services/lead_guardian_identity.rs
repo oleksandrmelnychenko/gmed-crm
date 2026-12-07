@@ -1,10 +1,13 @@
 //! The basic identity of a lead's parents and representatives.
 //!
-//! A trusted contact may explicitly point to an existing patient. The contact
-//! and the lead-specific representative answers stay authoritative; the linked
-//! patient's current basic identity only fills missing values. No lookup by
-//! name or e-mail, medical data, consents or documents is part of this loader.
-//! It can use an existing transaction and batches all linked-patient reads.
+//! A trusted contact may explicitly point to an existing patient
+//! (`related_patient_id`) or belong to an active guardian login
+//! (`lead_portal_access`) whose user also owns an open adult lead or acts as a
+//! guardian on a sibling open request. The contact and the lead-specific
+//! representative answers stay authoritative; the linked record's current
+//! basic identity only fills missing values. No lookup by name or e-mail,
+//! medical data, consents or documents is part of this loader. It can use an
+//! existing transaction and batches all reads.
 
 use std::collections::{HashMap, HashSet};
 
@@ -140,6 +143,17 @@ fn identity(
     row: Option<&Value>,
     patient: Option<&Value>,
 ) -> CanonicalGuardianIdentity {
+    let sources: Vec<&Value> = patient.into_iter().collect();
+    identity_with_sources(lead_id, position, entry, row, &sources)
+}
+
+fn identity_with_sources(
+    lead_id: Uuid,
+    position: usize,
+    entry: &Value,
+    row: Option<&Value>,
+    sources: &[&Value],
+) -> CanonicalGuardianIdentity {
     let mut contact = project(entry, &CONTACT_KEYS);
     let mut extras = project(row.unwrap_or(&Value::Null), &EXTRA_KEYS);
     let contact_id = uuid(entry, "id");
@@ -148,10 +162,14 @@ fn identity(
     extras["lead_id"] = json!(lead_id);
     extras["contact_id"] = json!(contact_id);
 
-    if let Some(patient) = patient {
+    let local_has_country = text(&contact, "country").is_some()
+        || text(&contact, "residence_country").is_some()
+        || row.and_then(|row| text(row, "country")).is_some();
+
+    for source in sources {
         if text(&contact, "name").is_none() {
-            fill_text(&mut extras, "first_name", text(patient, "first_name"));
-            fill_text(&mut extras, "last_name", text(patient, "last_name"));
+            fill_text(&mut extras, "first_name", text(source, "first_name"));
+            fill_text(&mut extras, "last_name", text(source, "last_name"));
         }
         let first = text(&extras, "first_name");
         let last = text(&extras, "last_name");
@@ -160,64 +178,85 @@ fn identity(
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-        let patient_name = [text(patient, "first_name"), text(patient, "last_name")]
+        let source_name = [text(source, "first_name"), text(source, "last_name")]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-        fill_text(
-            &mut contact,
-            "name",
-            Some(if local_name.is_empty() {
-                patient_name
-            } else {
-                local_name
-            }),
-        );
+        let fallback_name = if local_name.is_empty() {
+            source_name
+        } else {
+            local_name
+        };
+        if !fallback_name.is_empty() {
+            fill_text(&mut contact, "name", Some(fallback_name));
+        }
         let name = text(&contact, "name").unwrap_or_default();
-        let (given, surname) = crate::routes::lead_representatives::name_parts(
-            &name,
-            first
-                .as_deref()
-                .or_else(|| patient.get("first_name").and_then(Value::as_str)),
-            last.as_deref()
-                .or_else(|| patient.get("last_name").and_then(Value::as_str)),
-        );
-        fill_text(&mut extras, "first_name", Some(given));
-        fill_text(&mut extras, "last_name", Some(surname));
+        if !name.is_empty() {
+            let (given, surname) = crate::routes::lead_representatives::name_parts(
+                &name,
+                first
+                    .as_deref()
+                    .or_else(|| source.get("first_name").and_then(Value::as_str)),
+                last.as_deref()
+                    .or_else(|| source.get("last_name").and_then(Value::as_str)),
+            );
+            fill_text(
+                &mut extras,
+                "first_name",
+                (!given.is_empty()).then_some(given),
+            );
+            fill_text(
+                &mut extras,
+                "last_name",
+                (!surname.is_empty()).then_some(surname),
+            );
+        }
         for key in ["birth_date", "email", "phone"] {
-            fill_text(&mut contact, key, text(patient, key));
+            fill_text(&mut contact, key, text(source, key));
         }
         // Document data describe one document. Missing fields of a different
         // locally stated document cannot be filled from the linked passport.
         let same_document = ["id_document_number", "id_document_type"]
             .into_iter()
-            .all(|key| text(&extras, key).is_none_or(|value| Some(value) == text(patient, key)));
+            .all(|key| text(&extras, key).is_none_or(|value| Some(value) == text(source, key)));
         for key in EXTRA_KEYS.into_iter().skip(6) {
-            if key != "citizenships" && (!key.starts_with("id_") || same_document) {
-                fill_text(&mut extras, key, text(patient, key));
+            if key != "citizenships"
+                && key != "country"
+                && (!key.starts_with("id_") || same_document)
+            {
+                fill_text(&mut extras, key, text(source, key));
             }
         }
         // An explicit country/citizenship on this lead wins over the linked
-        // patient's countries. Do not union conflicting canonical values.
+        // record's countries. Do not union conflicting canonical values.
         let local_citizenships = codes(&extras, "citizenships")
             .into_iter()
             .chain(codes(&contact, "citizenships"))
             .collect::<Vec<_>>();
         if local_citizenships.is_empty() {
-            extras["citizenships"] = json!(codes(patient, "citizenships"));
+            let source_citizenships = codes(source, "citizenships");
+            if !source_citizenships.is_empty() {
+                extras["citizenships"] = json!(source_citizenships);
+            }
         }
-        if text(&contact, "country").is_none()
+        if !local_has_country
+            && text(&contact, "country").is_none()
             && text(&contact, "residence_country").is_none()
-            && row.and_then(|row| text(row, "country")).is_none()
+            && text(&extras, "country").is_none()
         {
-            fill_text(&mut contact, "country", text(patient, "country"));
+            fill_text(&mut contact, "country", text(source, "country"));
             fill_text(
                 &mut contact,
                 "residence_country",
-                text(patient, "residence_country"),
+                text(source, "residence_country"),
             );
-        } else if let Some(country) = row.and_then(|row| text(row, "country")) {
+            fill_text(&mut extras, "country", text(source, "country"));
+        }
+    }
+
+    if local_has_country {
+        if let Some(country) = row.and_then(|row| text(row, "country")) {
             extras["country"] = json!(country);
         } else {
             // The contact country is authoritative; a canonical address
@@ -433,7 +472,76 @@ pub async fn load_contact(
     )))
 }
 
-/// Three batched reads, regardless of the number of leads or parents.
+/// Safe basic-identity projection built from a parent's representative entry on
+/// another open request of the same login (`trusted_contacts` +
+/// `lead_representatives`). Never includes medical data, consents, country
+/// questions or files; drops identity-document metadata when the source scan
+/// was refused as unreadable or expired on `on`.
+fn sibling_representative_identity(
+    contact: Option<&Value>,
+    rep_row: Option<&Value>,
+    on: NaiveDate,
+) -> Option<Value> {
+    if contact.is_none() && rep_row.is_none() {
+        return None;
+    }
+    let contact = contact.unwrap_or(&Value::Null);
+    let rep_row = rep_row.unwrap_or(&Value::Null);
+    let (given, surname) = crate::routes::lead_representatives::name_parts(
+        &text(contact, "name").unwrap_or_default(),
+        rep_row.get("first_name").and_then(Value::as_str),
+        rep_row.get("last_name").and_then(Value::as_str),
+    );
+    let first_name = text(rep_row, "first_name").or_else(|| (!given.is_empty()).then_some(given));
+    let last_name = text(rep_row, "last_name").or_else(|| (!surname.is_empty()).then_some(surname));
+    let citizenships = {
+        let row_codes = codes(rep_row, "citizenships");
+        if row_codes.is_empty() {
+            codes(contact, "citizenships")
+        } else {
+            row_codes
+        }
+    };
+    let country = text(rep_row, "country")
+        .or_else(|| text(contact, "country"))
+        .or_else(|| text(contact, "residence_country"));
+    let residence_country = text(contact, "residence_country")
+        .or_else(|| text(contact, "country"))
+        .or_else(|| text(rep_row, "country"));
+    let id_unreadable = rep_row
+        .get("id_document_unreadable")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let id_expired = text(rep_row, "id_valid_until")
+        .and_then(|value| NaiveDate::parse_from_str(&value, "%Y-%m-%d").ok())
+        .is_some_and(|valid_until| valid_until < on);
+    let id_usable = !id_unreadable && !id_expired;
+    let id_text = |key: &str| id_usable.then(|| text(rep_row, key)).flatten();
+    Some(json!({
+        "first_name": first_name,
+        "last_name": last_name,
+        "birth_date": text(contact, "birth_date").or_else(|| text(contact, "date_of_birth")),
+        "email": text(contact, "email"),
+        "phone": text(contact, "phone"),
+        "citizenships": citizenships,
+        "address_supplement": text(rep_row, "address_supplement"),
+        "street": text(rep_row, "street"),
+        "zip": text(rep_row, "zip"),
+        "city": text(rep_row, "city"),
+        "country": country,
+        "residence_country": residence_country,
+        "birth_place": text(rep_row, "birth_place"),
+        "birth_country": text(rep_row, "birth_country"),
+        "id_document_type": id_text("id_document_type"),
+        "id_document_number": id_text("id_document_number"),
+        "id_issuing_authority": id_text("id_issuing_authority"),
+        "id_issuing_country": id_text("id_issuing_country"),
+        "id_issued_on": id_text("id_issued_on"),
+        "id_valid_until": id_text("id_valid_until"),
+    }))
+}
+
+/// Batched reads, regardless of the number of leads or parents.
 pub async fn load_many(
     conn: &mut PgConnection,
     lead_ids: &[Uuid],
@@ -466,6 +574,7 @@ async fn load_many_on(
         .collect();
     let mut eligible = Vec::new();
     let mut patient_ids = HashSet::new();
+    let mut unlinked_leads = HashSet::new();
     for (lead_id, contacts, date_of_birth) in contacts {
         let minor = crate::routes::leads::is_minor_on(date_of_birth, on);
         for (position, contact) in contacts
@@ -491,6 +600,8 @@ async fn load_many_on(
             }
             if let Some(id) = uuid(contact, "related_patient_id") {
                 patient_ids.insert(id);
+            } else if uuid(contact, "id").is_some() {
+                unlinked_leads.insert(lead_id);
             }
             let row = row.filter(|row| {
                 let role = text(row, "role").unwrap_or_default();
@@ -509,26 +620,194 @@ async fn load_many_on(
     // Only identity columns are projected from the explicitly linked patient
     // and their own original lead declaration. Whole snapshots, legal status,
     // medical records, consent answers and files never enter the result.
-    let sql = format!(
-        "SELECT p.id, {PATIENT_IDENTITY_JSON} FROM patients p {PATIENT_GWG_JOIN}
-         WHERE p.id = ANY($1) AND p.lifecycle_status <> 'deleted'
-           AND p.legal_status->>'anonymized_at' IS NULL"
-    );
-    let patients: Vec<(Uuid, Value)> = sqlx::query_as(sqlx::AssertSqlSafe::<&str>(&sql))
-        .bind(patient_ids.into_iter().collect::<Vec<_>>())
+    let patients: HashMap<Uuid, Value> = if patient_ids.is_empty() {
+        HashMap::new()
+    } else {
+        let sql = format!(
+            "SELECT p.id, {PATIENT_IDENTITY_JSON} FROM patients p {PATIENT_GWG_JOIN}
+             WHERE p.id = ANY($1) AND p.lifecycle_status <> 'deleted'
+               AND p.legal_status->>'anonymized_at' IS NULL"
+        );
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(sqlx::AssertSqlSafe::<&str>(&sql))
+            .bind(patient_ids.into_iter().collect::<Vec<_>>())
+            .fetch_all(&mut *conn)
+            .await?;
+        rows.into_iter().collect()
+    };
+
+    // For a parent/representative who is not linked to a converted patient yet
+    // (`related_patient_id IS NULL`), fall back via their active guardian login
+    // (`lead_portal_access`) to basic identity fields already entered on their
+    // own open adult lead or on a sibling child's open request.
+    let mut contact_logins: HashMap<(Uuid, Uuid), Vec<Uuid>> = HashMap::new();
+    let mut guardian_user_ids: HashSet<Uuid> = HashSet::new();
+    if !unlinked_leads.is_empty() {
+        let access_rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+            r#"SELECT a.lead_id, a.trusted_contact_id, a.user_id
+               FROM lead_portal_access a
+               WHERE a.lead_id = ANY($1)
+                 AND a.kind = 'guardian'
+                 AND a.revoked_at IS NULL
+                 AND a.trusted_contact_id IS NOT NULL
+               ORDER BY a.created_at, a.id"#,
+        )
+        .bind(unlinked_leads.into_iter().collect::<Vec<_>>())
         .fetch_all(&mut *conn)
         .await?;
-    let patients: HashMap<Uuid, Value> = patients.into_iter().collect();
+        for (lead_id, contact_id, user_id) in access_rows {
+            guardian_user_ids.insert(user_id);
+            let entry = contact_logins.entry((lead_id, contact_id)).or_default();
+            if !entry.contains(&user_id) {
+                entry.push(user_id);
+            }
+        }
+    }
+
+    let mut own_lead_identities: HashMap<Uuid, Vec<(Uuid, Value)>> = HashMap::new();
+    let mut sibling_rep_identities: HashMap<Uuid, Vec<(Uuid, Value)>> = HashMap::new();
+    if !guardian_user_ids.is_empty() {
+        let user_id_list: Vec<Uuid> = guardian_user_ids.into_iter().collect();
+        let own_rows: Vec<(Uuid, Uuid, Option<NaiveDate>, Value)> = sqlx::query_as(
+            r#"SELECT l.portal_user_id, l.id, l.date_of_birth,
+                      jsonb_build_object(
+                          'first_name', l.first_name,
+                          'last_name', l.last_name,
+                          'birth_date', l.date_of_birth,
+                          'email', l.email,
+                          'phone', l.phone,
+                          'citizenships', to_jsonb(l.citizenships),
+                          'address_supplement', l.address_supplement,
+                          'street', l.street_address,
+                          'zip', l.zip_code,
+                          'city', l.city,
+                          'country', l.country,
+                          'residence_country', l.country,
+                          'birth_place', g.birth_place,
+                          'birth_country', g.birth_country,
+                          'id_document_type', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_document_type END,
+                          'id_document_number', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_document_number END,
+                          'id_issuing_authority', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_issuing_authority END,
+                          'id_issuing_country', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_issuing_country END,
+                          'id_issued_on', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_issued_on END,
+                          'id_valid_until', CASE
+                              WHEN NOT COALESCE(g.id_document_unreadable, false)
+                               AND (g.id_valid_until IS NULL OR g.id_valid_until >= $2)
+                              THEN g.id_valid_until END
+                      ) AS identity
+               FROM leads l
+               LEFT JOIN lead_gwg_declarations g ON g.lead_id = l.id
+               WHERE l.portal_user_id = ANY($1)
+                 AND l.qualification_status NOT IN ('deleted', 'archived')
+                 AND l.converted_patient_id IS NULL
+                 AND COALESCE(l.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+               ORDER BY l.updated_at DESC, l.id DESC"#,
+        )
+        .bind(&user_id_list)
+        .bind(on)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (user_id, source_lead_id, dob, projection) in own_rows {
+            if !crate::routes::leads::is_minor_on(dob, on) {
+                own_lead_identities
+                    .entry(user_id)
+                    .or_default()
+                    .push((source_lead_id, projection));
+            }
+        }
+
+        let sibling_rows: Vec<(Uuid, Uuid, Option<Value>, Option<Value>)> = sqlx::query_as(
+            r#"SELECT a.user_id, a.lead_id, contact.value, to_jsonb(r)
+               FROM lead_portal_access a
+               JOIN leads other ON other.id = a.lead_id
+               LEFT JOIN LATERAL (
+                   SELECT item.value
+                   FROM jsonb_array_elements(
+                       CASE WHEN jsonb_typeof(other.trusted_contacts) = 'array'
+                            THEN other.trusted_contacts ELSE '[]'::jsonb END
+                   ) AS item(value)
+                   WHERE item.value ->> 'id' = a.trusted_contact_id::text
+                   LIMIT 1
+               ) contact ON true
+               LEFT JOIN lead_representatives r
+                      ON r.lead_id = a.lead_id AND r.contact_id = a.trusted_contact_id
+               WHERE a.user_id = ANY($1)
+                 AND a.kind = 'guardian'
+                 AND a.revoked_at IS NULL
+                 AND a.trusted_contact_id IS NOT NULL
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+               ORDER BY COALESCE(r.updated_at, other.updated_at) DESC, a.lead_id DESC"#,
+        )
+        .bind(&user_id_list)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (user_id, source_lead_id, contact, rep_row) in sibling_rows {
+            if let Some(projection) =
+                sibling_representative_identity(contact.as_ref(), rep_row.as_ref(), on)
+            {
+                sibling_rep_identities
+                    .entry(user_id)
+                    .or_default()
+                    .push((source_lead_id, projection));
+            }
+        }
+    }
+
     let mut result: HashMap<Uuid, Vec<CanonicalGuardianIdentity>> = HashMap::new();
     for (lead_id, position, contact, row) in eligible {
-        let patient = uuid(&contact, "related_patient_id").and_then(|id| patients.get(&id));
-        result.entry(lead_id).or_default().push(identity(
-            lead_id,
-            position,
-            &contact,
-            row.as_ref(),
-            patient,
-        ));
+        let mut sources: Vec<&Value> = Vec::new();
+        if let Some(patient_id) = uuid(&contact, "related_patient_id") {
+            if let Some(patient) = patients.get(&patient_id) {
+                sources.push(patient);
+            }
+        } else if let Some(contact_id) = uuid(&contact, "id")
+            && let Some(user_ids) = contact_logins.get(&(lead_id, contact_id))
+        {
+            for user_id in user_ids {
+                if let Some(own) = own_lead_identities.get(user_id) {
+                    for (source_lead_id, projection) in own {
+                        if *source_lead_id != lead_id {
+                            sources.push(projection);
+                        }
+                    }
+                }
+            }
+            for user_id in user_ids {
+                if let Some(siblings) = sibling_rep_identities.get(user_id) {
+                    for (source_lead_id, projection) in siblings {
+                        if *source_lead_id != lead_id {
+                            sources.push(projection);
+                        }
+                    }
+                }
+            }
+        }
+        result
+            .entry(lead_id)
+            .or_default()
+            .push(identity_with_sources(
+                lead_id,
+                position,
+                &contact,
+                row.as_ref(),
+                &sources,
+            ));
     }
     Ok(result)
 }
@@ -599,5 +878,118 @@ mod tests {
         let mut extras = json!({ "country": "de", "birth_country": "UA" });
         normalize_countries(&mut extras);
         assert_eq!(extras, json!({ "country": "DE", "birth_country": "UA" }));
+    }
+
+    #[test]
+    fn own_open_lead_and_sibling_request_fill_missing_fields_while_local_wins() {
+        let contact = json!({
+            "id": Uuid::nil().to_string(),
+            "relation": "mother",
+            "name": "Oksana Chip",
+            "email": "oksana@example.com",
+        });
+        let local_row = json!({
+            "role": "legal_representative",
+            "street": "Local Str. 5",
+        });
+        let own_lead = json!({
+            "first_name": "Oksana",
+            "last_name": "Chip",
+            "birth_date": "1986-07-14",
+            "email": "oksana@example.com",
+            "phone": "+491701234567",
+            "citizenships": ["UA"],
+            "street": "Own Lead Str. 1",
+            "zip": "10115",
+            "city": "Berlin",
+            "country": "DE",
+            "residence_country": "DE",
+            "birth_place": "Kyiv",
+            "birth_country": "UA",
+        });
+        let sibling_child = json!({
+            "first_name": "Oksana",
+            "last_name": "Chip",
+            "birth_date": "1980-01-01",
+            "address_supplement": "c/o Family Chip",
+            "country": "AT",
+            "citizenships": ["PL"],
+            "id_document_type": "passport",
+            "id_document_number": "FP998877",
+            "id_valid_until": "2032-05-01",
+        });
+
+        let resolved = identity_with_sources(
+            Uuid::nil(),
+            0,
+            &contact,
+            Some(&local_row),
+            &[&own_lead, &sibling_child],
+        );
+
+        // Local answer wins over all fallbacks.
+        assert_eq!(resolved.extras["street"], json!("Local Str. 5"));
+        // Own open lead fills missing fields before sibling child fallback.
+        assert_eq!(resolved.contact["birth_date"], json!("1986-07-14"));
+        assert_eq!(resolved.contact["phone"], json!("+491701234567"));
+        assert_eq!(resolved.extras["zip"], json!("10115"));
+        assert_eq!(resolved.extras["city"], json!("Berlin"));
+        assert_eq!(resolved.extras["country"], json!("DE"));
+        assert_eq!(resolved.extras["birth_place"], json!("Kyiv"));
+        assert_eq!(resolved.extras["birth_country"], json!("UA"));
+        assert_eq!(resolved.citizenships, vec!["UA".to_string()]);
+        assert_eq!(resolved.residences, vec!["DE".to_string()]);
+        // Sibling fallback fills only what both local and own lead left empty.
+        assert_eq!(
+            resolved.extras["address_supplement"],
+            json!("c/o Family Chip")
+        );
+        assert_eq!(resolved.extras["id_document_type"], json!("passport"));
+        assert_eq!(resolved.extras["id_document_number"], json!("FP998877"));
+        assert_eq!(resolved.extras["id_valid_until"], json!("2032-05-01"));
+    }
+
+    #[test]
+    fn sibling_projection_drops_unreadable_or_expired_document_metadata() {
+        let on = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let contact = json!({
+            "name": "Oksana Chip",
+            "birth_date": "1986-07-14",
+            "phone": "+491701234567",
+        });
+        let unreadable = sibling_representative_identity(
+            Some(&contact),
+            Some(&json!({
+                "city": "Berlin",
+                "country": "DE",
+                "id_document_type": "passport",
+                "id_document_number": "BAD123",
+                "id_document_unreadable": true,
+                "id_valid_until": "2032-05-01",
+            })),
+            on,
+        )
+        .unwrap();
+        assert_eq!(unreadable["city"], json!("Berlin"));
+        assert_eq!(unreadable["birth_date"], json!("1986-07-14"));
+        assert!(unreadable["id_document_number"].is_null());
+        assert!(unreadable["id_document_type"].is_null());
+
+        let expired = sibling_representative_identity(
+            Some(&contact),
+            Some(&json!({
+                "city": "Berlin",
+                "country": "DE",
+                "id_document_type": "passport",
+                "id_document_number": "OLD123",
+                "id_document_unreadable": false,
+                "id_valid_until": "2026-12-07",
+            })),
+            on,
+        )
+        .unwrap();
+        assert_eq!(expired["city"], json!("Berlin"));
+        assert!(expired["id_document_number"].is_null());
+        assert!(expired["id_valid_until"].is_null());
     }
 }
