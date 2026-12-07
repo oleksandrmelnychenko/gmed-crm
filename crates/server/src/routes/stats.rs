@@ -2146,7 +2146,7 @@ async fn load_billing_kpis(state: &AppState) -> Result<Value, sqlx::Error> {
                     ) AS self_pay_gross,
                     COALESCE(SUM(i.net_billed_gross), 0) AS invoice_gross_total
                 FROM invoice_scope i
-                JOIN patients p ON p.id = i.patient_id
+                LEFT JOIN patients p ON p.id = i.patient_id
            )
            SELECT
                 COUNT(*) FILTER (WHERE i.created_at >= now() - interval '30 days')::bigint AS invoices_30d,

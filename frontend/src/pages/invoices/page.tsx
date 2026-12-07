@@ -22,6 +22,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Ban,
   BookOpen,
+  Building2,
   ChartColumn,
   NotebookPen,
   ContactRound,
@@ -206,6 +207,7 @@ import {
   reverseInvoicePayment,
   reverseInvoiceCreditNote,
   reverseInvoiceRefund,
+  searchInvoiceRecipientDirectory,
   updateInvoiceInternalNote,
   updateInvoiceLineComments,
   updateInvoicePayer,
@@ -213,6 +215,7 @@ import {
   updateInvoiceVisibility,
   deleteInvoiceDraft,
 } from "./data/invoice-api";
+import { CreateCounterpartyInvoiceDialog } from "./ui/create-counterparty-invoice-dialog";
 import { DraftInvoiceEditorDialog } from "./ui/draft-invoice-editor";
 import { InternalNoteEditor } from "@/components/internal-note-editor";
 import { recordLoadErrorText } from "@/lib/section-load-error";
@@ -258,7 +261,10 @@ import {
   payerRoleLabel,
   invoicePaidByOtherThanRecipient,
   invoicePayerRelationshipLabel,
+  invoiceSubjectName,
+  isCounterpartyInvoice,
   payerRelationOptionLabel,
+  recipientEntityTypeLabel,
   invoicesPermissions,
   isCoveredByPrepaymentOnly,
   prepaymentLockedByFinal,
@@ -293,6 +299,7 @@ import type {
   PayerForm,
   PatientOption,
   QuoteOption,
+  RecipientDirectoryItem,
   StatusForm,
   VisibilityForm,
 } from "./model/types";
@@ -1149,6 +1156,32 @@ function useStaffInvoicesPageContent() {
     setInvoiceUiField("payerError", value);
   const setPayerDialogOpen = (value: SetStateAction<boolean>) =>
     setInvoiceUiField("payerDialogOpen", value);
+  const [counterpartyCreateOpen, setCounterpartyCreateOpen] = useState(false);
+  const [payerDirectoryQuery, setPayerDirectoryQuery] = useState("");
+  const [payerDirectoryItems, setPayerDirectoryItems] = useState<RecipientDirectoryItem[]>([]);
+  const [payerDirectoryBusy, setPayerDirectoryBusy] = useState(false);
+
+  useEffect(() => {
+    if (!payerDialogOpen || !isCounterpartyInvoice(detail) || !access.canManage) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setPayerDirectoryBusy(true);
+      searchInvoiceRecipientDirectory({ search: payerDirectoryQuery, limit: 20 })
+        .then((items) => {
+          if (!cancelled) setPayerDirectoryItems(items);
+        })
+        .catch(() => {
+          if (!cancelled) setPayerDirectoryItems([]);
+        })
+        .finally(() => {
+          if (!cancelled) setPayerDirectoryBusy(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [payerDialogOpen, detail, access.canManage, payerDirectoryQuery]);
   const setDunningBusy = (value: SetStateAction<boolean>) =>
     setInvoiceUiField("dunningBusy", value);
   const setDunningError = (value: SetStateAction<string | null>) =>
@@ -1272,6 +1305,7 @@ function useStaffInvoicesPageContent() {
     createdWithinDays !== null ||
     openAdvances ||
     filters.search.trim() !== "" ||
+    filters.scope !== "" ||
     filters.patientId !== "" ||
     filters.orderId !== "" ||
     filters.quoteId !== "" ||
@@ -1485,33 +1519,55 @@ function useStaffInvoicesPageContent() {
       },
       {
         id: "patient_name",
-        label: t.invoices_patient,
-        accessor: (row) => row.patient_name,
+        label: lang === "de" ? "Patient / Empfänger" : "Пациент / получатель",
+        accessor: (row) => invoiceSubjectName(row, ""),
         filterType: "text",
         group: "identity",
         sortable: true,
         searchable: true,
         required: true,
         pinned: "left",
-        width: 220,
-        render: (row) => (
-          <span className="font-mono text-xs text-foreground">{row.patient_name}</span>
-        ),
+        width: 240,
+        render: (row) => {
+          const subject = invoiceSubjectName(row, t.common_not_set);
+          const counterparty = isCounterpartyInvoice(row);
+          const entityBadge = counterparty
+            ? recipientEntityTypeLabel(
+                row.recipient_entity_type ?? row.recipient?.entity_type ?? "custom",
+                lang === "de" ? "de" : "ru",
+              )
+            : null;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-xs text-foreground">{subject}</span>
+              {entityBadge ? (
+                <Badge variant="outline" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
+                  {entityBadge}
+                </Badge>
+              ) : null}
+            </div>
+          );
+        },
       },
       {
         // Rechnungsempfänger when a payer (relative, another patient or a
         // contact) receives the invoice instead of the patient.
         id: "recipient_name",
         label: text.payerRole,
-        accessor: (row) => (row.recipient?.is_payer ? row.recipient.name : ""),
+        accessor: (row) =>
+          isCounterpartyInvoice(row) || row.recipient?.is_payer
+            ? (row.recipient?.name ?? invoiceSubjectName(row, ""))
+            : "",
         filterType: "text",
         group: "identity",
         sortable: true,
         searchable: true,
         width: 200,
         render: (row) =>
-          row.recipient?.is_payer ? (
-            <span className="text-xs text-foreground">{row.recipient.name}</span>
+          isCounterpartyInvoice(row) || row.recipient?.is_payer ? (
+            <span className="text-xs text-foreground">
+              {row.recipient?.name || invoiceSubjectName(row, t.common_not_set)}
+            </span>
           ) : (
             <span className="text-xs text-muted-foreground">{t.invoices_patient}</span>
           ),
@@ -1519,10 +1575,12 @@ function useStaffInvoicesPageContent() {
       {
         id: "patient_pid",
         label: t.revenue_common_patient_id,
-        accessor: (row) => row.patient_pid,
+        accessor: (row) => row.patient_pid ?? "",
         sortable: true,
         width: 130,
-        render: (row) => <span className="text-xs text-foreground">{row.patient_pid}</span>,
+        render: (row) => (
+          <span className="text-xs text-foreground">{row.patient_pid || t.common_not_set}</span>
+        ),
       },
       {
         id: "order_number",
@@ -2670,6 +2728,8 @@ function useStaffInvoicesPageContent() {
       payerForm.payerRole &&
       !payerForm.payerPatientRelationId &&
       !payerForm.payerPatientPid.trim() &&
+      !payerForm.recipientProviderId?.trim() &&
+      !payerForm.recipientProviderDoctorId?.trim() &&
       !payerForm.contactName.trim()
     ) {
       setPayerError(text.payerNameRequired);
@@ -2681,7 +2741,20 @@ function useStaffInvoicesPageContent() {
     }
     setPayerBusy(true);
     try {
-      await updateInvoicePayer(selectedInvoiceId, payerFormToPayload(payerForm));
+      const includeCounterpartyFields =
+        isCounterpartyInvoice(detail) ||
+        Boolean(
+          detail?.payer?.vat_id ||
+            detail?.payer?.tax_number ||
+            detail?.payer?.buyer_reference ||
+            payerForm.vatId?.trim() ||
+            payerForm.taxNumber?.trim() ||
+            payerForm.buyerReference?.trim(),
+        );
+      await updateInvoicePayer(
+        selectedInvoiceId,
+        payerFormToPayload(payerForm, { includeCounterpartyFields }),
+      );
       setPayerError(null);
       setReloadToken((current) => current + 1);
       setPayerDialogOpen(false);
@@ -2789,6 +2862,23 @@ function useStaffInvoicesPageContent() {
                 }}>
                   <FileUp className="size-4" />
                   {lang === "de" ? "Eingangsrechnung" : "Входящий счёт"}
+                </Button>
+              ) : null}
+              {access.canManage && !datevActive ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-9 rounded-lg px-3.5"
+                  data-testid="create-counterparty-invoice-button"
+                  onClick={() => {
+                    clearApiCache();
+                    setCounterpartyCreateOpen(true);
+                  }}
+                >
+                  <Building2 className="mr-2 size-4" />
+                  {lang === "de"
+                    ? "Rechnung an Klinik / Empfänger"
+                    : "Счёт контрагенту / клинике"}
                 </Button>
               ) : null}
               {access.canCreate && !datevActive ? (
@@ -3010,6 +3100,28 @@ function useStaffInvoicesPageContent() {
                   {invoiceStatusLabel(status)}
                 </option>
               ))}
+            </NativeComboboxSelect>
+            </ToolbarField>
+
+            <ToolbarField label={lang === "de" ? "Empfängergruppe" : "Категория"}>
+            <NativeComboboxSelect
+              value={filters.scope || "__all__"}
+              data-testid="invoices-scope-filter"
+              onChange={(event) => {
+                const scope =
+                  event.target.value === "patient" || event.target.value === "counterparty"
+                    ? event.target.value
+                    : "";
+                setFilters((current) => ({ ...current, scope }));
+                setInvoicePage(1);
+              }}
+              className={cn(selectClassName, "h-8 rounded-md w-[180px] bg-field text-xs")}
+            >
+              <option value="__all__">{lang === "de" ? "Alle Rechnungen" : "Все счета"}</option>
+              <option value="patient">{lang === "de" ? "Patienten" : "Пациенты"}</option>
+              <option value="counterparty">
+                {lang === "de" ? "Kliniken & Empfänger" : "Клиники и контрагенты"}
+              </option>
             </NativeComboboxSelect>
             </ToolbarField>
 
@@ -3370,7 +3482,7 @@ function useStaffInvoicesPageContent() {
         >
           <AdminSheetScaffold
             icon={ReceiptText}
-            title={detail ? `${detail.invoice_number?.trim() || (lang === "de" ? "Rechnung" : "Счёт")} / ${detail.patient_name}` : t.invoices_title}
+            title={detail ? `${detail.invoice_number?.trim() || (lang === "de" ? "Rechnung" : "Счёт")} / ${invoiceSubjectName(detail)}` : t.invoices_title}
             description={text.detailSheetDescription}
           >
             {detailBusy ? <LoadingState label={t.common_loading} /> : detailError ? <ShellBanner tone="error">{detailError}</ShellBanner> : !detail ? <EmptyState title={text.noInvoiceSelected} description={text.noInvoiceSelectedDescription} /> : (
@@ -3399,9 +3511,17 @@ function useStaffInvoicesPageContent() {
                             <StatusBadge tone="warning">{t.revenue_invoices_dunning_block}</StatusBadge>
                           ) : null}
                           <Badge variant="outline" className="rounded-full font-mono text-xs">{invoiceTypeLabel(detail.invoice_type)}</Badge>
+                          {isCounterpartyInvoice(detail) ? (
+                            <Badge variant="secondary" className="rounded-full text-xs">
+                              {recipientEntityTypeLabel(
+                                detail.recipient_entity_type ?? detail.recipient?.entity_type ?? "custom",
+                                lang === "de" ? "de" : "ru",
+                              ) ?? (lang === "de" ? "Empfänger" : "Контрагент")}
+                            </Badge>
+                          ) : null}
                         </div>
                         <h3 className="mt-2 text-lg font-semibold leading-none text-foreground">
-                          {detail.patient_name}
+                          {invoiceSubjectName(detail)}
                         </h3>
                         <p className="mt-2 text-xs leading-5 text-muted-foreground">
                           {[
@@ -3652,9 +3772,32 @@ function useStaffInvoicesPageContent() {
                       </ShellBanner>
                     ) : null}
                     <div className="grid gap-x-5 sm:grid-cols-2">
-                      <SummaryLine label={t.invoices_patient} value={detail.patient_pid} />
-                      <SummaryLine label={t.orders_title} value={detail.order_number ?? text.noOrder} />
-                      <SummaryLine label={text.createQuoteSection} value={detail.quote_number ?? t.common_not_set} />
+                      {detail.patient_id ? (
+                        <>
+                          <SummaryLine label={t.invoices_patient} value={detail.patient_pid ?? t.common_not_set} />
+                          <SummaryLine label={t.orders_title} value={detail.order_number ?? text.noOrder} />
+                          <SummaryLine label={text.createQuoteSection} value={detail.quote_number ?? t.common_not_set} />
+                        </>
+                      ) : (
+                        <>
+                          <SummaryLine
+                            label={lang === "de" ? "Empfänger" : "Получатель"}
+                            value={invoiceSubjectName(detail, t.common_not_set)}
+                          />
+                          {detail.recipient?.buyer_reference || detail.payer_buyer_reference ? (
+                            <SummaryLine
+                              label={lang === "de" ? "Leitweg-ID / Ref." : "Leitweg-ID / референс"}
+                              value={detail.recipient?.buyer_reference ?? detail.payer_buyer_reference ?? t.common_not_set}
+                            />
+                          ) : null}
+                          {detail.recipient?.vat_id || detail.payer_vat_id ? (
+                            <SummaryLine
+                              label="USt-IdNr."
+                              value={detail.recipient?.vat_id ?? detail.payer_vat_id ?? t.common_not_set}
+                            />
+                          ) : null}
+                        </>
+                      )}
                       <SummaryLine label={t.invoices_issued_at} value={formatDateTime(invoiceIssuedAt(detail), locale, t.common_not_set)} />
                       <SummaryLine label={t.invoices_due_at} value={formatDate(detail.due_date, locale, t.common_not_set)} />
                       <SummaryLine label={t.invoices_paid_at} value={formatDate(detail.paid_at, locale, t.common_not_set)} />
@@ -4738,6 +4881,7 @@ function useStaffInvoicesPageContent() {
                   </SectionCard>
                 ) : null}
 
+                {detail.patient_id ? (
                 <SectionCard icon={UsersRound} title={t.providers_linked_patients}>
                   <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
                     {[
@@ -4778,8 +4922,25 @@ function useStaffInvoicesPageContent() {
                     ))}
                   </div>
                 </SectionCard>
+                ) : detail.recipient_provider_id ? (
+                <SectionCard icon={Building2} title={lang === "de" ? "Verknüpfte Klinik / Anbieter" : "Связанная клиника / провайдер"}>
+                  <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+                    <button
+                      type="button"
+                      className="group flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/20"
+                      onClick={() => window.open(`/providers?provider=${detail.recipient_provider_id}`, "_blank", "noopener,noreferrer")}
+                    >
+                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+                        {detail.recipient_provider_name || detail.recipient?.name || (lang === "de" ? "Klinik öffnen" : "Открыть клинику")}
+                      </span>
+                      <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-orange-700" />
+                    </button>
+                  </div>
+                </SectionCard>
+                ) : null}
 
                 <div className="space-y-4">
+                    {detail.patient_id ? (
                     <section className="relative rounded-lg border border-border/70 bg-card p-6">
                       <h2 className={tokens.text.sectionTitle}>
                         <SectionHeading icon={ContactRound}>{t.revenue_invoices_patient_preview}</SectionHeading>
@@ -4844,6 +5005,7 @@ function useStaffInvoicesPageContent() {
                         </div>
                       ) : null}
                     </section>
+                    ) : null}
 
                     <section className="relative rounded-lg border border-border/70 bg-card p-6">
                       <h2 className={tokens.text.sectionTitle}>
@@ -4924,6 +5086,10 @@ function useStaffInvoicesPageContent() {
                               [text.recipientEmail, detail.recipient.email],
                               [text.recipientVatId, detail.recipient.vat_id],
                               [text.recipientTaxNumber, detail.recipient.tax_number],
+                              [
+                                lang === "de" ? "Leitweg-ID / Bestellref." : "Leitweg-ID / референс",
+                                detail.recipient.buyer_reference,
+                              ],
                             ] as const
                           ).map(([label, value]) =>
                             value ? (
@@ -5412,14 +5578,17 @@ function useStaffInvoicesPageContent() {
                   }
                   rowId={(document) => document.id}
                   dictionary={t as unknown as Record<string, string>}
-                  onRowClick={() =>
-                    window.open(
-                      detail.order_id
-                        ? `/documents?order=${detail.order_id}&patient=${detail.patient_id}`
-                        : `/documents?patient=${detail.patient_id}`,
-                      "_blank",
-                      "noopener,noreferrer",
-                    )
+                  onRowClick={
+                    detail.patient_id
+                      ? () =>
+                          window.open(
+                            detail.order_id
+                              ? `/documents?order=${detail.order_id}&patient=${detail.patient_id}`
+                              : `/documents?patient=${detail.patient_id}`,
+                            "_blank",
+                            "noopener,noreferrer",
+                          )
+                      : undefined
                   }
                   emptyState={
                     <div className="px-4 py-6 text-center text-sm text-muted-foreground">
@@ -5640,7 +5809,7 @@ function useStaffInvoicesPageContent() {
               <DialogDescription>
                 {detail
                   // The title already says «черновик»: no «Черновик (без номера)» again (QA B-3).
-                  ? [detail.invoice_number, detail.patient_name ?? detail.patient_pid, invoiceTypeLabel(detail.invoice_type), formatMoney(detail.total_gross, detail.currency)]
+                  ? [detail.invoice_number, invoiceSubjectName(detail, ""), invoiceTypeLabel(detail.invoice_type), formatMoney(detail.total_gross, detail.currency)]
                       .filter(Boolean)
                       .join(" · ")
                   : null}
@@ -5979,6 +6148,17 @@ function useStaffInvoicesPageContent() {
         </DialogContent>
       </Dialog>
 
+      <CreateCounterpartyInvoiceDialog
+        open={counterpartyCreateOpen}
+        onOpenChange={setCounterpartyCreateOpen}
+        lang={lang}
+        onCreated={(created) => {
+          clearApiCache();
+          setReloadToken((current) => current + 1);
+          showInvoice(created.id);
+        }}
+      />
+
       <Dialog dirty={payerDirty} open={payerDialogOpen} onOpenChange={setPayerDialogOpen}>
         <DialogContent className="sm:max-w-2xl">
           <div className="space-y-5">
@@ -5987,7 +6167,83 @@ function useStaffInvoicesPageContent() {
             </DialogHeader>
             <div className="space-y-4 rounded-xl p-4">
               {payerError ? <ShellBanner tone="error">{payerError}</ShellBanner> : null}
+              {isCounterpartyInvoice(detail) ? (
+                <div className="space-y-2 rounded-lg border border-border/70 p-3">
+                  <p className="text-xs font-medium text-foreground">
+                    {lang === "de"
+                      ? "Klinik, Arzt oder Kontakt aus dem System wählen"
+                      : "Выбрать клинику, врача или контакт из системы"}
+                  </p>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      className={cn(shellInputClassName, "pl-8")}
+                      value={payerDirectoryQuery}
+                      onChange={(event) => setPayerDirectoryQuery(event.target.value)}
+                      placeholder={
+                        lang === "de"
+                          ? "Klinik, Arzt, Patient, Lead, Dolmetscher suchen…"
+                          : "Поиск клиники, врача, пациента, лида, переводчика…"
+                      }
+                    />
+                  </div>
+                  <div className="max-h-32 overflow-y-auto divide-y divide-border/60 rounded-md border border-border/60">
+                    {payerDirectoryBusy ? (
+                      <div className="flex items-center justify-center gap-1.5 py-3 text-xs text-muted-foreground">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        {t.common_loading}
+                      </div>
+                    ) : payerDirectoryItems.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {lang === "de" ? "Keine Treffer" : "Ничего не найдено"}
+                      </div>
+                    ) : (
+                      payerDirectoryItems.map((item) => (
+                        <button
+                          key={`${item.entity_type}:${item.entity_id}`}
+                          type="button"
+                          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-muted/40"
+                          onClick={() =>
+                            setPayerForm((current) => ({
+                              ...current,
+                              payerPatientRelationId: "",
+                              payerPatientPid: item.patient_pid ?? "",
+                              recipientProviderId:
+                                item.provider_id ?? (item.entity_type === "provider" ? item.entity_id : ""),
+                              recipientProviderDoctorId:
+                                item.provider_doctor_id ??
+                                (item.entity_type === "provider_doctor" ? item.entity_id : ""),
+                              recipientEntityType: item.entity_type,
+                              recipientEntityId: item.entity_id,
+                              contactName: item.display_name,
+                              isOrganisation: item.is_organisation,
+                              organisationTouched: true,
+                              contactEmail: item.email ?? "",
+                              contactPhone: item.phone ?? "",
+                              addressStreet: item.address_street ?? "",
+                              addressZip: item.address_zip ?? "",
+                              addressCity: item.address_city ?? "",
+                              addressCountry: item.address_country ?? "",
+                              vatId: item.vat_id ?? current.vatId ?? "",
+                              taxNumber: item.tax_number ?? current.taxNumber ?? "",
+                            }))
+                          }
+                        >
+                          <span className="truncate font-medium text-foreground">{item.display_name}</span>
+                          {recipientEntityTypeLabel(item.entity_type, lang === "de" ? "de" : "ru") ? (
+                            <Badge variant="outline" className="shrink-0 text-[10px]">
+                              {recipientEntityTypeLabel(item.entity_type, lang === "de" ? "de" : "ru")}
+                            </Badge>
+                          ) : null}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
+                {!isCounterpartyInvoice(detail) ? (
+                  <>
                 <Field label={t.revenue_invoices_payer_relation}>
                   <NativeComboboxSelect
                     value={payerForm.payerPatientRelationId}
@@ -6052,6 +6308,8 @@ function useStaffInvoicesPageContent() {
                     </p>
                   ) : null}
                 </Field>
+                  </>
+                ) : null}
                 <Field label={t.revenue_invoices_contact_name}>
                   <Input
                     className={shellInputClassName}
@@ -6174,6 +6432,50 @@ function useStaffInvoicesPageContent() {
                       setPayerForm((current) => ({
                         ...current,
                         addressCountry: event.target.value,
+                      }))
+                    }
+                    disabled={!access.canEditPayer || payerBusy}
+                  />
+                </Field>
+                <Field label="USt-IdNr. (BT-48)">
+                  <Input
+                    className={shellInputClassName}
+                    placeholder="DE123456789"
+                    value={payerForm.vatId ?? ""}
+                    onChange={(event) =>
+                      setPayerForm((current) => ({
+                        ...current,
+                        vatId: event.target.value,
+                      }))
+                    }
+                    disabled={!access.canEditPayer || payerBusy}
+                  />
+                </Field>
+                <Field label="Steuernummer">
+                  <Input
+                    className={shellInputClassName}
+                    value={payerForm.taxNumber ?? ""}
+                    onChange={(event) =>
+                      setPayerForm((current) => ({
+                        ...current,
+                        taxNumber: event.target.value,
+                      }))
+                    }
+                    disabled={!access.canEditPayer || payerBusy}
+                  />
+                </Field>
+                <Field
+                  label={lang === "de" ? "Leitweg-ID / Bestellreferenz (BT-10)" : "Leitweg-ID / референс заказа (BT-10)"}
+                  className="sm:col-span-2"
+                >
+                  <Input
+                    className={shellInputClassName}
+                    placeholder="PO-2026-001"
+                    value={payerForm.buyerReference ?? ""}
+                    onChange={(event) =>
+                      setPayerForm((current) => ({
+                        ...current,
+                        buyerReference: event.target.value,
                       }))
                     }
                     disabled={!access.canEditPayer || payerBusy}

@@ -259,6 +259,7 @@ const PATIENT_POSITIONS_SQL: &str = r#"WITH source_allocations AS (
                CROSS JOIN LATERAL (SELECT {INVOICE_RECIPIENT_VALUE} AS value) rcpt
                CROSS JOIN LATERAL (SELECT {THIRD_PARTY_PAYER} AS third_party) payer
                WHERE UPPER(invoice.currency) = $1
+                 AND invoice.patient_id IS NOT NULL
                GROUP BY invoice.patient_id
            ), external_allocations AS (
                SELECT allocation.external_invoice_id,
@@ -380,6 +381,55 @@ impl PatientBalance {
 /// Unpaid advance invoices are payment requests, not receivables: no service
 /// was rendered yet and they are booked when paid; see
 /// [`open_advance_requests`].
+fn counterparty_positions_sql() -> &'static str {
+    r#"WITH resolved AS (
+           SELECT invoice.id,
+                  invoice.status,
+                  invoice.total_gross,
+                  invoice.credited_amount,
+                  invoice.paid_amount,
+                  invoice.prepayment_applied_amount,
+                  COALESCE(invoice.recipient_snapshot, invoice_recipient_resolve(
+                      invoice.patient_id, invoice.payer_patient_id, invoice.payer_patient_relation_id,
+                      invoice.payer_contact_name, invoice.payer_contact_email,
+                      invoice.payer_address_street, invoice.payer_address_zip, invoice.payer_address_city,
+                      invoice.payer_address_country,
+                      invoice.recipient_provider_id, invoice.recipient_provider_doctor_id,
+                      invoice.recipient_entity_type, invoice.recipient_entity_id,
+                      invoice.payer_vat_id, invoice.payer_tax_number, invoice.payer_buyer_reference
+                  )) AS recipient
+           FROM invoices invoice
+           WHERE invoice.patient_id IS NULL
+             AND invoice.status NOT IN ('draft', 'cancelled')
+             AND UPPER(invoice.currency) = $1
+       )
+       SELECT COALESCE(invoice_recipient_identity(recipient), 'invoice:' || id::text) AS recipient_identity,
+              MAX(recipient ->> 'name') AS recipient_name,
+              MAX(recipient ->> 'kind') AS recipient_kind,
+              MAX(recipient ->> 'entity_type') AS entity_type,
+              MAX(recipient ->> 'entity_id') AS entity_id,
+              MAX(recipient ->> 'provider_id') AS provider_id,
+              MAX(recipient ->> 'provider_doctor_id') AS provider_doctor_id,
+              COALESCE(SUM(GREATEST(
+                  total_gross - credited_amount - paid_amount - prepayment_applied_amount,
+                  0
+              )), 0) AS invoice_due,
+              COALESCE(SUM(CASE
+                  WHEN status = 'overdue' THEN GREATEST(
+                      total_gross - credited_amount - paid_amount - prepayment_applied_amount,
+                      0
+                  )
+                  ELSE 0
+              END), 0) AS overdue_due,
+              COALESCE(SUM(GREATEST(
+                  paid_amount + prepayment_applied_amount - (total_gross - credited_amount),
+                  0
+              )), 0) AS invoice_cash_credit,
+              COUNT(*)::bigint AS released_invoice_count
+       FROM resolved
+       GROUP BY COALESCE(invoice_recipient_identity(recipient), 'invoice:' || id::text)"#
+}
+
 pub(crate) async fn open_patient_receivables(
     db: &sqlx::PgPool,
     currency: &str,
@@ -388,12 +438,28 @@ pub(crate) async fn open_patient_receivables(
         .bind(currency)
         .fetch_all(db)
         .await?;
-    Ok(rows
+    let patient_and_payer = rows
         .iter()
         .map(PatientBalance::from_row)
         .map(|balance| balance.calculated_balance.max(Decimal::ZERO) + balance.payer_due)
-        .sum::<Decimal>()
-        .round_cents())
+        .sum::<Decimal>();
+    let counterparty_rows = sqlx::query(counterparty_positions_sql())
+        .bind(currency)
+        .fetch_all(db)
+        .await?;
+    let counterparty = counterparty_rows
+        .iter()
+        .map(|row| {
+            let due = row
+                .try_get::<Decimal, _>("invoice_due")
+                .unwrap_or(Decimal::ZERO);
+            let credit = row
+                .try_get::<Decimal, _>("invoice_cash_credit")
+                .unwrap_or(Decimal::ZERO);
+            (due - credit).max(Decimal::ZERO)
+        })
+        .sum::<Decimal>();
+    Ok((patient_and_payer + counterparty).round_cents())
 }
 
 /// Open amounts of released advance invoices (Anzahlungsanforderungen),
@@ -590,6 +656,85 @@ async fn get_company_financial_position(
         }));
     }
     patient_positions.sort_by(|left, right| {
+        let left_value = left
+            .get("calculated_balance")
+            .and_then(Value::as_str)
+            .and_then(|value| Decimal::from_str(value).ok())
+            .unwrap_or(Decimal::ZERO)
+            .abs();
+        let right_value = right
+            .get("calculated_balance")
+            .and_then(Value::as_str)
+            .and_then(|value| Decimal::from_str(value).ok())
+            .unwrap_or(Decimal::ZERO)
+            .abs();
+        right_value.cmp(&left_value)
+    });
+
+    let counterparty_rows = match sqlx::query(counterparty_positions_sql())
+        .bind(&currency)
+        .fetch_all(&state.db)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(error = %error, currency = %currency, "load company counterparty positions");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load company financial position",
+            );
+        }
+    };
+    let mut counterparty_receivables = Decimal::ZERO;
+    let mut counterparty_credits = Decimal::ZERO;
+    let mut counterparty_overdue = Decimal::ZERO;
+    let mut counterparty_balances = Vec::new();
+    for row in counterparty_rows {
+        let invoice_due = row
+            .try_get::<Decimal, _>("invoice_due")
+            .unwrap_or(Decimal::ZERO)
+            .round_cents();
+        let overdue_due = row
+            .try_get::<Decimal, _>("overdue_due")
+            .unwrap_or(Decimal::ZERO)
+            .round_cents();
+        let invoice_cash_credit = row
+            .try_get::<Decimal, _>("invoice_cash_credit")
+            .unwrap_or(Decimal::ZERO)
+            .round_cents();
+        let calculated_balance = (invoice_due - invoice_cash_credit).round_cents();
+        if calculated_balance > Decimal::ZERO {
+            counterparty_receivables += calculated_balance;
+        } else if calculated_balance < Decimal::ZERO {
+            counterparty_credits += -calculated_balance;
+        }
+        counterparty_overdue += overdue_due;
+        if invoice_due == Decimal::ZERO && invoice_cash_credit == Decimal::ZERO {
+            continue;
+        }
+        counterparty_balances.push(json!({
+            "recipient_identity": row.try_get::<String, _>("recipient_identity").unwrap_or_default(),
+            "recipient_name": row.try_get::<Option<String>, _>("recipient_name").unwrap_or_default(),
+            "recipient_kind": row.try_get::<Option<String>, _>("recipient_kind").unwrap_or_default(),
+            "entity_type": row.try_get::<Option<String>, _>("entity_type").unwrap_or_default(),
+            "entity_id": row.try_get::<Option<String>, _>("entity_id").unwrap_or_default(),
+            "provider_id": row.try_get::<Option<String>, _>("provider_id").unwrap_or_default(),
+            "provider_doctor_id": row.try_get::<Option<String>, _>("provider_doctor_id").unwrap_or_default(),
+            "invoice_due": decimal_to_string(invoice_due),
+            "overdue_due": decimal_to_string(overdue_due),
+            "invoice_cash_credit": decimal_to_string(invoice_cash_credit),
+            "calculated_balance": decimal_to_string(calculated_balance),
+            "released_invoice_count": row.try_get::<i64, _>("released_invoice_count").unwrap_or(0),
+            "balance_side": if calculated_balance > Decimal::ZERO {
+                "debit"
+            } else if calculated_balance < Decimal::ZERO {
+                "credit"
+            } else {
+                "settled"
+            },
+        }));
+    }
+    counterparty_balances.sort_by(|left, right| {
         let left_value = left
             .get("calculated_balance")
             .and_then(Value::as_str)
@@ -973,18 +1118,23 @@ async fn get_company_financial_position(
 
     patient_receivables = patient_receivables.round_cents();
     payer_receivables = payer_receivables.round_cents();
+    counterparty_receivables = counterparty_receivables.round_cents();
+    counterparty_credits = counterparty_credits.round_cents();
+    counterparty_overdue = counterparty_overdue.round_cents();
     patient_credits = patient_credits.round_cents();
     payer_credits = payer_credits.round_cents();
     provider_payables = provider_payables.round_cents();
     expected_provider_costs = expected_provider_costs.round_cents();
     unreconciled_external_receivables = unreconciled_external_receivables.round_cents();
-    let calculated_net_position = calculated_net_position(
+    let calculated_net_position = (calculated_net_position(
         patient_receivables,
         payer_receivables,
         patient_credits,
         payer_credits,
         provider_payables,
-    );
+    ) + counterparty_receivables
+        - counterparty_credits)
+        .round_cents();
     let reconciliation_required = reconciliation_count > 0;
 
     Json(json!({
@@ -998,6 +1148,9 @@ async fn get_company_financial_position(
         "summary": {
             "patient_receivables_calculated": decimal_to_string(patient_receivables),
             "payer_receivables_calculated": decimal_to_string(payer_receivables),
+            "counterparty_receivables_calculated": decimal_to_string(counterparty_receivables),
+            "counterparty_credits": decimal_to_string(counterparty_credits),
+            "counterparty_overdue": decimal_to_string(counterparty_overdue),
             "patient_credits": decimal_to_string(patient_credits),
             "payer_credits": decimal_to_string(payer_credits),
             "provider_payables": decimal_to_string(provider_payables),
@@ -1018,6 +1171,7 @@ async fn get_company_financial_position(
             "non_cash_offsets": decimal_to_string(non_cash_offsets),
         },
         "patient_positions": patient_positions,
+        "counterparty_balances": counterparty_balances,
         "provider_positions": provider_positions,
         "provider_liabilities": provider_liabilities,
         "cash_movements": cash_movements,

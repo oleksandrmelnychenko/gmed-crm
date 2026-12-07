@@ -811,7 +811,7 @@ pub(super) async fn reverse_release_credit_notes_tx(
             reason,
             crate::app_time::today(),
             actor_id,
-            patient_id,
+            Some(patient_id),
         )
         .await
         {

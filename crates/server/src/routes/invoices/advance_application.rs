@@ -536,14 +536,19 @@ where
              AND EXISTS (
                  SELECT 1 FROM invoices target
                  WHERE target.id = ANY($1)
-                   AND target.patient_id = invoice.patient_id
-                   AND target.currency = invoice.currency
+                   AND (
+                       (target.patient_id IS NOT NULL
+                        AND target.patient_id = invoice.patient_id
+                        AND target.currency = invoice.currency)
+                       OR (target.patient_id IS NULL AND invoice.id = target.id)
+                   )
              )"#,
     )
     .bind(invoice_ids)
     .fetch_all(executor)
     .await?;
-    let mut debtors = std::collections::BTreeMap::<(Uuid, String), Vec<OpenInvoice>>::new();
+    let mut debtors =
+        std::collections::BTreeMap::<(Option<Uuid>, Option<Uuid>, String), Vec<OpenInvoice>>::new();
     for row in &rows {
         let total = row.try_get::<Decimal, _>("total_gross")?
             - row.try_get::<Decimal, _>("credited_amount")?;
@@ -551,22 +556,25 @@ where
         let applied = row.try_get::<Decimal, _>("prepayment_applied_amount")?;
         let allocated = row.try_get::<Decimal, _>("allocated_from_advance")?;
         let is_advance = row.try_get::<String, _>("invoice_type")? == "advance";
-        debtors
-            .entry((row.try_get("patient_id")?, row.try_get("currency")?))
-            .or_default()
-            .push(OpenInvoice {
-                order_id: row.try_get("order_id")?,
-                recipient: row.try_get("recipient")?,
-                is_advance,
-                due: (total - paid - applied).max(Decimal::ZERO),
-                advance_available: if is_advance {
-                    (paid.min(total) - allocated).max(Decimal::ZERO)
-                } else {
-                    Decimal::ZERO
-                },
-                issued_at: row.try_get("issued_at")?,
-                id: row.try_get("id")?,
-            });
+        let id = row.try_get::<Uuid, _>("id")?;
+        let patient_id = row.try_get::<Option<Uuid>, _>("patient_id")?;
+        let key = match patient_id {
+            Some(pid) => (Some(pid), None, row.try_get("currency")?),
+            None => (None, Some(id), row.try_get("currency")?),
+        };
+        debtors.entry(key).or_default().push(OpenInvoice {
+            order_id: row.try_get("order_id")?,
+            recipient: row.try_get("recipient")?,
+            is_advance,
+            due: (total - paid - applied).max(Decimal::ZERO),
+            advance_available: if is_advance {
+                (paid.min(total) - allocated).max(Decimal::ZERO)
+            } else {
+                Decimal::ZERO
+            },
+            issued_at: row.try_get("issued_at")?,
+            id,
+        });
     }
     let mut amounts = std::collections::BTreeMap::new();
     for open in debtors.values() {
@@ -589,12 +597,19 @@ pub(crate) const RECIPIENT_CREDIT_AVAILABLE_SQL: &str = r#"SELECT COALESCE(SUM(G
            0)), 0)
        FROM invoices target
        JOIN invoices other
-         ON other.patient_id = target.patient_id
+         ON other.patient_id IS NOT DISTINCT FROM target.patient_id
         AND other.currency = target.currency
         AND other.id <> target.id
         AND other.status NOT IN ('draft', 'cancelled')
-        AND COALESCE(invoice_recipient_identity(other.recipient_snapshot), '')
-            = COALESCE(invoice_recipient_identity(target.recipient_snapshot), '')
+        AND (
+            (target.patient_id IS NOT NULL
+             AND COALESCE(invoice_recipient_identity(other.recipient_snapshot), '')
+                 = COALESCE(invoice_recipient_identity(target.recipient_snapshot), ''))
+            OR (target.patient_id IS NULL
+                AND NULLIF(btrim(COALESCE(invoice_recipient_identity(target.recipient_snapshot), '')), '') IS NOT NULL
+                AND invoice_recipient_identity(other.recipient_snapshot)
+                    = invoice_recipient_identity(target.recipient_snapshot))
+        )
        WHERE target.id = $1"#;
 
 /// See [`RECIPIENT_CREDIT_AVAILABLE_SQL`].

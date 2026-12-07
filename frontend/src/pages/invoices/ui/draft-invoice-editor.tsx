@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
-import { LoaderCircle, PencilLine, UserRound } from "lucide-react";
+import { LoaderCircle, PencilLine, Plus, Trash2, UserRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,13 +16,16 @@ import { formatMoneyAmount } from "@/lib/money";
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { t as translationsFor, type Lang } from "@/lib/i18n";
 
-import { fetchInvoiceDraftEditor, updateInvoiceDraft } from "../data/invoice-api";
+import { fetchInvoiceDraftEditor, fetchInvoiceTaxProfiles, updateInvoiceDraft } from "../data/invoice-api";
 import {
   advanceSplitPreview,
   advanceSplitProblem,
+  blankFreeFormLine,
   defaultSplitForm,
   draftFormDirty,
   draftFormFrom,
+  draftFreeFormProblem,
+  draftFreeFormTotals,
   draftLinesProblem,
   draftKeptServices,
   draftLinesTotal,
@@ -33,7 +36,9 @@ import {
   isFinalDraft,
   type DraftEditorPayload,
   type DraftForm,
+  type DraftFreeFormLineForm,
 } from "../model/draft-editor";
+import type { TaxProfileOption } from "../model/types";
 import { formatFinalDifference, formatQuantity } from "../model/final-invoice";
 import { localizeInvoiceError } from "../model/invoice-errors";
 import {
@@ -115,6 +120,22 @@ const COPY: Record<"ru" | "de", Copy> = {
     receivedOn: "Дата поступления",
     receivedAmount: "Сумма",
     paymentMethod: "Способ оплаты",
+    documentLanguage: "Язык документа",
+    freeFormLines: "Позиции счёта",
+    addLine: "Добавить позицию",
+    description: "Описание",
+    serviceDate: "Дата услуги",
+    unit: "Ед.",
+    unitPriceNet: "Цена нетто",
+    vatRate: "НДС %",
+    taxProfile: "Налоговый профиль",
+    discountPercent: "Скидка %",
+    free_form_empty: "Добавьте хотя бы одну позицию.",
+    free_form_description: "Заполните описание для каждой позиции.",
+    free_form_quantity: "Введите количество больше нуля.",
+    free_form_price: "Введите корректную цену нетто (не отрицательную).",
+    free_form_vat: "Ставка НДС должна быть от 0 до 100 %.",
+    free_form_discount: "Скидка должна быть от 0 до 100 %.",
   },
   de: {
     title: "Entwurf bearbeiten",
@@ -163,6 +184,22 @@ const COPY: Record<"ru" | "de", Copy> = {
     receivedOn: "Eingangsdatum",
     receivedAmount: "Betrag",
     paymentMethod: "Zahlungsart",
+    documentLanguage: "Dokumentensprache",
+    freeFormLines: "Rechnungspositionen",
+    addLine: "Position hinzufügen",
+    description: "Beschreibung",
+    serviceDate: "Leistungsdatum",
+    unit: "Einheit",
+    unitPriceNet: "Einzelpreis netto",
+    vatRate: "USt. %",
+    taxProfile: "Steuerprofil",
+    discountPercent: "Rabatt %",
+    free_form_empty: "Bitte mindestens eine Position hinzufügen.",
+    free_form_description: "Bitte eine Beschreibung für jede Position angeben.",
+    free_form_quantity: "Bitte eine Menge größer als null eingeben.",
+    free_form_price: "Bitte einen gültigen Nettopreis (>= 0) eingeben.",
+    free_form_vat: "Der USt.-Satz muss zwischen 0 und 100 % liegen.",
+    free_form_discount: "Der Rabatt muss zwischen 0 und 100 % liegen.",
   },
 };
 
@@ -189,6 +226,7 @@ export function DraftInvoiceEditorDialog({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [receivedDateRefused, setReceivedDateRefused] = useState(false);
+  const [taxProfiles, setTaxProfiles] = useState<TaxProfileOption[]>([]);
   const { user } = useAuth();
   // Money received before the invoice is noted by Billing/CEO only.
   const canRecordPayment = hasCapability(user, "invoices.finance");
@@ -205,6 +243,13 @@ export function DraftInvoiceEditorDialog({
         if (cancelled) return;
         setPayload(value);
         setForm(draftFormFrom(value));
+        if (value.lines_mode === "free_form") {
+          fetchInvoiceTaxProfiles()
+            .then((profiles) => {
+              if (!cancelled) setTaxProfiles(profiles);
+            })
+            .catch(() => {});
+        }
       })
       .catch((error) => {
         if (!cancelled) setLoadError(localizeInvoiceError(error, lang, copy.loadError));
@@ -219,6 +264,7 @@ export function DraftInvoiceEditorDialog({
   const dirty = Boolean(payload && form && draftFormDirty(payload, form));
   const dueProblem = form?.dueDate && form.dueDate < today ? copy.due_past : null;
   const linesProblem = payload && form ? draftLinesProblem(payload, form) : null;
+  const freeFormProblem = payload && form ? draftFreeFormProblem(payload, form.freeFormLines) : null;
   const splitProblem = payload && form ? advanceSplitProblem(payload, form.split) : null;
   // An empty amount is what is left to pay at the release (set by the server).
   const receivedProblem = form ? receivedPaymentProblem(form.receivedPayment, 1, today) : null;
@@ -227,12 +273,14 @@ export function DraftInvoiceEditorDialog({
   const problem =
     dueProblem ??
     (linesProblem ? copy[linesProblem] : null) ??
+    (freeFormProblem ? copy[freeFormProblem] : null) ??
     (splitProblem ? copy[splitProblem] : null) ??
     (periodProblem ? servicePeriodProblemText(periodProblem, lang === "de") : null) ??
     (receivedProblem ? receivedPaymentProblemText(receivedProblem, lang === "de") : null) ??
     (receivedDateRefused ? receivedPaymentProblemText("future_date", lang === "de") : null);
   const preview = payload && form && payload.advance ? advanceSplitPreview(payload, form.split) : null;
   const linesTotal = payload && form ? draftLinesTotal(payload, form) : null;
+  const freeFormTotal = payload?.lines_mode === "free_form" && form ? draftFreeFormTotals(form.freeFormLines) : null;
   // A final draft bills the delivered quantities: estimate against actual (owner 2026-11-17).
   const finalDraft = Boolean(payload && isFinalDraft(payload));
   const finalSummary = payload && form && finalDraft ? draftFinalSummary(payload, form) : null;
@@ -259,6 +307,18 @@ export function DraftInvoiceEditorDialog({
   const setLine = (index: number, patch: Partial<DraftForm["lines"][number]>) =>
     setForm((current) =>
       current ? { ...current, lines: { ...current.lines, [index]: { ...current.lines[index], ...patch } } } : current,
+    );
+
+  const setFreeFormLine = (index: number, patch: Partial<DraftFreeFormLineForm>) =>
+    setForm((current) =>
+      current
+        ? {
+            ...current,
+            freeFormLines: current.freeFormLines.map((line, i) =>
+              i === index ? { ...line, ...patch } : line,
+            ),
+          }
+        : current,
     );
 
   return (
@@ -302,6 +362,22 @@ export function DraftInvoiceEditorDialog({
                     {copy.recipient}
                   </Button>
                 </div>
+                {payload.invoice_scope === "counterparty" ? (
+                  <label className="space-y-1.5 text-sm">
+                    <span className="font-medium text-foreground">{copy.documentLanguage}</span>
+                    <NativeComboboxSelect
+                      className={selectClass}
+                      aria-label={copy.documentLanguage}
+                      value={form.recipientLanguage || "de"}
+                      onChange={(event) => setForm({ ...form, recipientLanguage: event.target.value })}
+                    >
+                      <option value="de">Deutsch (DE)</option>
+                      <option value="en">English (EN)</option>
+                      <option value="ru">Русский (RU)</option>
+                      <option value="uk">Українська (UK)</option>
+                    </NativeComboboxSelect>
+                  </label>
+                ) : null}
                 <label className="space-y-1.5 text-sm sm:col-span-2">
                   <span className="font-medium text-foreground">{copy.notes}</span>
                   <textarea
@@ -380,6 +456,166 @@ export function DraftInvoiceEditorDialog({
                 <ShellBanner tone="warning">
                   {copy[`locked_${payload.lines_locked_reason ?? "other_sources"}`] ?? copy.locked_other_sources}
                 </ShellBanner>
+              ) : null}
+
+              {payload.lines_mode === "free_form" ? (
+                <section className="space-y-3" data-testid="invoice-draft-free-form-lines">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium text-foreground">{copy.freeFormLines}</h3>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setForm((current) =>
+                          current
+                            ? {
+                                ...current,
+                                freeFormLines: [
+                                  ...current.freeFormLines,
+                                  blankFreeFormLine(`line-${Date.now()}-${current.freeFormLines.length}`),
+                                ],
+                              }
+                            : current,
+                        )
+                      }
+                    >
+                      <Plus className="mr-1.5 size-3.5" />
+                      {copy.addLine}
+                    </Button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {form.freeFormLines.map((line, index) => (
+                      <div
+                        key={line.key}
+                        className="space-y-2 rounded-lg border border-border p-3"
+                        data-testid={`invoice-draft-free-line-${index}`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <Input
+                            className={`${inputClass} flex-1`}
+                            placeholder={copy.description}
+                            aria-label={`${copy.description} ${index + 1}`}
+                            value={line.description}
+                            onChange={(event) => setFreeFormLine(index, { description: event.target.value })}
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-9 shrink-0 text-muted-foreground hover:text-destructive"
+                            disabled={form.freeFormLines.length <= 1}
+                            onClick={() =>
+                              setForm((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      freeFormLines: current.freeFormLines.filter((_, i) => i !== index),
+                                    }
+                                  : current,
+                              )
+                            }
+                            aria-label="Remove line"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-6">
+                          <Input
+                            type="date"
+                            className={inputClass}
+                            aria-label={`${copy.serviceDate} ${index + 1}`}
+                            value={line.serviceDate}
+                            onChange={(event) => setFreeFormLine(index, { serviceDate: event.target.value })}
+                          />
+                          <Input
+                            className={inputClass}
+                            inputMode="decimal"
+                            placeholder={copy.quantity}
+                            aria-label={`${copy.quantity} ${index + 1}`}
+                            value={line.quantity}
+                            onChange={(event) => setFreeFormLine(index, { quantity: event.target.value })}
+                          />
+                          <Input
+                            className={inputClass}
+                            placeholder={copy.unit}
+                            aria-label={`${copy.unit} ${index + 1}`}
+                            value={line.unit}
+                            onChange={(event) => setFreeFormLine(index, { unit: event.target.value })}
+                          />
+                          <MoneyInput
+                            className={`${inputClass} text-right`}
+                            placeholder={copy.unitPriceNet}
+                            aria-label={`${copy.unitPriceNet} ${index + 1}`}
+                            value={line.unitPriceNet}
+                            onChange={(event) => setFreeFormLine(index, { unitPriceNet: event.target.value })}
+                          />
+                          {taxProfiles.length > 0 ? (
+                            <NativeComboboxSelect
+                              className={selectClass}
+                              aria-label={`${copy.taxProfile} ${index + 1}`}
+                              value={line.taxProfileId}
+                              onChange={(event) => {
+                                const profile = taxProfiles.find((p) => p.id === event.target.value);
+                                if (profile) {
+                                  setFreeFormLine(index, {
+                                    taxProfileId: profile.id,
+                                    vatRate: String(profile.vat_rate).replace(".", ","),
+                                    vatCategory: profile.vat_category,
+                                  });
+                                } else {
+                                  setFreeFormLine(index, { taxProfileId: "" });
+                                }
+                              }}
+                            >
+                              <option value="">{`${line.vatRate || "0"} % (${line.vatCategory})`}</option>
+                              {taxProfiles.map((profile) => (
+                                <option key={profile.id} value={profile.id}>
+                                  {`${profile.name} (${profile.vat_rate}%)`}
+                                </option>
+                              ))}
+                            </NativeComboboxSelect>
+                          ) : (
+                            <Input
+                              className={inputClass}
+                              inputMode="decimal"
+                              placeholder={copy.vatRate}
+                              aria-label={`${copy.vatRate} ${index + 1}`}
+                              value={line.vatRate}
+                              onChange={(event) => setFreeFormLine(index, { vatRate: event.target.value, taxProfileId: "" })}
+                            />
+                          )}
+                          <Input
+                            className={inputClass}
+                            inputMode="decimal"
+                            placeholder={copy.discountPercent}
+                            aria-label={`${copy.discountPercent} ${index + 1}`}
+                            value={line.discountPercent}
+                            onChange={(event) => setFreeFormLine(index, { discountPercent: event.target.value })}
+                          />
+                        </div>
+                        <Input
+                          className={inputClass}
+                          maxLength={300}
+                          placeholder={copy.comment}
+                          aria-label={`${copy.comment} ${index + 1}`}
+                          value={line.comment}
+                          onChange={(event) => setFreeFormLine(index, { comment: event.target.value })}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {freeFormTotal ? (
+                    <div
+                      className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-sm tabular-nums"
+                      data-testid="invoice-draft-free-form-total"
+                    >
+                      <span className="text-muted-foreground">{copy.net}: {money(freeFormTotal.net)}</span>
+                      <span className="text-muted-foreground">{copy.vat}: {money(freeFormTotal.vat)}</span>
+                      <span className="font-medium text-foreground">{copy.total}: {money(freeFormTotal.gross)}</span>
+                    </div>
+                  ) : null}
+                </section>
               ) : null}
 
               {payload.lines_mode === "quote_positions" ? (

@@ -54,12 +54,43 @@ export type DraftEditorAdvanceGroup = {
   amount_gross: string;
 };
 
+export type DraftEditorFreeFormLine = {
+  description: string;
+  service_date?: string | null;
+  quantity: string;
+  unit?: string | null;
+  unit_price: string;
+  vat_rate: string;
+  vat_category?: string | null;
+  tax_profile_id?: string | null;
+  discount_percent?: string | null;
+  is_cost_passthrough?: boolean;
+  comment?: string | null;
+};
+
+export type DraftFreeFormLineForm = {
+  key: string;
+  description: string;
+  serviceDate: string;
+  quantity: string;
+  unit: string;
+  unitPriceNet: string;
+  taxProfileId: string;
+  vatRate: string;
+  vatCategory: string;
+  discountPercent: string;
+  comment: string;
+};
+
 export type DraftEditorPayload = {
   invoice_id: string;
+  invoice_scope?: "patient" | "counterparty" | string;
   invoice_type: string;
+  currency?: string;
+  recipient_language?: string | null;
   due_date: string | null;
   notes: string | null;
-  lines_mode: "quote_positions" | "advance_split" | "locked";
+  lines_mode: "quote_positions" | "advance_split" | "free_form" | "locked";
   lines_locked_reason: string | null;
   /** Days a release without a due date adds to the invoice date. */
   payment_term_days?: number;
@@ -70,6 +101,7 @@ export type DraftEditorPayload = {
   /** The period of the lines and the order. */
   service_period_default?: { from: string; to: string } | null;
   quote_lines: DraftEditorQuoteLine[];
+  free_form_lines?: DraftEditorFreeFormLine[];
   /** Final drafts: delivered services outside the quote (kept unless sent). */
   order_service_lines?: {
     order_leistung_id: string;
@@ -96,7 +128,10 @@ export type DraftLineForm = { selected: boolean; quantity: string; comment: stri
 export type DraftForm = {
   dueDate: string;
   notes: string;
+  recipientLanguage: string;
   lines: Record<number, DraftLineForm>;
+  /** Counterparty drafts: editable free-form lines. */
+  freeFormLines: DraftFreeFormLineForm[];
   /** Gross per advance group, as typed ("119,00"), in the order of `advance.groups`. */
   split: string[];
   receivedPayment: ReceivedPaymentForm;
@@ -130,6 +165,38 @@ function amountText(value: string | null | undefined): string {
   return Number.isFinite(amount) ? amount.toFixed(2).replace(".", ",") : "";
 }
 
+export function blankFreeFormLine(key: string): DraftFreeFormLineForm {
+  return {
+    key,
+    description: "",
+    serviceDate: "",
+    quantity: "1",
+    unit: "",
+    unitPriceNet: "",
+    taxProfileId: "",
+    vatRate: "19",
+    vatCategory: "standard",
+    discountPercent: "",
+    comment: "",
+  };
+}
+
+function freeFormLinesFrom(payload: DraftEditorPayload): DraftFreeFormLineForm[] {
+  return (payload.free_form_lines ?? []).map((line, index) => ({
+    key: `line-${index}`,
+    description: line.description ?? "",
+    serviceDate: line.service_date ?? "",
+    quantity: quantityText(line.quantity ?? "1"),
+    unit: line.unit ?? "",
+    unitPriceNet: amountText(line.unit_price ?? "0"),
+    taxProfileId: line.tax_profile_id ?? "",
+    vatRate: quantityText(line.vat_rate ?? "0"),
+    vatCategory: line.vat_category ?? (line.is_cost_passthrough ? "pass_through" : Number(line.vat_rate ?? 0) > 0 ? "standard" : "exempt"),
+    discountPercent: Number(line.discount_percent ?? 0) > 0 ? quantityText(line.discount_percent) : "",
+    comment: line.comment ?? "",
+  }));
+}
+
 export function draftFormFrom(payload: DraftEditorPayload): DraftForm {
   const lines: Record<number, DraftLineForm> = {};
   for (const line of payload.quote_lines) {
@@ -142,7 +209,9 @@ export function draftFormFrom(payload: DraftEditorPayload): DraftForm {
   return {
     dueDate: payload.due_date ?? "",
     notes: payload.notes ?? "",
+    recipientLanguage: payload.recipient_language ?? "",
     lines,
+    freeFormLines: freeFormLinesFrom(payload),
     split: (payload.advance?.groups ?? []).map((group) => amountText(group.amount_gross)),
     receivedPayment: receivedPaymentFormFrom(payload.payment_received),
     servicePeriod: shownPeriod(payload),
@@ -316,12 +385,97 @@ export function advanceSplitChanged(payload: DraftEditorPayload, split: string[]
   });
 }
 
+export type DraftFreeFormProblem =
+  | "free_form_empty"
+  | "free_form_description"
+  | "free_form_quantity"
+  | "free_form_price"
+  | "free_form_vat"
+  | "free_form_discount";
+
+export function draftFreeFormProblem(
+  payload: DraftEditorPayload,
+  lines: DraftFreeFormLineForm[],
+): DraftFreeFormProblem | null {
+  if (payload.lines_mode !== "free_form") return null;
+  if (lines.length === 0) return "free_form_empty";
+  for (const line of lines) {
+    if (!line.description.trim()) return "free_form_description";
+    const qty = parseMoneyInput(line.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) return "free_form_quantity";
+    const price = parseMoneyInput(line.unitPriceNet);
+    if (!Number.isFinite(price) || price < 0) return "free_form_price";
+    if (!line.taxProfileId) {
+      const vat = line.vatRate.trim() === "" ? 0 : parseMoneyInput(line.vatRate);
+      if (!Number.isFinite(vat) || vat < 0 || vat > 100) return "free_form_vat";
+    }
+    if (line.discountPercent.trim() !== "") {
+      const discount = parseMoneyInput(line.discountPercent);
+      if (!Number.isFinite(discount) || discount < 0 || discount > 100) return "free_form_discount";
+    }
+  }
+  return null;
+}
+
+export function draftFreeFormTotals(lines: DraftFreeFormLineForm[]): SplitRow | null {
+  let total: SplitRow = { net: 0, vat: 0, gross: 0 };
+  for (const line of lines) {
+    const qty = parseMoneyInput(line.quantity);
+    const price = parseMoneyInput(line.unitPriceNet);
+    const vatRate =
+      line.vatCategory === "pass_through" || line.vatCategory === "exempt" || line.vatCategory === "reverse_charge"
+        ? 0
+        : line.vatRate.trim() === ""
+          ? 0
+          : parseMoneyInput(line.vatRate);
+    const discount = line.discountPercent.trim() === "" ? 0 : parseMoneyInput(line.discountPercent);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price < 0 || !Number.isFinite(vatRate) || !Number.isFinite(discount)) {
+      return null;
+    }
+    const amounts = moneyLineAmounts(qty, price, vatRate, discount);
+    total = {
+      net: roundCents(total.net + amounts.net),
+      vat: roundCents(total.vat + amounts.vat),
+      gross: roundCents(total.gross + amounts.gross),
+    };
+  }
+  return total;
+}
+
+export function draftFreeFormChanged(
+  payload: DraftEditorPayload,
+  lines: DraftFreeFormLineForm[],
+): boolean {
+  if (payload.lines_mode !== "free_form") return false;
+  const initial = freeFormLinesFrom(payload);
+  if (initial.length !== lines.length) return true;
+  return initial.some((base, index) => {
+    const next = lines[index];
+    if (!next) return true;
+    return (
+      base.description.trim() !== next.description.trim() ||
+      base.serviceDate !== next.serviceDate ||
+      !sameCents(parseMoneyInput(base.quantity), parseMoneyInput(next.quantity)) ||
+      base.unit.trim() !== next.unit.trim() ||
+      !sameCents(parseMoneyInput(base.unitPriceNet), parseMoneyInput(next.unitPriceNet)) ||
+      base.taxProfileId !== next.taxProfileId ||
+      !sameCents(parseMoneyInput(base.vatRate || "0"), parseMoneyInput(next.vatRate || "0")) ||
+      base.vatCategory !== next.vatCategory ||
+      !sameCents(parseMoneyInput(base.discountPercent || "0"), parseMoneyInput(next.discountPercent || "0")) ||
+      base.comment.trim() !== next.comment.trim()
+    );
+  });
+}
+
 /** The body of `PUT /invoices/{id}/draft`: the header always, lines or split only when changed. */
 export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm): Record<string, unknown> {
   const body: Record<string, unknown> = {
     due_date: form.dueDate || null,
     notes: form.notes.trim() || null,
   };
+  if (payload.invoice_scope === "counterparty" && form.recipientLanguage !== (payload.recipient_language ?? "")) {
+    body.recipient_language = form.recipientLanguage || null;
+  }
   if (draftLinesChanged(payload, form)) {
     body.line_items = payload.quote_lines
       .filter((line) => form.lines[line.line_index]?.selected)
@@ -333,6 +487,25 @@ export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm)
           comment: entry.comment.trim() || null,
         };
       });
+  }
+  if (draftFreeFormChanged(payload, form.freeFormLines)) {
+    body.free_form_lines = form.freeFormLines.map((line) => ({
+      description: line.description.trim(),
+      service_date: line.serviceDate || null,
+      quantity: normalizeMoneyInput(line.quantity) ?? line.quantity,
+      unit: line.unit.trim() || null,
+      unit_price_net: normalizeMoneyInput(line.unitPriceNet) ?? line.unitPriceNet,
+      ...(line.taxProfileId
+        ? { tax_profile_id: line.taxProfileId }
+        : {
+            vat_rate: normalizeMoneyInput(line.vatRate || "0") ?? "0",
+            vat_category: line.vatCategory || "standard",
+          }),
+      discount_percent: line.discountPercent.trim()
+        ? normalizeMoneyInput(line.discountPercent) ?? line.discountPercent
+        : null,
+      comment: line.comment.trim() || null,
+    }));
   }
   if (advanceSplitChanged(payload, form.split) && payload.advance) {
     body.advance_split = payload.advance.groups.map((group, index) => ({
@@ -381,7 +554,9 @@ export function draftFormDirty(payload: DraftEditorPayload, form: DraftForm): bo
   return (
     form.dueDate !== (payload.due_date ?? "") ||
     form.notes.trim() !== (payload.notes ?? "").trim() ||
+    (payload.invoice_scope === "counterparty" && form.recipientLanguage !== (payload.recipient_language ?? "")) ||
     draftLinesChanged(payload, form) ||
+    draftFreeFormChanged(payload, form.freeFormLines) ||
     advanceSplitChanged(payload, form.split) ||
     draftReceivedPaymentChanged(payload, form) ||
     draftPeriodChanged(payload, form) ||

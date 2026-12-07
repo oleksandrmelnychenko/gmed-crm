@@ -614,11 +614,17 @@ async fn can_receive_event(
                 Ok(false)
             }
         }
-        "document"
-        | "invoice"
-        | "workflow_checklist_item"
-        | "appointment_checklist"
-        | "reminder" => {
+        "invoice" => {
+            if let Some(patient_id) = event.patient_id {
+                can_receive_patient_event(state, auth, patient_id).await
+            } else {
+                Ok(matches!(
+                    auth.role,
+                    Role::Ceo | Role::CeoAssistant | Role::Billing
+                ))
+            }
+        }
+        "document" | "workflow_checklist_item" | "appointment_checklist" | "reminder" => {
             if let Some(patient_id) = event.patient_id {
                 can_receive_patient_event(state, auth, patient_id).await
             } else {

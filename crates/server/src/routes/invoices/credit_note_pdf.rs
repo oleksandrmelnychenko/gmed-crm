@@ -35,7 +35,7 @@ use uuid::Uuid;
 use super::credit_notes::{CreditNoteLine, parse_credit_note_lines};
 use super::stored_documents::{self, NewInvoiceDocument, PendingBlob};
 use super::{
-    INVOICE_DOCUMENT_SOURCE_HEADER, can_read_invoices, ensure_patient_access, err,
+    INVOICE_DOCUMENT_SOURCE_HEADER, can_read_invoices, ensure_invoice_access, err,
     invoice_is_patient_visible,
 };
 use crate::audit;
@@ -66,7 +66,7 @@ pub(crate) struct CreditNotePdfContext {
     /// Credit-note transaction, or cancellation document for a `storno`.
     pub credit_note_id: Uuid,
     pub invoice_id: Uuid,
-    pub patient_id: Uuid,
+    pub patient_id: Option<Uuid>,
     pub transaction_type: String,
     pub document_number: String,
     pub reversed_document_number: Option<String>,
@@ -146,7 +146,7 @@ pub(crate) async fn load_credit_note_pdf_context(
                   original.issued_on AS reversed_issued_on,
                   invoice.patient_id, invoice.invoice_number, invoice.issued_at, invoice.status,
                   invoice.portal_visible, invoice.hide_amounts_from_patient,
-                  invoice.pdf_visible_to_patient,
+                  invoice.pdf_visible_to_patient, invoice.recipient_language,
                   orders.order_number,
                   patient.patient_id AS patient_pid, patient.title, patient.first_name,
                   patient.last_name, patient.languages,
@@ -161,7 +161,7 @@ pub(crate) async fn load_credit_note_pdf_context(
                   {tax_number} AS agency_tax_number
            FROM invoice_credit_note_transactions credit
            JOIN invoices invoice ON invoice.id = credit.invoice_id
-           JOIN patients patient ON patient.id = invoice.patient_id
+           LEFT JOIN patients patient ON patient.id = invoice.patient_id
            LEFT JOIN orders ON orders.id = invoice.order_id
            LEFT JOIN invoice_credit_note_transactions original
              ON original.id = credit.reverses_transaction_id
@@ -223,12 +223,22 @@ pub(crate) async fn load_credit_note_pdf_context(
         hide_amounts_from_patient: row.try_get("hide_amounts_from_patient")?,
         pdf_visible_to_patient: row.try_get("pdf_visible_to_patient")?,
         order_number: row.try_get("order_number")?,
-        patient_pid: row.try_get("patient_pid")?,
+        patient_pid: row
+            .try_get::<Option<String>, _>("patient_pid")
+            .unwrap_or_default()
+            .unwrap_or_default(),
         patient_name: name,
-        language: super::resolve_invoice_pdf_language(
-            &row.try_get::<Vec<String>, _>("languages")
-                .unwrap_or_default(),
-        ),
+        language: row
+            .try_get::<Option<String>, _>("recipient_language")
+            .unwrap_or_default()
+            .filter(|lang| !lang.trim().is_empty())
+            .unwrap_or_else(|| {
+                super::resolve_invoice_pdf_language(
+                    &row.try_get::<Option<Vec<String>>, _>("languages")
+                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                )
+            }),
         agency: PatientPdfBrand {
             name: setting(&row, "agency_name")
                 .unwrap_or_else(|| "GMED – Agentur für Patientenbetreuung".to_string()),
@@ -297,7 +307,7 @@ pub(crate) async fn load_storno_pdf_context(
                   storno.original_invoice_date, storno.deducted_advances,
                   invoice.patient_id, invoice.status,
                   invoice.portal_visible, invoice.hide_amounts_from_patient,
-                  invoice.pdf_visible_to_patient,
+                  invoice.pdf_visible_to_patient, invoice.recipient_language,
                   orders.order_number,
                   patient.patient_id AS patient_pid, patient.title, patient.first_name,
                   patient.last_name, patient.languages,
@@ -312,7 +322,7 @@ pub(crate) async fn load_storno_pdf_context(
                   {tax_number} AS agency_tax_number
            FROM invoice_storno_documents storno
            JOIN invoices invoice ON invoice.id = storno.invoice_id
-           JOIN patients patient ON patient.id = invoice.patient_id
+           LEFT JOIN patients patient ON patient.id = invoice.patient_id
            LEFT JOIN orders ON orders.id = invoice.order_id
            WHERE storno.invoice_id = $1"#,
         vat_id = super::release::issued_tax_registration_sql("storno", "vat_id"),
@@ -370,12 +380,22 @@ pub(crate) async fn load_storno_pdf_context(
         hide_amounts_from_patient: row.try_get("hide_amounts_from_patient")?,
         pdf_visible_to_patient: row.try_get("pdf_visible_to_patient")?,
         order_number: row.try_get("order_number")?,
-        patient_pid: row.try_get("patient_pid")?,
+        patient_pid: row
+            .try_get::<Option<String>, _>("patient_pid")
+            .unwrap_or_default()
+            .unwrap_or_default(),
         patient_name: patient_name(&row),
-        language: super::resolve_invoice_pdf_language(
-            &row.try_get::<Vec<String>, _>("languages")
-                .unwrap_or_default(),
-        ),
+        language: row
+            .try_get::<Option<String>, _>("recipient_language")
+            .unwrap_or_default()
+            .filter(|lang| !lang.trim().is_empty())
+            .unwrap_or_else(|| {
+                super::resolve_invoice_pdf_language(
+                    &row.try_get::<Option<Vec<String>>, _>("languages")
+                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                )
+            }),
         agency: PatientPdfBrand {
             name: setting(&row, "agency_name")
                 .unwrap_or_else(|| "GMED – Agentur für Patientenbetreuung".to_string()),
@@ -1143,8 +1163,12 @@ pub(crate) fn build_credit_note_pdf(
             },
         ));
     }
-    cells.push((label(language, "patient"), context.patient_name.clone()));
-    cells.push((label(language, "patient_id"), context.patient_pid.clone()));
+    if !context.patient_name.is_empty() {
+        cells.push((label(language, "patient"), context.patient_name.clone()));
+    }
+    if !context.patient_pid.is_empty() {
+        cells.push((label(language, "patient_id"), context.patient_pid.clone()));
+    }
     if let Some(order) = context
         .order_number
         .as_deref()
@@ -1647,7 +1671,7 @@ pub(crate) async fn download_credit_note_pdf(
             );
         }
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, context.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id).await {
         return response;
     }
     let (bytes, file_name, source) =
@@ -1693,7 +1717,7 @@ pub(crate) async fn download_my_credit_note_pdf(
             );
         }
     };
-    if context.patient_id != patient_id
+    if context.patient_id != Some(patient_id)
         || !context.invoice_portal_visible
         || !invoice_is_patient_visible(&context.invoice_status)
         || !context.credit_portal_visible
@@ -1745,7 +1769,7 @@ pub(crate) async fn download_storno_pdf(
             );
         }
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, context.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id).await {
         return response;
     }
     let (bytes, file_name, source) =
@@ -1791,7 +1815,7 @@ pub(crate) async fn download_my_storno_pdf(
             );
         }
     };
-    if context.patient_id != patient_id || !context.invoice_portal_visible {
+    if context.patient_id != Some(patient_id) || !context.invoice_portal_visible {
         return err(StatusCode::NOT_FOUND, "Cancellation document not found");
     }
     if context.hide_amounts_from_patient || !context.pdf_visible_to_patient {
@@ -1922,7 +1946,7 @@ pub(crate) async fn download_credit_note_zugferd_xml(
             );
         }
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, context.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id).await {
         return response;
     }
     let (xml, source) = match correction_zugferd_xml(&mut conn, &context).await {
@@ -1964,7 +1988,7 @@ pub(crate) async fn download_storno_zugferd_xml(
             );
         }
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, context.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, context.patient_id).await {
         return response;
     }
     let (xml, source) = match correction_zugferd_xml(&mut conn, &context).await {
@@ -1996,7 +2020,7 @@ mod tests {
             invoice_line_terms: Vec::new(),
             credit_note_id: Uuid::nil(),
             invoice_id: Uuid::nil(),
-            patient_id: Uuid::nil(),
+            patient_id: Some(Uuid::nil()),
             transaction_type: transaction_type.to_string(),
             document_number: "CN-2026-000001".to_string(),
             reversed_document_number: None,

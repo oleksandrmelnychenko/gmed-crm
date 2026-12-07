@@ -24,7 +24,10 @@ pub(super) const RECIPIENT_COLUMNS: &str = r#"
         i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
         i.payer_contact_name, i.payer_contact_email,
         i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-        i.payer_address_country
+        i.payer_address_country,
+        i.recipient_provider_id, i.recipient_provider_doctor_id,
+        i.recipient_entity_type, i.recipient_entity_id,
+        i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference
     )) AS rcpt_recipient,
     i.recipient_snapshot IS NOT NULL AS rcpt_frozen
 "#;
@@ -43,18 +46,22 @@ pub(crate) struct InvoiceRecipient {
     pub email: Option<String>,
     /// The payer set on the invoice, not the patient.
     pub is_payer: bool,
-    /// `patient`, `relation`, `payer_patient` or `contact`.
+    /// `patient`, `relation`, `payer_patient`, `provider`, `provider_doctor`, or `contact`.
     pub kind: String,
     /// Read from the snapshot taken at release.
     pub frozen: bool,
     /// The Leistungsempfänger (contracting party) when the invoice is
     /// addressed to someone else, e.g. a Kostenübernehmer.
     pub service_recipient_name: Option<String>,
-    /// USt-IdNr. and Steuernummer of the recipient as staff added them to
-    /// the patient's payer declaration (section 7 of the lead's form): a
-    /// draft reads them live, the release freezes them in the snapshot.
+    /// USt-IdNr. (EN 16931 BT-48) and Steuernummer of the recipient.
     pub vat_id: Option<String>,
     pub tax_number: Option<String>,
+    /// Buyer reference / Leitweg-ID (EN 16931 BT-10).
+    pub buyer_reference: Option<String>,
+    pub provider_id: Option<Uuid>,
+    pub provider_doctor_id: Option<Uuid>,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<Uuid>,
 }
 
 fn clean(value: Option<&str>) -> Option<String> {
@@ -95,6 +102,12 @@ impl InvoiceRecipient {
     /// in `recipient_snapshot`).
     pub fn from_json(value: &Value, frozen: bool) -> Self {
         let text = |key: &str| clean(value.get(key).and_then(Value::as_str));
+        let uuid = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .and_then(|raw| Uuid::parse_str(raw.trim()).ok())
+        };
         let country = text("country");
         Self {
             name: text("name").unwrap_or_default(),
@@ -113,6 +126,11 @@ impl InvoiceRecipient {
             service_recipient_name: text("service_recipient_name"),
             vat_id: text("vat_id"),
             tax_number: text("tax_number"),
+            buyer_reference: text("buyer_reference"),
+            provider_id: uuid("provider_id"),
+            provider_doctor_id: uuid("provider_doctor_id"),
+            entity_type: text("entity_type"),
+            entity_id: uuid("entity_id"),
         }
     }
 
@@ -169,6 +187,11 @@ impl InvoiceRecipient {
             "service_recipient_name": self.service_recipient_name,
             "vat_id": self.vat_id,
             "tax_number": self.tax_number,
+            "buyer_reference": self.buyer_reference,
+            "provider_id": self.provider_id,
+            "provider_doctor_id": self.provider_doctor_id,
+            "entity_type": self.entity_type,
+            "entity_id": self.entity_id,
             "has_postal_address": self.has_postal_address(),
             "has_complete_address": self.has_complete_address(),
             "missing_address_parts": missing_address_parts(self),
@@ -197,7 +220,7 @@ pub(super) fn recipient_from_row(row: &PgRow) -> InvoiceRecipient {
 pub(super) async fn read_recipient(
     conn: &mut PgConnection,
     row: &PgRow,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     order_id: Option<Uuid>,
 ) -> Result<InvoiceRecipient, sqlx::Error> {
     let mut value = row
@@ -207,13 +230,17 @@ pub(super) async fn read_recipient(
     if row.try_get::<bool, _>("rcpt_frozen").unwrap_or(false) {
         return Ok(InvoiceRecipient::from_json(&value, true));
     }
-    super::payer::add_declared_recipient_details(conn, &mut value, patient_id, order_id).await?;
-    let mut recipient = InvoiceRecipient::from_json(&value, false);
-    if recipient.is_payer {
-        recipient.service_recipient_name =
-            live_service_recipient_name(conn, &value, patient_id, order_id).await?;
+    if let Some(patient_id) = patient_id {
+        super::payer::add_declared_recipient_details(conn, &mut value, patient_id, order_id)
+            .await?;
+        let mut recipient = InvoiceRecipient::from_json(&value, false);
+        if recipient.is_payer {
+            recipient.service_recipient_name =
+                live_service_recipient_name(conn, &value, patient_id, order_id).await?;
+        }
+        return Ok(recipient);
     }
-    Ok(recipient)
+    Ok(InvoiceRecipient::from_json(&value, false))
 }
 
 /// The live recipient of an invoice as JSON (before release), with what the
@@ -227,7 +254,10 @@ pub(super) async fn resolve_live_recipient(
                i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
                i.payer_contact_name, i.payer_contact_email,
                i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-               i.payer_address_country) AS recipient
+               i.payer_address_country,
+               i.recipient_provider_id, i.recipient_provider_doctor_id,
+               i.recipient_entity_type, i.recipient_entity_id,
+               i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference) AS recipient
            FROM invoices i WHERE i.id = $1"#,
     )
     .bind(invoice_id)
@@ -239,13 +269,15 @@ pub(super) async fn resolve_live_recipient(
     let mut recipient = row
         .try_get::<Option<Value>, _>("recipient")?
         .unwrap_or(Value::Null);
-    super::payer::add_declared_recipient_details(
-        conn,
-        &mut recipient,
-        row.try_get("patient_id")?,
-        row.try_get("order_id")?,
-    )
-    .await?;
+    if let Some(patient_id) = row.try_get::<Option<Uuid>, _>("patient_id")? {
+        super::payer::add_declared_recipient_details(
+            conn,
+            &mut recipient,
+            patient_id,
+            row.try_get("order_id")?,
+        )
+        .await?;
+    }
     Ok(recipient)
 }
 
@@ -268,7 +300,8 @@ pub(super) async fn load_invoice_recipient(
     read_recipient(
         conn,
         &row,
-        row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
+        row.try_get::<Option<Uuid>, _>("patient_id")
+            .unwrap_or_default(),
         row.try_get::<Option<Uuid>, _>("order_id")
             .unwrap_or_default(),
     )
@@ -492,7 +525,7 @@ pub(super) async fn load_set_off_advance_rests(
 
 /// Service days (Europe/Berlin) of the Concierge service lines.
 fn concierge_service_days(line_items: &Value) -> Vec<NaiveDate> {
-    line_items
+    let mut days: Vec<NaiveDate> = line_items
         .as_array()
         .into_iter()
         .flatten()
@@ -500,7 +533,20 @@ fn concierge_service_days(line_items: &Value) -> Vec<NaiveDate> {
         .filter_map(|item| item.get("source_service_date").and_then(Value::as_str))
         .filter_map(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
         .map(|instant| crate::app_time::date_of(instant.with_timezone(&Utc)))
-        .collect()
+        .collect();
+    days.extend(
+        line_items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item.get("source").and_then(Value::as_str)
+                    == Some(super::counterparty::COUNTERPARTY_LINE_SOURCE)
+            })
+            .filter_map(|item| item.get("service_date").and_then(Value::as_str))
+            .filter_map(|raw| NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok()),
+    );
+    days
 }
 
 /// Invoice dates of the re-billed receipts and supplier invoices.

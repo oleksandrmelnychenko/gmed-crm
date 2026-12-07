@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{ensure_patient_access, err, load_invoice_detail};
+use super::{ensure_invoice_access, err, load_invoice_detail};
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
@@ -105,20 +105,21 @@ pub(crate) async fn update_invoice_line_comments(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let patient_id =
-        match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
-            .bind(invoice_id)
-            .fetch_optional(&state.db)
-            .await
-        {
-            Ok(Some(patient_id)) => patient_id,
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
-            Err(error) => {
-                tracing::error!(%error, %invoice_id, "load invoice line comment context");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-            }
-        };
-    if let Err(response) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT patient_id FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(patient_id)) => patient_id,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => {
+            tracing::error!(%error, %invoice_id, "load invoice line comment context");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
+    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id).await {
         return response;
     }
 
@@ -161,7 +162,7 @@ pub(crate) async fn update_invoice_line_comments(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    if locked.try_get::<Uuid, _>("patient_id").ok() != Some(patient_id) {
+    if locked.try_get::<Option<Uuid>, _>("patient_id").ok() != Some(patient_id) {
         return err(
             StatusCode::CONFLICT,
             "Invoice changed; reload and try again",
