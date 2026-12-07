@@ -42,10 +42,22 @@ async fn get_appearance(
                 return internal();
             }
         };
-        return match sqlx::query_scalar::<_, serde_json::Value>(
-            "SELECT value FROM system_settings WHERE key = $1",
-        )
+        use super::lead_portal_intake::{OWN_LOGIN_CLOSED_SQL, PORTAL_LEAD_SQL};
+        return match sqlx::query_scalar::<_, serde_json::Value>(sqlx::AssertSqlSafe(format!(
+            r#"SELECT value FROM system_settings WHERE key = CASE WHEN (
+                 EXISTS (SELECT 1 FROM lead_portal_access a JOIN leads l ON l.id = a.lead_id
+                         WHERE a.user_id = $2 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+                           AND {PORTAL_LEAD_SQL} AND {OWN_LOGIN_CLOSED_SQL})
+                 OR EXISTS (SELECT 1 FROM patient_assignments a JOIN patients p ON p.id = a.patient_id
+                            WHERE a.user_id = $2 AND a.source = 'lead_guardian' AND a.revoked_at IS NULL
+                              AND p.lifecycle_status = 'active' AND p.is_active
+                              AND (p.birth_date IS NULL OR p.birth_date > ($4::date - INTERVAL '18 years')::date))
+               ) THEN $3::text ELSE $1::text END"#
+        )))
         .bind(key)
+        .bind(auth.user_id)
+        .bind(crate::settings::GUARDIAN_PORTAL_DEFAULT_THEME)
+        .bind(crate::app_time::today())
         .fetch_one(&state.db)
         .await
         {

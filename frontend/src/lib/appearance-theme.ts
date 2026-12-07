@@ -58,6 +58,13 @@ export const BUILTIN_THEMES: readonly AppearanceTheme[] = [DEFAULT_THEME, {
     headingMarker: "#ed6e2c", rowAlternate: "#fafbfc", rowHover: "#f3f4f7", rowActive: "#eff1f5", rowSelected: "#e9ebf1",
   },
 }, {
+  version: 1, id: "gmed-green", name: "GMED Green", colors: {
+    background: "#f2f6f3", surface: "#ffffff", text: "#23342b", textMuted: "#53675a",
+    primary: "#187343", primaryText: "#ffffff", muted: "#edf4ef", accent: "#e0eee4",
+    border: "#dce6de", inputBorder: "#819587", field: "#ffffff", focus: "#21824e", sidebar: "#f7faf8",
+    headingMarker: "#21824e", rowAlternate: "#f8faf8", rowHover: "#edf4ef", rowActive: "#e4f0e7", rowSelected: "#daeade",
+  },
+}, {
   // Warm ivory surfaces with clay actions (owner 2026-11-03: a calm developer-tool look).
   version: 1, id: "gmed-clay", name: "GMED Clay", colors: {
     background: "#f8f7f2", surface: "#fefdfb", text: "#302f2e", textMuted: "#6a6862",

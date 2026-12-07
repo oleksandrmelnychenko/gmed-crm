@@ -786,6 +786,7 @@ export const de = {
   settings_portal_themes: "Portaldesigns",
   settings_patient_theme: "Patientenportal",
   settings_lead_theme: "Leadportal",
+  settings_guardian_theme: "Eltern und gesetzliche Vertretungen",
   settings_concierge_reminder_lead_hours: "Erinnerung an den anstehenden Service, Stunden vorher",
   settings_concierge_prep_lead_hours: "Fälligkeit der Vorbereitungsaufgabe, Stunden vorher",
   settings_interpreter_access: "Patientenzugang von Dolmetschern",

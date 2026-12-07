@@ -96,7 +96,7 @@ function storedPortalTheme(value: string) {
 }
 
 function settingEditValue(row?: SettingRow) {
-  if (row?.key === "patient_portal_default_theme" || row?.key === "lead_portal_default_theme") {
+  if (row?.key === "patient_portal_default_theme" || row?.key === "lead_portal_default_theme" || row?.key === "guardian_portal_default_theme") {
     return storedPortalTheme(row.value).id;
   }
   return normalizeAdminSettingValue(row?.value);
@@ -324,6 +324,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
     fields: [
       { key: "patient_portal_default_theme", labelKey: "settings_patient_theme", inputType: "theme" },
       { key: "lead_portal_default_theme", labelKey: "settings_lead_theme", inputType: "theme" },
+      { key: "guardian_portal_default_theme", labelKey: "settings_guardian_theme", inputType: "theme" },
     ],
     icon: Palette,
   },

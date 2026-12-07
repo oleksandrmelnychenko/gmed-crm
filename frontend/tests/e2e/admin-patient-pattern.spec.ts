@@ -577,9 +577,13 @@ test.beforeEach(async ({ page }) => {
   await installAdminPatternMocks(page);
 });
 
-test("CEO can save different default themes for patients and leads", async ({ page }) => {
+test("CEO can save different default themes for patients, leads and guardians", async ({ page }) => {
   const custom = { id: "agency", name: "Agency blue", version: 1, colors: { primary: "#445566" } };
-  const defaults: Record<string, string> = { patient_portal_default_theme: "gmed-graphite", lead_portal_default_theme: "gmed-graphite" };
+  const defaults: Record<string, string> = {
+    patient_portal_default_theme: "gmed-graphite",
+    lead_portal_default_theme: "gmed-graphite",
+    guardian_portal_default_theme: "gmed-green",
+  };
   const writes: Record<string, string> = {};
   await page.route("**/api/v1/me/appearance", (route) => json(route, { selectedId: "gmed-ink", themes: [custom] }));
   await page.route("**/api/v1/admin/settings", (route) => json(route, Object.entries(defaults).map(([key, id]) => ({
@@ -598,13 +602,22 @@ test("CEO can save different default themes for patients and leads", async ({ pa
   await expect(page.getByRole("listbox")).toBeHidden();
   await dialog.getByRole("combobox", { name: "Leadportal" }).click();
   await page.getByRole("option", { name: "Agency blue" }).click();
+  const guardianTheme = dialog.getByRole("combobox", { name: "Eltern und gesetzliche Vertretungen" });
+  await expect(guardianTheme).toContainText("GMED Green");
+  await guardianTheme.click();
+  await page.getByRole("option", { name: "GMED Orange" }).click();
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
-  expect(writes).toEqual({ patient_portal_default_theme: "gmed-clay", lead_portal_default_theme: "agency" });
+  expect(writes).toEqual({
+    patient_portal_default_theme: "gmed-clay",
+    lead_portal_default_theme: "agency",
+    guardian_portal_default_theme: "gmed-orange",
+  });
   await page.reload();
   const card = page.getByRole("region", { name: "Portaldesigns", exact: true });
   await expect(card.getByText("GMED Clay")).toBeVisible();
   await expect(card.getByText("Agency blue")).toBeVisible();
+  await expect(card.getByText("GMED Orange")).toBeVisible();
 });
 
 test("admin routes stay on the patients-style shell", async ({ page }) => {

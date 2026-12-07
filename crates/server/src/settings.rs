@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 pub const PATIENT_PORTAL_DEFAULT_THEME: &str = "patient_portal_default_theme";
+pub const GUARDIAN_PORTAL_DEFAULT_THEME: &str = "guardian_portal_default_theme";
 pub const LEAD_PORTAL_DEFAULT_THEME: &str = "lead_portal_default_theme";
 
 /// Cached system settings loaded from the `system_settings` table.
@@ -279,9 +280,9 @@ pub async fn update_setting(
         }
         "agency_country_code" => validate_string_setting(value, 2, false, "Agency country code")?,
         "required_patient_documents" => validate_required_patient_documents_setting(value)?,
-        PATIENT_PORTAL_DEFAULT_THEME | LEAD_PORTAL_DEFAULT_THEME => {
-            portal_theme_snapshot(pool, user_id, value).await?
-        }
+        PATIENT_PORTAL_DEFAULT_THEME
+        | LEAD_PORTAL_DEFAULT_THEME
+        | GUARDIAN_PORTAL_DEFAULT_THEME => portal_theme_snapshot(pool, user_id, value).await?,
         "ip_whitelist_enabled"
         | "password_require_uppercase"
         | "password_require_number"
@@ -395,7 +396,7 @@ async fn portal_theme_snapshot(
     id: &str,
 ) -> Result<Value, UpdateError> {
     let themes = match id {
-        "gmed-graphite" | "gmed-orange" | "gmed-clay" | "gmed-ink" => vec![],
+        "gmed-graphite" | "gmed-orange" | "gmed-clay" | "gmed-ink" | "gmed-green" => vec![],
         _ => {
             let theme = sqlx::query_scalar::<_, Value>(
                 "SELECT theme FROM users u,

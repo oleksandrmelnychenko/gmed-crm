@@ -425,6 +425,66 @@ async fn portal_themes_follow_the_cabinet_without_changing_personal_preferences(
     let ceo = ceo_bearer(admin);
     let path = "/api/v1/me/appearance";
     let default_path = "/api/v1/me/appearance?portal_default=true";
+    let (guardian_id, _) =
+        seed_user_with_password(&pool, "parent-theme", "patient", "Original-pass-1!").await;
+    let guardian = format!(
+        "Bearer {}",
+        jwt::issue_access_token(TEST_SECRET, guardian_id, "patient", Uuid::new_v4()).unwrap()
+    );
+    let child_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO leads (first_name, last_name, date_of_birth, qualification_status, created_by)
+         VALUES ('Demo', 'Child', CURRENT_DATE - INTERVAL '8 years', 'new', $1) RETURNING id",
+    )
+    .bind(admin)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO lead_portal_access (lead_id, user_id, kind) VALUES ($1, $2, 'guardian')",
+    )
+    .bind(child_id)
+    .bind(guardian_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        json_request(&app, "GET", default_path, Some(&guardian), None).await,
+        (
+            StatusCode::OK,
+            json!({"selectedId":"gmed-green","themes":[]})
+        )
+    );
+    sqlx::query("UPDATE lead_portal_access SET revoked_at = now() WHERE lead_id = $1")
+        .bind(child_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        json_request(&app, "GET", default_path, Some(&guardian), None)
+            .await
+            .1,
+        json!({"selectedId":"gmed-graphite","themes":[]})
+    );
+    let patient_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender, created_by)
+         VALUES ('P-THEME-1', 'Demo', 'Child', CURRENT_DATE - INTERVAL '8 years', 'female', $1) RETURNING id",
+    ).bind(admin).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
+                 VALUES ($1, $2, $3, 'lead_guardian')",
+    )
+    .bind(patient_id)
+    .bind(guardian_id)
+    .bind(admin)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        json_request(&app, "GET", default_path, Some(&guardian), None)
+            .await
+            .1,
+        json!({"selectedId":"gmed-green","themes":[]})
+    );
     let custom = json!({"version":1,"id":"agency","name":"Agency","colors":{"primary":"#445566"}});
     let prefs = json!({"selectedId":"agency","themes":[custom]});
     assert_eq!(
@@ -436,6 +496,7 @@ async fn portal_themes_follow_the_cabinet_without_changing_personal_preferences(
     for (key, id) in [
         ("patient_portal_default_theme", "gmed-clay"),
         ("lead_portal_default_theme", "agency"),
+        ("guardian_portal_default_theme", "gmed-orange"),
     ] {
         let result = json_request(
             &app,
@@ -447,6 +508,12 @@ async fn portal_themes_follow_the_cabinet_without_changing_personal_preferences(
         .await;
         assert_eq!(result.0, StatusCode::OK, "{result:?}");
     }
+    assert_eq!(
+        json_request(&app, "GET", default_path, Some(&guardian), None)
+            .await
+            .1,
+        json!({"selectedId":"gmed-orange","themes":[]})
+    );
     let personal = json!({"selectedId":"gmed-ink","themes":[]});
     assert_eq!(
         json_request(&app, "PUT", path, Some(&ceo), Some(personal.clone()))

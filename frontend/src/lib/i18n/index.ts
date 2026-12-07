@@ -657,6 +657,7 @@ export interface Translations
   settings_portal_themes: string;
   settings_patient_theme: string;
   settings_lead_theme: string;
+  settings_guardian_theme: string;
   settings_concierge_reminder_lead_hours: string;
   settings_concierge_prep_lead_hours: string;
   settings_interpreter_access: string;

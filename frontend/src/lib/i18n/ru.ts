@@ -783,6 +783,7 @@ export const ru = {
   settings_portal_themes: "Темы кабинетов",
   settings_patient_theme: "Кабинет пациента",
   settings_lead_theme: "Кабинет лида",
+  settings_guardian_theme: "Кабинет родителей и опекунов",
   settings_concierge_reminder_lead_hours: "Напоминание о предстоящей услуге, часов до начала",
   settings_concierge_prep_lead_hours: "Срок задачи на подготовку, часов до начала",
   settings_interpreter_access: "Доступ переводчиков к пациенту",
