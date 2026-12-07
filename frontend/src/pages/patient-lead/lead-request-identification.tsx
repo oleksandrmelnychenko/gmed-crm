@@ -7,7 +7,6 @@ import { CitizenshipMultiSelect } from "@/components/ui/citizenship-multi-select
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { CountrySelect } from "@/components/ui/country-select";
 import { Input } from "@/components/ui/input";
-import { StatusChip } from "@/components/ui/status-chip";
 import {
   checkboxClass,
   inputClass,
@@ -32,6 +31,7 @@ import {
   MAX_UPLOAD_BYTES,
   consentGiven,
   identityDocumentsInStep,
+  isReusedIdentityDocument,
   uploadLimitReached,
   draftFromIdentification,
   identificationPatch,
@@ -51,6 +51,8 @@ import {
   CabinetSection as Section,
   ConsentNeededNote,
   ConsentNoteAboveContext,
+  IdentityDocumentReusedNotice,
+  IdentityDocumentStatusChip,
   LabeledField,
   RequiredMark,
   UploadedFileList,
@@ -467,6 +469,16 @@ export function IdentityDocumentSection({
   const fileInput = useRef<HTMLInputElement | null>(null);
   // A copy GMED refused is shown with its reason until a new one replaces it (QA 2026-10-25, G F-G4).
   const shownDocuments = identityDocumentsInStep(request, documents ?? request.identity_documents ?? []);
+  const hasCurrent = shownDocuments.current.length > 0;
+  const allReused = hasCurrent && shownDocuments.current.every(isReusedIdentityDocument);
+  const actionLabel = request.minor ? text.childIdentityUploadButton : text.identityUploadButton;
+  const buttonText = uploading
+    ? text.uploading
+    : allReused
+      ? text.identityDocumentReplaceButton
+      : hasCurrent
+        ? text.identityDocumentAddFileButton
+        : actionLabel;
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0) return;
@@ -510,7 +522,7 @@ export function IdentityDocumentSection({
   const body = (
     <>
       {intro ? <p className="text-sm leading-6 text-muted-foreground">{intro}</p> : null}
-      <div className="space-y-2" data-testid="lead-request-identity-upload">
+      <div className="space-y-2.5" data-testid="lead-request-identity-upload">
         <input
           ref={fileInput}
           id="lead-request-identity-files"
@@ -526,24 +538,33 @@ export function IdentityDocumentSection({
             void uploadFiles(files);
           }}
         />
+        {allReused ? (
+          <IdentityDocumentReusedNotice
+            own={request.access_kind === "self"}
+            text={text}
+            testId="lead-request-identity-reused-note"
+          />
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <p id="lead-request-identity-files-label" className="font-mono text-xs font-medium leading-5 text-foreground/75">
-            {request.minor ? text.childIdentityFiles : text.identityFiles}
-            <RequiredMark />
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {consentReady ? <StatusChip tone="warning">{text.identityUploadHint}</StatusChip> : null}
-            <Button
-              type="button"
-              // The label is a sentence: on a phone it may wrap instead of widening the page.
-              className="cabinet-upload-action h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
-              disabled={!consentReady || uploading || full}
-              onClick={() => fileInput.current?.click()}
-            >
-              {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
-              {uploading ? text.uploading : request.minor ? text.childIdentityUploadButton : text.identityUploadButton}
-            </Button>
+          <div className="min-w-0 space-y-0.5">
+            <p id="lead-request-identity-files-label" className="font-mono text-xs font-medium leading-5 text-foreground/75">
+              {request.minor ? text.childIdentityFiles : text.identityFiles}
+              <RequiredMark />
+            </p>
+            {consentReady ? <p className="text-xs leading-5 text-muted-foreground">{text.identityUploadHint}</p> : null}
           </div>
+          <Button
+            type="button"
+            variant={hasCurrent ? "outline" : "default"}
+            aria-label={uploading ? text.uploading : actionLabel}
+            // The label is a sentence: on a phone it may wrap instead of widening the page.
+            className="cabinet-upload-action h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+            disabled={!consentReady || uploading || full}
+            onClick={() => fileInput.current?.click()}
+          >
+            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+            {buttonText}
+          </Button>
         </div>
         {!consentReady && !consentNoteAbove ? (
           <ConsentNeededNote>{text.identityUploadNeedsConsent}</ConsentNeededNote>
@@ -566,7 +587,24 @@ export function IdentityDocumentSection({
     </>
   );
   // Inside a follow-up block the block's own section carries the title.
-  return bare ? body : <Section compact icon={ScanFace} title={title ?? (request.minor ? text.childSections.identity : text.sectionIdentity)}>{body}</Section>;
+  return bare ? body : (
+    <Section
+      compact
+      icon={ScanFace}
+      title={title ?? (request.minor ? text.childSections.identity : text.sectionIdentity)}
+      accessory={
+        <IdentityDocumentStatusChip
+          documents={shownDocuments.current}
+          refusedCount={shownDocuments.refused.length}
+          required
+          text={text}
+          testId="lead-request-identity-status"
+        />
+      }
+    >
+      {body}
+    </Section>
+  );
 }
 
 /**

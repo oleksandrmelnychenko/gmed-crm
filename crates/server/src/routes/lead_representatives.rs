@@ -652,6 +652,10 @@ pub(crate) struct Upload {
     /// a repeat request takes it over): referenced, not copied or uploaded
     /// again; it counts as the parent's checked copy and nobody removes it here.
     pub from_earlier_request: bool,
+    /// A valid identity copy the same login already uploaded on another open
+    /// request (the parent's own lead request or another minor child's request):
+    /// referenced, not copied or uploaded again; nobody removes it from here.
+    pub from_other_request: bool,
 }
 
 /// Everything of a lead's representation, as [`load`] reads it.
@@ -852,6 +856,7 @@ pub(crate) async fn load_on(
                 || row.try_get::<bool, _>("in_review").unwrap_or(true),
             from_patient_record: false,
             from_earlier_request: false,
+            from_other_request: false,
         })
     })
     .collect();
@@ -939,9 +944,10 @@ pub(crate) async fn load_on(
             r#"SELECT d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type, d.created_at
                FROM documents d
                WHERE d.patient_id = $1
-                 AND d.art = 'identity'
+                 AND (d.art = 'identity' OR d.compliance_kind = 'identity')
                  AND d.status = 'active'
                  AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
                ORDER BY d.created_at DESC, d.id
                LIMIT 1"#,
         )
@@ -970,6 +976,7 @@ pub(crate) async fn load_on(
                 locked: true,
                 from_patient_record: true,
                 from_earlier_request: false,
+                from_other_request: false,
             });
         }
     }
@@ -1062,8 +1069,40 @@ pub(crate) async fn load_on(
                 locked: true,
                 from_patient_record: false,
                 from_earlier_request: true,
+                from_other_request: false,
             });
         }
+    }
+    // A parent who already uploaded their own passport on another open request
+    // of the same login (their own adult lead request, or another minor child's
+    // request where they have active guardian access) does not have to upload
+    // it again here: referenced, never copied, and superseded as soon as a copy
+    // is uploaded directly on this request.
+    for person in &representatives {
+        if person.login_user_ids.is_empty()
+            || uploads.iter().any(|upload| {
+                upload.representative_id == person.id && upload.kind == UPLOAD_IDENTITY
+            })
+        {
+            continue;
+        }
+        let min_uploaded_at = min_reused_upload_time(
+            person.extras.id_data_entered_at,
+            person.extras.id_document_unreadable,
+            person.extras.id_valid_until,
+            on,
+        );
+        uploads.extend(
+            load_identity_from_other_requests(
+                conn,
+                lead_id,
+                person.id,
+                &person.login_user_ids,
+                on,
+                min_uploaded_at,
+            )
+            .await?,
+        );
     }
     Ok(Some(Loaded {
         document_stage: lead.try_get("document_stage").unwrap_or(false),
@@ -1079,6 +1118,201 @@ pub(crate) async fn load_on(
         contacts,
         rows,
     }))
+}
+
+/// If staff already marked the target lead's identity document unreadable or
+/// expired at `id_data_entered_at`, only a newer copy uploaded strictly after
+/// that timestamp may be reused from another request.
+pub(crate) fn min_reused_upload_time(
+    id_data_entered_at: Option<DateTime<Utc>>,
+    unreadable: bool,
+    valid_until: Option<NaiveDate>,
+    on: NaiveDate,
+) -> Option<DateTime<Utc>> {
+    let entered_at = id_data_entered_at?;
+    if unreadable || valid_until.is_some_and(|date| date < on) {
+        Some(entered_at)
+    } else {
+        None
+    }
+}
+
+/// Active, non-refused identity copy of a representative (whose login is in
+/// `login_user_ids`) already uploaded on another open request of the same
+/// login — either their own adult lead request (`kind = 'identity'`, or a
+/// staff-uploaded identity document on that lead) or another minor child's
+/// open request where the same login is an active guardian
+/// (`representative_identity`). Picks the single best source request
+/// (preferring a staff-reviewed copy, then newest upload) and returns all
+/// valid files of that source slot oldest-first.
+async fn load_identity_from_other_requests(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    representative_id: Uuid,
+    login_user_ids: &[Uuid],
+    on: NaiveDate,
+    min_uploaded_at: Option<DateTime<Utc>>,
+) -> Result<Vec<Upload>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"SELECT source.source_lead_id, source.source_rep_id, source.id,
+                  source.original_filename, source.auto_name, source.file_size,
+                  source.mime_type, source.uploaded_at, source.uploaded_by,
+                  source.by_staff, source.reviewed
+           FROM (
+               SELECT other.id AS source_lead_id, NULL::uuid AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      u.created_at AS uploaded_at, u.uploaded_by,
+                      (u.access_kind = 'staff') AS by_staff,
+                      (u.reviewed_at IS NOT NULL OR d.signed_at IS NOT NULL
+                       OR (g.id_data_entered_at IS NOT NULL
+                           AND u.created_at <= g.id_data_entered_at)) AS reviewed
+               FROM leads other
+               JOIN lead_portal_uploads u ON u.lead_id = other.id
+                    AND u.kind = 'identity'
+                    AND u.withdrawn_at IS NULL
+               JOIN documents d ON d.id = u.document_id
+               LEFT JOIN lead_gwg_declarations g ON g.lead_id = other.id
+               WHERE other.id <> $1
+                 AND other.portal_user_id = ANY($2)
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND NOT (other.date_of_birth IS NOT NULL
+                          AND other.date_of_birth > ($3::date - INTERVAL '18 years'))
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT (
+                     g.id_data_entered_at IS NOT NULL
+                     AND u.created_at <= g.id_data_entered_at
+                     AND (u.reviewed_at IS NULL OR u.reviewed_at <= g.id_data_entered_at)
+                     AND (COALESCE(g.id_document_unreadable, false)
+                          OR (g.id_valid_until IS NOT NULL AND g.id_valid_until < $3))
+                 )
+                 AND NOT (
+                     g.id_valid_until IS NOT NULL AND g.id_valid_until < $3
+                     AND (g.id_data_entered_at IS NULL OR u.created_at <= g.id_data_entered_at)
+                 )
+
+               UNION ALL
+
+               SELECT other.id AS source_lead_id, NULL::uuid AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      d.created_at AS uploaded_at, NULL::uuid AS uploaded_by,
+                      true AS by_staff,
+                      (d.signed_at IS NOT NULL
+                       OR (g.id_data_entered_at IS NOT NULL
+                           AND d.created_at <= g.id_data_entered_at)) AS reviewed
+               FROM leads other
+               JOIN documents d ON d.lead_id = other.id
+               LEFT JOIN lead_gwg_declarations g ON g.lead_id = other.id
+               WHERE other.id <> $1
+                 AND other.portal_user_id = ANY($2)
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND NOT (other.date_of_birth IS NOT NULL
+                          AND other.date_of_birth > ($3::date - INTERVAL '18 years'))
+                 AND (d.art = 'identity' OR d.compliance_kind = 'identity')
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT EXISTS (SELECT 1 FROM lead_portal_uploads u WHERE u.document_id = d.id)
+                 AND NOT COALESCE(g.id_document_unreadable, false)
+                 AND (g.id_valid_until IS NULL OR g.id_valid_until >= $3)
+
+               UNION ALL
+
+               SELECT other.id AS source_lead_id, u.representative_id AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      u.created_at AS uploaded_at, u.uploaded_by,
+                      (u.access_kind = 'staff') AS by_staff,
+                      (u.reviewed_at IS NOT NULL OR d.signed_at IS NOT NULL
+                       OR (er.id_data_entered_at IS NOT NULL
+                           AND u.created_at <= er.id_data_entered_at)) AS reviewed
+               FROM lead_portal_access a
+               JOIN leads other ON other.id = a.lead_id
+               JOIN lead_portal_uploads u ON u.lead_id = a.lead_id
+                    AND u.representative_id = a.trusted_contact_id
+                    AND u.kind = 'representative_identity'
+                    AND u.withdrawn_at IS NULL
+               JOIN documents d ON d.id = u.document_id
+               LEFT JOIN lead_representatives er
+                    ON er.lead_id = u.lead_id AND er.contact_id = u.representative_id
+               WHERE a.lead_id <> $1
+                 AND a.user_id = ANY($2)
+                 AND a.kind = 'guardian'
+                 AND a.revoked_at IS NULL
+                 AND a.trusted_contact_id IS NOT NULL
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT (
+                     er.id_data_entered_at IS NOT NULL
+                     AND u.created_at <= er.id_data_entered_at
+                     AND (u.reviewed_at IS NULL OR u.reviewed_at <= er.id_data_entered_at)
+                     AND (COALESCE(er.id_document_unreadable, false)
+                          OR (er.id_valid_until IS NOT NULL AND er.id_valid_until < $3))
+                 )
+                 AND NOT (
+                     er.id_valid_until IS NOT NULL AND er.id_valid_until < $3
+                     AND (er.id_data_entered_at IS NULL OR u.created_at <= er.id_data_entered_at)
+                 )
+           ) source
+           WHERE ($4::timestamptz IS NULL OR source.uploaded_at > $4)
+           ORDER BY source.reviewed DESC, source.uploaded_at DESC, source.id"#,
+    )
+    .bind(lead_id)
+    .bind(login_user_ids)
+    .bind(on)
+    .bind(min_uploaded_at)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(first) = rows.first() else {
+        return Ok(Vec::new());
+    };
+    let winning_source = (
+        first.try_get::<Uuid, _>("source_lead_id")?,
+        first.try_get::<Option<Uuid>, _>("source_rep_id")?,
+    );
+    let mut selected: Vec<Upload> = rows
+        .iter()
+        .filter(|row| {
+            row.try_get::<Uuid, _>("source_lead_id").ok() == Some(winning_source.0)
+                && row
+                    .try_get::<Option<Uuid>, _>("source_rep_id")
+                    .ok()
+                    .flatten()
+                    == winning_source.1
+        })
+        .filter_map(|row| {
+            Some(Upload {
+                document_id: row.try_get("id").ok()?,
+                representative_id,
+                kind: UPLOAD_IDENTITY.to_string(),
+                file_name: row
+                    .try_get::<Option<String>, _>("original_filename")
+                    .ok()
+                    .flatten()
+                    .or_else(|| row.try_get::<Option<String>, _>("auto_name").ok().flatten()),
+                size_bytes: row.try_get::<Option<i64>, _>("file_size").ok().flatten(),
+                mime_type: row.try_get::<Option<String>, _>("mime_type").ok().flatten(),
+                uploaded_at: row.try_get::<DateTime<Utc>, _>("uploaded_at").ok(),
+                uploaded_by: row.try_get::<Option<Uuid>, _>("uploaded_by").ok().flatten(),
+                by_staff: row.try_get::<bool, _>("by_staff").unwrap_or(false),
+                reviewed: row.try_get::<bool, _>("reviewed").unwrap_or(false),
+                locked: true,
+                from_patient_record: false,
+                from_earlier_request: false,
+                from_other_request: true,
+            })
+        })
+        .collect();
+    selected.sort_by_key(|upload| (upload.uploaded_at, upload.document_id));
+    Ok(selected)
 }
 
 /// A parent who also pays is one person (coordinator's addendum 10.1): the
@@ -1975,6 +2209,10 @@ pub(crate) fn portal_payload(loaded: &Loaded, user_id: Uuid) -> Value {
                 if upload.from_earlier_request {
                     value["from_earlier_request"] = json!(true);
                 }
+                // A copy the same login already uploaded on another open request.
+                if upload.from_other_request {
+                    value["from_other_request"] = json!(true);
+                }
                 value
             })
             .collect()
@@ -2069,6 +2307,10 @@ pub(crate) fn staff_payload(loaded: &Loaded) -> Value {
                 // The copy taken over from an earlier request (owner 2026-11-13).
                 if upload.from_earlier_request {
                     value["from_earlier_request"] = json!(true);
+                }
+                // A copy the same login already uploaded on another open request.
+                if upload.from_other_request {
+                    value["from_other_request"] = json!(true);
                 }
                 value
             })
@@ -2203,8 +2445,14 @@ pub(crate) fn updated_at(loaded: &Loaded, field_updates: &Value) -> Option<DateT
     loaded
         .uploads
         .iter()
-        // A copy of an earlier request is no change of this one.
-        .filter(|upload| !upload.by_staff && !upload.from_earlier_request)
+        // A copy referenced from an earlier request, another open request or a
+        // patient record is no change of this one.
+        .filter(|upload| {
+            !upload.by_staff
+                && !upload.from_earlier_request
+                && !upload.from_other_request
+                && !upload.from_patient_record
+        })
         .filter_map(|upload| upload.uploaded_at)
         .chain(marked)
         .max()
@@ -6282,6 +6530,7 @@ mod tests {
             locked: false,
             from_patient_record: false,
             from_earlier_request: false,
+            from_other_request: false,
         }
     }
 
@@ -7262,5 +7511,110 @@ mod tests {
             contact(5, "Petra Muster", "mother")
         ]);
         assert_eq!(drop_added_duplicates(Some(&twice), twice.clone()), twice);
+    }
+
+    #[test]
+    fn reused_other_request_copy_is_emitted_locked_and_satisfies_upload_check() {
+        let user_id = Uuid::new_v4();
+        let mut parent = complete_person(1, SLOT_REP1, ROLE_LEGAL_REPRESENTATIVE);
+        parent.login_user_ids = vec![user_id];
+        let mut child = loaded(
+            true,
+            Answers {
+                custody: Some(CUSTODY_SOLE_PARENT.into()),
+                ..Default::default()
+            },
+            vec![parent],
+        );
+        child.document_stage = true;
+        // Without any upload, rep1_id_upload is missing at document_stage.
+        assert!(
+            missing_for_submit(&child, today()).contains(&"rep1_id_upload".to_string()),
+            "{:?}",
+            missing_for_submit(&child, today())
+        );
+
+        let uploaded_at = DateTime::parse_from_rfc3339("2026-12-07T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let reused_doc = Upload {
+            uploaded_at: Some(uploaded_at),
+            uploaded_by: Some(user_id),
+            reviewed: false,
+            locked: true,
+            from_other_request: true,
+            ..upload(1, UPLOAD_IDENTITY)
+        };
+        child.uploads = vec![reused_doc.clone()];
+
+        // Satisfies the upload check and removes rep1_id_upload from missing_for_submit.
+        assert!(child.has_upload(id(1), UPLOAD_IDENTITY));
+        assert!(
+            !missing_for_submit(&child, today()).contains(&"rep1_id_upload".to_string()),
+            "{:?}",
+            missing_for_submit(&child, today())
+        );
+        // Compliance readiness stays honest: unreviewed reused copy is not identified yet.
+        assert!(!child.minor_representatives_identified());
+        // Referenced copies from other requests do not bump updated_at of this lead.
+        assert_eq!(updated_at(&child, &json!({})), None);
+
+        // Portal payload emits from_other_request: true, can_delete: false, uploaded_by_me: true,
+        // and omits unrelated reuse flags.
+        let portal = portal_payload(&child, user_id);
+        let copy = &portal["representatives"][0]["identity_documents"][0];
+        assert_eq!(copy["from_other_request"], json!(true), "{portal}");
+        assert_eq!(copy["can_delete"], json!(false), "{portal}");
+        assert_eq!(copy["uploaded_by_me"], json!(true), "{portal}");
+        assert_eq!(copy["reviewed"], json!(false), "{portal}");
+        assert!(copy.get("from_patient_record").is_none(), "{copy}");
+        assert!(copy.get("from_earlier_request").is_none(), "{copy}");
+
+        // Staff payload emits from_other_request: true as well.
+        let staff = staff_payload(&child);
+        let staff_copy = &staff["representatives"][0]["identity_documents"][0];
+        assert_eq!(staff_copy["from_other_request"], json!(true), "{staff}");
+        assert_eq!(staff_copy["reviewed"], json!(false), "{staff}");
+
+        // Once reviewed on the source request, readiness recognises it.
+        child.uploads = vec![Upload {
+            reviewed: true,
+            ..reused_doc
+        }];
+        assert!(child.minor_representatives_identified());
+
+        // Ordinary direct uploads never emit from_other_request.
+        child.uploads = vec![upload(1, UPLOAD_IDENTITY)];
+        let direct =
+            &portal_payload(&child, user_id)["representatives"][0]["identity_documents"][0];
+        assert!(direct.get("from_other_request").is_none(), "{direct}");
+    }
+
+    #[test]
+    fn min_reused_upload_time_blocks_pre_refusal_and_expired_copies() {
+        let on = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let entered = DateTime::parse_from_rfc3339("2026-12-07T09:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let valid_future = NaiveDate::from_ymd_opt(2030, 1, 1);
+        let expired = NaiveDate::from_ymd_opt(2026, 12, 6);
+
+        assert_eq!(min_reused_upload_time(None, true, expired, on), None);
+        assert_eq!(
+            min_reused_upload_time(Some(entered), false, valid_future, on),
+            None
+        );
+        assert_eq!(
+            min_reused_upload_time(Some(entered), false, Some(on), on),
+            None
+        );
+        assert_eq!(
+            min_reused_upload_time(Some(entered), true, valid_future, on),
+            Some(entered)
+        );
+        assert_eq!(
+            min_reused_upload_time(Some(entered), false, expired, on),
+            Some(entered)
+        );
     }
 }

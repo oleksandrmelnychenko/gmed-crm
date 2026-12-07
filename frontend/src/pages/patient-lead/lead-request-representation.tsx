@@ -43,6 +43,7 @@ import {
   combinedSaveState,
   consentGiven,
   identityDocumentsInStep,
+  isReusedIdentityDocument,
   uploadLimitReached,
   type SaveState,
 } from "./lead-request-model";
@@ -51,6 +52,7 @@ import {
   CabinetHint,
   ConsentNeededNote,
   ConsentNoteAboveContext,
+  IdentityDocumentReusedNotice,
   LabeledField,
   MissingShownContext,
   RequiredMark,
@@ -506,6 +508,16 @@ export function RepresentativeUpload({
   const shown = kind === "identity" && person
     ? identityDocumentsInStep(request, documents, person.id)
     : { current: documents, refused: [] };
+  const hasCurrent = shown.current.length > 0;
+  const allReused = kind === "identity" && hasCurrent && shown.current.every(isReusedIdentityDocument);
+  const secondaryAction = hasCurrent || (!required && shown.refused.length === 0);
+  const buttonText = uploading
+    ? text.uploading
+    : allReused
+      ? text.identityDocumentReplaceButton
+      : hasCurrent
+        ? text.identityDocumentAddFileButton
+        : text.uploadButton;
 
   async function uploadFiles(files: File[]) {
     if (files.length === 0 || !person) return;
@@ -547,7 +559,7 @@ export function RepresentativeUpload({
   }
 
   return (
-    <div className="space-y-2" data-testid={`${id}-upload`}>
+    <div className="space-y-2.5" data-testid={`${id}-upload`}>
       <input
         ref={fileInput}
         id={`${id}-files`}
@@ -563,25 +575,33 @@ export function RepresentativeUpload({
           void uploadFiles(files);
         }}
       />
+      {allReused ? (
+        <IdentityDocumentReusedNotice
+          own={Boolean(person?.mine) && !staffMode}
+          text={text}
+          testId={`${id}-reused-note`}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p id={`${id}-label`} className="font-mono text-xs font-medium leading-5 text-foreground/75">
-          {label}
-          {required ? <RequiredMark /> : null}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {consentReady && person ? <StatusChip tone="warning">{text.identityUploadHint}</StatusChip> : null}
-          <Button
-            type="button"
-            className="h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
-            // Several uploads share the wording of the button: each is named with what it is for.
-            aria-label={`${label}: ${text.uploadButton}`}
-            disabled={!ready || uploading}
-            onClick={() => fileInput.current?.click()}
-          >
-            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
-            {uploading ? text.uploading : text.uploadButton}
-          </Button>
+        <div className="min-w-0 space-y-0.5">
+          <p id={`${id}-label`} className="font-mono text-xs font-medium leading-5 text-foreground/75">
+            {label}
+            {required ? <RequiredMark /> : null}
+          </p>
+          {consentReady && person ? <p className="text-xs leading-5 text-muted-foreground">{text.identityUploadHint}</p> : null}
         </div>
+        <Button
+          type="button"
+          variant={secondaryAction ? "outline" : "default"}
+          className="h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+          // Several uploads share the wording of the button: each is named with what it is for.
+          aria-label={`${label}: ${text.uploadButton}`}
+          disabled={!ready || uploading}
+          onClick={() => fileInput.current?.click()}
+        >
+          {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+          {buttonText}
+        </Button>
       </div>
       {!consentReady ? (
         consentNoteAbove ? null : <ConsentNeededNote>{text.identityUploadNeedsConsent}</ConsentNeededNote>

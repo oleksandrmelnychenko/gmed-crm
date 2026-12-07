@@ -414,25 +414,33 @@ async fn recognize_my_identity_document(
     (no_store_headers(), Json(recognition_json(found.as_ref()))).into_response()
 }
 
-/// The stored file of a representative's identity copy that the request's
-/// representation references without an upload of this request
-/// (`from_earlier_request`, `from_patient_record`); `None` for any other
-/// document.
+/// The stored file of an identity copy that the request references without an
+/// upload of its own (`from_earlier_request`, `from_patient_record`, or
+/// `from_other_request` — either for a representative or for an adult lead's
+/// own reused passport); `None` for any other document.
 async fn referenced_representative_copy(
     state: &AppState,
     lead_id: Uuid,
     document_id: Uuid,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
     let mut conn = state.db.acquire().await?;
-    let Some(loaded) = lead_representatives::load(&mut conn, lead_id).await? else {
-        return Ok(None);
-    };
-    let referenced = loaded.uploads.iter().any(|upload| {
-        upload.document_id == document_id
-            && upload.kind == lead_representatives::UPLOAD_IDENTITY
-            && (upload.from_earlier_request || upload.from_patient_record)
-    });
-    if !referenced {
+    let rep_referenced = lead_representatives::load(&mut conn, lead_id)
+        .await?
+        .is_some_and(|loaded| {
+            loaded.uploads.iter().any(|upload| {
+                upload.document_id == document_id
+                    && upload.kind == lead_representatives::UPLOAD_IDENTITY
+                    && (upload.from_earlier_request
+                        || upload.from_patient_record
+                        || upload.from_other_request)
+            })
+        });
+    let own_referenced = !rep_referenced
+        && intake::reused_own_identity_documents(&mut conn, lead_id, crate::app_time::today())
+            .await?
+            .iter()
+            .any(|doc| doc.document_id == document_id);
+    if !rep_referenced && !own_referenced {
         return Ok(None);
     }
     sqlx::query(

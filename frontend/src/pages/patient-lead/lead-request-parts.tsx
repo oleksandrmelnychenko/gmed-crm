@@ -35,6 +35,7 @@ import {
 import {
   LEAD_UPLOAD_ACCEPT,
   consentGiven,
+  isReusedIdentityDocument,
   type PersonalField,
   type RefusedIdentityCopy,
   type SaveState,
@@ -959,6 +960,66 @@ export function InfoNote({ children, testId }: { children: ReactNode; testId?: s
   );
 }
 
+/** Status chip for an identity document card header on step "Document". */
+export function IdentityDocumentStatusChip({
+  documents,
+  refusedCount,
+  required,
+  text,
+  testId,
+}: {
+  documents: readonly LeadRequestDocument[];
+  refusedCount: number;
+  required: boolean;
+  text: LeadRequestText;
+  testId?: string;
+}) {
+  if (documents.length > 0) {
+    const reused = documents.every(isReusedIdentityDocument);
+    return (
+      <StatusChip tone="success" data-testid={testId} data-identity-status={reused ? "reused" : "uploaded"}>
+        <Check aria-hidden="true" className="size-3 shrink-0" />
+        {reused ? text.identityDocumentReusedBadge : text.identityDocumentUploadedBadge}
+      </StatusChip>
+    );
+  }
+  if (refusedCount > 0) return null;
+  if (required) {
+    return (
+      <StatusChip tone="warning" data-testid={testId} data-identity-status="required">
+        {text.identityDocumentRequiredBadge}
+      </StatusChip>
+    );
+  }
+  return (
+    <StatusChip tone="neutral" data-testid={testId} data-identity-status="optional">
+      {text.identityDocumentOptionalBadge}
+    </StatusChip>
+  );
+}
+
+/** Calm confirmation shown when an already-uploaded passport is reused on this request. */
+export function IdentityDocumentReusedNotice({
+  own,
+  text,
+  testId,
+}: {
+  own: boolean;
+  text: LeadRequestText;
+  testId?: string;
+}) {
+  return (
+    <p
+      role="status"
+      data-testid={testId}
+      className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200"
+    >
+      <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span>{own ? text.identityDocumentReusedHint : text.identityDocumentReusedOtherHint}</span>
+    </p>
+  );
+}
+
 export function UploadedFileList({
   documents,
   text,
@@ -1015,6 +1076,8 @@ export function UploadedFileList({
                 <PortalDateChip timestamp={document.uploaded_at} />
                 {document.added_after_submit ? <StatusChip tone="warning">{text.addedAfterSend}</StatusChip> : null}
                 {document.reviewed ? <StatusChip tone="success"><Check aria-hidden="true" />{text.documentTakenOver}</StatusChip> : null}
+                {document.from_other_request ? <StatusChip tone="info">{text.documentFromOtherRequest}</StatusChip> : null}
+                {document.from_patient_record ? <StatusChip tone="info">{text.documentFromPatientRecord}</StatusChip> : null}
                 {document.from_earlier_request ? <StatusChip tone="neutral">{text.documentFromEarlierRequest}</StatusChip> : null}
               </span>
             </span>

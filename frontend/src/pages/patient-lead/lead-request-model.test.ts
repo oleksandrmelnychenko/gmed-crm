@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LeadRequest, LeadRequestIdentification, LeadRequestPayer } from "./lead-request-api";
 import {
   insuranceDetailsMissing,
+  isReusedIdentityDocument,
   uploadLimitReached,
   identityDocumentsInStep,
   canSubmit,
@@ -1066,5 +1067,74 @@ describe("the insurance of an insured person (owner 2026-11-11)", () => {
     expect(insuranceDetailsMissing({ has_insurance: true, insurance_type: "public", insurance_provider: "AOK", insurance_number: "A1" })).toEqual([]);
     // Self-payment names no company or policy, as the staff wizard and the server.
     expect(insuranceDetailsMissing({ has_insurance: true, insurance_type: "self_pay" })).toEqual([]);
+  });
+});
+
+describe("reused identity documents across family requests", () => {
+  it("recognizes reused flags and excludes reused copies from the fallback upload limit", () => {
+    const direct = {
+      id: "doc-direct",
+      file_name: "child.pdf",
+      size_bytes: 100,
+      mime_type: "application/pdf",
+      uploaded_at: "2026-12-01T10:00:00Z",
+      uploaded_by_me: true,
+      reviewed: false,
+      can_delete: true,
+    };
+    const fromOther = { ...direct, id: "doc-other", can_delete: false, from_other_request: true };
+    const fromPatient = { ...direct, id: "doc-patient", can_delete: false, from_patient_record: true };
+    const fromEarlier = { ...direct, id: "doc-earlier", can_delete: false, from_earlier_request: true };
+
+    expect(isReusedIdentityDocument(direct)).toBe(false);
+    expect(isReusedIdentityDocument(fromOther)).toBe(true);
+    expect(isReusedIdentityDocument(fromPatient)).toBe(true);
+    expect(isReusedIdentityDocument(fromEarlier)).toBe(true);
+
+    expect(
+      uploadLimitReached({
+        max_documents: 1,
+        documents: [],
+        identity_documents: [fromOther],
+        representation: {
+          has_representative: null,
+          under_guardianship: null,
+          custody: "joint",
+          custody_stated: true,
+          representatives: [
+            {
+              id: "rep-1",
+              slot: "rep1",
+              role: "legal_representative",
+              relation: "mother",
+              mine: true,
+              email_locked: true,
+              can_remove: false,
+              first_name: "Anna",
+              last_name: "Muster",
+              date_of_birth: null,
+              birth_place: null,
+              birth_country: null,
+              citizenships: [],
+              street: null,
+              zip: null,
+              city: null,
+              country: null,
+              email: null,
+              phone: null,
+              identity_documents: [fromPatient],
+              authority_documents: [],
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      uploadLimitReached({
+        max_documents: 1,
+        documents: [],
+        identity_documents: [direct],
+      }),
+    ).toBe(true);
   });
 });

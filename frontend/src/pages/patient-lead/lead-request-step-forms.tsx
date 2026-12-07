@@ -61,6 +61,7 @@ import {
   consentText,
   draftFromPersonalData,
   germanZipRefused,
+  identityDocumentsInStep,
   payerAnswer,
   languageName,
   personalDataPatch,
@@ -80,6 +81,7 @@ import {
   ConsentCheckbox,
   FormField,
   GoToSectionButton,
+  IdentityDocumentStatusChip,
   InfoNote,
   LabeledField,
   MissingList,
@@ -944,9 +946,23 @@ export function OwnRepresentativeDocumentSection({
   const required = slot !== null && (
     request.representation?.document_stage === true || request.progress.missing_for_submit.includes(`${slot}_id_upload`)
   );
+  const shown = me ? identityDocumentsInStep(request, me.identity_documents, me.id) : null;
   return (
     <div id={SECTION_ANCHORS.ownDocument} className="scroll-mt-4" data-testid="lead-request-own-document">
-      <Section compact icon={IdCard} title={actsAsVormund(request) ? text.ownRepresentativeDocumentTitleVormund : text.ownRepresentativeDocumentTitle}>
+      <Section
+        compact
+        icon={IdCard}
+        title={actsAsVormund(request) ? text.ownRepresentativeDocumentTitleVormund : text.ownRepresentativeDocumentTitle}
+        accessory={shown && slot ? (
+          <IdentityDocumentStatusChip
+            documents={shown.current}
+            refusedCount={shown.refused.length}
+            required={required}
+            text={text}
+            testId="lead-request-own-document-status"
+          />
+        ) : undefined}
+      >
         {me && slot ? (
           <div className="space-y-2">
             <RepresentativeUpload
@@ -1011,9 +1027,23 @@ export function OtherParentDocumentSection({
   const byStaff = givenSlot !== undefined;
   const vormund = byStaff && representation?.custody === "guardian";
   const proof = vormund ? authorityProofOf(slot, "guardian") : null;
+  const shown = person ? identityDocumentsInStep(request, person.identity_documents, person.id) : null;
   return (
     <div className="scroll-mt-4" data-testid={byStaff ? `lead-request-parent-document-${slot}` : "lead-request-other-parent-document"}>
-      <Section compact icon={IdCard} title={vormund ? [text.representativeGuardianOfChild, name].filter(Boolean).join(": ") : byStaff ? text.parentDocumentTitle(name) : text.otherParentDocumentTitle(name)}>
+      <Section
+        compact
+        icon={IdCard}
+        title={vormund ? [text.representativeGuardianOfChild, name].filter(Boolean).join(": ") : byStaff ? text.parentDocumentTitle(name) : text.otherParentDocumentTitle(name)}
+        accessory={shown ? (
+          <IdentityDocumentStatusChip
+            documents={shown.current}
+            refusedCount={shown.refused.length}
+            required={required}
+            text={text}
+            testId={byStaff ? `lead-request-parent-document-${slot}-status` : "lead-request-other-parent-document-status"}
+          />
+        ) : undefined}
+      >
         {person ? (
           <div className="space-y-2">
             <RepresentativeUpload

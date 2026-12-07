@@ -136,6 +136,19 @@ export type LeadRequestText = {
   documentTakenOver: string;
   /** A copy taken over from an earlier request (owner 2026-11-13). */
   documentFromEarlierRequest: string;
+  /** Reused from another active request of this login (e.g. parent's own request ↔ child's request). */
+  documentFromOtherRequest: string;
+  /** Reused from an existing patient record at GMED. */
+  documentFromPatientRecord: string;
+  /** Step 2 status badges and reused-document guidance. */
+  identityDocumentUploadedBadge: string;
+  identityDocumentReusedBadge: string;
+  identityDocumentRequiredBadge: string;
+  identityDocumentOptionalBadge: string;
+  identityDocumentReusedHint: string;
+  identityDocumentReusedOtherHint: string;
+  identityDocumentReplaceButton: string;
+  identityDocumentAddFileButton: string;
   /** An identity copy GMED could not use: block I asks a new one (QA 2026-10-25, G F-G4). Never "abgelehnt" (reads as the request refused). */
   documentRefused: string;
   /** Per reason of the server (`follow_up.refused_identity_documents[].reason`); about the document only. */
@@ -205,6 +218,17 @@ export type LeadRequestText = {
   /** The only action left on that page (QA 2026-10-24, B-2). */
   signOut: string;
   requestFor: string;
+  /** Family / multi-request switcher above the request card. */
+  requestSwitcher: {
+    headingSelfAndChild: string;
+    headingChildren: string;
+    headingGeneric: string;
+    roleOwn: string;
+    roleChild: string;
+    roleVormundChild: string;
+    roleRepresented: string;
+    open: string;
+  };
   language: string;
   sectionPerson: string;
   childSections: Record<"person" | "address" | "contact" | "identity" | "insurance" | "request" | "upload", string>;
@@ -1251,6 +1275,16 @@ const de: LeadRequestText = {
   removeDocument: "Entfernen",
   documentTakenOver: "Von uns übernommen",
   documentFromEarlierRequest: "Aus Ihrer früheren Anfrage",
+  documentFromOtherRequest: "Aus Ihrer anderen Anfrage",
+  documentFromPatientRecord: "Bereits bei GMED hinterlegt",
+  identityDocumentUploadedBadge: "Hochgeladen",
+  identityDocumentReusedBadge: "Bereits hinterlegt",
+  identityDocumentRequiredBadge: "Erforderlich",
+  identityDocumentOptionalBadge: "Derzeit optional",
+  identityDocumentReusedHint: "Ihr bereits hochgeladenes Ausweisdokument wird für diese Anfrage übernommen – Sie müssen es nicht erneut hochladen. Bei Bedarf können Sie eine andere Datei hochladen.",
+  identityDocumentReusedOtherHint: "Ein bereits hinterlegtes Ausweisdokument wird für diese Anfrage übernommen – ein erneuter Upload ist nicht nötig. Bei Bedarf kann eine andere Datei hochgeladen werden.",
+  identityDocumentReplaceButton: "Andere Datei hochladen",
+  identityDocumentAddFileButton: "Weitere Datei hinzufügen",
   documentRefused: "Nicht verwendbar",
   documentRefusedReasons: {
     unreadable: "GMED konnte dieses Dokument nicht lesen. Bitte laden Sie einen neuen, gut lesbaren Scan hoch – er ersetzt dieses Dokument.",
@@ -1299,6 +1333,16 @@ const de: LeadRequestText = {
   requestArchived: "Ihre Anfrage ist geschlossen. Bei Fragen wenden Sie sich bitte an GMED.",
   signOut: "Abmelden",
   requestFor: "Anfrage für",
+  requestSwitcher: {
+    headingSelfAndChild: "Anfrage wechseln: Sie oder Ihr Kind",
+    headingChildren: "Anfrage für Ihr Kind wählen",
+    headingGeneric: "Anfrage wechseln",
+    roleOwn: "Ihre Anfrage",
+    roleChild: "Ihr Kind",
+    roleVormundChild: "Vertretenes Kind",
+    roleRepresented: "Vertretene Person",
+    open: "Öffnen",
+  },
   language: "Sprache",
   sectionPerson: "Persönliche Daten",
   namePassportHint: "Bitte den Namen in lateinischen Buchstaben schreiben – genau wie im Reisepass, z. B. Anna Ivanova.",
@@ -1901,6 +1945,16 @@ const ru: LeadRequestText = {
   removeDocument: "Удалить",
   documentTakenOver: "Принято в работу",
   documentFromEarlierRequest: "Из вашей прежней заявки",
+  documentFromOtherRequest: "Из вашей другой заявки",
+  documentFromPatientRecord: "Уже есть в GMED",
+  identityDocumentUploadedBadge: "Загружен",
+  identityDocumentReusedBadge: "Уже загружен",
+  identityDocumentRequiredBadge: "Обязательно",
+  identityDocumentOptionalBadge: "Необязательно сейчас",
+  identityDocumentReusedHint: "Ваш ранее загруженный документ уже используется в этой заявке — повторно загружать его не нужно. При необходимости можно загрузить другой файл.",
+  identityDocumentReusedOtherHint: "Ранее загруженный документ уже используется в этой заявке — повторно загружать его не нужно. При необходимости можно загрузить другой файл.",
+  identityDocumentReplaceButton: "Загрузить другой файл",
+  identityDocumentAddFileButton: "Добавить файл",
   documentRefused: "Не подходит",
   documentRefusedReasons: {
     unreadable: "GMED не удалось прочитать этот документ. Пожалуйста, загрузите новый, хорошо читаемый скан — он заменит этот документ.",
@@ -1949,6 +2003,16 @@ const ru: LeadRequestText = {
   requestArchived: "Ваша заявка закрыта. Если у вас есть вопросы, обратитесь в GMED.",
   signOut: "Выйти",
   requestFor: "Заявка для",
+  requestSwitcher: {
+    headingSelfAndChild: "Переключить заявку: вы или ребёнок",
+    headingChildren: "Выберите заявку ребёнка",
+    headingGeneric: "Переключить заявку",
+    roleOwn: "Ваша заявка",
+    roleChild: "Ваш ребёнок",
+    roleVormundChild: "Представляемый ребёнок",
+    roleRepresented: "Представляемое лицо",
+    open: "Открыть",
+  },
   language: "Язык",
   sectionPerson: "Личные данные",
   namePassportHint: "Пишите имя, фамилию и отчество латинскими буквами — так, как в загранпаспорте. Например: Anna Ivanova.",
@@ -2546,6 +2610,16 @@ const uk: LeadRequestText = {
   removeDocument: "Видалити",
   documentTakenOver: "Прийнято в роботу",
   documentFromEarlierRequest: "З вашої попередньої заявки",
+  documentFromOtherRequest: "З вашої іншої заявки",
+  documentFromPatientRecord: "Уже є в GMED",
+  identityDocumentUploadedBadge: "Завантажено",
+  identityDocumentReusedBadge: "Уже завантажено",
+  identityDocumentRequiredBadge: "Обов’язково",
+  identityDocumentOptionalBadge: "Необов’язково зараз",
+  identityDocumentReusedHint: "Ваш раніше завантажений документ уже використовується в цій заявці — повторно завантажувати його не потрібно. За потреби можна завантажити інший файл.",
+  identityDocumentReusedOtherHint: "Раніше завантажений документ уже використовується в цій заявці — повторно завантажувати його не потрібно. За потреби можна завантажити інший файл.",
+  identityDocumentReplaceButton: "Завантажити інший файл",
+  identityDocumentAddFileButton: "Додати файл",
   documentRefused: "Не підходить",
   documentRefusedReasons: {
     unreadable: "GMED не вдалося прочитати цей документ. Будь ласка, завантажте новий, добре читабельний скан — він замінить цей документ.",
@@ -2594,6 +2668,16 @@ const uk: LeadRequestText = {
   requestArchived: "Вашу заявку закрито. Якщо у вас є запитання, зверніться до GMED.",
   signOut: "Вийти",
   requestFor: "Заявка для",
+  requestSwitcher: {
+    headingSelfAndChild: "Перемкнути заявку: ви або дитина",
+    headingChildren: "Виберіть заявку дитини",
+    headingGeneric: "Перемкнути заявку",
+    roleOwn: "Ваша заявка",
+    roleChild: "Ваша дитина",
+    roleVormundChild: "Представлювана дитина",
+    roleRepresented: "Особа, яку ви представляєте",
+    open: "Відкрити",
+  },
   language: "Мова",
   sectionPerson: "Особисті дані",
   namePassportHint: "Пишіть ім’я, прізвище та по батькові латинськими літерами — так, як у закордонному паспорті. Наприклад: Hanna Ivanenko.",
@@ -3191,6 +3275,16 @@ const en: LeadRequestText = {
   removeDocument: "Remove",
   documentTakenOver: "Taken over by us",
   documentFromEarlierRequest: "From your earlier request",
+  documentFromOtherRequest: "From your other request",
+  documentFromPatientRecord: "Already on file with GMED",
+  identityDocumentUploadedBadge: "Uploaded",
+  identityDocumentReusedBadge: "Already on file",
+  identityDocumentRequiredBadge: "Required",
+  identityDocumentOptionalBadge: "Optional for now",
+  identityDocumentReusedHint: "Your previously uploaded identity document is already used for this request — you do not need to upload it again. You can upload another file if needed.",
+  identityDocumentReusedOtherHint: "A previously uploaded identity document is already used for this request — no re-upload is needed. Another file can be uploaded if needed.",
+  identityDocumentReplaceButton: "Upload another file",
+  identityDocumentAddFileButton: "Add file",
   documentRefused: "Not usable",
   documentRefusedReasons: {
     unreadable: "GMED could not read this document. Please upload a new, clearly legible scan – it replaces this document.",
@@ -3239,6 +3333,16 @@ const en: LeadRequestText = {
   requestArchived: "Your request has been closed. If you have any questions, please contact GMED.",
   signOut: "Sign out",
   requestFor: "Request for",
+  requestSwitcher: {
+    headingSelfAndChild: "Switch request: you or your child",
+    headingChildren: "Choose your child’s request",
+    headingGeneric: "Switch request",
+    roleOwn: "Your request",
+    roleChild: "Your child",
+    roleVormundChild: "Represented child",
+    roleRepresented: "Represented person",
+    open: "Open",
+  },
   language: "Language",
   sectionPerson: "Personal details",
   namePassportHint: "Please write the names in Latin letters – exactly as in the passport, e.g. Anna Ivanova.",

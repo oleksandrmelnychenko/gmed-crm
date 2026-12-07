@@ -422,6 +422,10 @@ export type LeadRequestDocument = {
   added_after_submit?: boolean;
   /** A repeat request: the checked copy of the same valid document from an earlier request (owner 2026-11-13). */
   from_earlier_request?: boolean;
+  /** Reused from another active request of the same login (e.g. own request ↔ child's request). */
+  from_other_request?: boolean;
+  /** Reused from an existing patient record at GMED. */
+  from_patient_record?: boolean;
 };
 
 /**

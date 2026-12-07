@@ -159,6 +159,9 @@ export function ConsentFormChoicesSection({
   }, [flushers, staffMode]);
   const save = useCallback(async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
     if (!version || ownMinor) return true;
+    // Unchanged choices must not queue behind running file uploads and stall switching steps or requests.
+    if (!editedRef.current && !recorded) return true;
+    if (!consentFormChanged(snapshot, savedRef.current?.choices)) return true;
     return enqueue(async () => {
       // Recheck inside the shared queue: a timer and Next can flush the same choice.
       if (!editedRef.current && !recorded) return true;

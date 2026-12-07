@@ -153,6 +153,85 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(html).toContain(leadRequestText("ru").sectionIdentity);
     expect(html).not.toContain("Документ ребёнка");
   });
+
+  it("clearly reflects a parent's reused passport from their own lead request without demanding re-upload", () => {
+    const reusedPassport = {
+      ...document("doc-mother-own", "passport-oksana.pdf"),
+      can_delete: false,
+      from_other_request: true,
+    };
+    const motherWithReused: LeadRequestRepresentative = {
+      ...mother,
+      identity_documents: [reusedPassport],
+    };
+    const fatherEmpty: LeadRequestRepresentative = {
+      ...mother,
+      id: "rep-2",
+      slot: "rep2",
+      mine: false,
+      first_name: "Oleg",
+      last_name: "Csip",
+      identity_documents: [],
+    };
+    const lead = {
+      ...request({ guardian: true, minor: true, representatives: [motherWithReused, fatherEmpty] }),
+      identity_documents: [],
+      progress: { missing_for_submit: ["id_document_upload"] },
+    } as LeadRequest;
+
+    const html = render(lead, "ru");
+    // Child card is required; mother card shows reused badge + confirmation + file; father card is optional.
+    expect(html).toContain('data-testid="lead-request-identity-status" data-identity-status="required"');
+    expect(html).toContain("Обязательно");
+    expect(html).toContain('data-testid="lead-request-own-document-status" data-identity-status="reused"');
+    expect(html).toContain("Уже загружен");
+    expect(html).toContain('data-testid="lead-request-rep1-identity-reused-note"');
+    expect(html).toContain(leadRequestText("ru").identityDocumentReusedHint);
+    expect(html).toContain("passport-oksana.pdf");
+    expect(html).toContain("Из вашей другой заявки");
+    expect(html).toContain("Загрузить другой файл");
+    // Accessible button label remains intact for existing E2E selectors.
+    expect(html).toContain('aria-label="Фото или скан документа, удостоверяющего личность: Выбрать файлы"');
+    expect(html).toContain('data-testid="lead-request-other-parent-document-status" data-identity-status="optional"');
+    expect(html).toContain("Необязательно сейчас");
+  });
+
+  it("shows third-person reused wording for the other parent's patient-record passport and own wording on an adult request", () => {
+    const patientRecordPassport = {
+      ...document("doc-father-patient", "pass-father.pdf"),
+      uploaded_by_me: false,
+      reviewed: true,
+      can_delete: false,
+      from_patient_record: true,
+    };
+    const fatherWithRecord: LeadRequestRepresentative = {
+      ...mother,
+      id: "rep-2",
+      slot: "rep2",
+      mine: false,
+      first_name: "Ben",
+      identity_documents: [patientRecordPassport],
+    };
+    const childHtml = render(request({ guardian: true, minor: true, representatives: [mother, fatherWithRecord] }), "de");
+    expect(childHtml).toContain('data-testid="lead-request-rep2-identity-reused-note"');
+    expect(childHtml).toContain(leadRequestText("de").identityDocumentReusedOtherHint);
+    expect(childHtml).toContain("Bereits bei GMED hinterlegt");
+
+    const adultWithReused = {
+      ...request({ guardian: false, minor: false }),
+      identity_documents: [{
+        ...document("doc-adult-reused", "pass-adult.pdf"),
+        can_delete: false,
+        from_other_request: true,
+      }],
+    } as LeadRequest;
+    const adultHtml = render(adultWithReused, "uk");
+    expect(adultHtml).toContain('data-testid="lead-request-identity-status" data-identity-status="reused"');
+    expect(adultHtml).toContain('data-testid="lead-request-identity-reused-note"');
+    expect(adultHtml).toContain(leadRequestText("uk").identityDocumentReusedHint);
+    expect(adultHtml).toContain("З вашої іншої заявки");
+    expect(adultHtml).toContain("Завантажити інший файл");
+  });
 });
 
 describe("a box that names another section", () => {

@@ -1306,6 +1306,13 @@ export function consentGiven(request: Pick<LeadRequest, "consents">, purpose: st
   return Boolean(request.consents[purpose]?.given_at);
 }
 
+/** Whether an identity document was reused from another request or an existing record. */
+export function isReusedIdentityDocument(
+  document: Pick<LeadRequestDocument, "from_other_request" | "from_patient_record" | "from_earlier_request">,
+): boolean {
+  return Boolean(document.from_other_request || document.from_patient_record || document.from_earlier_request);
+}
+
 /**
  * The request holds as many files as the cabinet may upload
  * (`max_documents`): medical documents, identity copies and the
@@ -1316,9 +1323,13 @@ export function uploadLimitReached(
   request: Pick<LeadRequest, "documents_used" | "documents" | "identity_documents" | "representation" | "max_documents">,
 ): boolean {
   if (typeof request.max_documents !== "number") return false;
-  const used = request.documents_used ?? (request.documents?.length ?? 0) + (request.identity_documents?.length ?? 0)
+  const used = request.documents_used ?? (request.documents?.length ?? 0)
+    + (request.identity_documents ?? []).filter((document) => !isReusedIdentityDocument(document)).length
     + (request.representation?.representatives ?? []).reduce(
-      (count, person) => count + (person.identity_documents?.length ?? 0) + (person.authority_documents?.length ?? 0),
+      (count, person) =>
+        count
+        + (person.identity_documents ?? []).filter((document) => !isReusedIdentityDocument(document)).length
+        + (person.authority_documents?.length ?? 0),
       0,
     );
   return used >= request.max_documents;

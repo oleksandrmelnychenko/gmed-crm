@@ -2999,15 +2999,222 @@ async fn replace_refused_identity_copies(
     Ok(Ok(()))
 }
 
+/// A valid, non-refused identity copy of an adult lead already uploaded by the
+/// same login on another open request (for example as a parent's own
+/// `representative_identity` on a minor child's request, or on another open
+/// adult lead of the same login). Referenced, never copied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReusedIdentityDocument {
+    pub document_id: Uuid,
+    pub file_name: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub mime_type: Option<String>,
+    pub uploaded_at: DateTime<Utc>,
+    pub uploaded_by: Option<Uuid>,
+    pub reviewed: bool,
+}
+
+/// Active, non-refused identity copies for an adult lead (`lead_id`) already
+/// uploaded under the same login (`leads.portal_user_id`) on another open
+/// request — either as a parent's `representative_identity` on a minor child's
+/// open request, or on another open adult request of the same login. Never
+/// returns anything for a minor lead or a lead without `portal_user_id`.
+pub(crate) async fn reused_own_identity_documents(
+    conn: &mut sqlx::PgConnection,
+    lead_id: Uuid,
+    on: NaiveDate,
+) -> Result<Vec<ReusedIdentityDocument>, sqlx::Error> {
+    let Some(lead) = sqlx::query(
+        r#"SELECT l.portal_user_id, l.date_of_birth,
+                  g.id_data_entered_at,
+                  COALESCE(g.id_document_unreadable, false) AS id_document_unreadable,
+                  g.id_valid_until
+           FROM leads l
+           LEFT JOIN lead_gwg_declarations g ON g.lead_id = l.id
+           WHERE l.id = $1"#,
+    )
+    .bind(lead_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(portal_user_id) = lead.try_get::<Option<Uuid>, _>("portal_user_id")? else {
+        return Ok(Vec::new());
+    };
+    let date_of_birth: Option<NaiveDate> = lead.try_get("date_of_birth")?;
+    if crate::routes::leads::is_minor_on(date_of_birth, on) {
+        return Ok(Vec::new());
+    }
+    let min_uploaded_at = lead_representatives::min_reused_upload_time(
+        lead.try_get("id_data_entered_at")?,
+        lead.try_get("id_document_unreadable")?,
+        lead.try_get("id_valid_until")?,
+        on,
+    );
+    let rows = sqlx::query(
+        r#"SELECT source.source_lead_id, source.source_rep_id, source.id,
+                  source.original_filename, source.auto_name, source.file_size,
+                  source.mime_type, source.uploaded_at, source.uploaded_by,
+                  source.reviewed
+           FROM (
+               -- 1. The parent's own representative_identity uploaded on a minor child's open request.
+               SELECT other.id AS source_lead_id, u.representative_id AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      u.created_at AS uploaded_at, u.uploaded_by,
+                      (u.reviewed_at IS NOT NULL OR d.signed_at IS NOT NULL
+                       OR (er.id_data_entered_at IS NOT NULL
+                           AND u.created_at <= er.id_data_entered_at)) AS reviewed
+               FROM lead_portal_access a
+               JOIN leads other ON other.id = a.lead_id
+               JOIN lead_portal_uploads u ON u.lead_id = a.lead_id
+                    AND u.representative_id = a.trusted_contact_id
+                    AND u.kind = 'representative_identity'
+                    AND u.withdrawn_at IS NULL
+               JOIN documents d ON d.id = u.document_id
+               LEFT JOIN lead_representatives er
+                    ON er.lead_id = u.lead_id AND er.contact_id = u.representative_id
+               WHERE a.lead_id <> $1
+                 AND a.user_id = $2
+                 AND a.kind = 'guardian'
+                 AND a.revoked_at IS NULL
+                 AND a.trusted_contact_id IS NOT NULL
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT (
+                     er.id_data_entered_at IS NOT NULL
+                     AND u.created_at <= er.id_data_entered_at
+                     AND (u.reviewed_at IS NULL OR u.reviewed_at <= er.id_data_entered_at)
+                     AND (COALESCE(er.id_document_unreadable, false)
+                          OR (er.id_valid_until IS NOT NULL AND er.id_valid_until < $3))
+                 )
+                 AND NOT (
+                     er.id_valid_until IS NOT NULL AND er.id_valid_until < $3
+                     AND (er.id_data_entered_at IS NULL OR u.created_at <= er.id_data_entered_at)
+                 )
+
+               UNION ALL
+
+               -- 2. Another open adult request of the same login (portal upload).
+               SELECT other.id AS source_lead_id, NULL::uuid AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      u.created_at AS uploaded_at, u.uploaded_by,
+                      (u.reviewed_at IS NOT NULL OR d.signed_at IS NOT NULL
+                       OR (g.id_data_entered_at IS NOT NULL
+                           AND u.created_at <= g.id_data_entered_at)) AS reviewed
+               FROM leads other
+               JOIN lead_portal_uploads u ON u.lead_id = other.id
+                    AND u.kind = 'identity'
+                    AND u.withdrawn_at IS NULL
+               JOIN documents d ON d.id = u.document_id
+               LEFT JOIN lead_gwg_declarations g ON g.lead_id = other.id
+               WHERE other.id <> $1
+                 AND other.portal_user_id = $2
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND NOT (other.date_of_birth IS NOT NULL
+                          AND other.date_of_birth > ($3::date - INTERVAL '18 years'))
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT (
+                     g.id_data_entered_at IS NOT NULL
+                     AND u.created_at <= g.id_data_entered_at
+                     AND (u.reviewed_at IS NULL OR u.reviewed_at <= g.id_data_entered_at)
+                     AND (COALESCE(g.id_document_unreadable, false)
+                          OR (g.id_valid_until IS NOT NULL AND g.id_valid_until < $3))
+                 )
+                 AND NOT (
+                     g.id_valid_until IS NOT NULL AND g.id_valid_until < $3
+                     AND (g.id_data_entered_at IS NULL OR u.created_at <= g.id_data_entered_at)
+                 )
+
+               UNION ALL
+
+               -- 3. Another open adult request of the same login (staff direct upload).
+               SELECT other.id AS source_lead_id, NULL::uuid AS source_rep_id,
+                      d.id, d.original_filename, d.auto_name, d.file_size, d.mime_type,
+                      d.created_at AS uploaded_at, NULL::uuid AS uploaded_by,
+                      (d.signed_at IS NOT NULL
+                       OR (g.id_data_entered_at IS NOT NULL
+                           AND d.created_at <= g.id_data_entered_at)) AS reviewed
+               FROM leads other
+               JOIN documents d ON d.lead_id = other.id
+               LEFT JOIN lead_gwg_declarations g ON g.lead_id = other.id
+               WHERE other.id <> $1
+                 AND other.portal_user_id = $2
+                 AND other.qualification_status NOT IN ('deleted', 'archived')
+                 AND other.converted_patient_id IS NULL
+                 AND COALESCE(other.failed_outcome_status, 'none') NOT IN ('delete_anonymized', 'archived')
+                 AND NOT (other.date_of_birth IS NOT NULL
+                          AND other.date_of_birth > ($3::date - INTERVAL '18 years'))
+                 AND (d.art = 'identity' OR d.compliance_kind = 'identity')
+                 AND d.status = 'active'
+                 AND d.file_deleted_at IS NULL
+                 AND NOT d.is_medical
+                 AND NOT EXISTS (SELECT 1 FROM lead_portal_uploads u WHERE u.document_id = d.id)
+                 AND NOT COALESCE(g.id_document_unreadable, false)
+                 AND (g.id_valid_until IS NULL OR g.id_valid_until >= $3)
+           ) source
+           WHERE ($4::timestamptz IS NULL OR source.uploaded_at > $4)
+           ORDER BY source.reviewed DESC, source.uploaded_at DESC, source.id"#,
+    )
+    .bind(lead_id)
+    .bind(portal_user_id)
+    .bind(on)
+    .bind(min_uploaded_at)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(first) = rows.first() else {
+        return Ok(Vec::new());
+    };
+    let winning_source = (
+        first.try_get::<Uuid, _>("source_lead_id")?,
+        first.try_get::<Option<Uuid>, _>("source_rep_id")?,
+    );
+    let mut selected: Vec<ReusedIdentityDocument> = rows
+        .iter()
+        .filter(|row| {
+            row.try_get::<Uuid, _>("source_lead_id").ok() == Some(winning_source.0)
+                && row
+                    .try_get::<Option<Uuid>, _>("source_rep_id")
+                    .ok()
+                    .flatten()
+                    == winning_source.1
+        })
+        .filter_map(|row| {
+            Some(ReusedIdentityDocument {
+                document_id: row.try_get("id").ok()?,
+                file_name: upload_file_name(row),
+                size_bytes: row.try_get::<Option<i64>, _>("file_size").ok().flatten(),
+                mime_type: row.try_get::<Option<String>, _>("mime_type").ok().flatten(),
+                uploaded_at: row.try_get::<DateTime<Utc>, _>("uploaded_at").ok()?,
+                uploaded_by: row.try_get::<Option<Uuid>, _>("uploaded_by").ok().flatten(),
+                reviewed: row.try_get::<bool, _>("reviewed").unwrap_or(false),
+            })
+        })
+        .collect();
+    selected.sort_by_key(|doc| (doc.uploaded_at, doc.document_id));
+    Ok(selected)
+}
+
 /// Whether the lead has an identity document uploaded through the cabinet.
 /// The copy of the patient record (a repeat request takes it over, owner
 /// decision 2026-11-13) counts while the card's document is valid: an
-/// expired document needs a new copy.
-async fn identity_document_uploaded<'e, E>(executor: E, lead_id: Uuid) -> Result<bool, sqlx::Error>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
-    sqlx::query_scalar(
+/// expired document needs a new copy. For an adult login, a valid copy already
+/// uploaded for themselves on another open request (e.g. a minor child's
+/// request) counts too.
+async fn identity_document_uploaded(
+    conn: &mut sqlx::PgConnection,
+    lead_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let today = crate::app_time::today();
+    let direct: bool = sqlx::query_scalar(
         r#"SELECT EXISTS (
                SELECT 1 FROM lead_portal_uploads u
                JOIN documents d ON d.id = u.document_id
@@ -3025,9 +3232,15 @@ where
            )"#,
     )
     .bind(lead_id)
-    .bind(crate::app_time::today())
-    .fetch_one(executor)
-    .await
+    .bind(today)
+    .fetch_one(&mut *conn)
+    .await?;
+    if direct {
+        return Ok(true);
+    }
+    Ok(!reused_own_identity_documents(conn, lead_id, today)
+        .await?
+        .is_empty())
 }
 
 /// The extra step of the cabinet for the login `caller` (or the staff view
@@ -3433,9 +3646,29 @@ pub(crate) async fn request_payload(
     // The files of a representative are listed with that person, never here;
     // the self-payer's proof of funds in the extra step.
     let documents = uploads_of(UploadKind::Medical);
-    let identity_documents = uploads_of(UploadKind::Identity);
+    let mut identity_documents = uploads_of(UploadKind::Identity);
     let funds_proof_documents = uploads_of(UploadKind::SelfFundsProof);
     let today = crate::app_time::today();
+    let identity_uploaded = {
+        let mut conn = state.db.acquire().await?;
+        if identity_documents.is_empty() {
+            for reused in reused_own_identity_documents(&mut conn, lead_id, today).await? {
+                identity_documents.push(json!({
+                    "id": reused.document_id,
+                    "file_name": reused.file_name,
+                    "size_bytes": reused.size_bytes,
+                    "mime_type": reused.mime_type,
+                    "uploaded_at": reused.uploaded_at,
+                    "uploaded_by_me": reused.uploaded_by == Some(user_id),
+                    "reviewed": reused.reviewed,
+                    "added_after_submit": false,
+                    "can_delete": false,
+                    "from_other_request": true,
+                }));
+            }
+        }
+        identity_document_uploaded(&mut conn, lead_id).await?
+    };
     // Who is asked for the payment route, and whose name the account holder
     // is pre-filled with: the lead's, or the paying parent's.
     let route_by = payment_route_by(
@@ -3494,7 +3727,7 @@ pub(crate) async fn request_payload(
             &data,
             payer.as_ref(),
             &identification,
-            identity_document_uploaded(&state.db, lead_id).await?,
+            identity_uploaded,
             lead_representatives::missing_for_submit(&representation, today),
             route_by,
             extra,
@@ -3530,7 +3763,12 @@ pub(crate) async fn request_payload(
     follow_up["identity_documents"] = json!(
         identity_documents
             .iter()
-            .filter(|document| identity_since.is_none_or(|since| uploaded_after(document, since)))
+            .filter(|document| {
+                identity_since.is_none_or(|since| {
+                    document.get("from_other_request") != Some(&json!(true))
+                        && uploaded_after(document, since)
+                })
+            })
             .cloned()
             .collect::<Vec<_>>()
     );
@@ -8122,7 +8360,7 @@ async fn submit_my_lead_request(
         Ok((identification, _)) => identification,
         Err(error) => return internal(error, "load identification"),
     };
-    let identity_uploaded = match identity_document_uploaded(&mut *tx, lead_id).await {
+    let identity_uploaded = match identity_document_uploaded(&mut tx, lead_id).await {
         Ok(uploaded) => uploaded,
         Err(error) => return internal(error, "load identity documents"),
     };
@@ -8791,7 +9029,7 @@ async fn get_lead_portal_intake(
             "reviewed": upload_taken_over(upload),
         })
     };
-    let identity_documents: Vec<Value> = identity_uploads
+    let mut identity_documents: Vec<Value> = identity_uploads
         .iter()
         .filter(|_| statements_visible)
         .map(staff_file)
@@ -8831,6 +9069,28 @@ async fn get_lead_portal_intake(
     } else {
         Vec::new()
     };
+    if statements_visible && identity_documents.is_empty() && staff_identity_documents.is_empty() {
+        let reused = match state.db.acquire().await {
+            Ok(mut conn) => {
+                reused_own_identity_documents(&mut conn, lead_id, crate::app_time::today()).await
+            }
+            Err(error) => Err(error),
+        };
+        match reused {
+            Ok(reused) => {
+                for doc in reused {
+                    identity_documents.push(json!({
+                        "id": doc.document_id,
+                        "file_name": doc.file_name,
+                        "uploaded_at": doc.uploaded_at,
+                        "reviewed": doc.reviewed,
+                        "from_other_request": true,
+                    }));
+                }
+            }
+            Err(error) => return internal(error, "load reused identity documents"),
+        }
+    }
     // Who acts for the lead, for the same roles as the statements; with it
     // where the invoice goes and how the payer will pay (sections 7 and 8),
     // and the answers of the extra step with the self-payer's proofs: whether

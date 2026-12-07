@@ -12017,3 +12017,347 @@ async fn a_wizard_contact_never_blocks_the_clients_trusted_person() {
         assert_eq!(names, ["Maria Kontakt"], "{relation}");
     }
 }
+
+/// Parent + child Lead Cabinet passport reuse:
+/// 1. Parent uploads passport on her own open lead -> child's request automatically
+///    surfaces it in `representation.representatives[mine=true].identity_documents`
+///    with `from_other_request: true`, `can_delete: false`, and satisfies `rep1_id_upload`.
+/// 2. Refused (`unreadable`) or expired copy on the source lead is never reused;
+///    a direct upload on the child's request supersedes the reused copy.
+/// 3. Reverse direction & sibling child: uploading as guardian on a child's lead
+///    reuses the passport on the parent's own open lead (`identity_documents`,
+///    satisfying `id_document_upload`) and on a second minor child's request.
+#[tokio::test]
+async fn parent_own_lead_passport_is_reused_on_child_request_and_vice_versa() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let pool = &app.suite.pool;
+    let pm = app.staff("patient_manager");
+
+    // Direction 1: parent uploads on own open lead -> reused on child's request.
+    let parent_email = format!("olga.reuse.{}@example.com", Uuid::new_v4().simple());
+    let (parent_lead, _parent_user, parent_auth) =
+        lead_with_login(&app, "Olga", &parent_email).await;
+    let child_contact = Uuid::new_v4();
+    let (status, created_child) = json_request(
+        router,
+        "POST",
+        "/api/v1/leads",
+        &pm,
+        Some(json!({
+            "first_name": "Lina",
+            "last_name": "Portal",
+            "date_of_birth": "2016-05-06",
+            "email": format!("lina.reuse.{}@example.com", Uuid::new_v4().simple()),
+            "trusted_contacts": [{
+                "id": child_contact,
+                "name": "Olga Portal",
+                "relation": "mother",
+                "email": parent_email,
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created_child}");
+    let child_lead: Uuid = created_child["id"].as_str().unwrap().parse().unwrap();
+
+    // Parent can list and load both her own lead and her child's lead.
+    let (status, list) = json_request(
+        router,
+        "GET",
+        "/api/v1/me/lead-requests",
+        &parent_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let listed = list["requests"].as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{list}");
+    assert!(
+        listed
+            .iter()
+            .any(|r| r["lead_id"] == json!(parent_lead) && r["access_kind"] == "self")
+    );
+    assert!(
+        listed
+            .iter()
+            .any(|r| r["lead_id"] == json!(child_lead) && r["access_kind"] == "guardian")
+    );
+
+    // Parent uploads her passport on her OWN lead request.
+    give_consent(router, parent_lead, &parent_auth, "lead_inquiry_processing").await;
+    let (status, uploaded) = upload_file(
+        router,
+        &format!("/api/v1/me/lead-requests/{parent_lead}/identity-document"),
+        &parent_auth,
+        "olga-passport.pdf",
+        "application/pdf",
+        PDF,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{uploaded}");
+    let parent_doc_id = uploaded["identity_documents"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Child's request automatically reuses parent's uploaded passport.
+    let (status, child_view) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{child_lead}"),
+        &parent_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_view}");
+    let me = child_view["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["mine"] == json!(true))
+        .expect("parent representative");
+    let reused_copy = &me["identity_documents"][0];
+    assert_eq!(reused_copy["id"], json!(parent_doc_id), "{me}");
+    assert_eq!(reused_copy["file_name"], "olga-passport.pdf", "{me}");
+    assert_eq!(reused_copy["from_other_request"], json!(true), "{me}");
+    assert_eq!(reused_copy["can_delete"], json!(false), "{me}");
+    assert_eq!(reused_copy["uploaded_by_me"], json!(true), "{me}");
+    assert_eq!(reused_copy["reviewed"], json!(false), "{me}");
+    assert!(
+        !child_view["progress"]["missing_for_submit"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rep1_id_upload")),
+        "{child_view}"
+    );
+
+    // Staff intake on child's lead sees the reused copy too.
+    let (status, child_intake) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/leads/{child_lead}/portal-intake"),
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_intake}");
+    let staff_me = child_intake["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == json!(child_contact))
+        .expect("staff parent");
+    assert_eq!(
+        staff_me["identity_documents"][0]["id"],
+        json!(parent_doc_id),
+        "{staff_me}"
+    );
+    assert_eq!(
+        staff_me["identity_documents"][0]["from_other_request"],
+        json!(true),
+        "{staff_me}"
+    );
+
+    // If staff marks the source copy unreadable on the parent's own lead, the
+    // child's request must not keep reusing the refused copy.
+    sqlx::query(
+        r#"INSERT INTO lead_gwg_declarations (lead_id, id_document_unreadable, id_data_entered_at)
+           VALUES ($1, true, now() + interval '1 minute')
+           ON CONFLICT (lead_id) DO UPDATE
+           SET id_document_unreadable = true, id_data_entered_at = now() + interval '1 minute'"#,
+    )
+    .bind(parent_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, child_after_refusal) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{child_lead}"),
+        &parent_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_after_refusal}");
+    let me_after = child_after_refusal["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["mine"] == json!(true))
+        .unwrap();
+    assert_eq!(me_after["identity_documents"], json!([]), "{me_after}");
+
+    // Clear refusal and verify a direct upload on the child's lead supersedes reuse.
+    sqlx::query(
+        "UPDATE lead_gwg_declarations SET id_document_unreadable = false, id_data_entered_at = NULL WHERE lead_id = $1",
+    )
+    .bind(parent_lead)
+    .execute(pool)
+    .await
+    .unwrap();
+    give_consent(router, child_lead, &parent_auth, "lead_inquiry_processing").await;
+    let (status, direct_child) = upload_file(
+        router,
+        &format!(
+            "/api/v1/me/lead-requests/{child_lead}/representatives/{child_contact}/identity-document"
+        ),
+        &parent_auth,
+        "olga-direct.png",
+        "image/png",
+        PNG,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{direct_child}");
+    let me_direct = direct_child["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["mine"] == json!(true))
+        .unwrap();
+    assert_eq!(
+        me_direct["identity_documents"].as_array().unwrap().len(),
+        1,
+        "{me_direct}"
+    );
+    assert_eq!(
+        me_direct["identity_documents"][0]["file_name"],
+        "olga-direct.png"
+    );
+    assert_eq!(
+        me_direct["identity_documents"][0]["can_delete"],
+        json!(true)
+    );
+    assert!(
+        me_direct["identity_documents"][0]
+            .get("from_other_request")
+            .is_none()
+    );
+
+    // Direction 2 (reverse) & Direction 3 (sibling): parent uploads on Child A first,
+    // and both her own open lead AND Child B reuse that passport.
+    let parent2_email = format!("ira.reuse.{}@example.com", Uuid::new_v4().simple());
+    let (parent2_lead, _parent2_user, parent2_auth) =
+        lead_with_login(&app, "Ira", &parent2_email).await;
+    let mut children = Vec::new();
+    for name in ["Tim", "Eva"] {
+        let cid = Uuid::new_v4();
+        let (status, created) = json_request(
+            router,
+            "POST",
+            "/api/v1/leads",
+            &pm,
+            Some(json!({
+                "first_name": name,
+                "last_name": "Portal",
+                "date_of_birth": "2017-06-07",
+                "email": format!(
+                    "{}.reuse.{}@example.com",
+                    name.to_lowercase(),
+                    Uuid::new_v4().simple()
+                ),
+                "trusted_contacts": [{
+                    "id": cid,
+                    "name": "Ira Portal",
+                    "relation": "mother",
+                    "email": parent2_email,
+                }]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        children.push((
+            created["id"].as_str().unwrap().parse::<Uuid>().unwrap(),
+            cid,
+        ));
+    }
+    let (child_a, contact_a) = children[0];
+    let (child_b, _contact_b) = children[1];
+    give_consent(router, child_a, &parent2_auth, "lead_inquiry_processing").await;
+    let (status, child_a_upload) = upload_file(
+        router,
+        &format!(
+            "/api/v1/me/lead-requests/{child_a}/representatives/{contact_a}/identity-document"
+        ),
+        &parent2_auth,
+        "ira-passport.pdf",
+        "application/pdf",
+        PDF,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{child_a_upload}");
+    let ira_doc_id = child_a_upload["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["mine"] == json!(true))
+        .unwrap()["identity_documents"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Parent's own lead reuses the passport uploaded on Child A and clears id_document_upload.
+    let (status, own_view) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{parent2_lead}"),
+        &parent2_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own_view}");
+    assert_eq!(
+        own_view["identity_documents"][0]["id"],
+        json!(ira_doc_id),
+        "{own_view}"
+    );
+    assert_eq!(
+        own_view["identity_documents"][0]["from_other_request"],
+        json!(true),
+        "{own_view}"
+    );
+    assert_eq!(
+        own_view["identity_documents"][0]["can_delete"],
+        json!(false),
+        "{own_view}"
+    );
+    assert!(
+        !own_view["progress"]["missing_for_submit"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("id_document_upload")),
+        "{own_view}"
+    );
+
+    // Sibling Child B also reuses the passport uploaded on Child A.
+    let (status, child_b_view) = json_request(
+        router,
+        "GET",
+        &format!("/api/v1/me/lead-requests/{child_b}"),
+        &parent2_auth,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{child_b_view}");
+    let me_b = child_b_view["representation"]["representatives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["mine"] == json!(true))
+        .unwrap();
+    assert_eq!(
+        me_b["identity_documents"][0]["id"],
+        json!(ira_doc_id),
+        "{me_b}"
+    );
+    assert_eq!(
+        me_b["identity_documents"][0]["from_other_request"],
+        json!(true),
+        "{me_b}"
+    );
+    assert_eq!(
+        me_b["identity_documents"][0]["can_delete"],
+        json!(false),
+        "{me_b}"
+    );
+}

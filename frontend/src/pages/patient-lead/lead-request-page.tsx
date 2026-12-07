@@ -1,5 +1,6 @@
 import { portalTabTone } from "@/components/ui/portal-tab-style";
 import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
+import { LeadRequestSwitcher, flushAndSwitchRequest } from "./lead-request-switcher";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Check,
@@ -130,9 +131,13 @@ export function LeadRequestPage({
   saveRef?: RefObject<(() => Promise<boolean>) | null>;
 } = {}) {
   const staffMode = Boolean(staffLeadId);
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const linkedChild = location.state?.childQuestionnaireId;
+  const addressLead = embedded ? null : searchParams.get("lead");
+  const addressLeadRef = useRef(addressLead);
+  addressLeadRef.current = addressLead;
+  const seenAddressLead = useRef(addressLead);
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
   const { user, refreshUser, logout } = useAuth();
@@ -162,7 +167,9 @@ export function LeadRequestPage({
   const [guardianAccessEndedNeutral, setGuardianAccessEndedNeutral] = useState(false);
   // GMED archived the request (QA 2026-11-30, A-18/B-2): a closed state, not the patient portal.
   const [requestArchived, setRequestArchived] = useState(false);
-  const [selected, setSelected] = useState<string | null>(() => (embedded ? staffLeadId : new URLSearchParams(window.location.search).get("lead")));
+  const [selected, setSelected] = useState<string | null>(() => (embedded ? staffLeadId : addressLead));
+  const [switchingToId, setSwitchingToId] = useState<string | null>(null);
+  const switchRequestToken = useRef(0);
   const [error, setError] = useState("");
   // Switching requests must not replace a queue whose uploads are still running.
   const [sessions] = useState(() => new Map<string, { enqueue: RequestQueue; flushers: Set<AutosaveFlush>; saved: () => void }>());
@@ -230,6 +237,35 @@ export function LeadRequestPage({
       leaving.current = false;
     }
   }, [sessions]);
+  // Switching between family requests (parent ↔ child) always succeeds: valid
+  // edits are flushed first, but an incomplete, held, or rejected field on one
+  // request must never trap the user from opening another person's request.
+  const switchRequest = useCallback(async (fromLeadId: string, toLeadId: string) => {
+    if (fromLeadId === toLeadId) return;
+    const token = ++switchRequestToken.current;
+    setSwitchingToId(toLeadId);
+    try {
+      await flushAndSwitchRequest({
+        fromLeadId,
+        toLeadId,
+        flushers: sessions.get(fromLeadId)?.flushers ?? [],
+        isCurrent: () => switchRequestToken.current === token,
+        onSwitch: (targetLeadId) => {
+          setSaveBlocked(false);
+          setSelected(targetLeadId);
+          if (embedded) return;
+          seenAddressLead.current = targetLeadId;
+          setSearchParams((current) => {
+            const params = new URLSearchParams(current);
+            params.set("lead", targetLeadId);
+            return params;
+          }, { replace: true });
+        },
+      });
+    } finally {
+      if (switchRequestToken.current === token) setSwitchingToId(null);
+    }
+  }, [embedded, sessions, setSearchParams]);
   // The wizard's dialog saves every open entry before it closes (owner 2026-10-29).
   useEffect(() => {
     if (!saveRef) return;
@@ -288,11 +324,13 @@ export function LeadRequestPage({
       // An older server names no reason and ended the access only when the child came of age.
       setGuardianAccessEndedNeutral(endedReason !== null && endedReason !== "came_of_age");
       setRequests(loaded);
-      setSelected((current) =>
-        current && loaded.some((request) => request.lead_id === current)
-          ? current
-          : (loaded.find((item) => item.access_kind === "guardian" && item.minor && !item.submitted_at) ?? loaded[0])?.lead_id ?? null,
-      );
+      const preferredLead = addressLeadRef.current;
+      setSelected((current) => {
+        const candidate = current ?? preferredLead;
+        return candidate && loaded.some((request) => request.lead_id === candidate)
+          ? candidate
+          : (loaded.find((item) => item.access_kind === "guardian" && item.minor && !item.submitted_at) ?? loaded[0])?.lead_id ?? null;
+      });
       // No request (left): staff may just have taken it over as a patient
       // record. The account then reaches the patient portal, which `/me`
       // says; the app switches to it on its own (H6, 2026-10-20).
@@ -306,6 +344,16 @@ export function LeadRequestPage({
   useEffect(() => {
     void load();
   }, [load, leadMode]);
+  // Keep selection in sync when `?lead=` changes via link navigation or browser history.
+  useEffect(() => {
+    if (embedded || !requests) return;
+    if (seenAddressLead.current === addressLead) return;
+    seenAddressLead.current = addressLead;
+    if (addressLead && requests.some((item) => item.lead_id === addressLead)) {
+      setSaveBlocked(false);
+      setSelected(addressLead);
+    }
+  }, [addressLead, embedded, requests]);
   // A request is gone for this login behind its back (owner request
   // 2026-10-26): the retention sweep deleted it, or the parents' access ended
   // on the 18th birthday. The event reaches only the logins that lost it; the
@@ -452,33 +500,13 @@ export function LeadRequestPage({
           )}
         </div>
       ) : null}
-      {requests.length > 1 ? (
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label={text.requestFor}>
-          {requests.map((item) => (
-            <button
-              key={item.lead_id}
-              type="button"
-              role="tab"
-              aria-selected={item.lead_id === request.lead_id}
-              className={cn(
-                "rounded-full border px-3 py-1.5 text-sm",
-                portalTabTone(item.lead_id === request.lead_id),
-              )}
-              onClick={() => { void switchAfterSave(request.lead_id, () => {
-                setSelected(item.lead_id);
-                if (embedded) return;
-                setSearchParams((current) => {
-                  const params = new URLSearchParams(current);
-                  params.set("lead", item.lead_id);
-                  return params;
-                }, { replace: true });
-              }); }}
-            >
-              {[item.personal_data.first_name, item.personal_data.last_name].filter(Boolean).join(" ")}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <LeadRequestSwitcher
+        requests={requests}
+        selectedLeadId={request.lead_id}
+        switchingToId={switchingToId}
+        text={text}
+        onSelect={(nextLeadId) => { void switchRequest(request.lead_id, nextLeadId); }}
+      />
       {saveBlocked ? <div role="alert" data-testid="lead-request-save-blocked"><Banner tone="error">{text.saveBeforeLeaving}</Banner></div> : null}
       <AutosaveFlushContext.Provider value={session.flushers}>
         <AutosaveSavedContext.Provider value={session.saved}>

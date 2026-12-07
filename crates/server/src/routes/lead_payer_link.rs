@@ -2295,11 +2295,14 @@ struct DocumentItem {
     /// page names it as such and offers no reading of an ID for it (QA
     /// 2026-11-10).
     register_extract: bool,
+    from_patient_record: bool,
+    from_earlier_request: bool,
+    from_other_request: bool,
 }
 
 impl DocumentItem {
     fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "id": self.id,
             "file_name": self.file_name,
             "size_bytes": self.size_bytes,
@@ -2308,7 +2311,17 @@ impl DocumentItem {
             "reviewed": self.reviewed,
             "can_delete": self.can_delete,
             "register_extract": self.register_extract,
-        })
+        });
+        if self.from_patient_record {
+            value["from_patient_record"] = json!(true);
+        }
+        if self.from_earlier_request {
+            value["from_earlier_request"] = json!(true);
+        }
+        if self.from_other_request {
+            value["from_other_request"] = json!(true);
+        }
+        value
     }
 }
 
@@ -2380,6 +2393,9 @@ fn questionnaire(
         reviewed: upload.reviewed,
         can_delete: may_delete(&upload.access_kind, upload.uploaded_by, upload.locked),
         register_extract: upload.register_extract,
+        from_patient_record: false,
+        from_earlier_request: false,
+        from_other_request: false,
     };
     let identity_documents: Vec<DocumentItem> = match parent {
         // The parent's identity document is the representative's copy.
@@ -2400,6 +2416,9 @@ fn questionnaire(
                 reviewed: upload.reviewed,
                 can_delete: may_delete("guardian", upload.uploaded_by, upload.locked),
                 register_extract: false,
+                from_patient_record: upload.from_patient_record,
+                from_earlier_request: upload.from_earlier_request,
+                from_other_request: upload.from_other_request,
             })
             .collect(),
         None => context
