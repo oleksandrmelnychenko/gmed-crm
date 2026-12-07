@@ -122,10 +122,12 @@ async fn list_visit_drafts(
         r#"SELECT draft.id, draft.provider_id, provider.name AS provider_name,
                   draft.doctor_id, doctor.name AS doctor_name, draft.title, draft.date,
                   draft.end_date, draft.time_start, draft.time_end, draft.interpreter_needed, draft.interpreter_id,
+                  interpreter.name AS interpreter_name,
                   draft.patient_plan_text, draft.patient_preparation_note
            FROM order_visit_drafts draft
            JOIN providers provider ON provider.id = draft.provider_id
            LEFT JOIN provider_doctors doctor ON doctor.id = draft.doctor_id
+           LEFT JOIN users interpreter ON interpreter.id = draft.interpreter_id
            WHERE draft.order_id = $1
            ORDER BY draft.position, draft.date, draft.time_start"#,
     )
@@ -160,6 +162,7 @@ async fn list_visit_drafts(
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
                 "interpreter_needed": row.try_get::<bool, _>("interpreter_needed").unwrap_or(false),
                 "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default(),
+                "interpreter_name": row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default(),
                 "patient_plan_text": row.try_get::<Option<String>, _>("patient_plan_text").unwrap_or_default(),
                 "patient_preparation_note": row.try_get::<Option<String>, _>("patient_preparation_note").unwrap_or_default(),
             })

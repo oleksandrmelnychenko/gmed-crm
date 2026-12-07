@@ -4275,7 +4275,6 @@ async fn update_patient(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let id_issued_on_supplied = body.id_issued_on.is_some();
     let id_issued_on: Option<chrono::NaiveDate> = match body.id_issued_on.as_deref() {
         Some(value) => {
             let trimmed = value.trim();
@@ -4295,7 +4294,23 @@ async fn update_patient(
         }
         None => current.try_get("id_issued_on").unwrap_or_default(),
     };
-    if id_issued_on_supplied
+    // The three dates are checked together whenever one of them changes: a new
+    // expiry or birth date has to fit the stored date of issue too. Stored
+    // dates nobody touched are not judged again, so an older record stays
+    // editable.
+    let identity_dates_changed = id_issued_on
+        != current
+            .try_get::<Option<chrono::NaiveDate>, _>("id_issued_on")
+            .unwrap_or_default()
+        || passport_expiry
+            != current
+                .try_get::<Option<chrono::NaiveDate>, _>("passport_expiry")
+                .unwrap_or_default()
+        || Some(birth_date)
+            != current
+                .try_get::<Option<chrono::NaiveDate>, _>("birth_date")
+                .unwrap_or_default();
+    if identity_dates_changed
         && let Err(field_error) = crate::services::identity_document::check_dates(
             id_issued_on,
             passport_expiry,

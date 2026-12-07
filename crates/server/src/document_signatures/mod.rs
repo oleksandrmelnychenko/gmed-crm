@@ -449,17 +449,19 @@ pub(crate) async fn signature_details_check(
     row: &PgRow,
 ) -> Result<(), Response> {
     use crate::routes::lead_representatives as representatives;
+    let bindings = row
+        .try_get::<Option<Value>, _>("generated_bindings")
+        .ok()
+        .flatten();
     let details = representatives::SignatureDetails::of_document(
         template_of(row).as_deref(),
         &row.get::<String, _>("art"),
-        row.try_get::<Option<Value>, _>("generated_bindings")
-            .ok()
-            .flatten()
-            .as_ref(),
+        bindings.as_ref(),
     );
     let missing = representatives::signature_details_missing(
         conn,
         details,
+        bindings.as_ref(),
         row.get("lead_id"),
         row.get("patient_id"),
         row.get("order_id"),

@@ -801,3 +801,163 @@ async fn ceo_can_self_assign_as_interpreter_with_auto_accept_and_report_flow() {
     .await;
     assert_eq!(status, StatusCode::OK, "{approved}");
 }
+
+#[tokio::test]
+async fn a_planner_keeps_the_ceo_on_visits_the_ceo_already_holds() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let ceo_id = seed_user(&fx.pool, &fx.tag, "ceo").await;
+    let ceo_bearer = bearer(ceo_id, "ceo");
+    let held = seed_visit(&fx, fx.order_id, "medical", day(3), "09:00", "10:00").await;
+    let free = seed_visit(&fx, fx.order_id, "medical", day(3), "11:00", "12:00").await;
+    let (status, body) = assign_batch(&fx, &ceo_bearer, Some(ceo_id), &[held]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The day sheet sends the booked interpreter again: the planner's save
+    // of a day the CEO is booked on passes and changes nothing.
+    let (status, body) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[held]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(interpreter_of(&fx, held).await, Some(ceo_id));
+    let response: Option<String> =
+        sqlx::query_scalar("SELECT interpreter_response FROM appointments WHERE id = $1")
+            .bind(held)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(response.as_deref(), Some("accepted"));
+
+    // A visit the CEO does not hold is still the CEO's to take: refused by
+    // name, and the whole save changes nothing.
+    let (status, body) = assign_batch(&fx, &fx.pm, Some(ceo_id), &[held, free]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["failures"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["failures"][0]["code"], "ceo_interpreter_self_only");
+    assert_eq!(body["failures"][0]["appointment_id"], json!(free));
+    assert_eq!(interpreter_of(&fx, free).await, None);
+
+    // The single-visit endpoint follows the same rule.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{held}/assign-interpreter"),
+        &fx.pm,
+        Some(json!({ "interpreter_id": ceo_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{free}/assign-interpreter"),
+        &fx.pm,
+        Some(json!({ "interpreter_id": ceo_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "ceo_interpreter_self_only");
+    assert_eq!(interpreter_of(&fx, free).await, None);
+}
+
+#[tokio::test]
+async fn approval_needs_the_hours_the_reviewer_saw_and_a_reversed_report_is_filed_anew() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let teamlead_id = seed_user(&fx.pool, &fx.tag, "teamlead_interpreter").await;
+    let teamlead = bearer(teamlead_id, "teamlead_interpreter");
+    let visit = seed_visit(&fx, fx.order_id, "medical", day(-1), "09:00", "10:00").await;
+    let (status, body) = assign_batch(&fx, &fx.pm, Some(teamlead_id), &[visit]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query("UPDATE appointments SET interpreter_response = 'accepted' WHERE id = $1")
+        .bind(visit)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let report_path = format!("/api/v1/appointments/{visit}/report");
+    let approve_path = format!("/api/v1/appointments/{visit}/report/approve");
+
+    let (status, report) = json_request(
+        &fx.app,
+        "POST",
+        &report_path,
+        &teamlead,
+        Some(json!({ "hours": 1.0, "report_text": "Synthetic first report" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{report}");
+    let first_id = report["id"].as_str().unwrap().to_string();
+
+    // The interpreter corrects the hours while the reviewer still looks at
+    // the first ones: the approval of hours nobody saw is refused.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &report_path,
+        &teamlead,
+        Some(json!({ "hours": 2.5, "report_text": "Synthetic corrected report" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, stale) = json_request(
+        &fx.app,
+        "POST",
+        &approve_path,
+        &fx.pm,
+        Some(json!({ "expected_hours": 1.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["code"], "interpreter_report_changed");
+    assert_eq!(stale["hours"], "2.5");
+    let pending: String =
+        sqlx::query_scalar("SELECT approval_status FROM interpreter_reports WHERE id = $1::uuid")
+            .bind(&first_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(pending, "pending");
+    let (status, approved) = json_request(
+        &fx.app,
+        "POST",
+        &approve_path,
+        &fx.pm,
+        Some(json!({ "expected_hours": 2.5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+
+    // The billing of the approved report is reversed: it no longer counts
+    // as the visit's report, so the interpreter files a new one.
+    sqlx::query(
+        r#"UPDATE interpreter_reports
+           SET billing_reversed_at = now(),
+               billing_reversed_by = $2,
+               billing_reversal_reason = 'Synthetic reversal'
+           WHERE id = $1::uuid"#,
+    )
+    .bind(&first_id)
+    .bind(fx.pm_id)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let (status, second) = json_request(
+        &fx.app,
+        "POST",
+        &report_path,
+        &teamlead,
+        Some(json!({ "hours": 1.5, "report_text": "Synthetic report after the reversal" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_ne!(second["id"], first_id);
+    let (kept_hours, kept_status): (rust_decimal::Decimal, String) = sqlx::query_as(
+        "SELECT hours, approval_status FROM interpreter_reports WHERE id = $1::uuid",
+    )
+    .bind(&first_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept_hours, rust_decimal::Decimal::new(25, 1));
+    assert_eq!(kept_status, "approved");
+}

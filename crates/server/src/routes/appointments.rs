@@ -410,20 +410,38 @@ struct RejectReport {
 #[derive(Deserialize, Default)]
 struct ApproveReport {
     notes: Option<String>,
+    /// The hours the reviewer saw. The interpreter may change a pending
+    /// report, so an approval of other hours is refused instead of billed.
+    expected_hours: Option<f64>,
+}
+
+fn parse_approve_report(body: &[u8]) -> Result<ApproveReport, axum::response::Response> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ApproveReport::default());
+    }
+    serde_json::from_slice(body)
+        .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid approval body"))
 }
 
 /// The reviewer's note of an approval. The body is optional (an empty body,
 /// even with a JSON content type, means no note); a blank note is none.
 fn approve_report_note(body: &[u8]) -> Result<Option<String>, axum::response::Response> {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(None);
-    }
-    let parsed: ApproveReport = serde_json::from_slice(body)
-        .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid approval body"))?;
-    Ok(parsed
+    Ok(parse_approve_report(body)?
         .notes
         .map(|note| note.trim().to_string())
         .filter(|note| !note.is_empty()))
+}
+
+/// The hours the reviewer saw when approving, if the client sent them.
+fn approve_report_expected_hours(
+    body: &[u8],
+) -> Result<Option<rust_decimal::Decimal>, axum::response::Response> {
+    match parse_approve_report(body)?.expected_hours {
+        None => Ok(None),
+        Some(value) => rust_decimal::Decimal::try_from(value)
+            .map(Some)
+            .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid expected_hours")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -4233,6 +4251,9 @@ async fn reverse_billed_reports_in_tx(
 }
 
 const INTERPRETER_REPORT_SELF_REVIEW_CODE: &str = "interpreter_report_self_review";
+
+/// Error code of an approval whose reviewer saw other hours than the stored ones.
+const INTERPRETER_REPORT_CHANGED_CODE: &str = "interpreter_report_changed";
 
 /// Error code of a report returned for revision without saying why.
 const INTERPRETER_REPORT_REJECTION_REASON_REQUIRED_CODE: &str =
@@ -9042,15 +9063,22 @@ async fn assign_interpreter(
         Err(resp) => return resp,
     }
 
+    // A CEO somebody else sends is accepted only where the CEO already holds
+    // the visit (checked below, on the locked row).
+    let mut kept_ceo_interpreter = false;
     if let Some(target_interpreter_id) = body.interpreter_id {
         match load_active_interpreter_role(&state, &auth, target_interpreter_id).await {
             Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Interpreter must be an active interpreter or teamlead interpreter",
-                );
-            }
+            Ok(None) => match is_active_ceo(&state, target_interpreter_id).await {
+                Ok(true) => kept_ceo_interpreter = true,
+                Ok(false) => {
+                    return err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Interpreter must be an active interpreter or teamlead interpreter",
+                    );
+                }
+                Err(resp) => return resp,
+            },
             Err(resp) => return resp,
         }
     }
@@ -9113,6 +9141,13 @@ async fn assign_interpreter(
     let previous_response: Option<String> = appointment_ctx
         .try_get("interpreter_response")
         .unwrap_or_default();
+    if kept_ceo_interpreter && previous_interpreter_id != body.interpreter_id {
+        return err_with_details(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            CEO_INTERPRETER_SELF_ONLY_MESSAGE,
+            serde_json::json!({ "code": CEO_INTERPRETER_SELF_ONLY_CODE }),
+        );
+    }
 
     if previous_interpreter_id.is_some() && previous_interpreter_id != body.interpreter_id {
         match sqlx::query_scalar::<_, bool>(
@@ -10611,11 +10646,17 @@ async fn submit_report(
         return resp;
     }
 
+    // The same rows as `uniq_interpreter_report_active_per_appointment`: a
+    // report whose billing was reversed is no longer active, so a corrected
+    // report can follow it.
     let existing_active = match sqlx::query(
-        r#"SELECT id, interpreter_id, approval_status
+        r#"SELECT id, interpreter_id, approval_status, hours, report_text
            FROM interpreter_reports
            WHERE appointment_id = $1
              AND approval_status IN ('pending', 'approved')
+             AND billing_reversed_at IS NULL
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1
            FOR UPDATE"#,
     )
     .bind(apt_id)
@@ -10639,6 +10680,9 @@ async fn submit_report(
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
         };
         let existing_status: String = existing_row.try_get("approval_status").unwrap_or_default();
+        let previous_hours: Option<rust_decimal::Decimal> = existing_row.try_get("hours").ok();
+        let previous_text: Option<String> = existing_row.try_get("report_text").unwrap_or_default();
+        let report_text_changed = previous_text.as_deref() != body.report_text.as_deref();
 
         if existing_status != "pending" || existing_interpreter_id != auth.user_id {
             return err(
@@ -10682,10 +10726,14 @@ async fn submit_report(
             Some(auth.user_id),
             "appointment",
             Some(apt_id),
+            // The row is changed in place, so the event keeps what it held
+            // before: the hours, and whether the text changed (never the text).
             serde_json::json!({
                 "report_id": existing_id,
                 "status": "pending",
                 "hours": hours.to_string(),
+                "previous_hours": previous_hours.map(|value| value.to_string()),
+                "report_text_changed": report_text_changed,
             }),
         ));
         crate::realtime::publish_appointment_event(
@@ -13095,6 +13143,10 @@ async fn approve_report(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    let expected_hours = match approve_report_expected_hours(&body) {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
     let in_scope = if auth.role == Role::PatientManager {
         can_change_appointment(&state, &auth, apt_id, None, None, None).await
     } else {
@@ -13146,8 +13198,8 @@ async fn approve_report(
     ) {
         return resp;
     }
-    let report_id = match sqlx::query_as::<_, (Uuid, Uuid)>(
-        r#"SELECT id, interpreter_id
+    let report_id = match sqlx::query_as::<_, (Uuid, Uuid, rust_decimal::Decimal)>(
+        r#"SELECT id, interpreter_id, hours
            FROM interpreter_reports
            WHERE appointment_id = $1
              AND approval_status = 'pending'
@@ -13159,9 +13211,23 @@ async fn approve_report(
     .fetch_optional(&mut *tx)
     .await
     {
-        Ok(Some((report_id, interpreter_id))) => {
+        Ok(Some((report_id, interpreter_id, hours))) => {
             if let Err(resp) = ensure_not_own_report(apt_id, report_id, interpreter_id, &auth) {
                 return resp;
+            }
+            // The interpreter changed the pending report after the reviewer
+            // opened it: the reviewer decides on the hours on the screen.
+            if expected_hours.is_some_and(|expected| expected != hours) {
+                return err_with_details(
+                    StatusCode::CONFLICT,
+                    "The report was changed after it was opened; check the hours again",
+                    serde_json::json!({
+                        "code": INTERPRETER_REPORT_CHANGED_CODE,
+                        "appointment_id": apt_id,
+                        "report_id": report_id,
+                        "hours": hours.normalize().to_string(),
+                    }),
+                );
             }
             report_id
         }
@@ -14920,6 +14986,23 @@ async fn load_active_interpreter_role(
         }
         _ => Ok(None),
     }
+}
+
+/// Error code of a booking that would put a CEO on a visit the CEO does not
+/// hold yet, sent by somebody else.
+pub(super) const CEO_INTERPRETER_SELF_ONLY_CODE: &str = "ceo_interpreter_self_only";
+pub(super) const CEO_INTERPRETER_SELF_ONLY_MESSAGE: &str =
+    "Only the CEO can book themselves as interpreter";
+
+/// Whether `user_id` is an active CEO. Nobody else books a CEO as interpreter
+/// (owner decision 2026-12-04), but the visits and drafts the CEO already
+/// holds come back in the planners' requests: those keep the booking, which
+/// the caller checks.
+pub(super) async fn is_active_ceo(
+    state: &AppState,
+    user_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    Ok(load_active_user_role(state, user_id).await?.as_deref() == Some("ceo"))
 }
 
 /// Whether a role can own (curate) an appointment. The owner must be able to

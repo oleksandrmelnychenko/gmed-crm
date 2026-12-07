@@ -1042,9 +1042,28 @@ export type SavedVisitDraft = {
   time_end: string;
   interpreter_needed: boolean;
   interpreter_id: string | null;
+  /** The name of `interpreter_id`, also of one the viewer's own list leaves out. */
+  interpreter_name?: string | null;
   patient_plan_text?: string | null;
   patient_preparation_note?: string | null;
 };
+
+/**
+ * The interpreters the saved draft names, by id. A planner's list leaves out
+ * a CEO who laid themselves into the draft; the draft keeps that booking, so
+ * the grid still has to show whose it is.
+ */
+export function savedDraftInterpreterNames(
+  saved: readonly SavedVisitDraft[],
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const item of saved) {
+    if (item.interpreter_id && item.interpreter_name) {
+      names[item.interpreter_id] = item.interpreter_name;
+    }
+  }
+  return names;
+}
 
 /** The saved draft back on the grid; a line whose times cannot be read is left out. */
 export function draftsFromSaved(saved: readonly SavedVisitDraft[]): DraftVisit[] {

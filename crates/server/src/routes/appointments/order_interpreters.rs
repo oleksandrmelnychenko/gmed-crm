@@ -191,15 +191,23 @@ pub(super) async fn assign_order_interpreter(
         );
     }
 
+    // The day sheet sends the interpreter already booked on the day. When
+    // that is a CEO and somebody else sends it, only the visits the CEO
+    // already holds pass (checked below, on the locked rows).
+    let mut kept_ceo_interpreter = false;
     if let Some(interpreter_id) = body.interpreter_id {
         match load_active_interpreter_role(&state, &auth, interpreter_id).await {
             Ok(Some(_)) => {}
-            Ok(None) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Interpreter must be an active interpreter or teamlead interpreter",
-                );
-            }
+            Ok(None) => match super::is_active_ceo(&state, interpreter_id).await {
+                Ok(true) => kept_ceo_interpreter = true,
+                Ok(false) => {
+                    return err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Interpreter must be an active interpreter or teamlead interpreter",
+                    );
+                }
+                Err(resp) => return resp,
+            },
             Err(resp) => return resp,
         }
     }
@@ -320,6 +328,44 @@ pub(super) async fn assign_order_interpreter(
                 "appointment_closed",
                 "Interpreter cannot be assigned to a completed or cancelled appointment",
             ));
+        }
+    }
+    if kept_ceo_interpreter {
+        // Nobody but the CEO books the CEO. As the refusal of an interpreter
+        // who cannot be booked, this one comes before the others, and it
+        // says nothing about visits outside the caller's reach: only the
+        // visits the caller may plan are named, and a save that touches any
+        // other visit is refused the same way whoever holds it.
+        let out_of_reach: HashSet<Uuid> = forbidden
+            .iter()
+            .chain(
+                failures
+                    .iter()
+                    .filter(|entry| entry["code"] == "not_in_order"),
+            )
+            .filter_map(|entry| entry["appointment_id"].as_str())
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        let not_held: Vec<serde_json::Value> = appointments
+            .iter()
+            .filter(|appointment| {
+                !out_of_reach.contains(&appointment.id)
+                    && appointment.interpreter_id != body.interpreter_id
+            })
+            .map(|appointment| {
+                failure(
+                    appointment.id,
+                    super::CEO_INTERPRETER_SELF_ONLY_CODE,
+                    super::CEO_INTERPRETER_SELF_ONLY_MESSAGE,
+                )
+            })
+            .collect();
+        if !out_of_reach.is_empty() || !not_held.is_empty() {
+            return refused(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                super::CEO_INTERPRETER_SELF_ONLY_MESSAGE,
+                not_held,
+            );
         }
     }
     if !forbidden.is_empty() {

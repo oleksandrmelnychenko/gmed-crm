@@ -20,7 +20,7 @@ import {
   tokens,
 } from "@/components/ui-shell";
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
-import { apiFetch } from "@/lib/api";
+import { ApiRequestError, apiFetch } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
@@ -30,6 +30,7 @@ import {
 } from "@/pages/appointments/appearance/surface-appearance";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import {
+  INTERPRETER_REPORT_CHANGED_CODE,
   isInterpreterReportStatusOpen,
   isInterpreterReportTooEarly,
 } from "@/pages/appointments/model/completion-rules";
@@ -258,14 +259,27 @@ function useAppointmentReportSectionContent({
           }),
         });
       }
+      // The hours on the screen go along: the interpreter may change a pending
+      // report, and an approval of other hours is refused instead of billed.
+      const shownHours = editedHours ?? Number(detailReport?.hours);
       // The review note belongs to the decision either way: an approval keeps it too.
       await apiFetch<{ ok: boolean }>(`/appointments/${detail.id}/report/approve`, {
         method: "POST",
-        body: JSON.stringify(reportReviewBody(rejectReason)),
+        body: JSON.stringify({
+          ...reportReviewBody(rejectReason),
+          ...(Number.isFinite(shownHours) ? { expected_hours: shownHours } : {}),
+        }),
       });
       dispatchReportState({ rejectReason: "", editorOpen: false, formError: "" });
       onRefresh();
     } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        (error.body as { code?: unknown } | null)?.code === INTERPRETER_REPORT_CHANGED_CODE
+      ) {
+        // Show the changed report next to the message.
+        onRefresh();
+      }
       dispatchReportState({
         formError: appointmentActionErrorMessage(
           error,

@@ -226,6 +226,34 @@ async fn load_order_patient(
     })
 }
 
+/// Whether `interpreter_id` is an active CEO who stands in the order's saved
+/// visit draft as the interpreter.
+async fn ceo_in_order_visit_drafts(
+    state: &AppState,
+    order_id: Uuid,
+    interpreter_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM order_visit_drafts draft
+               JOIN users u ON u.id = draft.interpreter_id
+               WHERE draft.order_id = $1
+                 AND draft.interpreter_id = $2
+                 AND u.is_active
+                 AND u.role = 'ceo'
+           )"#,
+    )
+    .bind(order_id)
+    .bind(interpreter_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, %order_id, %interpreter_id, "batch visits: check CEO draft interpreter");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })
+}
+
 /// `POST /orders/{id}/appointments/batch`
 /// `{ "dry_run": bool, "items": [{ provider_id, doctor_id?, title, date,
 ///    time_start, time_end, interpreter_needed?, interpreter_id?, location?, notes? }] }`
@@ -352,11 +380,22 @@ pub(super) async fn create_order_appointments(
             let active = match interpreters_ok.get(&interpreter_id) {
                 Some(value) => *value,
                 None => {
-                    let value =
-                        match load_active_interpreter_role(&state, &auth, interpreter_id).await {
-                            Ok(role) => role.is_some(),
-                            Err(resp) => return resp,
-                        };
+                    let value = match load_active_interpreter_role(&state, &auth, interpreter_id)
+                        .await
+                    {
+                        Ok(Some(_)) => true,
+                        // The CEO laid themselves into the order's draft
+                        // (`visit_drafts`, which keeps them for the next
+                        // planner): the visits made from it keep them too.
+                        Ok(None) => {
+                            match ceo_in_order_visit_drafts(&state, order_id, interpreter_id).await
+                            {
+                                Ok(kept) => kept,
+                                Err(resp) => return resp,
+                            }
+                        }
+                        Err(resp) => return resp,
+                    };
                     interpreters_ok.insert(interpreter_id, value);
                     value
                 }

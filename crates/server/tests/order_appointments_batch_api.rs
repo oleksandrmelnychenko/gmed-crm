@@ -821,3 +821,63 @@ async fn a_lead_order_keeps_a_grid_draft_that_the_batch_turns_into_visits() {
     .unwrap();
     assert_eq!(saved_audit, 1);
 }
+
+#[tokio::test]
+async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let ceo = seed_user(&fx.pool, &fx.tag, "ceo").await;
+    let ceo_bearer = bearer(ceo, "ceo");
+    let drafts_path = format!("/api/v1/orders/{}/visit-drafts", fx.order_id);
+    let mut planned = visit(&fx, fx.doctor_a, day(30), "09:00", "10:00");
+    planned["interpreter_id"] = json!(ceo);
+
+    // Nobody but the CEO lays the CEO into a draft.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &drafts_path,
+        &fx.pm,
+        Some(json!({ "items": [planned.clone()] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &drafts_path,
+        &ceo_bearer,
+        Some(json!({ "items": [planned.clone()] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The planner sees who is booked and turns the draft into visits.
+    let (status, body) = json_request(&fx.app, "GET", &drafts_path, &fx.pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["interpreter_id"], json!(ceo));
+    assert!(
+        body["items"][0]["interpreter_name"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty()),
+        "{body}"
+    );
+    let (status, body) = post_batch(&fx, &fx.pm, false, vec![planned]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created = Uuid::parse_str(body["created"][0]["id"].as_str().unwrap()).unwrap();
+    let interpreter: Option<Uuid> =
+        sqlx::query_scalar("SELECT interpreter_id FROM appointments WHERE id = $1")
+            .bind(created)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(interpreter, Some(ceo));
+
+    // The draft is gone with the visits: the planner cannot book the CEO anew.
+    let mut again = visit(&fx, fx.doctor_a, day(31), "09:00", "10:00");
+    again["interpreter_id"] = json!(ceo);
+    let (status, body) = post_batch(&fx, &fx.pm, false, vec![again]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(failure_codes(&body), vec![(0, "invalid".to_string())]);
+}

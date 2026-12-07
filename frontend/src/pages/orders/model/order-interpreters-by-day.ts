@@ -79,6 +79,10 @@ const BATCH_FAILURE_TEXT: Record<string, { ru: string; de: string }> = {
     ru: "Нет прав изменить этот приём.",
     de: "Keine Berechtigung für diesen Termin.",
   },
+  ceo_interpreter_self_only: {
+    ru: "CEO записывает себя переводчиком только сам.",
+    de: "Der CEO trägt sich nur selbst als Dolmetscher ein.",
+  },
 };
 
 /**

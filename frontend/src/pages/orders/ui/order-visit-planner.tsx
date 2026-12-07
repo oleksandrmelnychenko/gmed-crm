@@ -47,6 +47,7 @@ import {
   draftConflicts,
   draftSavePayload,
   draftsFromSaved,
+  savedDraftInterpreterNames,
   gridDays,
   gridRangeLabel,
   gridSlots,
@@ -306,6 +307,7 @@ export function OrderVisitPlanner({
   const [busy, setBusy] = useState<BusySlot[]>([]);
   const [busyNonce, setBusyNonce] = useState(0);
   const [interpreters, setInterpreters] = useState<InterpreterOption[]>([]);
+  const [draftInterpreterNames, setDraftInterpreterNames] = useState<Record<string, string>>({});
   const [serverFailures, setServerFailures] = useState<Map<string, BatchFailure>>(() => new Map());
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -354,6 +356,7 @@ export function OrderVisitPlanner({
       .then((result) => {
         if (cancelled || !Array.isArray(result?.items) || result.items.length === 0) return;
         serverDraftLoadedRef.current = true;
+        setDraftInterpreterNames(savedDraftInterpreterNames(result.items));
         // Never overwrite edits the user already made or the newer browser draft.
         if (restoredDrafts.length > 0 || userEditedRef.current) return;
         const restored = draftsFromSaved(result.items);
@@ -877,11 +880,22 @@ export function OrderVisitPlanner({
   })();
   const popoverDate = popover?.kind === "slot" ? popover.date : activeAnchor?.date ?? null;
   const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
-  const interpreterOptions = assignableInterpreterOptions(interpreters, activeDraft?.interpreterId);
   const interpreterNameById = useMemo(
-    () => new Map(interpreters.map((item) => [item.id, item.name])),
-    [interpreters],
+    () =>
+      new Map([
+        ...Object.entries(draftInterpreterNames),
+        ...interpreters.map((item) => [item.id, item.name] as [string, string]),
+      ]),
+    [draftInterpreterNames, interpreters],
   );
+  const interpreterOptions = (() => {
+    const base = assignableInterpreterOptions(interpreters, activeDraft?.interpreterId);
+    const keptId = activeDraft?.interpreterId;
+    const keptName = keptId ? draftInterpreterNames[keptId] : undefined;
+    // The draft's own interpreter stays choosable when the viewer's list leaves it out.
+    if (!keptId || !keptName || base.some((option) => option.id === keptId)) return base;
+    return [...base, { id: keptId, name: keptName, role: "", assignable: false }];
+  })();
 
   const renderPopover = (day: string, dayIndex: number) => {
     if (!popover || popoverDate !== day || popoverStart === null) return null;

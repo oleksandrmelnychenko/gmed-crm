@@ -2887,18 +2887,19 @@ async fn mark_document_signed(
     ) {
         // A person's own document (a parent's GwG sheet) needs only that
         // person's data (DEV 2026-10-19).
+        let bindings = document
+            .try_get::<Option<Value>, _>("generated_bindings")
+            .ok()
+            .flatten();
         let details = super::lead_representatives::SignatureDetails::of_document(
             generated_template_id.as_deref(),
             &document_art,
-            document
-                .try_get::<Option<Value>, _>("generated_bindings")
-                .ok()
-                .flatten()
-                .as_ref(),
+            bindings.as_ref(),
         );
         match super::lead_representatives::signature_details_missing(
             &mut tx,
             details,
+            bindings.as_ref(),
             lead_id,
             patient_id,
             document.try_get("order_id").unwrap_or_default(),
@@ -22457,7 +22458,12 @@ async fn gwg_sheet_signature_details(
         bindings.as_ref(),
     );
     let missing = super::lead_representatives::signature_details_missing(
-        &mut conn, details, lead_id, patient_id, order_id,
+        &mut conn,
+        details,
+        bindings.as_ref(),
+        lead_id,
+        patient_id,
+        order_id,
     )
     .await?;
     let scope = match details {
@@ -22466,6 +22472,7 @@ async fn gwg_sheet_signature_details(
         super::lead_representatives::SignatureDetails::Representative(_)
         | super::lead_representatives::SignatureDetails::Patient => "person",
         super::lead_representatives::SignatureDetails::Contract
+        | super::lead_representatives::SignatureDetails::FormParent
         | super::lead_representatives::SignatureDetails::ConsentBothParents
         | super::lead_representatives::SignatureDetails::Nobody => "contract",
     };

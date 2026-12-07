@@ -1064,4 +1064,26 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_dates}");
+
+    // A new expiry alone is checked against the stored date of issue.
+    let (status, bad_expiry) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({ "passport_expiry": "2020-01-01" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_expiry}");
+
+    // An update that leaves the dates alone is not judged by them.
+    let (status, other) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({ "id_issuing_authority": "Stadt Augsburg" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
 }

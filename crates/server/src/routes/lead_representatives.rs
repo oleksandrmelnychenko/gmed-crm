@@ -1280,10 +1280,13 @@ async fn subject_leads(
 }
 
 /// [`subject_leads`] without converted leads. A converted lead's
-/// representation is frozen (409 `lead_converted`) and was complete at the
-/// conversion, which refuses incomplete data: asking it again at a later
-/// signature of the patient's documents blocked them with nowhere to fill
-/// the data in (owner 2026-11-09, a patient with a guardian).
+/// representation is frozen (409 `lead_converted`): asking it again at a
+/// later signature of the patient's documents blocked them with nowhere to
+/// fill the data in (owner 2026-11-09, a patient with a guardian). Since
+/// the single contracting parent rule (owner decision 2026-12-06) the
+/// conversion refuses incomplete data of the contracting representative
+/// only: the other parent's data are not guaranteed complete on a converted
+/// lead, and nothing asks them again here.
 async fn open_subject_leads(
     conn: &mut PgConnection,
     lead_id: Option<Uuid>,
@@ -1330,10 +1333,15 @@ async fn subject_leads_where(
 /// GwG sheet of one parent was refused for the other parent's data).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureDetails {
-    /// Contracts, orders and other single-parent documents: for a minor under
-    /// joint custody, only the one contracting legal representative must be
-    /// complete (owner decision 2026-12-06).
+    /// Contracts and orders: for a minor under joint custody, only the one
+    /// contracting legal representative must be complete (owner decision
+    /// 2026-12-06).
     Contract,
+    /// Every other document one parent signs for the child
+    /// (`MinorSigners::FormParent`): the contracting parent, and the parent
+    /// who signs it when that is the other one (the parent with access to
+    /// the form signs with their own identity data).
+    FormParent,
     /// A minor's DSGVO data-release consent or confidentiality release: both
     /// parents with joint custody must be complete.
     ConsentBothParents,
@@ -1372,12 +1380,11 @@ impl SignatureDetails {
             None => art == "gwg_identification",
         };
         if !gwg_sheet {
-            return if crate::document_signatures::defaults::minor_signers(template, art)
-                == crate::document_signatures::defaults::MinorSigners::BothParents
-            {
-                Self::ConsentBothParents
-            } else {
-                Self::Contract
+            use crate::document_signatures::defaults::{MinorSigners, minor_signers};
+            return match minor_signers(template, art) {
+                MinorSigners::BothParents => Self::ConsentBothParents,
+                MinorSigners::ContractParty => Self::Contract,
+                MinorSigners::FormParent => Self::FormParent,
             };
         }
         let binding = bindings.and_then(|bindings| bindings.get("gwg_identification"));
@@ -1404,12 +1411,95 @@ impl SignatureDetails {
     }
 }
 
+/// The parent who signs a minor's [`SignatureDetails::FormParent`] document
+/// when the parents represent the child under joint custody: the one the
+/// signature is asked of (`narrow_minor_signers`: who made the document's
+/// consent choice, who holds the cabinet login, who pays). `None` while
+/// nobody can be told apart (no parent with an e-mail address) and for a
+/// sole parent or a Vormund, whose data the contract check already asks.
+pub(crate) fn form_parent_signer(
+    representation: &Representation,
+    chooser_emails: &[String],
+    paying_parent: Option<Uuid>,
+) -> Option<Uuid> {
+    use crate::document_signatures::defaults;
+    if representation.answers.custody() != CUSTODY_JOINT
+        || !defaults::parents_represent(representation)
+    {
+        return None;
+    }
+    let preference =
+        defaults::form_parent_preference(representation, chooser_emails, paying_parent);
+    let signing = defaults::narrow_minor_signers(
+        representation
+            .representatives
+            .iter()
+            .filter(|person| person.slot.is_some())
+            .collect::<Vec<_>>(),
+        defaults::MinorSigners::FormParent,
+        true,
+        &preference,
+        None,
+        |person| Some(person.id),
+        |person| person.email.as_deref(),
+    );
+    match signing.as_slice() {
+        [signer] => Some(signer.id),
+        _ => None,
+    }
+}
+
+/// What a minor's [`SignatureDetails::FormParent`] document still lacks: the
+/// contracting parent's data, as for a contract, and those of `signer` when
+/// the other parent signs it.
+pub(crate) fn missing_for_form_parent(
+    loaded: &Loaded,
+    today: NaiveDate,
+    contract_parent_id: Option<Uuid>,
+    signer: Option<Uuid>,
+) -> Vec<String> {
+    let mut missing = missing_for_contract_party(loaded, today, contract_parent_id);
+    if let Some(signer) = signer {
+        for key in missing_for_contract_party(loaded, today, Some(signer)) {
+            if !missing.contains(&key) {
+                missing.push(key);
+            }
+        }
+    }
+    missing
+}
+
+async fn form_parent_details_missing(
+    conn: &mut PgConnection,
+    lead_id: Uuid,
+    chooser_emails: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    let Some(loaded) = load(conn, lead_id).await? else {
+        return Ok(Vec::new());
+    };
+    if !loaded.representation.minor {
+        return Ok(Vec::new());
+    }
+    let contract_parent =
+        crate::routes::documents::contracting_parent_contact(conn, lead_id).await?;
+    let paying_parent = crate::routes::documents::paying_parent_contact(conn, lead_id).await?;
+    let signer = form_parent_signer(&loaded.representation, chooser_emails, paying_parent);
+    Ok(missing_for_form_parent(
+        &loaded,
+        crate::app_time::today(),
+        contract_parent,
+        signer,
+    ))
+}
+
 /// [`contract_subject_details_missing`] scoped to the document: a person's
-/// own document needs only that person's data. Call inside the operation's
-/// transaction.
+/// own document needs only that person's data. `bindings` are the
+/// document's `generated_bindings` (the consent choice names who signs a
+/// one-parent document). Call inside the operation's transaction.
 pub(crate) async fn signature_details_missing(
     conn: &mut PgConnection,
     details: SignatureDetails,
+    bindings: Option<&Value>,
     lead_id: Option<Uuid>,
     patient_id: Option<Uuid>,
     order_id: Option<Uuid>,
@@ -1417,6 +1507,16 @@ pub(crate) async fn signature_details_missing(
     match details {
         SignatureDetails::Contract => {
             contract_subject_details_missing(conn, lead_id, patient_id, order_id).await
+        }
+        SignatureDetails::FormParent => {
+            let chooser_emails = crate::document_signatures::defaults::chooser_emails(bindings);
+            for lead_id in open_subject_leads(conn, lead_id, patient_id, order_id).await? {
+                let missing = form_parent_details_missing(conn, lead_id, &chooser_emails).await?;
+                if !missing.is_empty() {
+                    return Ok(missing);
+                }
+            }
+            Ok(Vec::new())
         }
         SignatureDetails::ConsentBothParents => {
             consent_subject_details_missing(conn, lead_id, patient_id, order_id).await
@@ -6463,15 +6563,22 @@ mod tests {
         );
         // A contract or order keeps the single contracting parent check;
         // DSGVO consent and confidentiality release require both parents.
-        for template in [
-            "framework_contract",
-            "single_order",
-            "order_cost_estimate",
-            "cost_estimate",
-        ] {
+        for template in ["framework_contract", "single_order", "order_cost_estimate"] {
             assert_eq!(
                 SignatureDetails::of_document(Some(template), "contract", Some(&bindings)),
                 SignatureDetails::Contract
+            );
+        }
+        // Every other document is signed by one parent, who may be another
+        // one than the contracting parent.
+        for (template, art) in [
+            (Some("cost_estimate"), "contract"),
+            (Some("power_of_attorney"), "power_of_attorney"),
+            (None, "Sonstiges"),
+        ] {
+            assert_eq!(
+                SignatureDetails::of_document(template, art, Some(&bindings)),
+                SignatureDetails::FormParent
             );
         }
         for (template, art) in [
@@ -6531,6 +6638,52 @@ mod tests {
         assert!(
             consent_missing.contains(&"rep2_id_upload".to_string()),
             "{consent_missing:?}"
+        );
+    }
+
+    #[test]
+    fn a_minor_one_parent_document_also_asks_the_data_of_the_parent_who_signs_it() {
+        // The second parent pays and contracts; the first one holds the
+        // cabinet login and signs every one-parent document.
+        let mut first = complete_person(1, SLOT_REP1, ROLE_LEGAL_REPRESENTATIVE);
+        first.login_user_ids = vec![id(9)];
+        first.extras.id_valid_until = None;
+        let mut second = complete_person(2, SLOT_REP2, ROLE_LEGAL_REPRESENTATIVE);
+        second.email = Some("ioann.muster@example.com".into());
+        let mut joint = loaded(
+            true,
+            Answers {
+                custody: Some(CUSTODY_JOINT.into()),
+                ..Default::default()
+            },
+            vec![first, second],
+        );
+        joint.uploads = vec![upload(1, UPLOAD_IDENTITY), upload(2, UPLOAD_IDENTITY)];
+
+        // The contract itself asks only the paying parent.
+        assert!(missing_for_contract_party(&joint, today(), Some(id(2))).is_empty());
+        // A one-parent document is signed by the login holder, whose expired
+        // or missing document data must not pass.
+        let signer = form_parent_signer(&joint.representation, &[], Some(id(2)));
+        assert_eq!(signer, Some(id(1)));
+        assert_eq!(
+            missing_for_form_parent(&joint, today(), Some(id(2)), signer),
+            vec!["rep1_id_valid_until".to_string()]
+        );
+
+        // Without a login the paying parent signs: nothing more is asked.
+        joint.representation.representatives[0]
+            .login_user_ids
+            .clear();
+        let signer = form_parent_signer(&joint.representation, &[], Some(id(2)));
+        assert_eq!(signer, Some(id(2)));
+        assert!(missing_for_form_parent(&joint, today(), Some(id(2)), signer).is_empty());
+
+        // A sole parent is the contracting parent: the contract check covers it.
+        joint.representation.answers.custody = Some(CUSTODY_SOLE_PARENT.into());
+        assert_eq!(
+            form_parent_signer(&joint.representation, &[], Some(id(2))),
+            None
         );
     }
 
