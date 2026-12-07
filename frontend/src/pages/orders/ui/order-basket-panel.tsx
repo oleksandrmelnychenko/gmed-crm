@@ -1450,7 +1450,7 @@ export function BasketItemDialog({
             <>
               <Field
                 htmlFor={ids.provider}
-                label={tx("Провайдер / аптека из системы (необязательно)", "Anbieter / Apotheke aus dem System (optional)")}
+                label={tx("Провайдер (необязательно)", "Anbieter (optional)")}
                 className="sm:col-span-2"
               >
                 <NativeComboboxSelect
@@ -1475,7 +1475,7 @@ export function BasketItemDialog({
                     }
                   }}
                 >
-                  <option value="">{tx("Не выбран (ввести вручную ниже)", "Kein Systemanbieter (unten manuell)")}</option>
+                  <option value="">{tx("Не выбран (ввести вручную ниже)", "Kein Anbieter (unten manuell)")}</option>
                   {providerOptions.map((candidate) => (
                     <option
                       key={candidate.id}
