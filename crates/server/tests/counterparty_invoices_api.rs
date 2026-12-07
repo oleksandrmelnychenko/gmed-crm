@@ -532,7 +532,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
             "request_id": Uuid::new_v4(),
             "amount_gross": "500.00",
             "payment_method": "bank_transfer",
-            "received_on": "2026-12-07",
+            "received_on": gmed_server::app_time::today().to_string(),
             "payment_reference": "BANK-CP-1"
         })),
     )
@@ -546,7 +546,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         &billing_auth,
         Some(json!({
             "request_id": Uuid::new_v4(),
-            "issued_on": "2026-12-07",
+            "issued_on": gmed_server::app_time::today().to_string(),
             "reason": "Kulanznachlass Klinik",
             "lines": [{ "line_index": 1, "amount_gross": "238.00" }]
         })),
@@ -742,7 +742,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
             "accept_overpayment": true,
             "amount_gross": "150.00",
             "payment_method": "bank_transfer",
-            "received_on": "2026-12-07"
+            "received_on": gmed_server::app_time::today().to_string()
         })),
     )
     .await;
@@ -981,7 +981,7 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         &billing_auth,
         Some(json!({
             "request_id": Uuid::new_v4(),
-            "issued_on": "2026-12-07",
+            "issued_on": gmed_server::app_time::today().to_string(),
             "reason": "Kulanznachlass Klinik",
             "lines": [{ "line_index": 0, "amount_gross": "238.00" }]
         })),

@@ -2631,10 +2631,11 @@ test.describe("lead cabinet", () => {
     const overflow = () =>
       page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await overflow()).toBeLessThanOrEqual(1);
-    // The dots carry no names on a phone: the current step is named below them.
+    // On a phone the current step is named above the strip of step pills.
     await step(page, "person");
     // Disclosure is part of the request; the live follow-up adds a seventh step.
-    await expect(page.getByTestId("lead-request-step-title")).toContainText("Schritt 1 von 7 · Einwilligung & Person");
+    await expect(page.getByTestId("lead-request-step-title")).toContainText("Schritt 1 von 7");
+    await expect(page.getByTestId("lead-request-step-title")).toContainText("Einwilligung & Person");
     expect(await widestOverhang(page, "lead-request-step-person")).toBeLessThanOrEqual(1);
     // The long legal questions wrap instead of widening the page.
     await step(page, "follow_up");

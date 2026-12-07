@@ -1096,7 +1096,8 @@ test.describe("lead cabinet stepper and follow-up", () => {
     await expect(residence.locator("#lead-request-stay_reason_details")).toHaveValue("");
     await page.screenshot({ path: testInfo.outputPath("cabinet-1440-follow-up.png"), fullPage: true });
 
-    // A phone: the dots side by side, the current step named below, no horizontal scrolling.
+    // A phone: the step pills scroll inside their own strip, the current step is named above it, and the
+    // page itself never scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("lead-request-step-title")).toContainText("Ergänzende Angaben");
     for (const step of ["person", "identity", "billing", "follow_up", "documents", "send"]) {
@@ -1107,7 +1108,9 @@ test.describe("lead cabinet stepper and follow-up", () => {
         const scroll = document.documentElement.scrollWidth - width;
         const widest = Math.max(
           0,
-          ...Array.from(document.querySelectorAll("[data-testid=lead-request] *"), (node) => node.getBoundingClientRect().right - width),
+          ...Array.from(document.querySelectorAll("[data-testid=lead-request] *"))
+            .filter((node) => !node.closest("[data-testid=lead-request-steps] [role=tablist]"))
+            .map((node) => node.getBoundingClientRect().right - width),
         );
         return { scroll, widest };
       });

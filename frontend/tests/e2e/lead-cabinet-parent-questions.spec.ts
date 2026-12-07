@@ -353,7 +353,13 @@ test.describe("Parent country follow-up", () => {
       const width = document.documentElement.clientWidth;
       return {
         scroll: document.documentElement.scrollWidth - width,
-        widest: Math.max(0, ...Array.from(document.querySelectorAll("[data-testid=lead-request] *"), (node) => node.getBoundingClientRect().right - width)),
+        // The step pills scroll inside their own strip on a phone; everything else stays within the screen.
+        widest: Math.max(
+          0,
+          ...Array.from(document.querySelectorAll("[data-testid=lead-request] *"))
+            .filter((node) => !node.closest("[data-testid=lead-request-steps] [role=tablist]"))
+            .map((node) => node.getBoundingClientRect().right - width),
+        ),
       };
     });
     expect(overflow).toEqual({ scroll: 0, widest: 0 });
