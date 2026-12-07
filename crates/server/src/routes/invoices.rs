@@ -3777,21 +3777,17 @@ fn invoice_pdf_label<'a>(language: &str, key: &'a str) -> &'a str {
     }
 }
 
-fn invoice_pdf_type_label(language: &str, value: &str) -> &'static str {
+/// Subtitle printed above «RECHNUNG» on the PDF: only advance invoices print
+/// «Vorauszahlung»; regular/interim/final invoices simply print «RECHNUNG» so
+/// a late follow-up invoice never contradicts a prior «Schlussrechnung» label
+/// (client 2026-12-07).
+fn invoice_pdf_type_label(language: &str, value: &str) -> Option<&'static str> {
     match (language, value) {
-        ("uk", "advance") => "Авансовий",
-        ("uk", "interim") => "Проміжний",
-        ("uk", "final") => "Фінальний",
-        ("ru", "advance") => "Авансовый",
-        ("ru", "interim") => "Промежуточный",
-        ("ru", "final") => "Итоговый",
-        ("en", "advance") => "Advance",
-        ("en", "interim") => "Interim",
-        ("en", "final") => "Final",
-        (_, "advance") => "Vorauszahlung",
-        (_, "interim") => "Zwischenrechnung",
-        (_, "final") => "Schlussrechnung",
-        _ => "Invoice",
+        ("uk", "advance") => Some("Авансовий"),
+        ("ru", "advance") => Some("Авансовый"),
+        ("en", "advance") => Some("Advance"),
+        (_, "advance") => Some("Vorauszahlung"),
+        _ => None,
     }
 }
 
@@ -8280,14 +8276,16 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
     }
     layout.spacer(4.0);
 
-    layout.text_block_centered(
-        invoice_pdf_type_label(language, &context.invoice_type),
-        10.5,
-        true,
-        InvoicePdfColor::Primary,
-        0.0,
-        1.0,
-    );
+    if let Some(type_label) = invoice_pdf_type_label(language, &context.invoice_type) {
+        layout.text_block_centered(
+            type_label,
+            10.5,
+            true,
+            InvoicePdfColor::Primary,
+            0.0,
+            1.0,
+        );
+    }
     layout.text_block_centered(
         &invoice_pdf_label(language, "invoice_title").to_uppercase(),
         16.0,
