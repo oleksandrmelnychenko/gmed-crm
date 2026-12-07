@@ -144,15 +144,24 @@ async fn seed_patient_with_portal_user(pool: &PgPool, created_by: Uuid, tag: &st
     let patient_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO patients (
                patient_id, first_name, last_name, birth_date, gender, created_by,
-               user_id, address_street, address_zip, address_city, address_country
-           ) VALUES ($1, 'Max', $2, '1985-05-10'::date, 'male', $3, $4, 'Hauptstr. 1', '80331', 'München', 'DE')
+               address_street, address_zip, address_city, address_country
+           ) VALUES ($1, 'Max', $2, '1985-05-10'::date, 'male', $3, 'Hauptstr. 1', '80331', 'München', 'DE')
            RETURNING id"#,
     )
     .bind(format!("PT-{tag}"))
     .bind(format!("Patient {tag}"))
     .bind(created_by)
-    .bind(patient_user_id)
     .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
+           VALUES ($1, $2, $3)"#,
+    )
+    .bind(patient_id)
+    .bind(patient_user_id)
+    .bind(created_by)
+    .execute(pool)
     .await
     .unwrap();
     (patient_id, patient_user_id)

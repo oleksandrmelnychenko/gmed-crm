@@ -358,7 +358,7 @@ describe("what is needed about a person", () => {
       expect(requiresRepresentativeField(slot, "birth_country")).toBe(false);
     }
     // Parents can provide their own address in the short first-step form.
-    expect(BASE_REPRESENTATIVE_FIELDS).toEqual(["first_name", "last_name", "email", "phone", "country", "citizenships", "street", "zip", "city"]);
+    expect(BASE_REPRESENTATIVE_FIELDS).toEqual(["first_name", "last_name", "email", "phone", "country", "citizenships", "address_supplement", "street", "zip", "city"]);
   });
 
   it("asks for the proof of authority that fits the person", () => {

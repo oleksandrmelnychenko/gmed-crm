@@ -63,6 +63,7 @@ describe("lead request billing: what is asked", () => {
     expect(INVOICE_FIELDS).toEqual([
       "invoice_to",
       "invoice_name",
+      "invoice_address_supplement",
       "invoice_street",
       "invoice_zip",
       "invoice_city",
@@ -78,8 +79,12 @@ describe("lead request billing: what is asked", () => {
       "via_third_party",
       "via_third_party_details",
     ]);
-    // The e-mail for invoices is never missing: it is not a key of the missing list.
-    expect(BILLING_SUBMIT_FIELDS).toEqual(BILLING_FIELDS.filter((field) => field !== "invoice_email"));
+    // Optional invoice fields are never missing: they are not keys of the missing list.
+    expect(BILLING_SUBMIT_FIELDS).toEqual(
+      BILLING_FIELDS.filter(
+        (field) => field !== "invoice_email" && field !== "invoice_address_supplement",
+      ),
+    );
   });
 
   it("offers 'to the payer' only with a declared third party", () => {
@@ -92,7 +97,7 @@ describe("lead request billing: what is asked", () => {
     expect(asked(empty, patient)).toEqual(["invoice_to", "payment_method", "via_third_party"]);
     expect(asked({ ...empty, invoice_to: "self" }, patient)).toContain("invoice_email");
     expect(asked({ ...empty, invoice_to: "self" }, patient)).not.toContain("invoice_name");
-    expect(asked({ ...empty, invoice_to: "other" }, patient).slice(0, 7)).toEqual(INVOICE_FIELDS);
+    expect(asked({ ...empty, invoice_to: "other" }, patient).slice(0, INVOICE_FIELDS.length)).toEqual(INVOICE_FIELDS);
     expect(asked({ ...empty, invoice_to: "payer" }, payerAnswers)).toEqual(["invoice_to"]);
     // The e-mail is optional: it is never required, whatever the answer.
     expect(required({ ...empty, invoice_to: "other" }, patient)).not.toContain("invoice_email");

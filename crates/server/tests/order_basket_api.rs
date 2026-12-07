@@ -698,7 +698,9 @@ async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
         .unwrap();
     let (status, added_on_completed) = case.add(&case.manager, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{added_on_completed:?}");
-    sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = $1")
+    sqlx::query(
+        "UPDATE orders SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Testfall' WHERE id = $1",
+    )
         .bind(case.order_id)
         .execute(&case.ctx.pool)
         .await
@@ -2486,7 +2488,7 @@ async fn a_completed_order_is_still_billed_from_its_basket() {
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{late_body:?}");
-    let late_id = Uuid::parse_str(late_body["item"]["id"].as_str().unwrap()).unwrap();
+    let late_id = Uuid::parse_str(late_body["id"].as_str().unwrap()).unwrap();
     let (status, body) = case
         .patch(&case.billing, late_id, json!({ "quantity": 2 }))
         .await;
@@ -2768,11 +2770,11 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         )
         .await;
     sqlx::query(
-        r#"INSERT INTO order_followup_lifecycle (
+        r#"INSERT INTO order_followup_flows (
                order_id, doctor_followup_status, followup_1w_status, followup_1m_status,
-               followup_6m_status, package_end_status, results_handoff_status, updated_by
+               followup_6m_status, package_end_status, results_handoff_status
            ) VALUES ($1, 'not_required', 'not_required', 'not_required',
-                     'not_required', 'not_required', 'completed', $2)
+                     'not_required', 'not_required', 'completed')
            ON CONFLICT (order_id) DO UPDATE SET
                doctor_followup_status = 'not_required',
                followup_1w_status = 'not_required',
@@ -2782,7 +2784,6 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
                results_handoff_status = 'completed'"#,
     )
     .bind(case.order_id)
-    .bind(case.manager_id)
     .execute(&case.ctx.pool)
     .await
     .unwrap();

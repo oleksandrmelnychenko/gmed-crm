@@ -1920,17 +1920,23 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["followup_ready"], true, "{readiness}");
-    assert_eq!(readiness["billing_closed"], false, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["followup_ready"], true,
+        "{order_detail}"
+    );
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], false,
+        "{order_detail}"
+    );
 
     let (status, body) = json_request(
         &app,

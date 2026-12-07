@@ -796,7 +796,7 @@ BEGIN
       AND allocation.reversed_at IS NULL
       AND linked_external.status <> 'cancelled';
     IF invoice_allocated + NEW.amount_gross > invoice_total THEN
-        RAISE EXCEPTION 'allocation exceeds patient invoice gross total';
+        RAISE EXCEPTION 'external allocation exceeds adjusted patient invoice total';
     END IF;
     RETURN NEW;
 END;

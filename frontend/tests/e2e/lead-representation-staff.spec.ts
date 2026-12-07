@@ -1401,7 +1401,7 @@ test("a father picked from the patients fills the GwG block of a new parent (DEV
   // Once the father is on file, the block's values are written for him.
   await expect.poll(() => calls.detailSaves.length).toBe(1);
   expect(calls.detailSaves[0].body.values).toEqual({
-    street: "Testova 13", zip: "29000", city: "Lviv", country: "UA",
+    address_supplement: "", street: "Testova 13", zip: "29000", city: "Lviv", country: "UA",
     birth_place: "Lwiw", birth_country: "UA", citizenships: ["UA"],
   });
 

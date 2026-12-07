@@ -1790,6 +1790,7 @@ async fn the_cabinet_states_who_pays_and_every_person_goes_to_the_sanctions_scre
         "updated_at",
         "invoice_to",
         "invoice_name",
+        "invoice_address_supplement",
         "invoice_street",
         "invoice_zip",
         "invoice_city",
@@ -3704,6 +3705,7 @@ async fn a_parent_who_pays_is_prefilled_from_the_own_trusted_contact() {
             "email": "olga.template@example.com",
             "phone": "+49 30 000000",
             "citizenships": [],
+            "address_supplement": null,
             "street": null,
             "zip": null,
             "city": null,
@@ -3840,7 +3842,8 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
     assert_eq!(
         body["billing"],
         json!({
-            "invoice_to": null, "invoice_name": null, "invoice_street": null, "invoice_zip": null,
+            "invoice_to": null, "invoice_name": null, "invoice_address_supplement": null,
+            "invoice_street": null, "invoice_zip": null,
             "invoice_city": null, "invoice_country": null, "invoice_email": null,
             "payer_declared": false,
             "payment_route_by": "patient",
@@ -3856,7 +3859,8 @@ async fn the_cabinet_states_where_the_invoice_goes_and_how_the_patient_pays() {
             "recipient": {
                 "type": null, "name": null, "first_name": null, "last_name": null,
                 "organisation_name": null, "legal_form": null, "contact_name": null,
-                "street": null, "zip": null, "city": null, "country": null, "email": null,
+                "address_supplement": null, "street": null, "zip": null, "city": null,
+                "country": null, "email": null,
                 "phone": null, "relationship_kind": null, "relationship": null,
                 "payment_reason": null
             }

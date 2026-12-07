@@ -10285,6 +10285,7 @@ ${serviceCommentLines.join("\n")}`
                   </NativeComboboxSelect>
                 </Field>
                 <Field
+                  className="md:col-span-2"
                   label={tx("Доп. строка адреса", "Adresszusatz")}
                   note={clientVisibleNote}
                   portalField="address_supplement"

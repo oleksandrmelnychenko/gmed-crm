@@ -1410,16 +1410,19 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
         .unwrap();
     // Operational follow-up readiness is decoupled from billing, while
     // `billing_closed` still reports open package overages.
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["billing_closed"], false, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], false,
+        "{order_detail}"
+    );
 
     sqlx::query(
         "UPDATE service_package_consumptions SET approval_status = 'approved' WHERE id = $1",
@@ -1428,16 +1431,19 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
     .execute(&pool)
     .await
     .unwrap();
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["billing_closed"], false, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], false,
+        "{order_detail}"
+    );
 
     // The quote stays open for this one bill; a final invoice beside the
     // active one does not.
@@ -1774,16 +1780,19 @@ async fn overage_without_a_price_or_a_quote_has_a_way_out() {
         .execute(&pool)
         .await
         .unwrap();
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["billing_closed"], false, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], false,
+        "{order_detail}"
+    );
 
     // A plain decline finds nothing pending and says so.
     let (status, body) = json_request(
@@ -1870,16 +1879,19 @@ async fn overage_without_a_price_or_a_quote_has_a_way_out() {
     .execute(&pool)
     .await
     .unwrap();
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["billing_closed"], false, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], false,
+        "{order_detail}"
+    );
 
     // A completed order takes no consumption.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")

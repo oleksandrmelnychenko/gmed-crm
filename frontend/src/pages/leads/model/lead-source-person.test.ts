@@ -58,11 +58,11 @@ describe("the seed the frontend already knows", () => {
     expect(seedFromPatientRelation({
       related_name: "Anna Muster", phone: "+49 30 1", email: "anna@example.com",
       address_street: "Weg 1", address_zip: "10115", address_city: "Berlin", address_country: "DE",
-    })).toEqual({ firstName: "Anna", lastName: "Muster", birthDate: "", citizenships: [], phone: "+49 30 1", email: "anna@example.com", street: "Weg 1", zip: "10115", city: "Berlin", country: "DE" });
+    })).toEqual({ firstName: "Anna", lastName: "Muster", birthDate: "", citizenships: [], phone: "+49 30 1", email: "anna@example.com", addressSupplement: "", street: "Weg 1", zip: "10115", city: "Berlin", country: "DE" });
   });
   it("takes name, contact and birth date from a trusted contact", () => {
     expect(seedFromTrustedContact({ name: "Ben Muster", phone: null, email: "ben@example.com", birth_date: "1980-01-02" }))
-      .toEqual({ firstName: "Ben", lastName: "Muster", phone: "", email: "ben@example.com", birthDate: "1980-01-02", street: "", zip: "", city: "", country: "", citizenships: [] });
+      .toEqual({ firstName: "Ben", lastName: "Muster", phone: "", email: "ben@example.com", birthDate: "1980-01-02", addressSupplement: "", street: "", zip: "", city: "", country: "", citizenships: [] });
   });
   it("fills only empty draft fields", () => {
     const draft = { firstName: "", lastName: "Typed", birthDate: "", email: "", phone: "+1", street: "", zip: "", city: "", country: "", other: 1 };

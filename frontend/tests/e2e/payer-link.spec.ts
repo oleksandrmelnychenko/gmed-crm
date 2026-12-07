@@ -1641,7 +1641,7 @@ test.describe("payer link", () => {
     await expect
       .poll(() => q.answers.beneficial_owners)
       .toEqual([
-        { first_name: "Anna", last_name: "Muster", date_of_birth: "1980-01-15", birth_place: "Hamburg", street: null, zip: null, city: "Berlin", country: null, share_percent: 60 },
+        { first_name: "Anna", last_name: "Muster", date_of_birth: "1980-01-15", birth_place: "Hamburg", address_supplement: null, street: null, zip: null, city: "Berlin", country: null, share_percent: 60 },
       ]);
     expect(calls.patches.slice(patchesBefore).every((patch) => {
       const list = patch.beneficial_owners as Owner[] | undefined;

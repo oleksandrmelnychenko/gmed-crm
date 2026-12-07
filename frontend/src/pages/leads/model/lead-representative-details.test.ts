@@ -15,6 +15,7 @@ const anna = {
   birth_place: "Kyiv",
   birth_country: "UA",
   citizenships: ["ua", "DE"],
+  address_supplement: "",
   street: "Musterweg 1",
   zip: "10115",
   city: "Berlin",
@@ -114,6 +115,7 @@ describe("a picked guardian candidate", () => {
 
   it("brings its address, birth data and citizenships", () => {
     expect(guardianCandidateDetails(father)).toEqual({
+      address_supplement: "",
       street: "Testova 13",
       zip: "29000",
       city: "Lwiw",
@@ -134,6 +136,7 @@ describe("a picked guardian candidate", () => {
     const typed = { ...EMPTY_REPRESENTATIVE_DETAILS, street: "Typed street 1", citizenships: ["DE"] };
     const { details, filled } = fillEmptyRepresentativeDetails(typed, guardianCandidateDetails(father)!);
     expect(details).toEqual({
+      address_supplement: "",
       street: "Typed street 1",
       zip: "29000",
       city: "Lwiw",
@@ -152,6 +155,7 @@ describe("a picked guardian candidate", () => {
     const second = guardianCandidateDetails({ street: "Musterweg 1", zip: "10115", city: "Berlin", country: "DE", citizenships: ["DE"] })!;
     const { details } = fillEmptyRepresentativeDetails(edited, second, first);
     expect(details).toEqual({
+      address_supplement: "",
       street: "Musterweg 1",
       zip: "10115",
       city: "Lviv (typed)",

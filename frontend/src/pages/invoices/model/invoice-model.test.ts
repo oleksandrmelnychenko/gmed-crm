@@ -219,6 +219,7 @@ describe("invoice payer and recipient", () => {
       payer_contact_email: null,
       payer_contact_phone: null,
       payer_contact_relationship: "father",
+      payer_address_supplement: null,
       payer_address_street: "Kyivska 5",
       payer_address_zip: "01001",
       payer_address_city: "Kyiv",

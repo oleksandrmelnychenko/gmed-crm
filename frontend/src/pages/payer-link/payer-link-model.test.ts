@@ -652,8 +652,8 @@ describe("autosave body", () => {
     };
     expect(answersPatch(saved, complete, company)).toEqual({
       beneficial_owners: [
-        { first_name: "Anna", last_name: "Muster", date_of_birth: "1980-01-15", birth_place: null, street: null, zip: null, city: null, country: "DE", share_percent: 60 },
-        { first_name: "Ben", last_name: "Muster", date_of_birth: null, birth_place: null, street: null, zip: null, city: null, country: null, share_percent: 25.5 },
+        { first_name: "Anna", last_name: "Muster", date_of_birth: "1980-01-15", birth_place: null, address_supplement: null, street: null, zip: null, city: null, country: "DE", share_percent: 60 },
+        { first_name: "Ben", last_name: "Muster", date_of_birth: null, birth_place: null, address_supplement: null, street: null, zip: null, city: null, country: null, share_percent: 25.5 },
       ],
     });
     const tooMuch: PayerDraft = {
@@ -681,7 +681,7 @@ describe("autosave body", () => {
     expect(answersPatch(saved, edited, company)).toEqual({
       representative_citizenships: ["AT", "PL"],
       beneficial_owners: [
-        { first_name: "Anna", last_name: "Muster", date_of_birth: null, birth_place: null, citizenships: ["DE", "UA"], street: null, zip: null, city: null, country: null, share_percent: 60 },
+        { first_name: "Anna", last_name: "Muster", date_of_birth: null, birth_place: null, citizenships: ["DE", "UA"], address_supplement: null, street: null, zip: null, city: null, country: null, share_percent: 60 },
       ],
     });
     expect(fieldOfPayerType("representative_citizenships", "person")).toBe(false);
