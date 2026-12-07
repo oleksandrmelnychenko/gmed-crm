@@ -12376,7 +12376,7 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     // Parent fills basic personal & identification data on her own open lead.
     let (status, body) = json_request(
         router,
-        "PATCH",
+        "POST",
         &format!("/api/v1/me/lead-requests/{parent_lead}/personal-data"),
         &parent_auth,
         Some(json!({
@@ -12393,7 +12393,7 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = json_request(
         router,
-        "PATCH",
+        "POST",
         &format!("/api/v1/me/lead-requests/{parent_lead}/identification"),
         &parent_auth,
         Some(json!({
@@ -12478,7 +12478,7 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     give_consent(router, child_a, &parent_auth, "lead_inquiry_processing").await;
     let (status, patched_a) = json_request(
         router,
-        "PATCH",
+        "POST",
         &format!("/api/v1/me/lead-requests/{child_a}/representatives/{child_a_contact}"),
         &parent_auth,
         Some(json!({ "address_supplement": "c/o Family Portal" })),

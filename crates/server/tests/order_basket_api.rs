@@ -3257,13 +3257,13 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
         return;
     };
     let pharmacy_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (name, provider_type) VALUES ('Wittelsbacher-Apotheke', 'pharmacy') RETURNING id",
+        "INSERT INTO providers (name, provider_type) VALUES ('Wittelsbacher-Apotheke', 'non_medical') RETURNING id",
     )
     .fetch_one(&case.ctx.pool)
     .await
     .unwrap();
     let other_provider_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (name, provider_type) VALUES ('Sonnen-Apotheke', 'pharmacy') RETURNING id",
+        "INSERT INTO providers (name, provider_type) VALUES ('Sonnen-Apotheke', 'non_medical') RETURNING id",
     )
     .fetch_one(&case.ctx.pool)
     .await

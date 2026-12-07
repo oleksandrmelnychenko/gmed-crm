@@ -1821,6 +1821,48 @@ pub(super) async fn update_basket_item(
         }
     };
 
+    // The line and its supplier invoice guard each other's provider: two
+    // triggers refuse a pair of different providers, whichever row changes
+    // first. A switch from one provider to another therefore detaches the
+    // invoice first; the update further down attaches the new provider.
+    if current.pass_through
+        && provider_id.is_some()
+        && current.provider_id.is_some()
+        && provider_id != current.provider_id
+    {
+        let settled = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM external_invoices
+                   WHERE order_leistung_id = $1
+                     AND status NOT IN ('expected', 'received', 'cancelled')
+               )"#,
+        )
+        .bind(line_id)
+        .fetch_one(&mut *tx)
+        .await;
+        match settled {
+            Ok(false) => {}
+            Ok(true) => {
+                return coded_err(
+                    StatusCode::CONFLICT,
+                    OUTLAY_SUPPLIER_INVOICE_SETTLED,
+                    "The supplier invoice of this outlay is already approved or paid: change its provider there first",
+                );
+            }
+            Err(error) => return failed(error, "check Kostenübernahme supplier invoice"),
+        }
+        if let Err(error) = sqlx::query(
+            r#"UPDATE external_invoices
+               SET provider_id = NULL
+               WHERE order_leistung_id = $1 AND provider_id IS NOT NULL"#,
+        )
+        .bind(line_id)
+        .execute(&mut *tx)
+        .await
+        {
+            return failed(error, "detach Kostenübernahme supplier invoice provider");
+        }
+    }
     if let Err(error) = sqlx::query(
         r#"UPDATE order_leistungen
            SET service_date = $2, service_date_to = $3, quantity = $4, unit_price = $5,
