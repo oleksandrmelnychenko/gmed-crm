@@ -13676,9 +13676,12 @@ async fn deliver_leistung(
                  AND line.delivered_at IS NULL
                  AND line.approved_at IS NULL
                  AND line.source_medical_appointment_id IS NULL
+                 -- '' for a line without a service key: a NULL here would
+                 -- turn the whole NOT (...) into NULL and hide the line.
                  AND COALESCE(
                      line.agency_service_key_snapshot,
-                     (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id)
+                     (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id),
+                     ''
                  ) = 'interpreter_hours'
              )
            FOR UPDATE OF line"#,
