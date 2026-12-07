@@ -4,6 +4,7 @@ import type { EstimateOutdatedReason } from "./estimate-outdated";
 import type { OrderPrepaymentTerms } from "./order-prepayment";
 import type { PartnerCostAmounts } from "./partner-cost-amounts";
 import type { OrderConciergeSales } from "./order-concierge-sales";
+import type { OrderCounterpartyIncome } from "./order-counterparty-income";
 
 export type OrderPhase = "discovery" | "intake" | "execution" | "closure" | "followup";
 export type OrderStatus = "active" | "paused" | "completed" | "cancelled";
@@ -420,7 +421,10 @@ export type OrderEconomics = {
     | "unassigned_external_costs"
     | "unbilled_patient_receivable"
     | "unassigned_invoice_revenue"
+    | "counterparty_invoice_currency_mismatch"
   >;
+  /** Issued counterparty invoices that name the order; only with the margin. */
+  counterparty_income?: OrderCounterpartyIncome | null;
   services: OrderServiceEconomics[];
   /** Concierge sale prices: information only, never in the totals above. */
   concierge_sales?: OrderConciergeSales;

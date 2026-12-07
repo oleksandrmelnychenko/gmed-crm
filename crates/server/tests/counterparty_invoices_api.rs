@@ -772,3 +772,385 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         "{cross_body}"
     );
 }
+
+/// A clinic invoice may name the order it was earned on. The link is
+/// internal: the order's patient figures stay as they were, the margin grows
+/// by the issued invoice net of its credit notes, and only the roles that see
+/// the margin see the block.
+#[tokio::test]
+async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+
+    let tag = unique_tag("cp-order");
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let billing_auth = bearer(billing_id, "billing");
+    let pm_auth = bearer(pm_id, "patient_manager");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let (patient_id, _patient_user_id) = seed_patient_with_portal_user(&pool, admin_id, &tag).await;
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient_id)
+    .bind(pm_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let order_number = format!("ORD-CP-{tag}");
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(&order_number)
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // The patient's own released invoice of the order: 100 net.
+    let patient_invoice_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO invoices (
+               order_id, patient_id, invoice_number, invoice_type, status,
+               total_net, total_vat, total_gross, line_items, created_by
+           ) VALUES ($1, $2, $3, 'final', 'sent', 100, 19, 119, '[]', $4)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(format!("INV-CP-{tag}"))
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let economics_path = format!("/api/v1/orders/{order_id}/economics");
+    let (baseline_status, baseline) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(baseline_status, StatusCode::OK, "{baseline}");
+    assert_eq!(baseline["actual"]["recognized_revenue_net"], "100");
+    assert_eq!(baseline["actual"]["margin_net"], "100");
+    assert_eq!(baseline["counterparty_income"]["revenue_net"], "0");
+    assert_eq!(baseline["counterparty_income"]["invoices"], json!([]));
+
+    let clinic_line = |description: &str, price: &str| {
+        json!({
+            "description": description,
+            "service_date": "2026-12-01",
+            "quantity": "1",
+            "unit": "Pauschale",
+            "unit_price_net": price,
+            "vat_rate": "19",
+            "vat_category": "standard"
+        })
+    };
+
+    // An order that does not exist is refused.
+    let (unknown_status, unknown_body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "related_order_id": Uuid::new_v4(),
+            "line_items": [clinic_line("Fallkoordination", "1000.00")]
+        })),
+    )
+    .await;
+    assert_eq!(
+        unknown_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{unknown_body}"
+    );
+
+    // Created with the order: the detail and the list name it, the invoice
+    // itself stays outside the patient and the order.
+    let (create_status, linked) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "related_order_id": order_id,
+            "line_items": [clinic_line("Fallkoordination", "1000.00")]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{linked}");
+    let linked_id = Uuid::parse_str(linked["id"].as_str().unwrap()).unwrap();
+    assert_eq!(linked["related_order_id"], json!(order_id));
+    assert_eq!(linked["related_order_number"], json!(order_number));
+    assert_eq!(linked["related_order_patient_id"], json!(patient_id));
+    assert!(linked["order_id"].is_null(), "{linked}");
+    assert!(linked["patient_id"].is_null(), "{linked}");
+
+    let (list_status, list) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices?scope=counterparty&search={order_number}"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::OK, "{list}");
+    let listed = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(linked_id))
+        .unwrap_or_else(|| panic!("linked invoice is found by the order number: {list}"));
+    assert_eq!(listed["related_order_number"], json!(order_number));
+    // The order's own invoice list is the patient's invoices only.
+    let (order_list_status, order_list) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices?order_id={order_id}"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(order_list_status, StatusCode::OK, "{order_list}");
+    assert!(
+        !order_list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == json!(linked_id)),
+        "{order_list}"
+    );
+
+    // A draft earns nothing yet.
+    let (draft_status, draft_economics) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(draft_status, StatusCode::OK, "{draft_economics}");
+    assert_eq!(draft_economics["counterparty_income"]["revenue_net"], "0");
+    assert_eq!(draft_economics["actual"]["margin_net"], "100");
+
+    let (release_status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{linked_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(release_status, StatusCode::OK, "{released}");
+
+    let (issued_status, issued) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(issued_status, StatusCode::OK, "{issued}");
+    let income = &issued["counterparty_income"];
+    assert_eq!(income["revenue_net"], "1000", "{issued}");
+    assert_eq!(income["revenue_vat"], "190");
+    assert_eq!(income["revenue_gross"], "1190");
+    assert_eq!(income["outstanding_gross"], "1190");
+    assert_eq!(income["invoices"].as_array().unwrap().len(), 1);
+    assert_eq!(income["invoices"][0]["id"], json!(linked_id));
+    assert_eq!(income["invoices"][0]["counted"], true);
+    assert_eq!(
+        income["invoices"][0]["invoice_number"],
+        released["invoice_number"]
+    );
+    assert_eq!(issued["actual"]["margin_net"], "1100");
+    assert_eq!(issued["actual"]["margin_percent"], "100");
+    // Everything about the patient's invoices is as before the link.
+    let without_margin = |economics: &Value| {
+        let mut actual = economics["actual"].as_object().unwrap().clone();
+        actual.remove("margin_net");
+        actual.remove("margin_percent");
+        actual
+    };
+    assert_eq!(without_margin(&issued), without_margin(&baseline));
+    assert_eq!(issued["warnings"], baseline["warnings"], "{issued}");
+    assert_eq!(issued["planned"], baseline["planned"], "{issued}");
+
+    // A credit note takes its share back.
+    let (credit_status, credit_body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{linked_id}/credit-notes"),
+        &billing_auth,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "issued_on": "2026-12-07",
+            "reason": "Kulanznachlass Klinik",
+            "lines": [{ "line_index": 0, "amount_gross": "238.00" }]
+        })),
+    )
+    .await;
+    assert_eq!(credit_status, StatusCode::CREATED, "{credit_body}");
+    let (credited_status, credited) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(credited_status, StatusCode::OK, "{credited}");
+    assert_eq!(credited["counterparty_income"]["revenue_net"], "800");
+    assert_eq!(credited["counterparty_income"]["revenue_gross"], "952");
+    assert_eq!(credited["counterparty_income"]["outstanding_gross"], "952");
+    assert_eq!(credited["actual"]["margin_net"], "900");
+
+    // The patient manager of the order sees neither the block nor the margin.
+    let (pm_status, pm_economics) =
+        json_request(&app, "GET", &economics_path, &pm_auth, None).await;
+    assert_eq!(pm_status, StatusCode::OK, "{pm_economics}");
+    assert!(
+        pm_economics["counterparty_income"].is_null(),
+        "{pm_economics}"
+    );
+    assert!(
+        pm_economics["actual"]["margin_net"].is_null(),
+        "{pm_economics}"
+    );
+    assert_eq!(pm_economics["actual"]["recognized_revenue_net"], "100");
+
+    // The link is set, changed and removed on an existing invoice — also on
+    // a released one — and every change is in the audit trail.
+    let link_path = format!("/api/v1/invoices/{linked_id}/related-order");
+    let (pm_link_status, _) = json_request(
+        &app,
+        "PUT",
+        &link_path,
+        &pm_auth,
+        Some(json!({ "related_order_id": null })),
+    )
+    .await;
+    assert_eq!(pm_link_status, StatusCode::FORBIDDEN);
+    let (bad_link_status, bad_link) = json_request(
+        &app,
+        "PUT",
+        &link_path,
+        &billing_auth,
+        Some(json!({ "related_order_id": Uuid::new_v4() })),
+    )
+    .await;
+    assert_eq!(
+        bad_link_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{bad_link}"
+    );
+    let (unlink_status, unlinked) = json_request(
+        &app,
+        "PUT",
+        &link_path,
+        &billing_auth,
+        Some(json!({ "related_order_id": null })),
+    )
+    .await;
+    assert_eq!(unlink_status, StatusCode::OK, "{unlinked}");
+    assert!(unlinked["related_order_id"].is_null(), "{unlinked}");
+    assert!(unlinked["related_order_number"].is_null(), "{unlinked}");
+    let (unlinked_status, unlinked_economics) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(unlinked_status, StatusCode::OK, "{unlinked_economics}");
+    assert_eq!(
+        unlinked_economics["counterparty_income"]["revenue_net"],
+        "0"
+    );
+    assert_eq!(unlinked_economics["actual"]["margin_net"], "100");
+
+    let (relink_status, relinked) = json_request(
+        &app,
+        "PUT",
+        &link_path,
+        &billing_auth,
+        Some(json!({ "related_order_id": order_id })),
+    )
+    .await;
+    assert_eq!(relink_status, StatusCode::OK, "{relinked}");
+    assert_eq!(relinked["related_order_number"], json!(order_number));
+    let link_audits: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM audit_log
+           WHERE action = 'update_counterparty_invoice_order_link' AND entity_id = $1"#,
+    )
+    .bind(linked_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(link_audits, 2);
+
+    // A patient invoice is never linked this way.
+    let (patient_link_status, patient_link) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/invoices/{patient_invoice_id}/related-order"),
+        &billing_auth,
+        Some(json!({ "related_order_id": order_id })),
+    )
+    .await;
+    assert_eq!(
+        patient_link_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{patient_link}"
+    );
+    let refused = sqlx::query("UPDATE invoices SET related_order_id = $2 WHERE id = $1")
+        .bind(patient_invoice_id)
+        .bind(order_id)
+        .execute(&pool)
+        .await;
+    assert!(refused.is_err(), "the database refuses the link too");
+
+    // An invoice in another currency is listed, not counted.
+    let (usd_status, usd_invoice) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "USD",
+            "related_order_id": order_id,
+            "line_items": [clinic_line("Consulting", "400.00")]
+        })),
+    )
+    .await;
+    assert_eq!(usd_status, StatusCode::CREATED, "{usd_invoice}");
+    let usd_id = Uuid::parse_str(usd_invoice["id"].as_str().unwrap()).unwrap();
+    let (usd_release_status, usd_released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{usd_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(usd_release_status, StatusCode::OK, "{usd_released}");
+    let (mixed_status, mixed) =
+        json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(mixed_status, StatusCode::OK, "{mixed}");
+    assert_eq!(mixed["counterparty_income"]["revenue_net"], "800");
+    assert_eq!(mixed["actual"]["margin_net"], "900");
+    let usd_row = mixed["counterparty_income"]["invoices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(usd_id))
+        .unwrap_or_else(|| panic!("the other-currency invoice is listed: {mixed}"));
+    assert_eq!(usd_row["counted"], false);
+    assert_eq!(usd_row["currency"], "USD");
+    assert!(
+        mixed["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning == "counterparty_invoice_currency_mismatch"),
+        "{mixed}"
+    );
+    let (pm_mixed_status, pm_mixed) =
+        json_request(&app, "GET", &economics_path, &pm_auth, None).await;
+    assert_eq!(pm_mixed_status, StatusCode::OK, "{pm_mixed}");
+    assert!(
+        !pm_mixed["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning == "counterparty_invoice_currency_mismatch"),
+        "{pm_mixed}"
+    );
+}

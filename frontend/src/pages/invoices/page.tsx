@@ -113,6 +113,7 @@ import { splitOrderBasketItem } from "@/pages/orders/data/order-basket-api";
 import { seedTaxProfileNameByText, seedTaxProfileText } from "@/lib/tax-profile-labels";
 import { InvoiceImportSheet } from "./ui/invoice-import-sheet";
 import { IncomingInvoices } from "./ui/incoming-invoices";
+import { CounterpartyOrderLink } from "./ui/counterparty-order-link";
 import { TerminationSettlementQueue } from "./termination-settlement/queue";
 import { ConciergeBillingQueue, useConciergeBillingQueueCount } from "./concierge-billing/queue";
 import { BasketBillingQueue, useBasketBillingQueueCount } from "./basket-billing/queue";
@@ -1586,13 +1587,14 @@ function useStaffInvoicesPageContent() {
       {
         id: "order_number",
         label: t.orders_title,
-        accessor: (row) => row.order_number,
+        // A counterparty invoice shows the order it was earned on.
+        accessor: (row) => row.order_number ?? row.related_order_number,
         filterType: "text",
         group: "context",
         sortable: true,
         searchable: true,
         width: 180,
-        render: (row) => row.order_number ?? <StatusBadge tone="neutral">{text.noOrder}</StatusBadge>,
+        render: (row) => row.order_number ?? row.related_order_number ?? <StatusBadge tone="neutral">{text.noOrder}</StatusBadge>,
       },
       {
         id: "quote_number",
@@ -3785,6 +3787,22 @@ function useStaffInvoicesPageContent() {
                             label={lang === "de" ? "Empfänger" : "Получатель"}
                             value={invoiceSubjectName(detail, t.common_not_set)}
                           />
+                          {isCounterpartyInvoice(detail) ? (
+                            <SummaryLine
+                              label={lang === "de" ? "Auftrag" : "Заказ"}
+                              value={
+                                <CounterpartyOrderLink
+                                  key={detail.id}
+                                  invoice={detail}
+                                  canManage={access.canManage && hasCapability(user, "orders.view")}
+                                  onUpdated={(updated) => {
+                                    setDetail(updated);
+                                    setReloadToken((current) => current + 1);
+                                  }}
+                                />
+                              }
+                            />
+                          ) : null}
                           {detail.recipient?.buyer_reference || detail.payer_buyer_reference ? (
                             <SummaryLine
                               label={lang === "de" ? "Leitweg-ID / Ref." : "Leitweg-ID / референс"}

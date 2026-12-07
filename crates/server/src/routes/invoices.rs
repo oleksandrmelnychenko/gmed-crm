@@ -4,7 +4,7 @@ use axum::{
     extract::{Extension, Path, Query, State},
     http::{StatusCode, header},
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use printpdf::{
@@ -164,6 +164,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/invoices/{invoice_id}/draft",
             get(drafts::get_invoice_draft_editor).put(drafts::update_invoice_draft),
+        )
+        .route(
+            "/invoices/{invoice_id}/related-order",
+            put(counterparty::update_counterparty_related_order),
         )
         .route("/invoices/{invoice_id}/pdf", get(download_invoice_pdf))
         .route(
@@ -1347,8 +1351,13 @@ fn row_invoice_portal_visibility(row: &sqlx::postgres::PgRow) -> Value {
 /// not receive: internal visibility notes, the staff-only internal note,
 /// advances available for crediting, the supporting documents list, the
 /// contract link, the credit-note form data, credit transfers (internal
-/// notes, other invoices) and the patient's relatives offered as payers.
-const STAFF_ONLY_INVOICE_KEYS: [&str; 18] = [
+/// notes, other invoices), the patient's relatives offered as payers and the
+/// order a counterparty invoice is linked to.
+const STAFF_ONLY_INVOICE_KEYS: [&str; 22] = [
+    "related_order_id",
+    "related_order_number",
+    "related_order_patient_id",
+    "related_order_patient_pid",
     "advance_categories",
     "expected_prepayment_gross",
     "release_advance_rest_gross",
@@ -6515,8 +6524,13 @@ async fn load_invoice_detail(
                   p.first_name, p.last_name, p.patient_id AS patient_pid,
                   pr.relation_type AS payer_relation_type,
                   COALESCE(NULLIF(trim(concat_ws(' ', rp.first_name, rp.last_name)), ''), pr.related_name) AS payer_relation_patient_name,
-                  rp.patient_id AS payer_relation_patient_pid
+                  rp.patient_id AS payer_relation_patient_pid,
+                  i.related_order_id, related_order.order_number AS related_order_number,
+                  related_order.patient_id AS related_order_patient_id,
+                  related_patient.patient_id AS related_order_patient_pid
            FROM invoices i
+           LEFT JOIN orders related_order ON related_order.id = i.related_order_id
+           LEFT JOIN patients related_patient ON related_patient.id = related_order.patient_id
            LEFT JOIN orders o ON o.id = i.order_id
            LEFT JOIN patients p ON p.id = i.patient_id
            LEFT JOIN providers rprov ON rprov.id = i.recipient_provider_id
@@ -7321,6 +7335,24 @@ async fn load_invoice_detail(
     detail["invoice_scope"] = json!(
         row.try_get::<String, _>("invoice_scope")
             .unwrap_or_else(|_| "patient".to_string())
+    );
+    // The order a counterparty invoice was earned on: internal, staff only
+    // (see STAFF_ONLY_INVOICE_KEYS).
+    detail["related_order_id"] = json!(
+        row.try_get::<Option<Uuid>, _>("related_order_id")
+            .unwrap_or_default()
+    );
+    detail["related_order_number"] = json!(
+        row.try_get::<Option<String>, _>("related_order_number")
+            .unwrap_or_default()
+    );
+    detail["related_order_patient_id"] = json!(
+        row.try_get::<Option<Uuid>, _>("related_order_patient_id")
+            .unwrap_or_default()
+    );
+    detail["related_order_patient_pid"] = json!(
+        row.try_get::<Option<String>, _>("related_order_patient_pid")
+            .unwrap_or_default()
     );
     detail["recipient_language"] = json!(
         row.try_get::<Option<String>, _>("recipient_language")
@@ -9583,10 +9615,12 @@ async fn list_invoices(
                   rcpt.value ->> 'kind' AS recipient_kind,
                   rcpt.value ->> 'entity_type' AS resolved_entity_type,
                   o.order_number, i.currency, q.quote_number, p.first_name, p.last_name, p.patient_id AS patient_pid,
-                  block.reason AS dunning_block_reason, block.blocked_at AS dunning_blocked_at
+                  block.reason AS dunning_block_reason, block.blocked_at AS dunning_blocked_at,
+                  i.related_order_id, related_order.order_number AS related_order_number
            FROM invoices i
            LEFT JOIN invoice_dunning_blocks block
              ON block.invoice_id = i.id AND block.cleared_at IS NULL
+           LEFT JOIN orders related_order ON related_order.id = i.related_order_id
            LEFT JOIN orders o ON o.id = i.order_id
            LEFT JOIN patients p ON p.id = i.patient_id
            LEFT JOIN providers rprov ON rprov.id = i.recipient_provider_id
@@ -9604,7 +9638,8 @@ async fn list_invoices(
            ) rcpt
            WHERE ($1::text IS NULL
                    OR de_normalize(concat_ws(' ',
-                        i.invoice_number, o.order_number, i.currency, q.quote_number,
+                        i.invoice_number, o.order_number, related_order.order_number,
+                        i.currency, q.quote_number,
                         p.patient_id, p.first_name, p.last_name,
                         p.email, p.phone_primary, p.phone_secondary,
                         rprov.name, rprov.legal_name, rdoc.name, rdoc.display_name,
@@ -9698,6 +9733,8 @@ async fn list_invoices(
                     "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
                     "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
                     "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
+                    "related_order_id": row.try_get::<Option<Uuid>, _>("related_order_id").unwrap_or_default(),
+                    "related_order_number": row.try_get::<Option<String>, _>("related_order_number").unwrap_or_default(),
                     "patient_id": patient_id,
                     "patient_name": patient_name_opt,
                     "patient_pid": patient_pid_opt,

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{Extension, Query, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
@@ -103,7 +103,25 @@ pub(super) struct CreateCounterpartyInvoiceRequest {
     pub recipient_language: Option<String>,
     pub notes: Option<String>,
     pub internal_note: Option<String>,
+    /// The order the invoice was earned on: internal, never printed.
+    pub related_order_id: Option<Uuid>,
     pub line_items: Vec<CounterpartyLineItemInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct UpdateRelatedOrderRequest {
+    pub related_order_id: Option<Uuid>,
+}
+
+/// Whether the order a counterparty invoice is linked to exists.
+async fn related_order_exists(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)")
+        .bind(order_id)
+        .fetch_one(conn)
+        .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -840,6 +858,22 @@ pub(super) async fn create_counterparty_invoice(
         );
     }
 
+    if let Some(order_id) = body.related_order_id {
+        match related_order_exists(&mut transaction, order_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Linked order was not found",
+                );
+            }
+            Err(error) => {
+                tracing::error!(%error, %order_id, "load order of counterparty invoice");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+            }
+        }
+    }
+
     let snapshot = match build_counterparty_line_items(&mut transaction, &body.line_items).await {
         Ok(snapshot) => snapshot,
         Err(response) => return response,
@@ -847,7 +881,7 @@ pub(super) async fn create_counterparty_invoice(
 
     let invoice_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO invoices (
-               invoice_scope, patient_id, order_id, quote_id,
+               invoice_scope, patient_id, order_id, quote_id, related_order_id,
                invoice_number, invoice_type, status, currency,
                due_date, total_net, total_vat, total_gross,
                line_items, notes, internal_note,
@@ -863,7 +897,7 @@ pub(super) async fn create_counterparty_invoice(
                recipient_language, request_id, created_by
            )
            VALUES (
-               'counterparty', NULL, NULL, NULL,
+               'counterparty', NULL, NULL, NULL, $31,
                NULL, 'final', 'draft', $1,
                $2, $3, $4, $5,
                $6, $7, $8,
@@ -909,6 +943,7 @@ pub(super) async fn create_counterparty_invoice(
     .bind(body.request_id)
     .bind(auth.user_id)
     .bind(&address_supplement)
+    .bind(body.related_order_id)
     .fetch_one(&mut *transaction)
     .await
     {
@@ -954,6 +989,7 @@ pub(super) async fn create_counterparty_invoice(
             "payer_patient_id": payer_patient_id,
             "recipient_entity_type": entity_type,
             "recipient_entity_id": entity_id,
+            "related_order_id": body.related_order_id,
             "request_id": body.request_id,
         }),
     )
@@ -983,6 +1019,113 @@ pub(super) async fn create_counterparty_invoice(
 
     match load_invoice_detail(&state, invoice_id, &auth).await {
         Ok(Some(invoice)) => (StatusCode::CREATED, Json(invoice)).into_response(),
+        Ok(None) => err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(response) => response,
+    }
+}
+
+/// `PUT /api/v1/invoices/{invoice_id}/related-order`: links a counterparty
+/// invoice to the order it was earned on, or removes the link. The link is
+/// internal (not printed, not part of the released document), so it may
+/// change after the release; every change is audited.
+pub(super) async fn update_counterparty_related_order(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(invoice_id): Path<Uuid>,
+    body: JsonBody<UpdateRelatedOrderRequest>,
+) -> axum::response::Response {
+    const FAILED: &str = "Failed to update the order link of the invoice";
+    if !can_manage_invoice_finance(auth.role) {
+        return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+    let body = match read_json_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+
+    let mut transaction = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(%error, %invoice_id, "begin counterparty invoice order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
+    let current = match sqlx::query(
+        "SELECT invoice_scope, related_order_id FROM invoices WHERE id = $1 FOR UPDATE",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => {
+            tracing::error!(%error, %invoice_id, "load counterparty invoice order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
+    if current
+        .try_get::<String, _>("invoice_scope")
+        .unwrap_or_default()
+        != "counterparty"
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Only a counterparty invoice can be linked to an order this way",
+        );
+    }
+    let previous = current
+        .try_get::<Option<Uuid>, _>("related_order_id")
+        .unwrap_or_default();
+
+    if previous != body.related_order_id {
+        if let Some(order_id) = body.related_order_id {
+            match related_order_exists(&mut transaction, order_id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Linked order was not found",
+                    );
+                }
+                Err(error) => {
+                    tracing::error!(%error, %order_id, "load order of counterparty invoice");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+                }
+            }
+        }
+        if let Err(error) = sqlx::query("UPDATE invoices SET related_order_id = $2 WHERE id = $1")
+            .bind(invoice_id)
+            .bind(body.related_order_id)
+            .execute(&mut *transaction)
+            .await
+        {
+            tracing::error!(%error, %invoice_id, "update counterparty invoice order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+        if let Err(error) = write_invoice_audit_tx(
+            &mut transaction,
+            auth.user_id,
+            "update_counterparty_invoice_order_link",
+            invoice_id,
+            json!({
+                "previous_related_order_id": previous,
+                "related_order_id": body.related_order_id,
+            }),
+        )
+        .await
+        {
+            tracing::error!(%error, %invoice_id, "audit counterparty invoice order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+        if let Err(error) = transaction.commit().await {
+            tracing::error!(%error, %invoice_id, "commit counterparty invoice order link");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    }
+
+    match load_invoice_detail(&state, invoice_id, &auth).await {
+        Ok(Some(invoice)) => Json(invoice).into_response(),
         Ok(None) => err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(response) => response,
     }

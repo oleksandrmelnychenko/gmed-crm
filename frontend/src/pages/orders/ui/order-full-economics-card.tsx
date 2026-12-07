@@ -5,9 +5,11 @@ import { Banner } from "@/components/ui-shell";
 import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
 
+import { counterpartyIncomeNet } from "../model/order-counterparty-income";
 import { orderNotYetBilledGross } from "../model/order-prepayment";
 import type { OrderDetail, OrderEconomics } from "../model/types";
 import { OrderConciergeSales } from "./order-concierge-sales";
+import { OrderCounterpartyIncome } from "./order-counterparty-income";
 import { OrderEconomicsTable } from "./order-economics-table";
 
 function MetricTile({
@@ -175,6 +177,11 @@ export function OrderFullEconomicsCard({
                                       "Часть затрат, подлежащих возмещению пациентом, ещё не связана со счётом пациента.",
                                       "Ein Teil der vom Patienten zu erstattenden Partnerkosten ist noch keiner Patientenrechnung zugeordnet.",
                                     )
+                                  : warning === "counterparty_invoice_currency_mismatch"
+                                    ? tx(
+                                        "Хотя бы один счёт контрагенту по этому заказу выставлен в другой валюте. В марже он не учитывается.",
+                                        "Mindestens eine Rechnung an einen Geschäftspartner zu diesem Auftrag lautet auf eine andere Währung. Sie zählt nicht zur Marge.",
+                                      )
                                   : tx(
                                       "Часть выставленного дохода не относится ни к услуге заказа, ни к услуге Concierge, ни к перевыставленному чеку — обычно это свободная строка счёта.",
                                       "Ein Teil des abgerechneten Erlöses gehört weder zu einer Auftragsleistung noch zu einer Concierge-Leistung oder einem weiterberechneten Beleg.",
@@ -307,7 +314,8 @@ export function OrderFullEconomicsCard({
                         label={tx("Фактическая маржа", "Tatsächliche Marge")}
                         value={
                           !Number(orderEconomics.actual.partner_cost_net ?? 0) &&
-                          !Number(orderEconomics.actual.paid_to_partner_gross ?? 0)
+                          !Number(orderEconomics.actual.paid_to_partner_gross ?? 0) &&
+                          !counterpartyIncomeNet(orderEconomics.counterparty_income)
                             ? "—"
                             : orderEconomics.economics_valid
                               ? `${formatMoney(orderEconomics.actual.margin_net, orderEconomics.currency)} (${formatNumber(orderEconomics.actual.margin_percent, locale)}%)`
@@ -319,6 +327,12 @@ export function OrderFullEconomicsCard({
                 </dl>
               </div>
             </div>
+
+            <OrderCounterpartyIncome
+              economics={orderEconomics}
+              lang={lang}
+              formatMoney={formatOptionalMoney}
+            />
 
             <OrderEconomicsTable
               economics={orderEconomics}

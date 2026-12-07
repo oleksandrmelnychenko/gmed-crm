@@ -121,6 +121,25 @@ export function createCounterpartyInvoice(payload: JsonPayload) {
   return postJson<InvoiceItem>("/invoices", payload);
 }
 
+/**
+ * Sets, changes or removes (`null`) the order a counterparty invoice was
+ * earned on: internal, never printed; allowed in every status.
+ */
+export function updateInvoiceRelatedOrder(invoiceId: string, orderId: string | null) {
+  return apiFetch<InvoiceItem>(`/invoices/${invoiceId}/related-order`, {
+    method: "PUT",
+    body: JSON.stringify({ related_order_id: orderId }),
+  });
+}
+
+/** Orders of every status by number, patient name or PID. */
+export function searchOrderOptions(search: string, signal?: AbortSignal) {
+  const query = new URLSearchParams();
+  if (search) query.set("search", search);
+  const suffix = query.size > 0 ? `?${query}` : "";
+  return apiFetch<OrderOption[]>(`/orders${suffix}`, { signal });
+}
+
 /** Searches clinics/providers, doctors, staff, patients, leads, interpreters, and insurers for counterparty invoicing. */
 export async function searchInvoiceRecipientDirectory(params: {
   search?: string;

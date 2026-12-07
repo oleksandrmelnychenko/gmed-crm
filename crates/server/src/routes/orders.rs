@@ -6351,6 +6351,47 @@ async fn get_order_economics(
             );
         }
     };
+    // Issued invoices to clinics and other counterparties that name this
+    // order (`related_order_id`), net of their credit notes.
+    let counterparty_rows = match sqlx::query(
+        r#"SELECT invoice.id,
+                  invoice.invoice_number,
+                  invoice.status::text AS status,
+                  UPPER(invoice.currency) AS currency,
+                  COALESCE(invoice.recipient_snapshot ->> 'name', invoice.payer_contact_name) AS recipient_name,
+                  GREATEST(invoice.total_net - credit.amount_net, 0) AS revenue_net,
+                  GREATEST(invoice.total_vat - credit.amount_vat, 0) AS revenue_vat,
+                  GREATEST(invoice.total_gross - credit.amount_gross, 0) AS revenue_gross,
+                  GREATEST(invoice.total_gross - invoice.credited_amount - invoice.paid_amount, 0) AS outstanding_gross
+           FROM invoices invoice
+           CROSS JOIN LATERAL (
+               SELECT COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_net ELSE -transaction.amount_net END), 0) AS amount_net,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_vat ELSE -transaction.amount_vat END), 0) AS amount_vat,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
+               FROM invoice_credit_note_transactions transaction
+               WHERE transaction.invoice_id = invoice.id
+           ) credit
+           WHERE invoice.related_order_id = $1
+             AND invoice.invoice_scope = 'counterparty'
+             AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
+           ORDER BY invoice.issued_at, invoice.created_at, invoice.id"#,
+    )
+    .bind(order_id)
+    .fetch_all(&mut *economics_transaction)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(error = %error, order_id = %order_id, "load order counterparty invoices");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load order economics",
+            );
+        }
+    };
     if let Err(error) = economics_transaction.commit().await {
         tracing::error!(error = %error, order_id = %order_id, "commit order economics snapshot");
         return err(
@@ -6527,9 +6568,15 @@ async fn get_order_economics(
     let planned_revenue_gross = planned_revenue_net + planned_revenue_vat;
     let planned_margin_net = planned_passthrough.margin_of(planned_revenue_net, planned_cost_net);
     let agency_revenue_net = revenue_net - actual_passthrough.revenue_net;
-    let margin_net = actual_passthrough.margin_of(revenue_net, incurred_net);
-    let margin_percent = if agency_revenue_net > rust_decimal::Decimal::ZERO {
-        (margin_net / agency_revenue_net * rust_decimal::Decimal::new(100, 0)).round_commercial(2)
+    // Income from counterparties is not the patient's revenue (it stays out
+    // of `revenue_net` and the patient figures) but it is earned on the
+    // order, so the margin counts it.
+    let counterparty_income = order_counterparty_income(&counterparty_rows, &currency);
+    let margin_net =
+        actual_passthrough.margin_of(revenue_net, incurred_net) + counterparty_income.revenue_net;
+    let margin_base_net = agency_revenue_net + counterparty_income.revenue_net;
+    let margin_percent = if margin_base_net > rust_decimal::Decimal::ZERO {
+        (margin_net / margin_base_net * rust_decimal::Decimal::new(100, 0)).round_commercial(2)
     } else {
         rust_decimal::Decimal::ZERO
     };
@@ -6605,6 +6652,11 @@ async fn get_order_economics(
     {
         warnings.push("unassigned_invoice_revenue");
     }
+    // Only for those who see the block: the warning tells that such an
+    // invoice exists.
+    if margin_visible && counterparty_income.currency_mismatch_count > 0 {
+        warnings.push("counterparty_invoice_currency_mismatch");
+    }
     let concierge_sales = order_concierge_sales(&concierge_rows, &currency, &concierge_invoiced);
 
     Json(serde_json::json!({
@@ -6658,11 +6710,72 @@ async fn get_order_economics(
             "margin_percent": (margin_visible && economics_valid).then(|| economics_money(margin_percent)),
         },
         "unassigned_external_cost_gross": margin_visible.then(|| economics_money(external.try_get::<rust_decimal::Decimal, _>("unassigned_cost_gross").unwrap_or(rust_decimal::Decimal::ZERO))),
+        "counterparty_income": margin_visible.then(|| counterparty_income.to_json()),
         "warnings": warnings,
         "services": services,
         "concierge_sales": concierge_sales,
     }))
     .into_response()
+}
+
+/// Income of an order from issued invoices to clinics and other
+/// counterparties that name it: outside the patient's invoices, inside the
+/// margin. An invoice in another currency is listed but not counted.
+#[derive(Debug, Default)]
+struct CounterpartyIncome {
+    revenue_net: rust_decimal::Decimal,
+    revenue_vat: rust_decimal::Decimal,
+    revenue_gross: rust_decimal::Decimal,
+    outstanding_gross: rust_decimal::Decimal,
+    currency_mismatch_count: usize,
+    invoices: Vec<serde_json::Value>,
+}
+
+impl CounterpartyIncome {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "revenue_net": economics_money(self.revenue_net),
+            "revenue_vat": economics_money(self.revenue_vat),
+            "revenue_gross": economics_money(self.revenue_gross),
+            "outstanding_gross": economics_money(self.outstanding_gross),
+            "invoices": self.invoices,
+        })
+    }
+}
+
+fn order_counterparty_income(
+    rows: &[sqlx::postgres::PgRow],
+    order_currency: &str,
+) -> CounterpartyIncome {
+    let mut income = CounterpartyIncome::default();
+    for row in rows {
+        let amount = |column: &str| {
+            row.try_get::<rust_decimal::Decimal, _>(column)
+                .unwrap_or(rust_decimal::Decimal::ZERO)
+        };
+        let currency = row.try_get::<String, _>("currency").unwrap_or_default();
+        let counted = currency == order_currency;
+        if counted {
+            income.revenue_net += amount("revenue_net");
+            income.revenue_vat += amount("revenue_vat");
+            income.revenue_gross += amount("revenue_gross");
+            income.outstanding_gross += amount("outstanding_gross");
+        } else {
+            income.currency_mismatch_count += 1;
+        }
+        income.invoices.push(serde_json::json!({
+            "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+            "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
+            "status": row.try_get::<String, _>("status").unwrap_or_default(),
+            "recipient_name": row.try_get::<Option<String>, _>("recipient_name").unwrap_or_default(),
+            "currency": currency,
+            "counted": counted,
+            "revenue_net": economics_money(amount("revenue_net")),
+            "revenue_gross": economics_money(amount("revenue_gross")),
+            "outstanding_gross": economics_money(amount("outstanding_gross")),
+        }));
+    }
+    income
 }
 
 /// Sale price of a concierge service: quantity × unit price, commercially

@@ -517,6 +517,14 @@ export type InvoiceItem = {
   quote_number: string | null;
   order_id: string | null;
   order_number: string | null;
+  /**
+   * Counterparty invoices only: the order the invoice was earned on.
+   * Internal (never printed, staff only); `order_id` stays empty.
+   */
+  related_order_id?: string | null;
+  related_order_number?: string | null;
+  related_order_patient_id?: string | null;
+  related_order_patient_pid?: string | null;
   contract_id: string | null;
   patient_id: string | null;
   patient_name: string | null;
