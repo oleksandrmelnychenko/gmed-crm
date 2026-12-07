@@ -688,9 +688,17 @@ async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
             .await
             .unwrap();
     assert_eq!(added_by, Some(case.billing_id));
-    // The CEO too; a closed order takes nothing.
+    // The CEO too; a completed order still accepts late basket entries,
+    // while a cancelled order takes nothing.
     case.add_ok(&case.ceo, body.clone()).await;
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
+        .bind(case.order_id)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let (status, added_on_completed) = case.add(&case.manager, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{added_on_completed:?}");
+    sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = $1")
         .bind(case.order_id)
         .execute(&case.ctx.pool)
         .await
@@ -2441,8 +2449,8 @@ async fn a_kostenuebernahme_keeps_the_supplier_number_and_date_of_the_paid_invoi
 }
 
 /// A completed order with delivered work no invoice bills is in Billing's
-/// queue, and its basket bills it: note, «not billed», billing a part and the
-/// invoice work; new facts (a new item, another quantity, a removal) do not.
+/// queue, accepts late basket outlays/services and edits to unbilled items,
+/// and its basket bills it; only a cancelled order refuses basket writes.
 #[tokio::test]
 async fn a_completed_order_is_still_billed_from_its_basket() {
     let Some(case) = case().await else {
@@ -2468,21 +2476,23 @@ async fn a_completed_order_is_still_billed_from_its_basket() {
     let (_, queue) = call(&case.ctx.app, "GET", &queue_path, &case.billing, None).await;
     assert_eq!(queue["items"].as_array().unwrap().len(), 1, "{queue:?}");
 
-    // No new facts on a completed order.
-    let (status, body) = case
+    // Late facts (new items, quantity edits, removal of unbilled items) are
+    // allowed on completed orders so late clinic/lab invoices can be booked.
+    let (status, late_body) = case
         .add(
             &case.billing,
             json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
                     "quantity": 1, "service_date": days_ago(1) }),
         )
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
+    assert_eq!(status, StatusCode::CREATED, "{late_body:?}");
+    let late_id = Uuid::parse_str(late_body["item"]["id"].as_str().unwrap()).unwrap();
     let (status, body) = case
-        .patch(&case.billing, hours, json!({ "quantity": 5 }))
+        .patch(&case.billing, late_id, json!({ "quantity": 2 }))
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
-    let (status, body) = case.delete(&case.billing, hours).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let (status, body) = case.delete(&case.billing, late_id).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
 
     // How it is billed is still set.
     let (status, body) = case
@@ -2722,4 +2732,343 @@ async fn basket_actuals_do_not_inflate_estimate_total_and_are_flagged_on_order()
         basket_row["basket_added_at"].as_str().is_some(),
         "{basket_row:?}"
     );
+}
+
+/// Task C: Staff close/complete an order even while delivered services are still
+/// unbilled, add a late lab `Kostenübernahme` outlay to that completed order,
+/// combine open services + outlays + concierge services across two orders onto
+/// ONE consolidated orderless patient invoice (`order_id = NULL`), verify PDF
+/// omits order numbers, verify double-billing prevention, order economics
+/// attribution, and status transitions on release and cancellation.
+#[tokio::test]
+async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice() {
+    let Some(case) = case().await else {
+        return;
+    };
+
+    // Mark Order 1's planned service delivered (unbilled) and add a delivered
+    // service to Order 1, then operationally complete Order 1 WITHOUT billing.
+    sqlx::query(
+        "UPDATE order_leistungen SET status = 'delivered', delivered_at = now() WHERE id = $1",
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    let order1_service = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(5),
+                "invoice_note": "Organisation Aufenthalt 1",
+            }),
+        )
+        .await;
+    sqlx::query(
+        r#"INSERT INTO order_followup_lifecycle (
+               order_id, doctor_followup_status, followup_1w_status, followup_1m_status,
+               followup_6m_status, package_end_status, results_handoff_status, updated_by
+           ) VALUES ($1, 'not_required', 'not_required', 'not_required',
+                     'not_required', 'not_required', 'completed', $2)
+           ON CONFLICT (order_id) DO UPDATE SET
+               doctor_followup_status = 'not_required',
+               followup_1w_status = 'not_required',
+               followup_1m_status = 'not_required',
+               followup_6m_status = 'not_required',
+               package_end_status = 'not_required',
+               results_handoff_status = 'completed'"#,
+    )
+    .bind(case.order_id)
+    .bind(case.manager_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    // Closing/completing Order 1 must succeed despite open unbilled delivered services.
+    let (status, completed_order) = call(
+        &case.ctx.app,
+        "PATCH",
+        &format!("/api/v1/orders/{}", case.order_id),
+        &case.manager,
+        Some(json!({ "status": "completed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{completed_order:?}");
+    assert_eq!(completed_order["status"], "completed");
+
+    // Pipeline closure stage must show `done` on completed orders even with open billing.
+    let (status, pipeline) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}/pipeline", case.order_id),
+        &case.manager,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pipeline:?}");
+    let closure_stage = pipeline["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "closure")
+        .unwrap();
+    assert_eq!(closure_stage["state"], "done", "{pipeline:?}");
+
+    // Add a late lab `Kostenübernahme` outlay to the already-completed Order 1.
+    let late_outlay = case
+        .add_ok(
+            &case.billing,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Labor Berlin Rechnung 42",
+                "amount_gross": "340.50",
+                "paid_on": days_ago(1),
+                "outlay_kind": "patient_invoice",
+                "invoice_note": "Nachzügler Laborrechnung",
+            }),
+        )
+        .await;
+
+    // Seed a second order for the same patient with a delivered basket service
+    // and a ready concierge service.
+    let order2_number = format!("AUF-C2-{}", Uuid::new_v4().simple());
+    let order2_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (patient_id, order_number, status, phase, currency, created_by)
+           VALUES ($1, $2, 'active', 'execution', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(&order2_number)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let (status, order2_basket_res) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{order2_id}/basket"),
+        &case.manager,
+        Some(json!({
+            "kind": "service",
+            "agency_service_id": case.interpreter_hours,
+            "quantity": 2,
+            "service_date": days_ago(2),
+            "invoice_note": "Begleitung Zweitauftrag",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{order2_basket_res:?}");
+    let order2_service =
+        Uuid::parse_str(order2_basket_res["item"]["id"].as_str().unwrap()).unwrap();
+
+    let concierge_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO concierge_services (
+               patient_id, order_id, service_kind, title, status, billing_status,
+               currency, quantity, unit_price, starts_at, completed_at, created_by
+           ) VALUES (
+               $1, $2, 'transfer', 'Flughafentransfer Auftrag 2', 'completed', 'ready',
+               'EUR', 1, 120.00, now(), now(), $3
+           ) RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(order2_id)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    let order1_number: String = sqlx::query_scalar("SELECT order_number FROM orders WHERE id = $1")
+        .bind(case.order_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap();
+
+    // Patient billing workspace must show ALL open unbilled services & outlays
+    // across both orders (including completed Order 1).
+    let ws_path = format!("/api/v1/patients/{}/billing-workspace", case.patient_id);
+    let (status, ws) = call(&case.ctx.app, "GET", &ws_path, &case.billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{ws:?}");
+    let open_services = ws["open_services"].as_array().unwrap();
+    let find_open = |id: Uuid| {
+        open_services
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .unwrap_or_else(|| panic!("expected {id} in open_services: {open_services:?}"))
+    };
+    assert_eq!(find_open(order1_service)["order_status"], "completed");
+    assert_eq!(find_open(late_outlay)["is_cost_passthrough"], true);
+    assert_eq!(find_open(late_outlay)["outlay_kind"], "patient_invoice");
+    assert_eq!(find_open(late_outlay)["open_gross"], "340.50");
+    assert_eq!(find_open(order2_service)["order_number"], order2_number);
+
+    // Bill services & late outlay from Order 1 + service & concierge from Order 2
+    // onto ONE orderless patient invoice (`order_id: null`, `quote_id: null`).
+    let billing_path = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
+    let (status, created) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_path,
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": null,
+            "quote_id": null,
+            "currency": "EUR",
+            "invoice_type": "final",
+            "external_invoice_ids": [],
+            "concierge_service_ids": [concierge_id],
+            "order_services": [
+                { "order_leistung_id": order1_service, "quantity": "1" },
+                { "order_leistung_id": late_outlay, "quantity": "1" },
+                { "order_leistung_id": order2_service, "quantity": "2" },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let invoice_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    assert!(created["order_id"].is_null(), "{created:?}");
+    assert!(created["quote_id"].is_null(), "{created:?}");
+    let lines = created["line_items"].as_array().unwrap();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!(lines[0]["source"], "final_order_service");
+    assert_eq!(lines[0]["source_order_id"], case.order_id.to_string());
+    assert_eq!(lines[1]["source_order_id"], case.order_id.to_string());
+    assert_eq!(lines[2]["source_order_id"], order2_id.to_string());
+    assert_eq!(lines[3]["source"], "concierge_service");
+
+    // Double-billing prevention: attempting to bill late_outlay again is rejected.
+    let (status, conflict) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_path,
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": null,
+            "quote_id": null,
+            "currency": "EUR",
+            "invoice_type": "interim",
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": late_outlay, "quantity": "1" }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict:?}");
+    assert_eq!(conflict["error"], "final_order_service_not_billable");
+
+    // Workspace no longer offers the reserved services.
+    let (_, ws_after) = call(&case.ctx.app, "GET", &ws_path, &case.billing, None).await;
+    let remaining_ids: Vec<&str> = ws_after["open_services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert!(!remaining_ids.contains(&order1_service.to_string().as_str()));
+    assert!(!remaining_ids.contains(&late_outlay.to_string().as_str()));
+    assert!(!remaining_ids.contains(&order2_service.to_string().as_str()));
+
+    // Release the orderless invoice: all billed order services become `invoiced`.
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &case.billing,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    for svc_id in [order1_service, late_outlay, order2_service] {
+        let st: String = sqlx::query_scalar("SELECT status FROM order_leistungen WHERE id = $1")
+            .bind(svc_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+        assert_eq!(st, "invoiced", "service {svc_id} should be invoiced");
+    }
+
+    // Order economics still attributes revenue back to both originating orders.
+    for (oid, expected_svc) in [(case.order_id, order1_service), (order2_id, order2_service)] {
+        let (status, econ) = call(
+            &case.ctx.app,
+            "GET",
+            &format!("/api/v1/orders/{oid}/economics"),
+            &case.ceo,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{econ:?}");
+        let row = econ["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == expected_svc.to_string())
+            .unwrap_or_else(|| panic!("expected service {expected_svc} in economics: {econ:?}"));
+        assert!(
+            money(&row["actual_revenue_gross"]) > Decimal::ZERO,
+            "expected attributed revenue for {expected_svc}: {row:?}"
+        );
+    }
+
+    // PDF must render and omit any order number (`order_id IS NULL`).
+    let pdf_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/invoices/{invoice_id}/pdf"))
+        .header("Authorization", &case.billing)
+        .body(Body::empty())
+        .unwrap();
+    let pdf_res = case.ctx.app.clone().oneshot(pdf_req).await.unwrap();
+    assert_eq!(pdf_res.status(), StatusCode::OK);
+    let pdf_bytes = axum::body::to_bytes(pdf_res.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+    let pdf_doc = lopdf::Document::load_mem(&pdf_bytes).expect("valid invoice PDF");
+    let pages: Vec<u32> = pdf_doc.get_pages().keys().copied().collect();
+    let pdf_text = pdf_doc.extract_text(&pages).unwrap_or_default();
+    assert!(
+        !pdf_text.contains(&order1_number),
+        "orderless invoice PDF must omit Order 1 number {order1_number}"
+    );
+    assert!(
+        !pdf_text.contains(&order2_number),
+        "orderless invoice PDF must omit Order 2 number {order2_number}"
+    );
+
+    // Cancelling the released orderless invoice reverts services back to `delivered`
+    // and returns them to `open_services`.
+    let (status, cancelled) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &case.billing,
+        Some(json!({ "status": "cancelled", "reason": "Stornierung Sammelrechnung" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled:?}");
+    for svc_id in [order1_service, late_outlay, order2_service] {
+        let st: String = sqlx::query_scalar("SELECT status FROM order_leistungen WHERE id = $1")
+            .bind(svc_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            st, "delivered",
+            "service {svc_id} should revert to delivered"
+        );
+    }
+    let (_, ws_reopened) = call(&case.ctx.app, "GET", &ws_path, &case.billing, None).await;
+    let reopened_ids: Vec<&str> = ws_reopened["open_services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert!(reopened_ids.contains(&order1_service.to_string().as_str()));
+    assert!(reopened_ids.contains(&late_outlay.to_string().as_str()));
+    assert!(reopened_ids.contains(&order2_service.to_string().as_str()));
 }

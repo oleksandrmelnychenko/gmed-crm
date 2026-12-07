@@ -822,19 +822,26 @@ pub(super) async fn ensure_order_services_unbilled_tx(
                      -- Invoices credited in full give the service back.
                      AND NOT EXISTS (
                          SELECT 1 FROM invoices credited
-                         WHERE credited.order_id = service.order_id
+                         WHERE (credited.order_id = service.order_id OR credited.patient_id = service.patient_id)
                            AND credited.status <> 'cancelled'
                            AND credited.total_gross > 0
                            AND credited.credited_amount >= credited.total_gross
-                           AND credited.line_items @> jsonb_build_array(
-                               jsonb_build_object('source_order_leistung_id', service.id::text)
+                           AND (
+                               EXISTS (
+                                   SELECT 1 FROM invoice_order_line_allocations allocation
+                                   WHERE allocation.invoice_id = credited.id
+                                     AND allocation.order_leistung_id = service.id
+                               )
+                               OR credited.line_items @> jsonb_build_array(
+                                   jsonb_build_object('source_order_leistung_id', service.id::text)
+                               )
                            )
                      )
                  )
                  OR EXISTS (
                      SELECT 1
                      FROM invoices invoice
-                     WHERE invoice.order_id = service.order_id
+                     WHERE (invoice.order_id = service.order_id OR invoice.patient_id = service.patient_id)
                        AND invoice.status <> 'cancelled'
                        AND invoice.invoice_type <> 'advance'
                        AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
@@ -877,7 +884,7 @@ pub(super) async fn ensure_order_services_unbilled_tx(
 const SERVICE_BILLED_SQL: &str = r#"EXISTS (
     SELECT 1
     FROM invoices billing
-    WHERE billing.order_id = service.order_id
+    WHERE (billing.order_id = service.order_id OR billing.patient_id = service.patient_id)
       AND billing.status <> 'cancelled'
       AND billing.invoice_type <> 'advance'
       AND (billing.total_gross <= 0 OR billing.credited_amount < billing.total_gross)

@@ -114,9 +114,9 @@ export function OrderBasketPanel({
   currency: string;
   lang: Lang;
   currentUserId: string | null;
-  /** PM, Billing and CEO on an open order. */
+  /** PM, Billing and CEO on a non-cancelled order (completed orders still accept late outlays and delivered services). */
   canEdit: boolean;
-  /** What a completed order delivered is still billed: defaults to `canEdit`. */
+  /** What a non-cancelled order delivered is still billed: defaults to `canEdit`. */
   canBill?: boolean;
   /** Billing and the CEO work in two columns: done → into the invoice. */
   billingView: boolean;

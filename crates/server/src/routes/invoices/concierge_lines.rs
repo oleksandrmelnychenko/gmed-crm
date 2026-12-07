@@ -99,10 +99,12 @@ pub(super) fn refusal(
     {
         return Some(SERVICE_WITHOUT_PRICE);
     }
-    // The sale price lands in the economics of the service's own order.
-    if facts
-        .service_order_id
-        .is_some_and(|order| invoice_order_id != Some(order))
+    // When the invoice is anchored to a specific order, only concierge
+    // services of that order (or unassigned ones) belong on it. An orderless
+    // patient invoice may combine concierge services across orders of the
+    // same patient and currency.
+    if let (Some(order), Some(invoice_order)) = (facts.service_order_id, invoice_order_id)
+        && order != invoice_order
     {
         return Some(SERVICE_OTHER_ORDER);
     }
@@ -703,6 +705,8 @@ mod tests {
     fn a_ready_priced_service_goes_on_the_draft_of_its_order() {
         let order = Uuid::new_v4();
         assert_eq!(refusal(&ready(Some(order)), Some(order), Some("EUR")), None);
+        // Orderless patient invoice may combine concierge services across orders.
+        assert_eq!(refusal(&ready(Some(order)), None, Some("EUR")), None);
         assert_eq!(refusal(&ready(None), None, None), None);
         assert_eq!(refusal(&ready(None), Some(order), Some("EUR")), None);
     }
@@ -738,15 +742,15 @@ mod tests {
         );
 
         assert_eq!(
-            refusal(&ready(Some(order)), None, None),
-            Some(SERVICE_OTHER_ORDER)
-        );
-        assert_eq!(
             refusal(&ready(Some(order)), Some(Uuid::new_v4()), None),
             Some(SERVICE_OTHER_ORDER)
         );
         assert_eq!(
             refusal(&ready(Some(order)), Some(order), Some("USD")),
+            Some(SERVICE_OTHER_CURRENCY)
+        );
+        assert_eq!(
+            refusal(&ready(Some(order)), None, Some("USD")),
             Some(SERVICE_OTHER_CURRENCY)
         );
     }

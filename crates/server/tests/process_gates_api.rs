@@ -1894,8 +1894,9 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Billing must be closed before the order leaves closure: approved
-    // services invoiced and no open patient invoice (owner decision Q5).
+    // Operational closure and follow-up are decoupled from billing: open
+    // approved services or draft invoices do not block leaving closure, while
+    // `followup-readiness` still reports `billing_closed: false` for visibility.
     let approved_line: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (order_id, patient_id, description, quantity, unit_price, currency, vat_rate, status, delivered_at)
            VALUES ($1, $2, 'Organisation der Behandlung', 1, 200, 'EUR', 0, 'approved', now())
@@ -1919,39 +1920,17 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let (status, body) = json_request(
+    let (status, readiness) = json_request(
         &app,
-        "POST",
-        &format!("/api/v1/orders/{order_id}/phase"),
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
         &pm_bearer,
-        Some(json!({ "phase": "followup" })),
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let reasons: Vec<String> = body["blocking_reasons"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|reason| reason.as_str().unwrap_or_default().to_string())
-        .collect();
-    assert!(
-        reasons.contains(&"1 approved service item(s) are not invoiced yet".to_string()),
-        "{reasons:?}"
-    );
-    assert!(
-        reasons.contains(&"1 draft patient invoice(s) are not issued yet".to_string()),
-        "{reasons:?}"
-    );
-    sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE id = $1")
-        .bind(approved_line)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id = $1")
-        .bind(draft_invoice)
-        .execute(&pool)
-        .await
-        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["followup_ready"], true, "{readiness}");
+    assert_eq!(readiness["billing_closed"], false, "{readiness}");
 
     let (status, body) = json_request(
         &app,
@@ -1962,6 +1941,27 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    sqlx::query("UPDATE order_leistungen SET status = 'invoiced' WHERE id = $1")
+        .bind(approved_line)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE invoices SET status = 'cancelled' WHERE id = $1")
+        .bind(draft_invoice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, readiness) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["billing_closed"], true, "{readiness}");
     let audited: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE action = 'update_phase' AND entity_id = $1

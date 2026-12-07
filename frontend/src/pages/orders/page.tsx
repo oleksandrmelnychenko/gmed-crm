@@ -3235,7 +3235,9 @@ function useOrdersPageContent() {
     orderDetail?.status === "completed" || orderDetail?.status === "cancelled";
   const basketRole =
     user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing";
-  const basketEditable = !orderStepsLocked && basketRole;
+  // Completed orders still accept late outlays (Kostenübernahme) and delivered
+  // services in the basket; only cancelled orders stay locked.
+  const basketEditable = basketRole && orderDetail?.status !== "cancelled";
   // What a completed order delivered is still billed; a cancelled order is
   // settled by its termination.
   const basketBillable = basketRole && orderDetail?.status !== "cancelled";

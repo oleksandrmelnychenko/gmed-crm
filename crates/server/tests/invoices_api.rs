@@ -1408,28 +1408,18 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
         .execute(&pool)
         .await
         .unwrap();
-    let closure_reasons = || async {
-        let (status, body) = json_request(
-            &app,
-            "POST",
-            &format!("/api/v1/orders/{order_id}/phase"),
-            &pm_bearer,
-            Some(json!({ "phase": "followup" })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        body["blocking_reasons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|reason| reason.as_str().unwrap_or_default().to_string())
-            .collect::<Vec<_>>()
-    };
-    let reasons = closure_reasons().await;
-    assert!(
-        reasons.contains(&"1 package overage(s) still await a decision".to_string()),
-        "{reasons:?}"
-    );
+    // Operational follow-up readiness is decoupled from billing, while
+    // `billing_closed` still reports open package overages.
+    let (status, readiness) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["billing_closed"], false, "{readiness}");
 
     sqlx::query(
         "UPDATE service_package_consumptions SET approval_status = 'approved' WHERE id = $1",
@@ -1438,11 +1428,16 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
     .execute(&pool)
     .await
     .unwrap();
-    let reasons = closure_reasons().await;
-    assert!(
-        reasons.contains(&"1 approved package overage(s) are not invoiced yet".to_string()),
-        "{reasons:?}"
-    );
+    let (status, readiness) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["billing_closed"], false, "{readiness}");
 
     // The quote stays open for this one bill; a final invoice beside the
     // active one does not.
@@ -1484,10 +1479,20 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
         interim["id"].as_str()
     );
     release_invoice(&app, &billing_bearer, interim["id"].as_str().unwrap()).await;
-    let reasons = closure_reasons().await;
+    let (status, readiness) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
     assert!(
-        !reasons.iter().any(|reason| reason.contains("overage")),
-        "{reasons:?}"
+        !readiness["blocking_reasons"]
+            .to_string()
+            .contains("overage"),
+        "{readiness}"
     );
 }
 
@@ -1769,21 +1774,16 @@ async fn overage_without_a_price_or_a_quote_has_a_way_out() {
         .execute(&pool)
         .await
         .unwrap();
-    let (status, body) = json_request(
+    let (status, readiness) = json_request(
         &app,
-        "POST",
-        &format!("/api/v1/orders/{order_id}/phase"),
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
         &pm_bearer,
-        Some(json!({ "phase": "followup" })),
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(
-        body["blocking_reasons"]
-            .to_string()
-            .contains("1 approved package overage(s) have no price"),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["billing_closed"], false, "{readiness}");
 
     // A plain decline finds nothing pending and says so.
     let (status, body) = json_request(
@@ -1856,7 +1856,7 @@ async fn overage_without_a_price_or_a_quote_has_a_way_out() {
     let (status, body) = withdraw(json!("Noch einmal")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
-    // A priced overage without a quote: the blocker names the real next step.
+    // A priced overage without a quote still marks billing as not closed.
     sqlx::query(
         r#"INSERT INTO service_package_consumptions (
                patient_service_package_id, package_item_id, order_id, quantity, overage_quantity,
@@ -1870,21 +1870,16 @@ async fn overage_without_a_price_or_a_quote_has_a_way_out() {
     .execute(&pool)
     .await
     .unwrap();
-    let (status, body) = json_request(
+    let (status, readiness) = json_request(
         &app,
-        "POST",
-        &format!("/api/v1/orders/{order_id}/phase"),
+        "GET",
+        &format!("/api/v1/orders/{order_id}/followup-readiness"),
         &pm_bearer,
-        Some(json!({ "phase": "followup" })),
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(
-        body["blocking_reasons"]
-            .to_string()
-            .contains("1 approved package overage(s) have no quote to bill them"),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["billing_closed"], false, "{readiness}");
 
     // A completed order takes no consumption.
     sqlx::query("UPDATE orders SET status = 'completed' WHERE id = $1")
