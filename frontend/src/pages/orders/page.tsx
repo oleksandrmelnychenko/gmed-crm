@@ -5696,7 +5696,6 @@ function useOrdersPageContent() {
                       currency={orderDetail.currency || "EUR"}
                       lang={lang}
                       reloadNonce={reloadNonce}
-                      contractsHref={detailContractsHref}
                       canCreateQuote={
                         !orderStepsLocked &&
                         (permissions.canManagePhase ||

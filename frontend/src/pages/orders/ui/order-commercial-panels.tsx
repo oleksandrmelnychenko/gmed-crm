@@ -277,7 +277,6 @@ export function OrderQuotesEmbeddedPanel({
   currency,
   lang,
   reloadNonce,
-  contractsHref,
   canCreateQuote,
   onChanged,
 }: {
@@ -286,7 +285,6 @@ export function OrderQuotesEmbeddedPanel({
   currency: string;
   lang: Lang;
   reloadNonce: number;
-  contractsHref: string;
   canCreateQuote: boolean;
   onChanged?: () => void;
 }) {
@@ -461,15 +459,6 @@ export function OrderQuotesEmbeddedPanel({
               {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
               {tx("Создать смету", "KV erstellen")}
             </Button>
-          ) : null}
-          {contractsHref ? (
-            <StaffLink
-              to={contractsHref}
-              className={buttonVariants({ variant: "ghost", size: "sm" })}
-            >
-              {tx("Раздел «Договоры»", "Verträge")}
-              <ArrowUpRight className="size-3.5" />
-            </StaffLink>
           ) : null}
         </div>
       </div>
