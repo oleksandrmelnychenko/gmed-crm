@@ -10,13 +10,13 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Banner } from "@/components/ui-shell";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
-import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { useLang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 import { fetchConciergeBillingQueue } from "./api";
+import { ConciergeBillDialog, ConciergeSetPriceDialog } from "./in-place-dialogs";
 import {
   canReadConciergeBillingQueue,
   conciergeQueueAction,
@@ -57,16 +57,23 @@ export function useConciergeBillingQueueCount(reloadToken: number): number {
 /** Billing work list: concierge services with billing status «ready». */
 export function ConciergeBillingQueue({
   initialPatientId = "",
+  reloadToken = 0,
   onCount,
+  onOpenInvoice,
+  onChanged,
 }: {
   initialPatientId?: string;
+  reloadToken?: number;
   onCount?: (count: number) => void;
+  onOpenInvoice?: (invoiceId: string) => void;
+  onChanged?: () => void;
 }) {
   const { lang, t } = useLang();
   const { user } = useAuth();
-  const { staffGo } = useStaffNavigate();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const allowed = canReadConciergeBillingQueue(user?.role);
+  const canEditServices = hasCapability(user, "services.edit");
+  const canCreateInvoice = hasCapability(user, "invoices.create") || hasCapability(user, "invoices.manage");
   const [rows, setRows] = useState<ConciergeBillingQueueItem[]>([]);
   const [unfilteredPatients, setUnfilteredPatients] = useState<ConciergeQueuePatientOption[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -74,6 +81,8 @@ export function ConciergeBillingQueue({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [pricingItem, setPricingItem] = useState<ConciergeBillingQueueItem | null>(null);
+  const [billingItem, setBillingItem] = useState<ConciergeBillingQueueItem | null>(null);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   const loadFailed = tx(
     "Не удалось загрузить услуги Concierge к выставлению счёта.",
@@ -104,7 +113,7 @@ export function ConciergeBillingQueue({
     return () => {
       active = false;
     };
-  }, [allowed, patientId, revision, loadFailed, onCount]);
+  }, [allowed, patientId, revision, reloadToken, loadFailed, onCount]);
 
   const patients = useMemo(
     () => mergeConciergeQueuePatients(unfilteredPatients, conciergeQueuePatients(rows)),
@@ -116,6 +125,25 @@ export function ConciergeBillingQueue({
 
   const dateLabel = (value: string | null) => (value ? formatAppDate(value) || "—" : "—");
 
+  const runRowAction = (row: ConciergeBillingQueueItem) => {
+    const action = conciergeQueueAction(row);
+    if (action.kind === "billed_by_receipt" && row.receipt_invoice_id) {
+      onOpenInvoice?.(row.receipt_invoice_id);
+      return;
+    }
+    if (action.kind === "open_draft" && row.draft_invoice_id) {
+      onOpenInvoice?.(row.draft_invoice_id);
+      return;
+    }
+    if (action.kind === "set_price") {
+      if (canEditServices) setPricingItem(row);
+      return;
+    }
+    if (canCreateInvoice) {
+      setBillingItem(row);
+    }
+  };
+
   const columns: ColumnDef<ConciergeBillingQueueItem>[] = [
     {
       id: "patient",
@@ -123,9 +151,11 @@ export function ConciergeBillingQueue({
       accessor: (row) => patientLabel(row),
       width: 220,
       render: (row) => (
-        <StaffLink className="hover:text-primary hover:underline" to={patientBillingHref(row.patient_id)}>
-          {patientLabel(row)}
-        </StaffLink>
+        <span onClick={(event) => event.stopPropagation()}>
+          <StaffLink className="hover:text-primary hover:underline" to={patientBillingHref(row.patient_id)}>
+            {patientLabel(row)}
+          </StaffLink>
+        </span>
       ),
     },
     {
@@ -135,9 +165,11 @@ export function ConciergeBillingQueue({
       width: 150,
       render: (row) =>
         row.order_id && row.order_number ? (
-          <StaffLink className="font-mono text-xs hover:text-primary hover:underline" to={`/orders/${encodeURIComponent(row.order_id)}`}>
-            {row.order_number}
-          </StaffLink>
+          <span onClick={(event) => event.stopPropagation()}>
+            <StaffLink className="font-mono text-xs hover:text-primary hover:underline" to={`/orders/${encodeURIComponent(row.order_id)}`}>
+              {row.order_number}
+            </StaffLink>
+          </span>
         ) : (
           <span className="text-muted-foreground">{tx("Без заказа", "Ohne Auftrag")}</span>
         ),
@@ -179,29 +211,84 @@ export function ConciergeBillingQueue({
       accessor: () => "",
       width: 210,
       render: (row) => {
-        // F-C8: an unpriced service cannot be billed; its price is set on
-        // the service by a role with `services.edit` (PM/CEO). A service
-        // already on a draft opens that draft.
         const action = conciergeQueueAction(row);
-        const canEditServices = hasCapability(user, "services.edit");
-        if (action.kind === "set_price" && !canEditServices) {
+        if (action.kind === "set_price") {
+          if (!canEditServices) {
+            return (
+              <span className="text-xs text-muted-foreground">
+                {tx("Ожидает цену от менеджера", "Preis durch PM erforderlich")}
+              </span>
+            );
+          }
           return (
-            <span className="text-xs text-muted-foreground">
-              {tx("Ожидает цену от менеджера", "Preis durch PM erforderlich")}
+            <span onClick={(event) => event.stopPropagation()}>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-6 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                data-testid={`concierge-queue-set-price-${row.id}`}
+                onClick={() => setPricingItem(row)}
+              >
+                {tx("Указать цену", "Preis festlegen")}
+              </Button>
             </span>
           );
         }
-        const label = action.kind === "billed_by_receipt"
-          ? [tx("Уже выставлено как расход по чеку", "Bereits als Beleg berechnet"), action.invoiceNumber].filter(Boolean).join(" · ")
-          : action.kind === "set_price"
-          ? tx("Указать цену в услуге", "Preis in der Leistung erfassen")
-          : action.kind === "open_draft"
-            ? tx("В черновике — открыть", "Im Entwurf – öffnen")
-            : tx("Выставить счёт пациенту", "Dem Patienten berechnen");
+        if (action.kind === "billed_by_receipt") {
+          const label = [
+            tx("По чеку", "Als Beleg"),
+            action.invoiceNumber,
+          ].filter(Boolean).join(" · ");
+          return (
+            <span onClick={(event) => event.stopPropagation()}>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-6 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                onClick={() => row.receipt_invoice_id && onOpenInvoice?.(row.receipt_invoice_id)}
+              >
+                {label}
+              </Button>
+            </span>
+          );
+        }
+        if (action.kind === "open_draft") {
+          return (
+            <span onClick={(event) => event.stopPropagation()}>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-6 px-2.5 text-xs font-medium"
+                onClick={() => row.draft_invoice_id && onOpenInvoice?.(row.draft_invoice_id)}
+              >
+                {tx("Открыть черновик", "Entwurf öffnen")}
+              </Button>
+            </span>
+          );
+        }
+        if (!canCreateInvoice) {
+          return (
+            <span className="text-xs text-muted-foreground">
+              {tx("Готово к выставлению", "Bereit zur Abrechnung")}
+            </span>
+          );
+        }
         return (
-          <StaffLink className="text-sm font-medium text-primary hover:underline" to={action.href}>
-            {label}
-          </StaffLink>
+          <span onClick={(event) => event.stopPropagation()}>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-6 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground"
+              data-testid={`concierge-queue-bill-${row.id}`}
+              onClick={() => setBillingItem(row)}
+            >
+              {tx("Выставить счёт", "Rechnung erstellen")}
+            </Button>
+          </span>
         );
       },
     },
@@ -232,12 +319,9 @@ export function ConciergeBillingQueue({
         defaultDensity="compact"
         rowsGrowWithContent
         storageKey="invoices-concierge-billing-queue"
-        // A row does what its action link does.
-        onRowClick={(row) => {
-          const action = conciergeQueueAction(row);
-          if (action.kind === "set_price" && !hasCapability(user, "services.edit")) return;
-          staffGo(action.href);
-        }}
+        toolbarClassName="items-center"
+        // Opens the price dialog, billing dialog, or invoice sheet right here without redirecting away.
+        onRowClick={runRowAction}
         mobilePrimaryColumnId="service"
         mobileDetailColumnIds={["patient", "order", "date", "sale_price", "action"]}
         emptyState={tx(
@@ -245,12 +329,16 @@ export function ConciergeBillingQueue({
           "Keine abrechnungsbereiten Concierge-Leistungen.",
         )}
         toolbarStart={
-          <div className="flex flex-wrap items-center gap-2">
-            <AdminSectionTitle icon={ConciergeBell}>
-              {tx("Concierge: готово к выставлению счёта", "Concierge: bereit zur Abrechnung")}
-            </AdminSectionTitle>
+          <>
+            <span className="flex h-8 shrink-0 items-center">
+              <AdminSectionTitle icon={ConciergeBell}>
+                {tx("Concierge: готово к выставлению счёта", "Concierge: bereit zur Abrechnung")}
+              </AdminSectionTitle>
+            </span>
+            <span aria-hidden="true" className="mx-1 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
             <NativeComboboxSelect
               aria-label={tx("Пациент", "Patient")}
+              className="h-8 w-52 rounded-md bg-field text-xs"
               value={patientId}
               onChange={(event) => setPatientId(event.target.value)}
             >
@@ -262,12 +350,29 @@ export function ConciergeBillingQueue({
                 <option key={patient.id} value={patient.id}>{patient.label}</option>
               ))}
             </NativeComboboxSelect>
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={reload}>
               <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
               {tx("Обновить", "Aktualisieren")}
             </Button>
-          </div>
+          </>
         }
+      />
+      <ConciergeSetPriceDialog
+        item={pricingItem}
+        onClose={() => setPricingItem(null)}
+        onSaved={() => {
+          reload();
+          onChanged?.();
+        }}
+      />
+      <ConciergeBillDialog
+        item={billingItem}
+        onClose={() => setBillingItem(null)}
+        onCreated={(invoiceId) => {
+          reload();
+          onChanged?.();
+          onOpenInvoice?.(invoiceId);
+        }}
       />
     </div>
   );

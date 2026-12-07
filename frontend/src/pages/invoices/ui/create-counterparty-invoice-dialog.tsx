@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Building2, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, Search, SlidersHorizontal, Trash2, UserRound, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Building2, Calculator, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, SlidersHorizontal, Trash2, UsersRound, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -31,6 +31,7 @@ import type {
   TaxProfileOption,
 } from "../model/types";
 import { RelatedOrderPicker } from "./related-order-picker";
+import { ReleaseDueDateField } from "./release-due-date-field";
 
 export type CounterpartyInvoiceFormState = {
   selectedRecord: RecipientDirectoryItem | null;
@@ -297,6 +298,9 @@ type Props = {
   /** The caller may look orders up: the internal «Заказ» field is offered. */
   canLinkOrder?: boolean;
   onCreated: (invoice: InvoiceItem) => void;
+  /** Renders only the scrollable form body + footer inside a parent unified dialog. */
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 };
 
 /** How the recipient is being named while no directory record is chosen. */
@@ -321,6 +325,8 @@ export function CreateCounterpartyInvoiceDialog({
   lang,
   canLinkOrder = false,
   onCreated,
+  embedded = false,
+  onBusyChange,
 }: Props) {
   const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const de = uiLang === "de";
@@ -331,7 +337,6 @@ export function CreateCounterpartyInvoiceDialog({
   const [recipientFieldsOpen, setRecipientFieldsOpen] = useState(false);
   const [openLineExtras, setOpenLineExtras] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
-  const searchRef = useRef<HTMLInputElement>(null);
   const [directory, setDirectory] = useState<{
     query: string;
     items: RecipientDirectoryItem[];
@@ -342,10 +347,15 @@ export function CreateCounterpartyInvoiceDialog({
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef<string>("");
 
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
   const { selectedRecord } = form;
   const directoryQuery = searchQuery.trim();
   const searching = !selectedRecord && recipientEntry === "search";
   const directoryBusy = !directory || directory.query !== directoryQuery;
+  const directoryItems = !directoryBusy && directory ? directory.items : [];
   const showRecipientFields = selectedRecord ? recipientFieldsOpen : recipientEntry === "manual";
   const summary = counterpartyRecipientSummary(form);
 
@@ -458,7 +468,10 @@ export function CreateCounterpartyInvoiceDialog({
     setRecipientEntry("search");
     setRecipientFieldsOpen(false);
     setSearchQuery("");
-    window.setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 0);
+    window.setTimeout(
+      () => document.getElementById("counterparty-recipient-select")?.focus({ preventScroll: true }),
+      0,
+    );
   }
 
   function enterManually() {
@@ -595,27 +608,26 @@ export function CreateCounterpartyInvoiceDialog({
     </div>
   );
 
-  return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent
-        data-testid="create-counterparty-invoice-dialog"
-        showCloseButton={!busy}
-        overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
-        className="flex h-[calc(100dvh-1rem)] max-h-[56rem] min-w-0 flex-col gap-0 overflow-hidden p-0 pb-0 sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-3xl sm:pb-0"
-      >
-        <DialogHeader className="shrink-0 border-b border-border/60 bg-card px-4 py-3 pr-12">
-          <DialogTitle>
-            <SectionHeading icon={Building2}>
-              {de ? "Rechnung an Klinik / Empfänger" : "Счёт контрагенту / клинике"}
-            </SectionHeading>
-          </DialogTitle>
-        </DialogHeader>
-
-        <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted p-3 [scrollbar-gutter:stable] sm:p-4" data-testid="counterparty-scroll-body">
-          <section className="min-w-0 space-y-3 rounded-xl border border-border/60 bg-card p-3.5" data-testid="counterparty-recipient">
+  const bodyAndFooter = (
+    <>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-muted [scrollbar-gutter:stable]" data-testid="counterparty-scroll-body">
+          <div className="grid min-w-0 gap-3 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className="min-w-0 space-y-3">
+          <section className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5" data-testid="counterparty-recipient">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <h3><SectionHeading icon={UsersRound}>{de ? "Empfänger" : "Кому"}</SectionHeading></h3>
-              {!selectedRecord && recipientEntry === "manual" ? (
+              {searching ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={enterManually}
+                  data-testid="counterparty-enter-manually"
+                >
+                  <Pencil aria-hidden="true" />
+                  {de ? "Manuell eingeben" : "Ввести вручную"}
+                </Button>
+              ) : !selectedRecord && recipientEntry === "manual" ? (
                 <Button type="button" variant="ghost" size="sm" onClick={backToSearch} data-testid="counterparty-back-to-search">
                   <ArrowLeft aria-hidden="true" />
                   {de ? "Aus dem System wählen" : "Выбрать из системы"}
@@ -624,69 +636,55 @@ export function CreateCounterpartyInvoiceDialog({
             </div>
 
             {searching ? (
-              <>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    className={`${inputClass} pl-8`}
-                    value={searchQuery}
-                    ref={searchRef}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    data-testid="counterparty-directory-search"
-                    aria-label={de ? "Empfänger suchen" : "Поиск получателя"}
-                    placeholder={de ? "Klinik, Arzt, Patient oder Kontakt" : "Клиника, врач, пациент или контакт"}
-                  />
-                </div>
-
-                <div
-                  className="max-h-64 divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-lg border border-border/70"
-                  aria-busy={directoryBusy}
-                  data-testid="counterparty-directory-list"
-                >
-                  {directoryBusy ? (
-                    <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground">
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                      {de ? "Suche…" : "Поиск…"}
-                    </div>
-                  ) : directory.failed ? (
-                    <p role="alert" className="px-3 py-3 text-xs text-destructive">
-                      {de ? "Verzeichnis nicht verfügbar." : "Справочник недоступен."}
-                    </p>
-                  ) : directory.items.length === 0 ? (
-                    <p className="px-3 py-3 text-xs text-muted-foreground">
-                      {de ? "Nichts gefunden." : "Ничего не найдено."}
-                    </p>
-                  ) : (
-                    directory.items.map((item) => {
-                      const Icon = item.entity_type === "provider" ? Building2 : UserRound;
-                      const details = recipientDetails(item);
-                      return (
-                        <button
-                          key={`${item.entity_type}:${item.entity_id}`}
-                          type="button"
-                          data-testid={`counterparty-option-${item.entity_type}-${item.entity_id}`}
-                          className="grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 px-2.5 py-2 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                          onClick={() => pickRecord(item)}
-                        >
-                          <Icon aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground" />
-                          <span className="min-w-0 break-words text-[13px] font-medium leading-5 text-foreground">{item.display_name}</span>
-                          <RecipientChip entityType={item.entity_type} lang={uiLang} />
-                          {details ? (
-                            <span className="col-span-2 col-start-2 break-words text-xs leading-4 text-muted-foreground">
-                              {details}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-
-                <Button type="button" size="sm" onClick={enterManually} data-testid="counterparty-enter-manually">
-                  <Pencil aria-hidden="true" />
-                  {de ? "Manuell eingeben" : "Ввести вручную"}
-                </Button>
-              </>
+              <NativeComboboxSelect
+                id="counterparty-recipient-select"
+                className={selectClass}
+                value=""
+                hidePlaceholderOption
+                data-testid="counterparty-directory-search"
+                aria-label={de ? "Empfänger suchen" : "Поиск получателя"}
+                onSearchChange={setSearchQuery}
+                searchPlaceholder={de ? "Klinik, Arzt, Patient oder Kontakt" : "Клиника, врач, пациент или контакт"}
+                emptyLabel={
+                  directoryBusy
+                    ? de
+                      ? "Suche…"
+                      : "Поиск…"
+                    : directory?.failed
+                      ? de
+                        ? "Verzeichnis nicht verfügbar."
+                        : "Справочник недоступен."
+                      : de
+                        ? "Nichts gefunden."
+                        : "Ничего не найдено."
+                }
+                onChange={(event) => {
+                  const chosen = directoryItems.find(
+                    (item) => `${item.entity_type}:${item.entity_id}` === event.target.value,
+                  );
+                  if (chosen) pickRecord(chosen);
+                }}
+              >
+                <option value="">
+                  {de
+                    ? "Klinik, Arzt, Patient oder Kontakt wählen…"
+                    : "Выберите клинику, врача, пациента или контакт…"}
+                </option>
+                {directoryItems.map((item) => {
+                  const kind = recipientEntityTypeLabel(item.entity_type, uiLang);
+                  const details = recipientDetails(item);
+                  const key = `${item.entity_type}:${item.entity_id}`;
+                  return (
+                    <option
+                      key={key}
+                      value={key}
+                      data-search-text={[item.display_name, kind, details, directoryQuery].filter(Boolean).join(" ")}
+                    >
+                      {[item.display_name, kind, details].filter(Boolean).join(" · ")}
+                    </option>
+                  );
+                })}
+              </NativeComboboxSelect>
             ) : null}
 
             {selectedRecord ? (
@@ -866,7 +864,9 @@ export function CreateCounterpartyInvoiceDialog({
                       <div className="flex items-center gap-1">
                         <Button
                           type="button"
-                          size="sm"
+                          variant="ghost"
+                          size="xs"
+                          className="text-muted-foreground hover:text-foreground"
                           aria-expanded={extrasOpen}
                           disabled={counterpartyLineHasExtras(line)}
                           data-testid={`counterparty-line-more-${index}`}
@@ -903,15 +903,12 @@ export function CreateCounterpartyInvoiceDialog({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-border pt-2.5">
-              <Button type="button" size="sm" onClick={addLine} data-testid="counterparty-add-line">
+              <Button type="button" variant="outline" size="sm" onClick={addLine} data-testid="counterparty-add-line">
                 <Plus aria-hidden="true" />
                 {de ? "Position hinzufügen" : "Добавить позицию"}
               </Button>
               {totals ? (
-                <div
-                  className="flex flex-wrap justify-end gap-x-5 gap-y-1 text-sm tabular-nums"
-                  data-testid="counterparty-totals"
-                >
+                <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums lg:hidden">
                   <span className="text-muted-foreground">
                     {de ? "Netto" : "Нетто"}: {money(totals.net)}
                   </span>
@@ -919,22 +916,23 @@ export function CreateCounterpartyInvoiceDialog({
                     {de ? "USt." : "НДС"}: {money(totals.vat)}
                   </span>
                   <span className="font-semibold text-foreground">
-                    {de ? "Brutto" : "Итого брутто"}: {money(totals.gross)}
+                    {de ? "Brutto" : "Итого"}: {money(totals.gross)}
                   </span>
                 </div>
               ) : null}
             </div>
           </section>
 
-          <section className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5">
+          <section className="space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
             <h3><SectionHeading icon={FileText}>{de ? "Details" : "Детали"}</SectionHeading></h3>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field htmlFor="counterparty-dueDate" label={de ? "Zahlbar bis" : "Оплатить до"}>
-                <Input id="counterparty-dueDate"
-                  type="date"
-                  className={inputClass}
+                <ReleaseDueDateField
+                  ariaLabel={de ? "Zahlbar bis" : "Оплатить до"}
+                  disabled={busy}
                   value={form.dueDate}
-                  onChange={(event) => setField({ dueDate: event.target.value })}
+                  className={inputClass}
+                  onChange={(dueDate) => setField({ dueDate })}
                 />
               </Field>
               <Field htmlFor="counterparty-serviceDateFrom" label={de ? "Leistung von" : "Услуги с"}>
@@ -1018,32 +1016,116 @@ export function CreateCounterpartyInvoiceDialog({
               </Field>
             </div>
           </section>
-        </div>
-        <footer className="shrink-0 space-y-2 border-t border-border/60 bg-card px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
-          {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-            {problem ? (
-              <p role="status" className="mr-auto min-w-0 basis-full text-xs text-muted-foreground sm:flex-1 sm:basis-0">
-                {problem}
-              </p>
-            ) : null}
+            </div>
 
+            <aside className="min-w-0">
+              <div className="space-y-4 rounded-xl border border-border/50 bg-card p-3.5 lg:sticky lg:top-0">
+                <h3 className="flex items-center gap-2">
+                  <SectionHeading icon={Calculator}>
+                    {de ? "Rechnungsübersicht" : "Итог счёта"}
+                  </SectionHeading>
+                </h3>
+                {form.contactName.trim() || selectedRecord || form.relatedOrder ? (
+                  <dl className="space-y-2.5 text-sm">
+                    {form.contactName.trim() || selectedRecord ? (
+                      <div className="space-y-0.5">
+                        <dt className="text-xs text-muted-foreground">{de ? "Empfänger" : "Получатель"}</dt>
+                        <dd className="break-words font-medium text-foreground">
+                          {form.contactName.trim() || selectedRecord?.display_name}
+                        </dd>
+                        {summary.address ? (
+                          <dd className="break-words text-xs text-muted-foreground">{summary.address}</dd>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {form.relatedOrder ? (
+                      <div className="space-y-0.5">
+                        <dt className="text-xs text-muted-foreground">{de ? "Auftrag" : "Заказ"}</dt>
+                        <dd className="font-mono text-xs text-foreground">{form.relatedOrder.order_number}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : null}
+                <dl
+                  className="space-y-3 border-t border-border pt-4 text-sm tabular-nums [&_dd]:whitespace-nowrap [&_dd]:font-mono"
+                  data-testid="counterparty-totals"
+                >
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">{de ? "Netto" : "Без НДС"}</dt>
+                    <dd>{totals ? money(totals.net) : money(0)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">{de ? "USt." : "НДС"}</dt>
+                    <dd>{totals ? money(totals.vat) : money(0)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 border-t border-border pt-3 font-semibold">
+                    <dt>{de ? "Gesamt" : "Итого"}</dt>
+                    <dd className="text-lg">{totals ? money(totals.gross) : money(0)}</dd>
+                  </div>
+                </dl>
+                {problem ? (
+                  <p role="status" className="text-xs leading-5 text-muted-foreground">
+                    {problem}
+                  </p>
+                ) : null}
+              </div>
+            </aside>
+          </div>
+        </div>
+        <footer className="shrink-0 space-y-2 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+          {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm tabular-nums">
+              <span className="text-muted-foreground">{de ? "Gesamt" : "Итого"}: </span>
+              <strong>{totals ? money(totals.gross) : money(0)}</strong>
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
                 {de ? "Abbrechen" : "Отмена"}
               </Button>
               <Button
                 type="button"
+                size="sm"
                 disabled={busy || Boolean(problem)}
                 data-testid="counterparty-invoice-submit"
                 onClick={() => void handleSubmit()}
               >
-                {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
+                {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
                 {de ? "Entwurf erstellen" : "Создать черновик счёта"}
               </Button>
             </div>
           </div>
         </footer>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        data-testid="create-counterparty-invoice-dialog"
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {bodyAndFooter}
+      </div>
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <DialogContent
+        data-testid="create-counterparty-invoice-dialog"
+        showCloseButton={!busy}
+        overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+        className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[calc(100vw-3rem)] sm:max-w-5xl sm:pb-0"
+      >
+        <DialogHeader className="shrink-0 border-b border-border/60 bg-card px-4 py-3 pr-12">
+          <DialogTitle>
+            <SectionHeading icon={Building2}>
+              {de ? "Rechnung an Klinik / Empfänger" : "Счёт контрагенту / клинике"}
+            </SectionHeading>
+          </DialogTitle>
+        </DialogHeader>
+        {bodyAndFooter}
       </DialogContent>
     </Dialog>
   );

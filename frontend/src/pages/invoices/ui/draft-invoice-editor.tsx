@@ -336,9 +336,9 @@ export function DraftInvoiceEditorDialog({
             loadError ? null : <LoaderCircle className="mx-auto size-5 animate-spin text-muted-foreground" />
           ) : (
             <div className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="space-y-1.5 text-sm">
-                  <span className="font-medium text-foreground">{copy.dueDate}</span>
+              <div className="grid items-start gap-4 sm:grid-cols-2">
+                <label className="block space-y-1.5 text-sm">
+                  <span className="block font-medium text-foreground">{copy.dueDate}</span>
                   <ReleaseDueDateField
                     className={inputClass}
                     ariaLabel={copy.dueDate}
@@ -347,11 +347,14 @@ export function DraftInvoiceEditorDialog({
                     onChange={(value) => setForm({ ...form, dueDate: value })}
                   />
                 </label>
-                <div className="flex items-end">
+                <div className="space-y-1.5 text-sm">
+                  <span aria-hidden="true" className="hidden select-none font-medium sm:block">
+                    &nbsp;
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
-                    className="gap-1.5"
+                    className="h-9 w-full justify-start gap-1.5 rounded-lg"
                     disabled={!canEditRecipient}
                     onClick={() => {
                       onOpenChange(false);
@@ -363,8 +366,8 @@ export function DraftInvoiceEditorDialog({
                   </Button>
                 </div>
                 {payload.invoice_scope === "counterparty" ? (
-                  <label className="space-y-1.5 text-sm">
-                    <span className="font-medium text-foreground">{copy.documentLanguage}</span>
+                  <label className="block space-y-1.5 text-sm">
+                    <span className="block font-medium text-foreground">{copy.documentLanguage}</span>
                     <NativeComboboxSelect
                       className={selectClass}
                       aria-label={copy.documentLanguage}
@@ -378,8 +381,8 @@ export function DraftInvoiceEditorDialog({
                     </NativeComboboxSelect>
                   </label>
                 ) : null}
-                <label className="space-y-1.5 text-sm sm:col-span-2">
-                  <span className="font-medium text-foreground">{copy.notes}</span>
+                <label className="block space-y-1.5 text-sm sm:col-span-2">
+                  <span className="block font-medium text-foreground">{copy.notes}</span>
                   <textarea
                     className={textareaClass}
                     value={form.notes}
@@ -394,14 +397,14 @@ export function DraftInvoiceEditorDialog({
                   {payload.invoice_type === "advance" ? copy.expectedServicePeriod : copy.servicePeriod}
                 </h3>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="space-y-1.5 text-sm">
-                    <span className="text-muted-foreground">{copy.periodFrom}</span>
+                  <label className="block space-y-1.5 text-sm">
+                    <span className="block text-muted-foreground">{copy.periodFrom}</span>
                     <Input type="date" className={inputClass} aria-label={`${copy.servicePeriod}: ${copy.periodFrom}`}
                       value={form.servicePeriod.from}
                       onChange={(event) => setForm({ ...form, servicePeriod: { ...form.servicePeriod, from: event.target.value } })} />
                   </label>
-                  <label className="space-y-1.5 text-sm">
-                    <span className="text-muted-foreground">{copy.periodTo}</span>
+                  <label className="block space-y-1.5 text-sm">
+                    <span className="block text-muted-foreground">{copy.periodTo}</span>
                     <Input type="date" className={inputClass} aria-label={`${copy.servicePeriod}: ${copy.periodTo}`}
                       value={form.servicePeriod.to}
                       onChange={(event) => setForm({ ...form, servicePeriod: { ...form.servicePeriod, to: event.target.value } })} />

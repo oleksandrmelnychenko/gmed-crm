@@ -30,7 +30,10 @@ import {
   isPortalRouteLocked,
   isPortalSubscriptionPaused,
 } from "@/lib/portal-subscription";
-import { isPortalLegalRepresentative, usePortalPatientId } from "@/lib/portal-patient-context";
+import { clearApiCache } from "@/lib/api";
+import { isPortalLegalRepresentative, selectPortalPatient, usePortalPatientId } from "@/lib/portal-patient-context";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
+import { PortalSidebarPatientSwitcher } from "@/components/app-shell/portal-patient-switcher";
 import { useLocalStorage } from "@/components/data-table/use-local-storage";
 
 interface NavItem {
@@ -81,7 +84,8 @@ function toPatientNavItem(item: PatientPortalNavItem): NavItem {
 }
 
 export function NavPanel() {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
+  const { staffGo } = useStaffNavigate();
   const { lang, t } = useLang();
   const tr = t as unknown as Record<string, string>;
   const { collapsed, toggle } = useNavState();
@@ -178,6 +182,33 @@ export function NavPanel() {
             translations={t}
             collapsed={collapsed}
           />
+          {!shellPending &&
+          isPatientPortal &&
+          !isLeadPortal &&
+          !pathname.startsWith("/request") &&
+          !pathname.startsWith("/trusted-persons") &&
+          (user.patients?.length ?? 0) > 1 ? (
+            <PortalSidebarPatientSwitcher
+              patients={user.patients ?? []}
+              selectedPatientId={patientId}
+              lang={lang}
+              collapsed={collapsed}
+              onSelect={(nextPatientId) => {
+                if (nextPatientId === patientId) {
+                  closeOnCompactViewport();
+                  return;
+                }
+                clearApiCache();
+                selectPortalPatient(user.id, nextPatientId);
+                void refreshUser().catch(() => null);
+                const onAccountOnlyPage = ["/account", "/legal", "/security"].some(
+                  (path) => pathname === path || pathname.startsWith(`${path}/`),
+                );
+                staffGo(onAccountOnlyPage ? "/" : pathname, { replace: true });
+                closeOnCompactViewport();
+              }}
+            />
+          ) : null}
         </div>
       )}
       <div className={cn("flex-1 py-4", collapsed ? "px-2" : "px-3")}>

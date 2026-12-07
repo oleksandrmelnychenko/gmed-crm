@@ -205,20 +205,24 @@ export function BasketBillingQueue({
         defaultDensity="compact"
         rowsGrowWithContent
         storageKey="invoices-basket-billing-queue"
+        toolbarClassName="items-center"
         onRowClick={(row) => staffGo(orderBasketHref(row.order_id))}
         mobilePrimaryColumnId="order"
         mobileDetailColumnIds={["patient", "period", "items", "total", "action"]}
         emptyState={tx("Нет корзин с невыставленными позициями.", "Keine Leistungskörbe mit offenen Positionen.")}
         toolbarStart={
-          <div className="flex flex-wrap items-center gap-2">
-            <AdminSectionTitle icon={ShoppingBasket}>
-              {tx("Корзины к выставлению счёта", "Leistungskörbe zur Abrechnung")}
-            </AdminSectionTitle>
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+          <>
+            <span className="flex h-8 shrink-0 items-center">
+              <AdminSectionTitle icon={ShoppingBasket}>
+                {tx("Корзины к выставлению счёта", "Leistungskörbe zur Abrechnung")}
+              </AdminSectionTitle>
+            </span>
+            <span aria-hidden="true" className="mx-1 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={reload}>
               <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
               {tx("Обновить", "Aktualisieren")}
             </Button>
-          </div>
+          </>
         }
       />
     </div>

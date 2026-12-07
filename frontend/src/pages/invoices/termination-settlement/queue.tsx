@@ -181,14 +181,19 @@ export function TerminationSettlementQueue({
         defaultDensity="compact"
         rowsGrowWithContent
         storageKey="invoices-termination-settlements"
+        toolbarClassName="items-center"
         mobilePrimaryColumnId="patient"
         mobileDetailColumnIds={["order", "balance", "uninvoiced", "final_invoice", "actions"]}
         emptyState={tx("Нет расчётов при расторжении.", "Keine Abrechnungen bei Kündigung.")}
         toolbarStart={
-          <div className="flex flex-wrap items-center gap-2">
-            <AdminSectionTitle icon={Scale}>{tx("Расчёты при расторжении", "Abrechnung bei Kündigung")}</AdminSectionTitle>
+          <>
+            <span className="flex h-8 shrink-0 items-center">
+              <AdminSectionTitle icon={Scale}>{tx("Расчёты при расторжении", "Abrechnung bei Kündigung")}</AdminSectionTitle>
+            </span>
+            <span aria-hidden="true" className="mx-1 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
             <NativeComboboxSelect
               aria-label={tx("Статус расчёта", "Status der Abrechnung")}
+              className="h-8 w-40 rounded-md bg-field text-xs"
               value={filter}
               onChange={(event) => setFilter(event.target.value as TerminationSettlementFilter)}
             >
@@ -196,11 +201,11 @@ export function TerminationSettlementQueue({
               <option value="settled">{tx("Закрытые", "Abgeschlossen")}</option>
               <option value="all">{tx("Все", "Alle")}</option>
             </NativeComboboxSelect>
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={reload}>
               <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
               {tx("Обновить", "Aktualisieren")}
             </Button>
-          </div>
+          </>
         }
       />
     </div>

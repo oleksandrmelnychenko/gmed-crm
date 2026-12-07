@@ -203,8 +203,14 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   return <section className="space-y-3" aria-label={tx("Входящие счета", "Eingangsrechnungen")}>
     {error ? <Banner tone="error">{error}</Banner> : null}
     <DataTableSurface rows={rows} columns={columns} rowId={row => row.id} loading={busy} defaultDensity="compact" storageKey="incoming-invoices"
+      toolbarClassName="items-center"
       mobilePrimaryColumnId="document" mobileDetailColumnIds={["provider", "status", "payer", "patient_billing", "amount", "remaining", "patient", "order"]}
-      toolbarStart={<><AdminSectionTitle icon={FileInput}>{tx("Входящие счета", "Eingangsrechnungen")}</AdminSectionTitle><div className="relative min-w-48 flex-1 sm:max-w-sm"><Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" /><Input className="h-8 pl-8" type="search" aria-label={tx("Поиск входящих счетов", "Eingangsrechnungen suchen")} placeholder={tx("Номер, поставщик или пациент", "Nummer, Lieferant oder Patient")} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></div><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw className="size-3.5" />{tx("Обновить", "Aktualisieren")}</Button></>}
+      toolbarStart={<>
+        <span className="flex h-8 shrink-0 items-center"><AdminSectionTitle icon={FileInput}>{tx("Входящие счета", "Eingangsrechnungen")}</AdminSectionTitle></span>
+        <span aria-hidden="true" className="mx-1 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+        <div className="relative min-w-48 flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input className="h-8 rounded-md bg-field pl-8 text-xs" type="search" aria-label={tx("Поиск входящих счетов", "Eingangsrechnungen suchen")} placeholder={tx("Номер, поставщик или пациент", "Nummer, Lieferant oder Patient")} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></div>
+        <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw className="size-3.5" />{tx("Обновить", "Aktualisieren")}</Button>
+      </>}
       toolbarAfter={<DataTablePager pageIndex={page} pageSize={25} totalRows={total} totalPages={Math.max(1, Math.ceil(total / 25))} previousLabel={tx("Назад", "Zurück")} nextLabel={tx("Далее", "Weiter")} onPageChange={setPage} />}
       emptyState={tx("Входящих счетов пока нет", "Noch keine Eingangsrechnungen")}
       // A row opens its order's supplier invoices; inside that order (or
@@ -218,9 +224,9 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
           staffGo(`/patients/${row.patient_id}?tab=billing`);
         }
       }}
-      rowActionsWidth={canManage ? 225 : 55} rowActions={row => <div className="flex items-center gap-2">
-        {row.source_document_id ? <Button type="button" size="icon-sm" variant="outline" disabled={Boolean(opening)} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-4 animate-spin" /> : <Eye className="size-4" />}</Button> : null}
-        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="sm" variant={row.paid_by === "unpaid" ? "default" : "outline"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
+      rowActionsWidth={canManage ? 124 : 44} rowActions={row => <div className="flex items-center justify-end gap-1.5">
+        {row.source_document_id ? <Button type="button" size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" disabled={Boolean(opening)} title={tx("Оригинал счёта", "Rechnungsoriginal")} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}</Button> : null}
+        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="xs" variant="outline" className={row.paid_by === "unpaid" ? "h-6 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground" : "h-6 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
       </div>} />
     <ProviderSettlementDialog liability={selected} accounts={accounts} locale={locale} onClose={() => setSelected(null)} onChanged={() => { setRefresh(value => value + 1); onChanged(); }} />
     <Dialog open={Boolean(paymentChoice)} onOpenChange={(open) => { if (!open && !paymentBusy) { setPaymentError(null); setPaymentChoice(null); } }}>

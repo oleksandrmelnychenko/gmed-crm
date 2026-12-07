@@ -1,5 +1,4 @@
 import { AppearanceProvider } from "@/lib/use-appearance-theme";
-import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Fragment, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { LoaderCircle } from "lucide-react";
@@ -18,6 +17,7 @@ import {
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
 import { AppShellFrame } from "./app-shell-frame";
+import { PortalPatientSwitcherBanner } from "./portal-patient-switcher";
 import { resolveWorkspaceRailKind } from "./workspace-rail-resolver";
 import { ChildQuestionnairePanel } from "@/pages/patient-lead/child-questionnaire-panel";
 import { TwoFactorReminder } from "@/components/two-factor-reminder";
@@ -114,44 +114,37 @@ function AuthenticatedAppShellContent() {
     userRole: user?.role,
   });
 
+  const handleSelectPortalPatient = (nextPatientId: string) => {
+    if (!user || !patients.some((patient) => patient.id === nextPatientId)) return;
+    if (nextPatientId === patientId) return;
+    clearApiCache();
+    selectPortalPatient(user.id, nextPatientId);
+    staffGo(location.pathname, { replace: true });
+    // The login's data may be older than the child's subscription: a hidden
+    // tab reads /me not at all, and the lock showed until a reload (QA 2026-11-01).
+    const token = ++pickRefreshRef.current;
+    setRefreshingPick(true);
+    void refreshUser()
+      .catch(() => null)
+      .finally(() => {
+        if (pickRefreshRef.current === token) setRefreshingPick(false);
+      });
+  };
+
   return (
     <AppShellFrame workspaceRailKind={workspaceRailKind}>
       <TwoFactorReminder />
       {user?.role === "patient" && (
         location.pathname === "/account" || (location.pathname === "/" && !isLeadPortalUser(user))
       ) && <ChildQuestionnairePanel key={user.id} />}
-      {!accountPage && patients.length > 1 && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2">
-          <label htmlFor="portal-patient" className="text-sm font-medium">
-            {lang === "de" ? "Patient / Patientin" : "Пациент"}
-          </label>
-          <NativeComboboxSelect
-            id="portal-patient"
-            className="max-w-full rounded-md border bg-background px-3 py-2 text-sm"
-            value={patientId ?? ""}
-            onChange={(event) => {
-              if (!user || !patients.some((patient) => patient.id === event.target.value)) return;
-              clearApiCache();
-              selectPortalPatient(user.id, event.target.value);
-              staffGo(location.pathname, { replace: true });
-              // The login's data may be older than the child's subscription: a hidden
-              // tab reads /me not at all, and the lock showed until a reload (QA 2026-11-01).
-              const token = ++pickRefreshRef.current;
-              setRefreshingPick(true);
-              void refreshUser()
-                .catch(() => null)
-                .finally(() => {
-                  if (pickRefreshRef.current === token) setRefreshingPick(false);
-                });
-            }}
-          >
-            <option value="" disabled>{lang === "de" ? "Bitte auswählen" : "Выберите пациента"}</option>
-            {patients.map((patient) => (
-              <option key={patient.id} value={patient.id}>{patient.name}</option>
-            ))}
-          </NativeComboboxSelect>
-        </div>
-      )}
+      {!accountPage && patients.length > 1 ? (
+        <PortalPatientSwitcherBanner
+          patients={patients}
+          selectedPatientId={patientId}
+          lang={lang}
+          onSelect={handleSelectPortalPatient}
+        />
+      ) : null}
       {needsPatient ? (
         <p className="p-6 text-muted-foreground">
           {lang === "de" ? "Wählen Sie, für wen Sie das Portal öffnen möchten." : "Выберите, для кого открыть кабинет."}

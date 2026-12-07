@@ -1,0 +1,282 @@
+import { ArrowLeftRight, CheckCircle2, UsersRound } from "lucide-react";
+
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import { StatusChip } from "@/components/ui/status-chip";
+import type { Lang } from "@/lib/i18n";
+import type { PortalPatient } from "@/lib/portal-patient-context";
+import { cn } from "@/lib/utils";
+
+function personInitials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter((part) => /\p{L}/u.test(part))
+      .slice(0, 2)
+      .map((part) => part.match(/\p{L}/u)?.[0]?.toUpperCase() ?? "")
+      .join("") || "?"
+  );
+}
+
+export function portalPatientRoleLabel(
+  patient: Pick<PortalPatient, "access_kind">,
+  lang: Lang,
+): string {
+  const de = lang === "de";
+  if (patient.access_kind === "guardian") {
+    return de ? "Kind / Vertretung" : "Ребёнок / подопечный";
+  }
+  return de ? "Mein Profil" : "Мой профиль";
+}
+
+function switcherHeading(patients: readonly PortalPatient[], lang: Lang): string {
+  const de = lang === "de";
+  const hasSelf = patients.some((p) => p.access_kind !== "guardian");
+  const hasChild = patients.some((p) => p.access_kind === "guardian");
+  if (hasSelf && hasChild) {
+    return de ? "Profil wechseln: Sie oder Ihr Kind" : "Переключить кабинет: вы или ребёнок";
+  }
+  if (hasChild) {
+    return de ? "Kind / vertretenes Profil wählen" : "Выберите ребёнка / подопечного";
+  }
+  return de ? "Profil im Portal wählen" : "Выберите профиль кабинета";
+}
+
+/**
+ * Prominent top switcher for family/guardian logins in the Patient Portal.
+ * Shows every linked person (parent + child/children) as an immediately
+ * visible 1-click profile card, plus keeps `#portal-patient` accessible.
+ */
+export function PortalPatientSwitcherBanner({
+  patients,
+  selectedPatientId,
+  lang,
+  onSelect,
+}: {
+  patients: readonly PortalPatient[];
+  selectedPatientId: string | null;
+  lang: Lang;
+  onSelect: (patientId: string) => void;
+}) {
+  const de = lang === "de";
+  const heading = switcherHeading(patients, lang);
+
+  return (
+    <section
+      aria-label={heading}
+      data-testid="portal-patient-switcher"
+      className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] px-3.5 py-3 shadow-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <UsersRound aria-hidden="true" className="size-4 shrink-0 text-primary" />
+          <span className="text-[13px] font-semibold text-foreground">{heading}</span>
+          <StatusChip tone="neutral" className="py-0 text-[11px] leading-5 tabular-nums">
+            {patients.length}
+          </StatusChip>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor="portal-patient"
+            className="text-xs font-medium text-muted-foreground"
+          >
+            {de ? "Patient / Patientin" : "Пациент"}
+          </label>
+          <NativeComboboxSelect
+            id="portal-patient"
+            className="h-8 min-w-44 max-w-full rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground"
+            value={selectedPatientId ?? ""}
+            onChange={(event) => {
+              if (event.target.value) onSelect(event.target.value);
+            }}
+          >
+            <option value="" disabled>
+              {de ? "Bitte auswählen" : "Выберите пациента"}
+            </option>
+            {patients.map((patient) => (
+              <option key={patient.id} value={patient.id}>
+                {patient.name} · {portalPatientRoleLabel(patient, lang)}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+        </div>
+      </div>
+
+      <div
+        role="group"
+        aria-label={heading}
+        className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap"
+      >
+        {patients.map((patient) => {
+          const active = patient.id === selectedPatientId;
+          const isGuardian = patient.access_kind === "guardian";
+          const roleText = portalPatientRoleLabel(patient, lang);
+          return (
+            <button
+              key={patient.id}
+              type="button"
+              aria-pressed={active}
+              data-testid={`portal-patient-card-${patient.id}`}
+              onClick={() => onSelect(patient.id)}
+              className={cn(
+                "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-w-[15rem]",
+                active
+                  ? "border-primary bg-card shadow-sm ring-2 ring-primary/20"
+                  : "border-border/80 bg-card/90 hover:border-primary/60 hover:bg-card",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : isGuardian
+                      ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+                      : "bg-muted text-foreground/80",
+                )}
+              >
+                {personInitials(patient.name)}
+              </span>
+
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
+                  {patient.name}
+                </span>
+                <span className="mt-0.5 inline-flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full border px-1.5 py-0 text-[10.5px] font-medium leading-4",
+                      isGuardian
+                        ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200"
+                        : "border-border/60 bg-muted/40 text-muted-foreground",
+                    )}
+                  >
+                    {roleText}
+                  </span>
+                </span>
+              </span>
+
+              {active ? (
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-primary"
+                />
+              ) : (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-colors group-hover:bg-primary/10">
+                  <ArrowLeftRight aria-hidden="true" className="size-3" />
+                  <span>{de ? "Öffnen" : "Открыть"}</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Compact persistent profile switcher placed in the Patient Portal left sidebar
+ * right below the user card, so switching to a child stays 1 click away even
+ * while scrolled down or on `/account`.
+ */
+export function PortalSidebarPatientSwitcher({
+  patients,
+  selectedPatientId,
+  lang,
+  collapsed,
+  onSelect,
+}: {
+  patients: readonly PortalPatient[];
+  selectedPatientId: string | null;
+  lang: Lang;
+  collapsed: boolean;
+  onSelect: (patientId: string) => void;
+}) {
+  const de = lang === "de";
+  if (patients.length <= 1) return null;
+
+  if (collapsed) {
+    const nextPatient =
+      patients.find((p) => p.id !== selectedPatientId) ?? patients[0];
+    return (
+      <button
+        type="button"
+        onClick={() => nextPatient && onSelect(nextPatient.id)}
+        title={
+          de
+            ? `Zu ${nextPatient?.name ?? ""} wechseln`
+            : `Переключиться на: ${nextPatient?.name ?? ""}`
+        }
+        aria-label={
+          de
+            ? `Zu ${nextPatient?.name ?? ""} wechseln`
+            : `Переключиться на: ${nextPatient?.name ?? ""}`
+        }
+        className="mx-auto mt-2 flex size-10 cursor-pointer items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+      >
+        <ArrowLeftRight aria-hidden="true" className="size-4" />
+      </button>
+    );
+  }
+
+  return (
+    <div
+      data-testid="portal-sidebar-patient-switcher"
+      className="mt-2.5 rounded-lg border border-primary/25 bg-primary/[0.04] p-2"
+    >
+      <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground">
+        <UsersRound aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+        <span className="truncate">
+          {de ? "Profil im Portal" : "Кабинет профиля"}
+        </span>
+      </div>
+      <div className="space-y-1">
+        {patients.map((patient) => {
+          const active = patient.id === selectedPatientId;
+          const isGuardian = patient.access_kind === "guardian";
+          return (
+            <button
+              key={patient.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(patient.id)}
+              className={cn(
+                "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                active
+                  ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-primary/40"
+                  : "text-sidebar-foreground/85 hover:bg-card/80 hover:text-foreground",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : isGuardian
+                      ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+                      : "bg-muted text-muted-foreground",
+                )}
+              >
+                {personInitials(patient.name)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs leading-tight">
+                  {patient.name}
+                </span>
+                <span className="block truncate text-[10px] font-normal text-muted-foreground">
+                  {portalPatientRoleLabel(patient, lang)}
+                </span>
+              </span>
+              {active ? (
+                <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

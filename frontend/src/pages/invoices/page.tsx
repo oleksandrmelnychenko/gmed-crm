@@ -216,7 +216,6 @@ import {
   updateInvoiceVisibility,
   deleteInvoiceDraft,
 } from "./data/invoice-api";
-import { CreateCounterpartyInvoiceDialog } from "./ui/create-counterparty-invoice-dialog";
 import { DraftInvoiceEditorDialog } from "./ui/draft-invoice-editor";
 import { InternalNoteEditor } from "@/components/internal-note-editor";
 import { recordLoadErrorText } from "@/lib/section-load-error";
@@ -1158,7 +1157,6 @@ function useStaffInvoicesPageContent() {
     setInvoiceUiField("payerError", value);
   const setPayerDialogOpen = (value: SetStateAction<boolean>) =>
     setInvoiceUiField("payerDialogOpen", value);
-  const [counterpartyCreateOpen, setCounterpartyCreateOpen] = useState(false);
   const [payerDirectoryQuery, setPayerDirectoryQuery] = useState("");
   const [payerDirectoryItems, setPayerDirectoryItems] = useState<RecipientDirectoryItem[]>([]);
   const [payerDirectoryBusy, setPayerDirectoryBusy] = useState(false);
@@ -2867,24 +2865,7 @@ function useStaffInvoicesPageContent() {
                   {lang === "de" ? "Eingangsrechnung" : "Входящий счёт"}
                 </Button>
               ) : null}
-              {access.canManage && !datevActive ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-9 rounded-lg px-3.5"
-                  data-testid="create-counterparty-invoice-button"
-                  onClick={() => {
-                    clearApiCache();
-                    setCounterpartyCreateOpen(true);
-                  }}
-                >
-                  <Building2 className="mr-2 size-4" />
-                  {lang === "de"
-                    ? "Rechnung an Klinik / Empfänger"
-                    : "Счёт контрагенту / клинике"}
-                </Button>
-              ) : null}
-              {access.canCreate && !datevActive ? (
+              {(access.canCreate || access.canManage) && !datevActive ? (
                 <Button
                   type="button"
                   className="h-9 rounded-lg px-3.5"
@@ -2950,7 +2931,18 @@ function useStaffInvoicesPageContent() {
 
         {incomingActive ? <IncomingInvoices key={`${filters.patientId}:${filters.orderId}`} canManage={access.canManage} patientId={filters.patientId} orderId={filters.orderId} reloadToken={reloadToken} onChanged={() => { clearApiCache("/invoices/accounting-ledger"); setReloadToken(current => current + 1); }} /> : null}
         {settlementsActive ? <TerminationSettlementQueue onOpenInvoice={(invoiceId) => syncQuery({ source: null, invoice: invoiceId }, { replace: false })} /> : null}
-        {conciergeActive ? <ConciergeBillingQueue initialPatientId={filters.patientId} onCount={setConciergeQueueLiveCount} /> : null}
+        {conciergeActive ? (
+          <ConciergeBillingQueue
+            initialPatientId={filters.patientId}
+            reloadToken={reloadToken}
+            onCount={setConciergeQueueLiveCount}
+            onOpenInvoice={openInvoice}
+            onChanged={() => {
+              clearApiCache("/invoices");
+              setReloadToken((current) => current + 1);
+            }}
+          />
+        ) : null}
         {basketsActive ? <BasketBillingQueue reloadToken={reloadToken} onCount={setBasketQueueLiveCount} /> : null}
         <div hidden={datevActive || incomingActive || settlementsActive || conciergeActive || basketsActive} className="space-y-5">
         {optionsError ? <ShellBanner tone="error">{optionsError}</ShellBanner> : null}
@@ -3446,6 +3438,17 @@ function useStaffInvoicesPageContent() {
           setCreateForm(blankCreateForm(filters.quoteId));
           setCreateError(null);
           showInvoice(invoiceId, { create: null });
+        }}
+        counterparty={{
+          enabled: access.canManage,
+          quoteEnabled: access.canCreate,
+          canLinkOrder: hasCapability(user, "orders.view"),
+          onCreated: (created) => {
+            clearApiCache();
+            setCreateOpen(false);
+            setReloadToken((current) => current + 1);
+            showInvoice(created.id, { create: null });
+          },
         }}
       />
 
@@ -6166,18 +6169,6 @@ function useStaffInvoicesPageContent() {
           </div>
         </DialogContent>
       </Dialog>
-
-      <CreateCounterpartyInvoiceDialog
-        open={counterpartyCreateOpen}
-        onOpenChange={setCounterpartyCreateOpen}
-        lang={lang}
-        canLinkOrder={hasCapability(user, "orders.view")}
-        onCreated={(created) => {
-          clearApiCache();
-          setReloadToken((current) => current + 1);
-          showInvoice(created.id);
-        }}
-      />
 
       <Dialog dirty={payerDirty} open={payerDialogOpen} onOpenChange={setPayerDialogOpen}>
         <DialogContent className="sm:max-w-2xl">
