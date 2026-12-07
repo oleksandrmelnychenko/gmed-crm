@@ -271,10 +271,10 @@ export function PatientRecommendationsPage() {
           <>
             <ScreenTranslateButton translation={translation} lang={lang} />
 
-            <CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge>
+            <span className="self-center max-lg:justify-self-start"><CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge></span>
             <Button
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               onClick={() => {
                 clearApiCache("/me/recommendations");
                 clearApiCache("/me/next-actions");
@@ -360,12 +360,13 @@ export function PatientRecommendationsPage() {
                 ) : null}
 
                 {!isClosed ? (
-                  <div className="flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
+                  <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5 sm:flex sm:flex-wrap sm:gap-1.5">
                     <ActionButton
                       variant="default"
+                      className="col-span-2 sm:col-span-1"
                       busy={busyId === `${recommendationId}:schedule`}
                       disabled={disabled || subscriptionPaused || appointmentRequestStands(item)}
-                      icon={<CalendarPlus className="size-4" />}
+                      icon={<CalendarPlus className="size-4 shrink-0" />}
                       label={appointmentRequestStands(item) ? t.portal_recommendations_request_created : t.portal_recommendations_schedule}
                       onClick={() => void handleDecision(recommendationId, "schedule")}
                     />
@@ -373,7 +374,7 @@ export function PatientRecommendationsPage() {
                       variant="outline"
                       busy={busyId === `${recommendationId}:already_done`}
                       disabled={disabled}
-                      icon={<CheckCircle2 className="size-4" />}
+                      icon={<CheckCircle2 className="size-4 shrink-0" />}
                       label={t.portal_recommendations_already_done}
                       onClick={() => void handleDecision(recommendationId, "already_done")}
                     />
@@ -381,15 +382,16 @@ export function PatientRecommendationsPage() {
                       variant="outline"
                       busy={busyId === `${recommendationId}:need_consultation`}
                       disabled={disabled}
-                      icon={<MessageCircle className="size-4" />}
+                      icon={<MessageCircle className="size-4 shrink-0" />}
                       label={t.portal_recommendations_need_consultation}
                       onClick={() => void handleDecision(recommendationId, "need_consultation")}
                     />
                     <ActionButton
                       variant="ghost"
+                      className="col-span-2 sm:col-span-1"
                       busy={busyId === `${recommendationId}:declined`}
                       disabled={disabled || confirmingDecline}
-                      icon={<XCircle className="size-4" />}
+                      icon={<XCircle className="size-4 shrink-0" />}
                       label={t.portal_recommendations_decline}
                       onClick={() => dispatchRecommendationsState({ confirmDeclineId: recommendationId })}
                     />
@@ -411,11 +413,11 @@ export function PatientRecommendationsPage() {
                     <p className="text-sm text-muted-foreground">
                       {text("portal_recommendation_decline_confirm_body")}
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2 sm:gap-1.5">
                       <Button
                         type="button"
                         variant="destructive"
-                        className="h-8 rounded-lg px-3 text-xs"
+                        className="min-h-11 flex-1 rounded-lg px-3 text-xs sm:h-8 sm:min-h-0 sm:flex-none"
                         disabled={disabled}
                         onClick={() => void handleDecision(recommendationId, "declined")}
                       >
@@ -425,7 +427,7 @@ export function PatientRecommendationsPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-8 rounded-lg px-3 text-xs"
+                        className="min-h-11 flex-1 rounded-lg px-3 text-xs sm:h-8 sm:min-h-0 sm:flex-none"
                         disabled={disabled}
                         onClick={() => dispatchRecommendationsState({ confirmDeclineId: null })}
                       >
@@ -1252,6 +1254,7 @@ function formatStaffDate(value?: string | null) {
 
 function ActionButton({
   busy,
+  className,
   disabled,
   icon,
   label,
@@ -1259,6 +1262,7 @@ function ActionButton({
   variant = "outline",
 }: {
   busy: boolean;
+  className?: string;
   disabled: boolean;
   icon: ReactNode;
   label: string;
@@ -1269,11 +1273,15 @@ function ActionButton({
     <Button
       type="button"
       variant={variant}
-      className={cn(tokens.control.primaryButton, "h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left")}
+      className={cn(
+        tokens.control.primaryButton,
+        "h-auto min-h-11 w-full max-w-full justify-center whitespace-normal py-2 text-center sm:min-h-8 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left",
+        className,
+      )}
       disabled={disabled}
       onClick={onClick}
     >
-      {busy ? <LoaderCircle className="size-4 animate-spin" /> : icon}
+      {busy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : icon}
       {label}
     </Button>
   );

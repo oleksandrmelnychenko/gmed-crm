@@ -131,12 +131,14 @@ function AuthenticatedAppShellContent() {
       });
   };
 
+  const hideMobileTabbar = needsPatient || location.pathname === "/request";
+
   return (
-    <AppShellFrame workspaceRailKind={workspaceRailKind}>
+    <AppShellFrame workspaceRailKind={workspaceRailKind} hideMobileTabbar={hideMobileTabbar}>
       <TwoFactorReminder />
       {user?.role === "patient" && (
         location.pathname === "/account" || (location.pathname === "/" && !isLeadPortalUser(user))
-      ) && <ChildQuestionnairePanel key={user.id} />}
+      ) && <ChildQuestionnairePanel key={`child-questionnaire-${user.id}`} />}
       {!accountPage && patients.length > 1 ? (
         <PortalPatientSwitcherBanner
           patients={patients}
@@ -160,7 +162,7 @@ function AuthenticatedAppShellContent() {
       ) : subscriptionLocked ? (
         <PortalSubscriptionLock paused={subscriptionPaused} />
       ) : (
-        <Fragment key={patientId ?? "none"}>
+        <Fragment key={`portal-outlet-${patientId ?? "none"}`}>
           <Outlet />
         </Fragment>
       )}

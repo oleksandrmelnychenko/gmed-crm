@@ -117,42 +117,42 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         title={<span className="flex items-center gap-2.5"><PackageCheck aria-hidden="true" className="size-4 shrink-0 text-[var(--brand)]" />{features ? moduleLabel : `${text.title}: ${moduleLabel}`}</span>}
         maxWidthClassName="sm:max-w-[760px]"
         bodyClassName="space-y-3 bg-muted"
-        footer={<div className="flex flex-wrap items-center justify-end gap-2 px-4 py-2.5">
-          <Button type="button" variant="outline" className="h-9" onClick={onClose}>{text.close}</Button>
-          <Button type="button" className="h-9 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
+        footer={<div className="flex flex-col-reverse gap-2 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:py-2.5">
+          <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5" onClick={onClose}>{text.close}</Button>
+          <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2.5 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 sm:min-h-9 sm:w-auto sm:py-1.5" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
             disabled={loading || saving || !packageId || pending || !catalogue?.packages.length}>
-            {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <PackageCheck className="size-4" aria-hidden="true" />}
+            {saving ? <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" /> : <PackageCheck className="size-4 shrink-0" aria-hidden="true" />}
             {pending ? text.pending : text.submit}
           </Button>
         </div>}
       >
         {features ? <AdminFormSection title={text.title} className="space-y-2 p-3">
-          <p className="text-xs leading-5 text-foreground/75">{text.featuresIntro}</p>
+          <p className="text-sm leading-5 text-foreground/75 sm:text-xs">{text.featuresIntro}</p>
           <ul className="grid gap-x-5 sm:grid-cols-2" data-testid="lead-portal-plan-features">
-            {features.map((feature) => <li key={feature} className="flex min-h-8 min-w-0 items-center gap-2 border-b border-border/50 py-1.5 text-xs leading-5">
+            {features.map((feature) => <li key={feature} className="flex min-h-9 min-w-0 items-center gap-2 border-b border-border/50 py-1.5 text-sm leading-5 sm:min-h-8 sm:text-xs">
               <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0 text-foreground/60" />
               <span className="min-w-0 break-words">{feature}</span>
             </li>)}
           </ul>
         </AdminFormSection> : null}
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200 sm:text-xs">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>{text.disclaimer}</p>
         </div>
         {choices.length ? <AdminFormSection title={text.forRequest} className={cn("p-3", choices.length === 1 && "flex flex-wrap items-center gap-x-3 gap-y-2 space-y-0")}>
           {choices.length > 1 ? <div className="space-y-1.5">
             <label htmlFor="lead-portal-plan-request" className="font-mono text-xs font-medium text-foreground/75">{text.request}</label>
-            <NativeComboboxSelect id="lead-portal-plan-request" aria-label={text.request} value={leadId}
+            <NativeComboboxSelect id="lead-portal-plan-request" className="h-11 text-base sm:h-9 md:text-sm" aria-label={text.request} value={leadId}
               hidePlaceholderOption disabled={saving} onChange={(event) => void selectRequest(event.target.value)}>
               <option value="">{text.request}</option>
               {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
             </NativeComboboxSelect>
-          </div> : <StatusChip tone="warning" className="max-w-full gap-1.5 px-2.5 text-xs" data-testid="lead-portal-plan-request-name"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{choices[0].name}</span></StatusChip>}
+          </div> : <StatusChip tone="warning" className="max-w-full gap-1.5 rounded-lg whitespace-normal px-2.5 py-1 text-left text-xs" data-testid="lead-portal-plan-request-name"><UserRound aria-hidden="true" /><span className="min-w-0 break-words">{choices[0].name}</span></StatusChip>}
         </AdminFormSection> : null}
         {loading ? <p role="status" className="flex items-center gap-2 p-2 text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{text.loading}</p> : null}
         {error ? <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
           <p>{error === "load" ? text.error : text.submitError}</p>
-          {error === "load" ? <Button type="button" variant="outline" onClick={() => {
+          {error === "load" ? <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-9 sm:w-auto sm:py-1.5" onClick={() => {
             setCatalogue(null); setPackageId(""); setResult(null); setRetryVersion((value) => value + 1);
           }}>{text.retry}</Button> : null}
         </div> : null}
@@ -160,7 +160,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         {!loading && catalogue ? <AdminFormSection title={text.packages} className="space-y-2.5 p-3">
           {catalogue.packages.length ? <fieldset aria-label={text.packages} className="grid min-w-0 gap-2 sm:grid-cols-2">
             {catalogue.packages.map((plan) => <label key={plan.id} className={cn(
-              "relative flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs leading-5 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
+              "relative flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm leading-5 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 sm:px-2.5 sm:py-2 sm:text-xs",
               packageId === plan.id ? "border-primary/40 bg-primary/10 text-foreground shadow-sm" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
               saving && "pointer-events-none",
             )}>

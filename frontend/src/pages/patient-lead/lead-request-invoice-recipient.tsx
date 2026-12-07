@@ -622,7 +622,7 @@ export function InvoiceRecipientSection({
               {/* A box, ticked as soon as a recipient is chosen (owner 2026-10-11). */}
               <label
                 className={cn(
-                  "flex cursor-pointer items-start gap-2.5 text-sm leading-snug",
+                  "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm leading-snug transition-colors hover:bg-muted/35 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent",
                   locked && "cursor-not-allowed opacity-70",
                 )}
               >
@@ -651,7 +651,7 @@ export function InvoiceRecipientSection({
             <div
               role="radiogroup"
               aria-label={text.recipient.payerQuestion}
-              className="flex max-w-3xl flex-wrap gap-2 sm:col-span-2"
+              className="grid max-w-3xl gap-2 sm:col-span-2 sm:grid-cols-2"
               data-testid="lead-request-payer-party"
             >
               {PAYER_PARTIES.map((value) => {
@@ -660,8 +660,8 @@ export function InvoiceRecipientSection({
                   <label
                     key={value}
                     className={cn(
-                      "flex min-h-9 min-w-0 max-w-full cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-sm leading-snug",
-                      checked ? "border-primary/40 bg-primary/5" : "border-border",
+                      "flex min-h-11 min-w-0 max-w-full cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm leading-snug transition-colors",
+                      checked ? "border-primary/40 bg-primary/10 font-medium text-foreground" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
                     )}
                   >
                     <input
@@ -1055,21 +1055,29 @@ function RecipientPayer({
       <div className="space-y-3" data-testid="lead-request-recipient-payer">
         {replacementPending ? <div className="space-y-3" data-testid="lead-request-payer-replacement">
           {/* A corrected name keeps what was entered; another payer replaces it. */}
-          <StatusChip tone="warning" className="flex items-start whitespace-normal">{kept ? text.payerRenamedHint : text.recipient.replacePayerHint}</StatusChip>
-          <Button type="button" disabled={!readyToReplace} aria-describedby={readyToReplace ? undefined : "lead-request-payer-replacement-needs"} onClick={() => {
-            // Says who pays now and what goes with the change (release QA 2026-11-11, F2).
-            if (request.payer?.payer_kind === "third_party"
-              && !window.confirm(text.recipient.payerReplaceConfirm(payerOnFileName(request.payer)))) {
-              // Declined: said, not only left as it was (recheck 2026-11-11 N3).
-              setReplacementDeclined(true);
-              return;
-            }
-            setReplacementDeclined(false);
-            editsRef.current.made += 1;
-            setReplacementConfirmed(true);
-          }}>{text.recipient.confirmPayerChange}</Button>
+          <StatusChip tone="warning" className="flex items-start rounded-lg whitespace-normal px-3 py-2 text-left leading-5">{kept ? text.payerRenamedHint : text.recipient.replacePayerHint}</StatusChip>
+          <Button
+            type="button"
+            className="h-auto min-h-11 w-full whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
+            disabled={!readyToReplace}
+            aria-describedby={readyToReplace ? undefined : "lead-request-payer-replacement-needs"}
+            onClick={() => {
+              // Says who pays now and what goes with the change (release QA 2026-11-11, F2).
+              if (request.payer?.payer_kind === "third_party"
+                && !window.confirm(text.recipient.payerReplaceConfirm(payerOnFileName(request.payer)))) {
+                // Declined: said, not only left as it was (recheck 2026-11-11 N3).
+                setReplacementDeclined(true);
+                return;
+              }
+              setReplacementDeclined(false);
+              editsRef.current.made += 1;
+              setReplacementConfirmed(true);
+            }}
+          >
+            {text.recipient.confirmPayerChange}
+          </Button>
           {/* Why the button cannot be pressed yet (recheck 2026-11-11 N4). */}
-          {!readyToReplace ? <StatusChip id="lead-request-payer-replacement-needs" data-testid="lead-request-payer-replacement-needs" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{text.recipient.confirmPayerNeedsFields}</span></StatusChip> : null}
+          {!readyToReplace ? <StatusChip id="lead-request-payer-replacement-needs" data-testid="lead-request-payer-replacement-needs" role="status" tone="warning" className="flex items-start rounded-lg whitespace-normal px-3 py-2 text-left leading-5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span className="min-w-0 break-words">{text.recipient.confirmPayerNeedsFields}</span></StatusChip> : null}
           {replacementDeclined ? <PayerKeptNotice text={text} /> : null}
         </div> : null}
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">

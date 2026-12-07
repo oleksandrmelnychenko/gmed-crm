@@ -41,11 +41,11 @@ export function PortalPayOnlineButton({
   }
 
   return (
-    <span className="inline-flex flex-col items-start gap-1">
+    <span className="inline-flex w-full max-w-full flex-col items-stretch gap-1 sm:w-auto sm:items-start">
       <Button
         type="button"
         size={size}
-        className={cn("gap-1.5", className)}
+        className={cn("min-h-11 w-full gap-1.5 sm:min-h-8 sm:w-auto", className)}
         disabled={busy}
         data-testid="portal-invoice-pay-online"
         onClick={(event) => {

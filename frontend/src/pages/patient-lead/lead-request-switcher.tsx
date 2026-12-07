@@ -140,11 +140,11 @@ export function LeadRequestSwitcher({
     <section
       aria-label={heading}
       data-testid="lead-request-switcher"
-      className="rounded-xl border border-primary/25 bg-primary/[0.04] px-3.5 py-3 shadow-xs"
+      className="min-w-0 max-w-full rounded-xl border border-primary/25 bg-primary/[0.04] px-3 py-2.5 shadow-xs sm:px-3.5 sm:py-3"
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <UsersRound aria-hidden="true" className="size-4 shrink-0 text-primary" />
-        <span className="text-[13px] font-semibold text-foreground">{heading}</span>
+        <span className="min-w-0 break-words text-[13px] font-semibold leading-snug text-foreground">{heading}</span>
         <StatusChip tone="neutral" className="py-0 text-[11px] leading-5 tabular-nums">
           {requests.length}
         </StatusChip>
@@ -153,7 +153,7 @@ export function LeadRequestSwitcher({
       <div
         role="tablist"
         aria-label={text.requestFor}
-        className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap"
+        className="mt-2.5 grid min-w-0 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap"
       >
         {requests.map((item, index) => {
           const active = item.lead_id === selectedLeadId;
@@ -175,7 +175,7 @@ export function LeadRequestSwitcher({
               onClick={() => onSelect(item.lead_id)}
               onKeyDown={(event) => onTabKeyDown(event, index)}
               className={cn(
-                "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-w-[15rem]",
+                "group flex min-h-14 w-full min-w-0 max-w-full cursor-pointer touch-manipulation items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-12 sm:py-2 lg:w-auto lg:min-w-[15rem]",
                 active
                   ? "border-primary bg-card shadow-sm ring-2 ring-primary/20"
                   : "border-border/80 bg-card/90 hover:border-primary/60 hover:bg-card",
@@ -199,10 +199,10 @@ export function LeadRequestSwitcher({
                 <span className="block truncate text-[13px] font-semibold leading-tight text-foreground">
                   {displayName}
                 </span>
-                <span className="mt-0.5 inline-flex flex-wrap items-center gap-1.5">
+                <span className="mt-0.5 inline-flex max-w-full flex-wrap items-center gap-1.5">
                   <span
                     className={cn(
-                      "inline-flex items-center rounded-full border px-1.5 py-0 text-[10.5px] font-medium leading-4",
+                      "inline-flex max-w-full items-center rounded-full border px-1.5 py-0 text-[10.5px] font-medium leading-4 whitespace-normal",
                       isGuardian
                         ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200"
                         : "border-border/60 bg-muted/40 text-muted-foreground",
@@ -211,7 +211,7 @@ export function LeadRequestSwitcher({
                     {roleLabel}
                   </span>
                   {item.submitted_at ? (
-                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0 text-[10.5px] font-medium leading-4 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                    <span className="inline-flex max-w-full items-center rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0 text-[10.5px] font-medium leading-4 whitespace-normal text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
                       {text.stepSent}
                     </span>
                   ) : null}

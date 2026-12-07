@@ -415,9 +415,12 @@ export function ContactChannelsField({ form, text }: { form: IdentificationForm;
       <p id="lead-request-contact_channels-label" className="font-mono text-xs font-medium leading-5 text-foreground/75">
         {text.identificationFields.contact_channels}
       </p>
-      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+      <div className="mt-2 grid gap-2 sm:flex sm:flex-wrap sm:gap-x-5 sm:gap-y-2">
         {CONTACT_CHANNELS.map((channel) => (
-          <label key={channel} className="inline-flex items-center gap-2 text-sm">
+          <label
+            key={channel}
+            className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-sm transition-colors hover:bg-muted/35 sm:inline-flex sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent"
+          >
             <input
               type="checkbox"
               // Named by the visible text, never by the raw value «on» (labels audit 2026-10-26, S1).
@@ -558,11 +561,11 @@ export function IdentityDocumentSection({
             variant={hasCurrent ? "outline" : "default"}
             aria-label={uploading ? text.uploading : actionLabel}
             // The label is a sentence: on a phone it may wrap instead of widening the page.
-            className="cabinet-upload-action h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+            className="cabinet-upload-action h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
             disabled={!consentReady || uploading || full}
             onClick={() => fileInput.current?.click()}
           >
-            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Upload aria-hidden="true" className="size-4 shrink-0" />}
             {buttonText}
           </Button>
         </div>

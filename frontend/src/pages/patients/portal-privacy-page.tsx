@@ -255,12 +255,14 @@ export function PatientPrivacyPage() {
         actions={
           <>
 
-            <CountBadge>
-              {t.portal_privacy_open_requests}: {openRequests.length}
-            </CountBadge>
+            <span className="self-center max-lg:justify-self-start">
+              <CountBadge>
+                {t.portal_privacy_open_requests}: {openRequests.length}
+              </CountBadge>
+            </span>
             <Button
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               onClick={() => {
                 clearApiCache("/me/privacy-requests");
                 dispatchPrivacyState((current) => ({ version: current.version + 1 }));
@@ -294,7 +296,7 @@ export function PatientPrivacyPage() {
                 onChange={(event) =>
                   dispatchPrivacyState({ requestType: event.target.value as RequestType | "" })
                 }
-                className={selectClass}
+                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
               >
                 <option value="">{uiText("portal_privacy_request_type_choose", lang)}</option>
                 <option value="restriction">{t.portal_privacy_request_restriction}</option>
@@ -312,12 +314,12 @@ export function PatientPrivacyPage() {
                 value={reason}
                 onChange={(event) => dispatchPrivacyState({ reason: event.target.value })}
                 placeholder={t.portal_privacy_reason_placeholder}
-                className={cn(textareaClass, "min-h-24")}
+                className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
               />
             </Field>
             <Button
               type="submit"
-              className="h-auto min-h-9 max-w-full whitespace-normal"
+              className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
               disabled={submitting || !requestType}
             >
               {submitting ? <LoaderCircle className="size-4 animate-spin" /> : null}
@@ -340,7 +342,7 @@ export function PatientPrivacyPage() {
                       <p className="text-sm font-semibold text-foreground">
                         {privacyRequestLabel(item.request_type)}
                       </p>
-                      <span>{t.portal_privacy_submitted} <PortalDateChip timestamp={item.requested_at} /></span>
+                      <span className="text-xs text-muted-foreground">{t.portal_privacy_submitted} <PortalDateChip timestamp={item.requested_at} /></span>
                     </div>
                     <StatusBadge status={item.status} tone={privacyStatusBadgeTone(item.status)}>
                       {waitsForOpenBusiness(item)
@@ -376,7 +378,7 @@ export function PatientPrivacyPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg"
+                        className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg sm:min-h-8 sm:w-auto"
                         disabled={exportBusy}
                         onClick={() => void handleExport()}
                       >

@@ -46,9 +46,9 @@ export function ChildQuestionnairePanel() {
   const represented = user?.patients?.filter((patient) => patient.access_kind === "guardian") ?? [];
   if (!count && represented.length === 0) return null;
   if (count && failed) return (
-    <div role="status" className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-      {text.loadFailed}
-      <Button type="button" variant="outline" onClick={refresh}>{text.retry}</Button>
+    <div role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3.5 text-sm sm:p-4">
+      <span className="min-w-0 flex-1">{text.loadFailed}</span>
+      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-9 sm:w-auto sm:py-1.5" onClick={refresh}>{text.retry}</Button>
     </div>
   );
   if (!count || forms?.length === 0) return represented.length > 0 ? (
@@ -71,7 +71,10 @@ export function ChildQuestionnairePanel() {
             </div>
           </div>
           <StaffLink
-            className={cn(buttonVariants({ variant: submitted ? "outline" : "default", size: "lg" }), "w-full sm:w-auto")}
+            className={cn(
+              buttonVariants({ variant: submitted ? "outline" : "default", size: "lg" }),
+              "h-auto min-h-11 w-full whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5",
+            )}
             to={`/request?lead=${encodeURIComponent(id)}`}
             state={{ childQuestionnaireId: id }}
           >

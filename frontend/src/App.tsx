@@ -382,8 +382,8 @@ function NotFoundPage() {
   };
 
   return (
-    <div className="flex min-h-[calc(100dvh-6rem)] items-center justify-center px-4 sm:px-6" data-testid="not-found-page">
-      <div className="max-w-lg rounded-3xl border border-border bg-card p-6 text-center shadow-sm sm:p-8">
+    <div className="flex min-h-[calc(100dvh-6rem)] items-center justify-center px-4 py-6 sm:px-6" data-testid="not-found-page">
+      <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-5 text-center shadow-sm sm:p-8">
         <p className="text-sm font-semibold text-muted-foreground">
           404
         </p>
@@ -395,7 +395,7 @@ function NotFoundPage() {
         </p>
         <Link
           to="/"
-          className="mt-5 inline-flex h-9 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:min-h-0 sm:w-auto"
         >
           {text.home}
         </Link>
@@ -452,17 +452,19 @@ class RouteErrorBoundary extends Component<
     // language is read once here. Staff work in Russian too (QA 2026-10-31).
     const text = ROUTE_ERROR_TEXT[getLang()];
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-6">
-        <div className="max-w-md rounded-xl border border-border bg-card p-6 text-center shadow-sm">
-          <h1 className="text-lg font-semibold text-foreground">{text.title}</h1>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">{text.body}</p>
-          <button
-            type="button"
-            className="mt-4 inline-flex h-9 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
-            onClick={() => window.location.reload()}
-          >
-            {text.reload}
-          </button>
+      <div className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
+        <div className="flex min-h-full items-center justify-center px-4 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] sm:px-6">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-sm sm:p-6">
+            <h1 className="text-lg font-semibold text-foreground">{text.title}</h1>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">{text.body}</p>
+            <button
+              type="button"
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:h-9 sm:min-h-0 sm:w-auto"
+              onClick={() => window.location.reload()}
+            >
+              {text.reload}
+            </button>
+          </div>
         </div>
       </div>
     );

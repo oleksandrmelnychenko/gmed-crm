@@ -349,7 +349,7 @@ function ComboboxSelect({
           actionsRef.current?.close()
         }}
         className={cn(
-          "flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-field px-3 py-2 text-sm text-foreground transition-colors outline-none hover:bg-muted/35 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-[var(--control-placeholder,var(--muted-foreground))] [&_span]:min-w-0 [&_span]:truncate",
+          "flex h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-field px-3 py-2 text-base text-foreground transition-colors outline-none hover:bg-muted/35 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 data-placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-9 md:text-sm [&_span]:min-w-0 [&_span]:truncate",
           className,
           triggerClassName,
         )}
@@ -371,18 +371,18 @@ function ComboboxSelect({
         >
           <ComboboxPrimitive.Popup
             data-overlay-interaction-root=""
-            className="relative isolate z-[300] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="relative isolate z-[300] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
             <div className="flex items-center gap-2 border-b border-border bg-[var(--control-popover,var(--popover))] px-2.5 py-2">
               <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
               <ComboboxPrimitive.Input data-overlay-dirty-ignore=""
                 autoComplete={autoComplete}
                 placeholder={resolvedSearchPlaceholder}
-                className="h-7 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))]"
+                className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-7 md:text-sm"
               />
             </div>
-            {/* The available height is the whole popup's: the search row above the list takes its share. */}
-            <ComboboxPrimitive.List className="max-h-[min(18rem,calc(var(--available-height)-3rem))] overflow-y-auto p-1">
+            {/* Keep a usable scrollable height even when a mobile virtual keyboard shrinks --available-height. */}
+            <ComboboxPrimitive.List className="max-h-[max(9rem,min(18rem,calc(var(--available-height)-3.5rem)))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
               {(itemValue: string) => {
                 const option = optionsByValue.get(String(itemValue))
 
@@ -406,14 +406,14 @@ function ComboboxSelect({
                     value={option.value}
                     disabled={option.disabled}
                     className={cn(
-                      "relative flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-sm outline-none",
+                      "relative flex min-h-11 w-full cursor-pointer select-none items-center gap-2 rounded-md py-2 pr-8 pl-2.5 text-sm outline-none md:min-h-8 md:py-1.5 md:pl-2",
                       catalogPrice
                         ? "pl-5 text-foreground data-highlighted:bg-muted/60"
                         : "data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground",
                       disabledClassName,
                     )}
                   >
-                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug md:truncate">{option.label}</span>
                     <span className="absolute right-2 flex size-4 items-center justify-center">
                       {catalogPrice && picked ? <CheckIcon aria-hidden="true" className="size-4 text-emerald-600 dark:text-emerald-400" /> : isChecked ? <CheckIcon className="size-4" /> : null}
                     </span>

@@ -310,6 +310,8 @@ export function LoginPage() {
                 id="email"
                 type="email"
                 autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder={tr.login_email}
                 value={email}
                 aria-invalid={Boolean(fieldErrors.email)}
@@ -451,18 +453,18 @@ export function LoginPage() {
           {pendingLogin && (
             <div className="gmed-login-mfa">
               {pendingLogin.status === "rejected" ? (
-                <div className="flex flex-col items-center gap-4 px-8 text-center">
+                <div className="flex flex-col items-center gap-4 px-4 text-center sm:px-8">
                   <div className="flex size-16 items-center justify-center rounded-2xl bg-red-50">
                     <AlertCircle className="size-8 text-red-500" />
                   </div>
                   <h3 className="text-lg font-semibold text-slate-950">{tr.login_mfa_rejected_title}</h3>
                   <p className="max-w-xs text-sm text-slate-500">{tr.login_mfa_rejected_msg}</p>
-                  <Button variant="outline" className="mt-2 rounded-xl" onClick={() => setPendingLogin(null)}>
+                  <Button variant="outline" className="mt-2 min-h-11 rounded-xl sm:min-h-9" onClick={() => setPendingLogin(null)}>
                     {tr.common_back}
                   </Button>
                 </div>
               ) : (
-                <div className="flex flex-col items-center gap-4 px-8 text-center">
+                <div className="flex flex-col items-center gap-4 px-4 text-center sm:px-8">
                   <div className="flex size-16 items-center justify-center rounded-2xl bg-sky-50">
                     <Clock className="size-8 animate-pulse text-sky-500" />
                   </div>
@@ -472,7 +474,7 @@ export function LoginPage() {
                     <div className="size-2 animate-pulse rounded-full bg-sky-400" />
                     <span className="text-xs text-slate-400">{tr.login_mfa_checking}</span>
                   </div>
-                  <Button variant="ghost" size="sm" className="mt-2 text-slate-400" onClick={() => setPendingLogin(null)}>
+                  <Button variant="ghost" size="sm" className="mt-2 min-h-11 text-slate-400 sm:min-h-8" onClick={() => setPendingLogin(null)}>
                     {tr.common_cancel}
                   </Button>
                 </div>

@@ -385,32 +385,32 @@ export function FollowUpStep({
       <StepFooter
         status={<SaveIndicator state={combinedSaveState(Object.values(states))} text={text} />}
       >
-        <Button type="button" variant="outline" className={cn("h-9", !beforeSubmit && "flex-1 sm:flex-none")} onClick={onBack}>
-          <ArrowLeft aria-hidden="true" className="size-3.5" />
+        <Button type="button" variant="outline" className="h-auto min-h-11 flex-1 whitespace-normal py-2.5 sm:min-h-9 sm:flex-none sm:py-1.5" onClick={onBack}>
+          <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
           {text.back}
         </Button>
         {/* With the follow-up's own send there are three buttons: on a phone «Back» and «Next»
             share the first row and «send» takes the second (QA 2026-11-10, A-6: a ragged bar). */}
-        <div className={cn("flex flex-wrap gap-2", !beforeSubmit && "contents sm:flex")}>
+        <div className={cn("flex flex-1 flex-wrap gap-2 sm:flex-none", !beforeSubmit && "contents sm:flex")}>
           <Button
             type="button"
             variant={beforeSubmit ? "default" : "outline"}
-            className={cn("h-9", !beforeSubmit && "flex-1 sm:flex-none")}
+            className="h-auto min-h-11 flex-1 whitespace-normal py-2.5 sm:min-h-9 sm:flex-none sm:py-1.5"
             // The page saves the entry still in its autosave delay first and judges the fresh
             // response (like the base steps): the first press with something missing shows it.
             onClick={onNext}
           >
             {text.next}
-            <ArrowRight aria-hidden="true" className="size-3.5" />
+            <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
           </Button>
           {!beforeSubmit ? <Button
             type="button"
-            className="h-9 w-full gap-2 sm:w-auto"
+            className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
             disabled={sending || answered || !inquiryConsent || Object.values(states).some((state) => state === "saving")}
             onClick={() => void send()}
             data-testid="lead-request-follow-up-submit"
           >
-            {sending ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Send aria-hidden="true" className="size-3.5" />}
+            {sending ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Send aria-hidden="true" className="size-4 shrink-0" />}
             {sending ? text.followUpSending : text.followUpSubmit}
           </Button> : null}
         </div>

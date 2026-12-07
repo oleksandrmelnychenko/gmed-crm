@@ -98,7 +98,7 @@ export function DirtyDismissConfirmDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] flex items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_25%,transparent)] px-4 py-6"
+      className="fixed inset-0 z-[1000] flex items-end justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_25%,transparent)] px-3 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1rem,var(--safe-area-bottom))] sm:items-center sm:px-4 sm:py-6"
       onPointerDown={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -109,7 +109,7 @@ export function DirtyDismissConfirmDialog({
         aria-modal="true"
         aria-labelledby="dirty-dismiss-confirm-title"
         aria-describedby="dirty-dismiss-confirm-message"
-        className="w-full max-w-[420px] overscroll-contain rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl"
         onPointerDown={(event) => {
           event.stopPropagation()
         }}
@@ -128,12 +128,12 @@ export function DirtyDismissConfirmDialog({
             {message}
           </p>
         </div>
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
           <Button
             ref={cancelButtonRef}
             type="button"
             variant="outline"
-            className="h-9 rounded-lg"
+            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
             onClick={onCancel}
           >
             {cancelLabel}
@@ -142,7 +142,7 @@ export function DirtyDismissConfirmDialog({
             ref={confirmButtonRef}
             type="button"
             variant={destructive ? "destructive" : onSave ? "outline" : "default"}
-            className="h-9 rounded-lg"
+            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
             disabled={confirmDisabled}
             onClick={onConfirm}
           >
@@ -152,7 +152,7 @@ export function DirtyDismissConfirmDialog({
             <Button
               ref={saveButtonRef}
               type="button"
-              className="h-9 rounded-lg"
+              className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
               onClick={onSave}
             >
               {saveLabel}

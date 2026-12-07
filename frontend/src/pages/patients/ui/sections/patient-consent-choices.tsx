@@ -212,26 +212,26 @@ export function PatientConsentChoicesDialog({
       <AdminDialogScaffold
         icon={ShieldCheck}
         title={text.change}
-        // A fixed height: removing a person never shrinks and re-centres the
-        // dialog under the pointer (QA verify2 C S3-5); the body scrolls.
-        maxWidthClassName="h-[min(46rem,calc(100dvh-2rem))] sm:max-w-3xl"
+        // A fixed height on sm+: removing a person never shrinks and re-centres the
+        // dialog under the pointer (QA verify2 C S3-5); on mobile, max-h keeps the footer reachable when the virtual keyboard opens.
+        maxWidthClassName="max-h-[min(46rem,calc(100dvh-2rem))] sm:h-[min(46rem,calc(100dvh-2rem))] sm:max-w-3xl"
         testId="patient-consent-dialog"
         footer={(
           <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3" data-testid="patient-consent-footer">
             {error ? <p role="alert" className="mr-auto min-w-0 text-sm text-destructive" data-testid="patient-consent-error">{error}</p> : null}
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)} data-testid="patient-consent-cancel">
+            <Button type="button" variant="outline" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none" disabled={busy} onClick={() => onOpenChange(false)} data-testid="patient-consent-cancel">
               {cabinetStaffText(lang).cancel}
             </Button>
-            <Button type="button" disabled={busy || !changed} onClick={() => void save()} data-testid={staff ? "patient-consent-record-save" : "patient-consent-save"}>
+            <Button type="button" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none" disabled={busy || !changed} onClick={() => void save()} data-testid={staff ? "patient-consent-record-save" : "patient-consent-save"}>
               {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}{text.save}
             </Button>
           </div>
         )}
       >
         <ConsentCard icon={MessageSquare} title={text.channels} fieldset testId="patient-consent-channels">
-          <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+          <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 sm:gap-y-2">
             {shownChannels(state).map((key) => (
-              <label key={key} className="flex min-w-0 items-center gap-2">
+              <label key={key} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0">
                 <input type="checkbox" className={checkboxClass} checked={draft.choices[key]} disabled={busy}
                   onChange={() => toggle(key)} data-testid={`patient-consent-${key}`} />
                 <span>{formText.options[key]}</span>
@@ -243,7 +243,7 @@ export function PatientConsentChoicesDialog({
           <TrustedPersonsEditor persons={draft.persons} lang={lang} disabled={busy} showErrors={showErrors} serverProblem={serverProblem}
             variant={staff ? "staff" : "cabinet"} onChange={(persons) => setDraft((current) => ({ ...current, persons }))} />
           {needsConsent ? (
-            <label className="flex items-start gap-2 border-t border-border/60 pt-3" data-testid="patient-consent-disclosure">
+            <label className="flex min-h-11 cursor-pointer items-start gap-2.5 border-t border-border/60 pt-3 sm:min-h-0" data-testid="patient-consent-disclosure">
               <input type="checkbox" className={cn(checkboxClass, "mt-0.5 shrink-0")} checked={draft.consentGiven} disabled={busy}
                 onChange={() => setDraft((current) => ({ ...current, consentGiven: !current.consentGiven }))} data-testid="patient-consent-given" />
               <span><span className="font-medium">{text.consent}:</span> {state.disclosure_text}</span>
@@ -296,7 +296,7 @@ export function PatientConsentChoicesView({
           ))}
         </div>
         {onEdit ? (
-          <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={onEdit} data-testid="patient-consent-edit">
+          <Button type="button" size="sm" variant="outline" className={cn("gap-1.5", portal && "min-h-11 w-full justify-center sm:min-h-8 sm:w-auto")} onClick={onEdit} data-testid="patient-consent-edit">
             <PencilLine aria-hidden="true" className="size-3.5" />{text.change}
           </Button>
         ) : null}
@@ -331,12 +331,12 @@ export function PatientConsentChoicesView({
               ? <StatusChip tone="success">{text.signed}</StatusChip>
               : <StatusChip tone="warning"><Clock3 aria-hidden="true" />{text.waiting}</StatusChip>}
           </span>
-          <StaffLink to="/documents" className="text-xs font-medium text-primary hover:underline" data-testid="portal-consent-document-open">{text.openDocuments}</StaffLink>
+          <StaffLink to="/documents" className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline sm:min-h-0 sm:text-xs" data-testid="portal-consent-document-open">{text.openDocuments}</StaffLink>
         </div>
       )) : null}
       {state.history.length > 0 ? (
         <details className="text-xs">
-          <summary className="cursor-pointer font-mono text-muted-foreground">{text.history}</summary>
+          <summary className="inline-flex min-h-10 cursor-pointer items-center py-1 font-mono text-muted-foreground sm:min-h-0 sm:py-0">{text.history}</summary>
           <ul className="mt-1.5 space-y-1" data-testid="patient-consent-history">
             {state.history.map((entry) => (
               <li key={entry.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -505,7 +505,7 @@ export function PortalConsentChoicesSection() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
                 disabled={reloading}
                 onClick={refresh}
               >

@@ -36,35 +36,37 @@ export function AccountTwoFactorRequiredPage() {
   }
 
   return (
-    <div className="flex min-h-dvh items-start justify-center bg-background px-4 py-10 sm:items-center">
-      <div
-        className="w-full max-w-2xl space-y-6 rounded-2xl border border-border bg-card p-6 shadow-sm"
-        data-testid="two-factor-required-page"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <h1 className="text-lg font-semibold text-foreground">{t.twofactor_gate_title}</h1>
-            <p className="text-sm leading-6 text-muted-foreground">{t.twofactor_gate_body}</p>
-            <p className="text-xs text-muted-foreground">{user.email}</p>
+    <div className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
+      <div className="flex min-h-full items-start justify-center px-4 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(2rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] sm:items-center sm:py-10">
+        <div
+          className="w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-card p-4 shadow-sm sm:space-y-6 sm:p-6"
+          data-testid="two-factor-required-page"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <h1 className="text-lg font-semibold text-foreground">{t.twofactor_gate_title}</h1>
+              <p className="text-sm leading-6 text-muted-foreground">{t.twofactor_gate_body}</p>
+              <p className="break-all text-xs text-muted-foreground">{user.email}</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 w-fit shrink-0 gap-1.5 rounded-lg px-3 sm:h-9 sm:min-h-0"
+              title={t.topbar_language_toggle}
+              aria-label={t.topbar_language_toggle}
+              data-testid="two-factor-language-toggle"
+              onClick={() => setLang(lang === "de" ? "ru" : "de")}
+            >
+              <Globe className="size-3.5" aria-hidden="true" />
+              {t.common_lang_native}
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-9 shrink-0 gap-1.5 rounded-lg px-3"
-            title={t.topbar_language_toggle}
-            aria-label={t.topbar_language_toggle}
-            data-testid="two-factor-language-toggle"
-            onClick={() => setLang(lang === "de" ? "ru" : "de")}
-          >
-            <Globe className="size-3.5" aria-hidden="true" />
-            {t.common_lang_native}
-          </Button>
-        </div>
-        <TwoFactorSection hideRequiredBanner onEnrolled={() => staffGo("/", { replace: true })} />
-        <div className="border-t border-border pt-4">
-          <Button type="button" variant="ghost" className="h-9 rounded-lg" onClick={() => void logout()}>
-            {t.nav_logout}
-          </Button>
+          <TwoFactorSection hideRequiredBanner onEnrolled={() => staffGo("/", { replace: true })} />
+          <div className="border-t border-border pt-4">
+            <Button type="button" variant="ghost" className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto" onClick={() => void logout()}>
+              {t.nav_logout}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

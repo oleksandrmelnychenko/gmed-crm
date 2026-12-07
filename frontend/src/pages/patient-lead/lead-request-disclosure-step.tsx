@@ -217,15 +217,15 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const lockedAllow = draft.allowDisclosure === true;
 
   if (locked) return <section className="flex flex-col gap-3" data-testid="lead-request-disclosure-step">
-    <StatusChip tone="success" role="note" className="items-start gap-2 px-3 py-1.5" data-testid="disclosure-locked-hint">
+    <StatusChip tone="success" role="note" className="items-start gap-2 rounded-lg whitespace-normal px-3 py-2 text-left leading-5" data-testid="disclosure-locked-hint">
       <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span>{common.sentLockedHint}</span>
+      <span className="min-w-0 break-words">{common.sentLockedHint}</span>
     </StatusChip>
     <CabinetSection compact icon={Share2} title={text.title} accessory={state}>
       <div className="space-y-3" data-testid="disclosure-locked">
         <div className="flex flex-wrap items-center gap-2" data-testid="disclosure-locked-decision">
           <span className="font-mono text-xs font-medium text-foreground/75">{text.lockedDecision}:</span>
-          <StatusChip tone={lockedAllow ? "success" : "neutral"}>{lockedAllow ? text.yes : wording.no}</StatusChip>
+          <StatusChip tone={lockedAllow ? "success" : "neutral"} className="rounded-lg whitespace-normal text-left">{lockedAllow ? text.yes : wording.no}</StatusChip>
         </div>
         {lockedAllow ? <>
           {/* Sent is sent (owner 2026-10-26): no removal or withdrawal here, only via GMED. */}
@@ -236,11 +236,11 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
         </> : null}
       </div>
     </CabinetSection>
-    {error ? <StatusChip tone="error" role="alert" className="rounded-lg px-3 py-2 text-sm"><CircleAlert aria-hidden="true" />{error}</StatusChip> : null}
+    {error ? <StatusChip tone="error" role="alert" className="rounded-lg whitespace-normal px-3 py-2 text-left text-sm"><CircleAlert aria-hidden="true" />{error}</StatusChip> : null}
     {savedByOther ? <p className="px-1 text-xs leading-5 text-muted-foreground" data-testid="disclosure-receipt">{text.savedByOther(savedByOther.chosen_by_name?.trim() || text.otherParent, formatPortalTimestamp(savedByOther.chosen_at))}</p> : null}
     <StepFooter>
-      <Button type="button" variant="outline" className="h-9" disabled={busy || !nav.onBack} onClick={() => nav.onBack?.()}><ArrowLeft aria-hidden="true" className="size-3.5" />{common.back}</Button>
-      <Button type="button" className="h-9" disabled={busy || !nav.onNext} onClick={() => nav.onNext?.()}>{common.next}<ArrowRight aria-hidden="true" className="size-3.5" /></Button>
+      <Button type="button" variant="outline" className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5" disabled={busy || !nav.onBack} onClick={() => nav.onBack?.()}><ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />{common.back}</Button>
+      <Button type="button" className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5" disabled={busy || !nav.onNext} onClick={() => nav.onNext?.()}>{common.next}<ArrowRight aria-hidden="true" className="size-3.5 shrink-0" /></Button>
     </StepFooter>
   </section>;
 
@@ -257,7 +257,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
           <legend className="mb-3 text-sm font-semibold">{text.question}</legend>
           <div className="grid gap-2 xl:grid-cols-2">
             {[false, true].map((allow) => <label key={String(allow)} className={cn(
-              "flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm leading-6 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
+              "flex min-h-11 min-w-0 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm leading-6 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
               draft.allowDisclosure === allow ? "border-primary/40 bg-primary/10 font-medium text-foreground" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
               busy && "cursor-wait",
             )}>
@@ -265,7 +265,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
                 // The default "no" is shown as chosen already: a click on it changes nothing, yet
                 // it is the person's own answer and is saved as such (QA 2026-10-25, E-13).
                 onClick={() => { if (draftRef.current.allowDisclosure === allow && !draftRef.current.answered) update({ answered: true }); }} />
-              <span>{allow ? text.yes : wording.no}</span>
+              <span className="min-w-0 break-words">{allow ? text.yes : wording.no}</span>
             </label>)}
           </div>
         </fieldset>
@@ -280,19 +280,19 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
         }} />
       </CabinetSection>
       <CabinetSection icon={ShieldCheck} title={text.consentHeading}>
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/25 p-3.5 text-sm leading-6">
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/25 p-3 text-sm leading-6 sm:p-3.5">
           <input type="checkbox" aria-label={disclosureConsentText(lang, companyName, disclosureSubject(request))} className={`${checkboxClass} mt-1 shrink-0`} checked={draft.consentGiven} disabled={busy} data-testid="disclosure-consent"
             // Marked once a step change was held for it: «Next» then leads to the box itself, not
             // to the message under the long text (QA 2026-11-10, A-2).
             aria-invalid={attempted && problem === "consent" ? true : undefined} onChange={(event) => { setConsentReset(false); update({ consentGiven: event.currentTarget.checked }); }} />
-          <span>{disclosureConsentText(lang, companyName, disclosureSubject(request))}</span>
+          <span className="min-w-0 break-words">{disclosureConsentText(lang, companyName, disclosureSubject(request))}</span>
         </label>
         {/* The consent staff recorded says when it was given, as the single consents do (owner 2026-10-30). */}
         {staffMode && !changed && !busy && draft.consentGiven && request.disclosure?.consent_given ? <div data-testid="disclosure-consent-given">
           <ConsentGivenChip>{common.consentGivenAt(formatPortalTimestamp(request.disclosure.chosen_at))}</ConsentGivenChip>
         </div> : null}
         {consentReset && !draft.consentGiven ? <p role="status" className="px-1 text-xs leading-5 text-amber-700 dark:text-amber-300" data-testid="disclosure-consent-reset">{text.consentReset}</p> : null}
-        <a className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--brand)] underline underline-offset-4" href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer"><ShieldCheck aria-hidden="true" className="size-3.5" />{text.privacy}</a>
+        <a className="inline-flex min-h-10 items-center gap-1.5 py-1 text-sm font-medium text-[var(--brand)] underline underline-offset-4 sm:min-h-0 sm:py-0" href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer"><ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />{text.privacy}</a>
       </CabinetSection>
     </> : null}
 
@@ -301,14 +301,14 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
         hint={changed ? cabinetStaffText(lang).recordChanges : cabinetStaffText(lang).recordDefaultNo}
         onRecord={(recorded) => void latest.current.save(recorded)} />
     ) : null}
-    {error || (changed && problem) ? <StatusChip tone={error ? "error" : "warning"} role={error ? "alert" : "status"} className="rounded-lg px-3 py-2 text-sm">
+    {error || (changed && problem) ? <StatusChip tone={error ? "error" : "warning"} role={error ? "alert" : "status"} className="rounded-lg whitespace-normal px-3 py-2 text-left text-sm">
       <CircleAlert aria-hidden="true" />{error || problemMessage(problem!)}
     </StatusChip> : null}
     {draft.allowDisclosure === true ? <p className="px-1 text-xs leading-5 text-muted-foreground">{text.footer}</p> : null}
     {savedByOther ? <p className="px-1 text-xs leading-5 text-muted-foreground" data-testid="disclosure-receipt">{text.savedByOther(savedByOther.chosen_by_name?.trim() || text.otherParent, formatPortalTimestamp(savedByOther.chosen_at))}</p> : null}
     <StepFooter>
-      <Button type="button" variant="outline" className="h-9" disabled={busy || !nav.onBack} onClick={() => nav.onBack?.()}><ArrowLeft aria-hidden="true" className="size-3.5" />{common.back}</Button>
-      <Button type="button" className="h-9" disabled={busy || !nav.onNext} onClick={() => nav.onNext?.()}>{common.next}<ArrowRight aria-hidden="true" className="size-3.5" /></Button>
+      <Button type="button" variant="outline" className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5" disabled={busy || !nav.onBack} onClick={() => nav.onBack?.()}><ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />{common.back}</Button>
+      <Button type="button" className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5" disabled={busy || !nav.onNext} onClick={() => nav.onNext?.()}>{common.next}<ArrowRight aria-hidden="true" className="size-3.5 shrink-0" /></Button>
     </StepFooter>
   </section>;
 }

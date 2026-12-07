@@ -474,20 +474,20 @@ function usePatientDashboardPageContent() {
             <ScreenTranslateButton translation={translation} lang={lang} />
             <Button
               variant="outline"
-              // On a phone the label is wider than its half of the row: it wraps instead of being cut off.
-              className={cn(tokens.control.primaryButton, "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal max-sm:py-1.5 max-sm:leading-4")}
+              // On a phone the label wraps cleanly instead of clipping or crowding.
+              className={cn(tokens.control.primaryButton, "max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal max-sm:px-3 max-sm:py-2 max-sm:text-center max-sm:leading-snug")}
               onClick={() => void handleExportData()}
               disabled={exportBusy}
             >
-              {exportBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+              {exportBusy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : <Download className="size-4 shrink-0" />}
               {t.portal_dashboard_export_my_data}
             </Button>
             <Button
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "max-sm:min-h-11")}
               onClick={refreshWorkspace}
             >
-              {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              {refreshing ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : <RefreshCw className="size-4 shrink-0" />}
               {t.portal_dashboard_refresh}
             </Button>
           </>
@@ -503,7 +503,7 @@ function usePatientDashboardPageContent() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
                 onClick={refreshWorkspace}
               >
                 <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -526,7 +526,7 @@ function usePatientDashboardPageContent() {
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+              className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
               onClick={refreshWorkspace}
             >
               <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -542,7 +542,7 @@ function usePatientDashboardPageContent() {
           icon={FileText}
           title={t.portal_dashboard_recommendations}
           accessory={
-            <StaffLink to="/recommendations" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -551,10 +551,10 @@ function usePatientDashboardPageContent() {
             {recentRecommendations.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_recommendations_released_yet}</EmptyCell>
             ) : (
-              recentRecommendations.map((item) => (
-                <ListItem key={item.recommendation_id || item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              recentRecommendations.map((item, index) => (
+                <ListItem key={`${item.recommendation_id || item.id}-${index}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       <p className={cn("mt-1", tokens.text.muted)}>
                         {[item.source_doctor_name, recommendationTypeLabel(item.recommendation_type)]
@@ -591,28 +591,30 @@ function usePatientDashboardPageContent() {
             {upcomingEvents.length === 0 ? (
               <EmptyCell>{lang === "de" ? "Keine anstehenden Termine." : "Предстоящих событий нет."}</EmptyCell>
             ) : (
-              upcomingEvents.map((item) => (
-                <ListItem key={item.key}>
-                  <StaffLink to={item.href} className="flex flex-wrap items-start justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
-                      {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
+              upcomingEvents.map((item, index) => (
+                <ListItem key={`${item.key}-${index}`}>
+                  <StaffLink to={item.href} className="block space-y-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <div className="flex flex-wrap items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
+                        {item.detail ? <p className={cn("mt-1", tokens.text.muted)}>{item.detail}</p> : null}
+                      </div>
+                      <StatusChip>{item.kindLabel}</StatusChip>
                     </div>
-                    <StatusChip>{item.kindLabel}</StatusChip>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PortalDateChip>
+                        {item.span
+                          ? multiDayAppointmentLabel(item.span, formatPortalDate)
+                          : `${formatPortalDate(item.date)}${item.time ? ` · ${item.time.slice(0, 5)}` : ""}`}
+                      </PortalDateChip>
+                      {item.overdue ? (
+                        <StatusChip tone="warning">
+                          <CircleAlert aria-hidden="true" className="size-3.5" />
+                          {lang === "de" ? "Überfällig" : "Просрочено"}
+                        </StatusChip>
+                      ) : null}
+                    </div>
                   </StaffLink>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <PortalDateChip>
-                      {item.span
-                        ? multiDayAppointmentLabel(item.span, formatPortalDate)
-                        : `${formatPortalDate(item.date)}${item.time ? ` · ${item.time.slice(0, 5)}` : ""}`}
-                    </PortalDateChip>
-                    {item.overdue ? (
-                      <StatusChip tone="warning">
-                        <CircleAlert aria-hidden="true" className="size-3.5" />
-                        {lang === "de" ? "Überfällig" : "Просрочено"}
-                      </StatusChip>
-                    ) : null}
-                  </div>
                 </ListItem>
               ))
             )}
@@ -625,7 +627,7 @@ function usePatientDashboardPageContent() {
           icon={ReceiptText}
           title={lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета"}
           accessory={
-            <StaffLink to="/invoices" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -634,10 +636,10 @@ function usePatientDashboardPageContent() {
             {recentInvoices.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_invoices_released_to_the_portal_yet}</EmptyCell>
             ) : (
-              recentInvoices.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              recentInvoices.map((item, index) => (
+                <ListItem key={`${item.id}-${index}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{item.invoice_number}</p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         {item.order_number ? <StatusChip>{item.order_number}</StatusChip> : null}
@@ -649,7 +651,7 @@ function usePatientDashboardPageContent() {
                       {portalStatusLabel(item.status)}
                     </StatusBadge>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">{portalInvoiceIsThirdParty(item) ? (
+                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">{portalInvoiceIsThirdParty(item) ? (
                     <StatusChip tone="neutral" data-testid="portal-dashboard-invoice-payer">
                       {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", lang)}
                     </StatusChip>
@@ -661,7 +663,7 @@ function usePatientDashboardPageContent() {
                         : t.portal_invoices_hidden}
                     </StatusChip>
                   )}
-                  <PortalPayOnlineButton invoice={item} className="h-8 rounded-lg" />
+                  <PortalPayOnlineButton invoice={item} className="rounded-lg sm:h-8" />
                   </div>
                 </ListItem>
               ))
@@ -696,7 +698,7 @@ function usePatientDashboardPageContent() {
             ) : (
               topNextActions.map((item, index) => {
                 const actionLinkClass = cn(
-                  "portal-action-link inline-flex min-h-8 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "portal-action-link inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:w-auto sm:py-1.5",
                   index === 0
                     ? "bg-primary text-primary-foreground hover:bg-primary/90"
                     : "border border-border bg-card text-foreground hover:border-ring hover:bg-muted",
@@ -708,7 +710,7 @@ function usePatientDashboardPageContent() {
                   </>
                 );
                 return (
-                <ListItem key={item.id} className={cn("portal-action-row flex flex-col gap-3 sm:flex-row sm:items-center", index === 0 && "portal-action-featured")}>
+                <ListItem key={`${item.id}-${item.kind}-${item.entity_id}-${index}`} className={cn("portal-action-row flex flex-col gap-3 sm:flex-row sm:items-center", index === 0 && "portal-action-featured")}>
                   <div className="portal-action-content min-w-0 flex-1">
                     <div className="portal-action-badges flex flex-wrap items-center gap-2">
                       {item.kind !== "upcoming_appointment" || nextActionKindSummary.length > 1 ? <StatusBadge className={nextActionTone(item.kind, item.priority)}>
@@ -731,7 +733,7 @@ function usePatientDashboardPageContent() {
                       </div>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 sm:justify-end">
+                  <div className="flex w-full shrink-0 sm:w-auto sm:justify-end">
                     {/^https?:\/\//i.test(item.action_url) ? (
                       <a href={item.action_url} className={actionLinkClass}>
                         {actionLinkContent}
@@ -765,14 +767,14 @@ function usePatientDashboardPageContent() {
                 {l("portal_documents_consent_sent_by_gmed")}
               </p>
               <div className="flex flex-wrap gap-2">
-                {requiredDocuments.consentsMissing.map((item) => (
-                  <StatusBadge key={item.key} tone="neutral">
+                {requiredDocuments.consentsMissing.map((item, index) => (
+                  <StatusBadge key={`${item.key}-${index}`} tone="neutral">
                     {localizeRequiredDocumentLabel(item.key, item.label, l)}
                   </StatusBadge>
                 ))}
               </div>
             </div>
-            <StaffLink to="/documents" className="text-sm font-medium text-primary hover:underline">{t.portal_dashboard_open_documents}</StaffLink>
+            <StaffLink to="/documents" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">{t.portal_dashboard_open_documents}</StaffLink>
           </div>
         ) : requiredDocuments ? (
           <Banner tone="warning" withIcon>
@@ -792,8 +794,8 @@ function usePatientDashboardPageContent() {
                   {t.portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {requiredDocuments.ownMissing.map((item) => (
-                    <StatusBadge key={item.key} tone="warning">
+                  {requiredDocuments.ownMissing.map((item, index) => (
+                    <StatusBadge key={`${item.key}-${index}`} tone="warning">
                       {localizeRequiredDocumentLabel(item.key, item.label, l)}
                     </StatusBadge>
                   ))}
@@ -805,8 +807,8 @@ function usePatientDashboardPageContent() {
                       {l("portal_documents_consent_sent_by_gmed")}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {requiredDocuments.consentsMissing.map((item) => (
-                        <StatusBadge key={item.key} tone="neutral">
+                      {requiredDocuments.consentsMissing.map((item, index) => (
+                        <StatusBadge key={`${item.key}-${index}`} tone="neutral">
                           {localizeRequiredDocumentLabel(item.key, item.label, l)}
                         </StatusBadge>
                       ))}
@@ -822,7 +824,7 @@ function usePatientDashboardPageContent() {
                   to="/documents"
                   data-slot="button"
                   data-variant="outline"
-                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton)}
+                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton, "min-h-11 w-full sm:min-h-9 sm:w-auto")}
                 >
                   {t.portal_dashboard_open_documents}
                 </StaffLink>
@@ -838,7 +840,7 @@ function usePatientDashboardPageContent() {
           icon={Sparkles}
           title={t.portal_dashboard_my_services}
           accessory={
-            <StaffLink to="/services" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/services" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -847,10 +849,10 @@ function usePatientDashboardPageContent() {
             {recentServices.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_services_yet}</EmptyCell>
             ) : (
-              recentServices.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              recentServices.map((item, index) => (
+                <ListItem key={`${item.id}-${index}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       {portalServiceContext(item) ? (
                         <p className={cn("mt-1", tokens.text.muted)}>{portalServiceContext(item)}</p>
@@ -876,7 +878,7 @@ function usePatientDashboardPageContent() {
           icon={ShieldCheck}
           title={t.portal_dashboard_privacy_request_history}
           accessory={
-            <StaffLink to="/privacy" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/privacy" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -885,10 +887,10 @@ function usePatientDashboardPageContent() {
             {recentRequests.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_privacy_requests_submitted_yet}</EmptyCell>
             ) : (
-              recentRequests.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              recentRequests.map((item, index) => (
+                <ListItem key={`${item.id}-${index}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">
                         {privacyRequestLabel(item.request_type)}
                       </p>
@@ -917,7 +919,7 @@ function usePatientDashboardPageContent() {
           icon={MessageSquare}
           title={t.portal_dashboard_recent_feedback}
           accessory={
-            <StaffLink to="/feedback" className="text-sm font-medium text-primary hover:underline">
+            <StaffLink to="/feedback" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -926,10 +928,10 @@ function usePatientDashboardPageContent() {
             {recentFeedback.length === 0 ? (
               <EmptyCell>{t.portal_dashboard_no_feedback_submitted_yet}</EmptyCell>
             ) : (
-              recentFeedback.map((item) => (
-                <ListItem key={item.id}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+              recentFeedback.map((item, index) => (
+                <ListItem key={`${item.id}-${index}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">
                         {item.appointment_title || item.provider_name || t.portal_dashboard_general_feedback}
                       </p>

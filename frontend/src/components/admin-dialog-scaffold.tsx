@@ -36,7 +36,7 @@ export function AdminDialogScaffold({
         <DialogTitle className="text-[15px] font-semibold">{icon ? <SectionHeading icon={icon}>{title}</SectionHeading> : title}</DialogTitle>
         {description ? <DialogDescription className="text-xs">{description}</DialogDescription> : null}
       </DialogHeader>
-      <div className={cn("min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4", bodyClassName)}>
+      <div className={cn("min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted px-3 py-3 sm:px-4", !footer && "pb-[max(0.75rem,env(safe-area-inset-bottom))]", bodyClassName)}>
         {children}
       </div>
       {footer ? <div className="shrink-0 border-t border-border/50 bg-card pb-[env(safe-area-inset-bottom)]">{footer}</div> : null}

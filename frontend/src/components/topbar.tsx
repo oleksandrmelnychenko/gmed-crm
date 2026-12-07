@@ -441,7 +441,8 @@ export function Topbar() {
     <>
       <header
         className={cn(
-          "relative flex h-12 shrink-0 items-center justify-between border-b border-border bg-card px-2 sm:px-3",
+          "relative flex shrink-0 items-center justify-between border-b border-border bg-card pt-[var(--safe-area-top)] pl-[max(0.5rem,var(--safe-area-left))] pr-[max(0.5rem,var(--safe-area-right))] sm:pl-[max(0.75rem,var(--safe-area-left))] sm:pr-[max(0.75rem,var(--safe-area-right))]",
+          isPatientPortal ? "min-h-[calc(3.5rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))]" : "min-h-[calc(3rem+var(--safe-area-top))]",
           leadQueueMounted ? "z-[60]" : "z-30",
         )}
       >
@@ -455,9 +456,9 @@ export function Topbar() {
               title={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
               aria-label={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
               data-testid="portal-menu-button"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-border/70 px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:border-transparent lg:px-0 lg:size-8 lg:justify-center lg:text-muted-foreground"
+              className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground"
             >
-              <Menu aria-hidden="true" className="size-[17px] lg:hidden" />
+              <Menu aria-hidden="true" className="size-[18px] lg:hidden" />
               <PanelLeft aria-hidden="true" className="hidden size-[17px] lg:block" />
               <span className="lg:sr-only">{leadShell?.menu ?? (lang === "de" ? "Menü" : "Меню")}</span>
             </button>
@@ -472,7 +473,7 @@ export function Topbar() {
             <span className="sr-only">
               {isPatientPortal ? `GMED ${portalName}` : t.app_name}
             </span>
-            <GmedWordmark className="h-6 w-auto shrink-0 text-[#04060c]" />
+            <GmedWordmark className="h-6 w-auto shrink-0 text-foreground" />
             <span
               aria-hidden="true"
               className="hidden self-end truncate text-[12px] font-semibold leading-none tracking-normal text-foreground sm:inline"
@@ -674,15 +675,16 @@ export function Topbar() {
           {/* Notifications */}
           {notificationsLocked ? null : (
           <TopbarIconButton
+            portalTouch={isPatientPortal}
             onClick={() => {
               setNotifOpen(!notifOpen);
               setUsersOpen(false);
             }}
             title={t.topbar_notifications}
           >
-            <Bell aria-hidden="true" className="size-[17px]" />
+            <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
             {bellCount > 0 && (
-              <span className="absolute top-0.5 right-0.5 flex items-center justify-center min-w-[16px] h-[16px] rounded-full bg-[var(--badge,var(--brand))] text-[10px] font-semibold text-[var(--badge-foreground,#fff)] px-1">
+              <span className="absolute top-1.5 right-1.5 lg:top-0.5 lg:right-0.5 flex items-center justify-center min-w-[16px] h-[16px] rounded-full bg-[var(--badge,var(--brand))] text-[10px] font-semibold text-[var(--badge-foreground,#fff)] px-1">
                 {bellCount > 99 ? "99+" : bellCount}
               </span>
             )}
@@ -690,11 +692,14 @@ export function Topbar() {
           )}
 
           {user ? (
-            <AppearanceMenu onOpen={() => {
-              setNotifOpen(false);
-              setUsersOpen(false);
-              if (leadQueueMounted) closeLeadQueue();
-            }} />
+            <AppearanceMenu
+              portalTouch={isPatientPortal}
+              onOpen={() => {
+                setNotifOpen(false);
+                setUsersOpen(false);
+                if (leadQueueMounted) closeLeadQueue();
+              }}
+            />
           ) : null}
 
           {/* Lang; staff below md reach it through the "more" menu. The lead cabinet has
@@ -707,12 +712,21 @@ export function Topbar() {
               title={t.topbar_language_toggle}
               aria-label={t.topbar_language_toggle}
               className={cn(
-                "h-8 items-center gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none sm:px-2.5",
-                isPatientPortal ? "flex" : "hidden md:flex",
+                "items-center justify-center gap-1.5 rounded-lg text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                isPatientPortal
+                  ? "flex min-h-11 min-w-11 px-2.5 lg:h-8 lg:min-h-0 lg:min-w-0"
+                  : "hidden h-8 px-2 sm:px-2.5 md:flex",
               )}
             >
-              <Globe aria-hidden="true" className="size-3.5" />
-              {t.common_lang_native}
+              <Globe aria-hidden="true" className="size-4 lg:size-3.5" />
+              {isPatientPortal ? (
+                <>
+                  <span className="font-mono text-xs font-semibold uppercase sm:hidden">{lang}</span>
+                  <span className="hidden sm:inline">{t.common_lang_native}</span>
+                </>
+              ) : (
+                t.common_lang_native
+              )}
             </button>
           )}
 
@@ -773,13 +787,13 @@ export function Topbar() {
               {isAnnouncementDismissible(announcement) ? (
                 <button
                   type="button"
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
+                  className="flex size-10 sm:size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
                   onClick={() => dismissBannerAnnouncement(announcement.id)}
                   disabled={bannerDismissingId === announcement.id}
                   title={t.common_dismiss}
                   aria-label={`${t.common_dismiss}: ${announcement.title}`}
                 >
-                  <X aria-hidden="true" className="size-3.5" />
+                  <X aria-hidden="true" className="size-4 sm:size-3.5" />
                 </button>
               ) : null}
             </div>
@@ -818,10 +832,12 @@ export function Topbar() {
 function TopbarIconButton({
   onClick,
   title,
+  portalTouch = false,
   children,
 }: {
   onClick: () => void;
   title?: string;
+  portalTouch?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -830,7 +846,10 @@ function TopbarIconButton({
       onClick={onClick}
       title={title}
       aria-label={title}
-      className="relative flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+      className={cn(
+        "relative flex items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+        portalTouch ? "size-11 lg:size-8" : "size-8",
+      )}
     >
       {children}
     </button>
@@ -1025,18 +1044,22 @@ function NotificationPanel({
         className="fixed inset-0 z-40 cursor-default border-0 bg-transparent p-0"
         onClick={onClose}
       />
-      <div role="dialog" aria-label={t.topbar_notifications} className="fixed inset-x-3 top-14 z-50 max-h-[calc(100dvh-4rem)] overflow-hidden rounded-lg border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:inset-x-auto sm:right-4 sm:top-16 sm:w-96">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+      <div
+        role="dialog"
+        aria-label={t.topbar_notifications}
+        className="fixed inset-x-3 top-[calc(3.75rem+var(--safe-area-top))] z-50 flex max-h-[calc(100dvh-5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:inset-x-auto sm:right-4 sm:top-[calc(4rem+var(--safe-area-top))] sm:w-96"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5 sm:py-3">
           <h3 className="text-sm font-semibold">{t.topbar_notifications}</h3>
           <button
             type="button"
             onClick={markAll}
-            className="rounded-sm text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-10 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted/60 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:px-1"
           >
             {t.topbar_mark_all_read}
           </button>
         </div>
-        <div className="max-h-96 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:max-h-96">
           {announcements.length > 0 && (
             <div className="border-b border-border">
               {announcements.map((a) => {
@@ -1055,7 +1078,7 @@ function NotificationPanel({
                   >
                     <button
                       type="button"
-                      className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+                      className="min-w-0 flex-1 rounded-sm py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
                       onClick={() => setSelectedAnnouncement(a)}
                       title={t.providers_open}
                     >
@@ -1065,13 +1088,13 @@ function NotificationPanel({
                     {isAnnouncementDismissible(a) ? (
                       <button
                         type="button"
-                        className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
+                        className="flex size-10 sm:mt-0.5 sm:size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
                         onClick={() => dismissAnnouncement(a.id)}
                         disabled={dismissingAnnouncementId === a.id}
                         title={t.common_dismiss}
                         aria-label={`${t.common_dismiss}: ${a.title}`}
                       >
-                        <X aria-hidden="true" className="size-3.5" />
+                        <X aria-hidden="true" className="size-4 sm:size-3.5" />
                       </button>
                     ) : null}
                   </div>
@@ -1143,7 +1166,7 @@ function NotificationPanel({
         {staffRole === "patient" ? (
           <button
             type="button"
-            className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-primary transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-primary transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-0"
             onClick={() => {
               navigate("/notifications");
               onClose();

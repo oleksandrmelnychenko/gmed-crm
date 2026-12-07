@@ -35,7 +35,7 @@ function AttachmentPreview({ blob, filename, onClose }: { blob: Blob; filename: 
   }, [blob, kind]);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} dirty={false}>
-      <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-4xl">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-3 p-4 sm:max-w-4xl sm:p-6">
         <DialogHeader>
           <DialogTitle className="break-all"><SectionHeading icon={Paperclip}>{filename}</SectionHeading></DialogTitle>
           <DialogDescription>{formatSize(blob.size)}</DialogDescription>
@@ -43,10 +43,14 @@ function AttachmentPreview({ blob, filename, onClose }: { blob: Blob; filename: 
         <div className="min-h-0 overflow-auto rounded-lg border bg-muted/20">
           {failed || !kind ? <p className="p-5 text-sm text-muted-foreground">{t.chat_attachment_preview_unavailable}</p>
             : kind === "image" ? <img src={url || undefined} alt={filename} onError={() => setFailed(true)} className="mx-auto max-h-[65dvh] object-contain" />
-            : kind === "pdf" ? <PdfPreview source={blob} className="h-[65dvh] w-full overflow-y-auto p-3" />
+            : kind === "pdf" ? <PdfPreview source={blob} className="h-[65dvh] w-full overflow-y-auto p-2 sm:p-3" />
             : <pre className="max-h-[65dvh] whitespace-pre-wrap break-words p-4 text-sm">{text}{blob.size > 256_000 ? `\n\n${t.chat_attachment_preview_truncated}` : ""}</pre>}
         </div>
-        <div className="flex justify-end"><Button type="button" onClick={() => downloadChatAttachment(blob, filename)}><Download />{t.chat_attachment_download}</Button></div>
+        <div className="flex justify-end pb-[env(safe-area-inset-bottom)] sm:pb-0">
+          <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto" onClick={() => downloadChatAttachment(blob, filename)}>
+            <Download />{t.chat_attachment_download}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -59,12 +63,12 @@ export function PendingAttachment({ file, busy, onRemove }: { file: File; busy: 
   const [blob] = useState(() => new Blob([file], { type: chatAttachmentMime(file.name) }));
   const thumbnail = useBlobUrl(kind === "image" ? blob : null);
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-background px-2 py-1.5">
-      <button type="button" disabled={!kind || busy} onClick={() => setPreview(true)} aria-label={`${t.chat_attachment_preview}: ${file.name}`} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+    <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5">
+      <button type="button" disabled={!kind || busy} onClick={() => setPreview(true)} aria-label={`${t.chat_attachment_preview}: ${file.name}`} className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-left sm:min-h-0">
         {thumbnail ? <img src={thumbnail} alt="" className="size-10 shrink-0 rounded object-cover" /> : <FileText className="size-5 shrink-0 text-muted-foreground" />}
-        <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{file.name}</span><span className="text-[10px] text-muted-foreground">{formatSize(file.size)}</span></span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{file.name}</span><span className="text-[11px] text-muted-foreground sm:text-[10px]">{formatSize(file.size)}</span></span>
       </button>
-      <Button type="button" variant="ghost" size="icon-sm" disabled={busy} onClick={onRemove} aria-label={`${t.common_remove}: ${file.name}`}><X className="size-4" /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" className="size-10 shrink-0 sm:size-8" disabled={busy} onClick={onRemove} aria-label={`${t.common_remove}: ${file.name}`}><X className="size-4" /></Button>
       {preview ? <AttachmentPreview blob={blob} filename={file.name} onClose={() => setPreview(false)} /> : null}
     </div>
   );
@@ -98,15 +102,15 @@ export function ChatAttachment({ message, mine, loadBlob }: { message: Message; 
     }
   }
   return (
-    <div data-testid={`chat-attachment-${message.id}`} className="mb-1 w-full max-w-[340px]">
+    <div data-testid={`chat-attachment-${message.id}`} className="mb-1 w-full max-w-[min(100%,340px)]">
       <div className={cn("rounded-xl px-3 py-2", mine ? "bg-foreground/90 text-background" : "bg-muted")}>
-        <button type="button" onClick={() => void open("download")} disabled={busy} aria-label={`${t.chat_attachment_download}: ${filename}`} className="flex w-full min-w-0 items-center gap-2.5 text-left disabled:opacity-60">
+        <button type="button" onClick={() => void open("download")} disabled={busy} aria-label={`${t.chat_attachment_download}: ${filename}`} className="flex min-h-10 w-full min-w-0 items-center gap-2.5 text-left disabled:opacity-60 sm:min-h-0">
           {busy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : message.attachment_is_e2e ? <Shield className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}
-          <span className="min-w-0 flex-1"><span className="block break-all text-xs font-medium">{filename}</span><span className="text-[10px] opacity-70">{formatSize(message.attachment_size ?? 0)}</span></span>
-          <Download className="size-3.5 shrink-0 opacity-70" />
+          <span className="min-w-0 flex-1"><span className="block break-all text-xs font-medium">{filename}</span><span className="text-[11px] opacity-75 sm:text-[10px]">{formatSize(message.attachment_size ?? 0)}</span></span>
+          <Download className="size-4 shrink-0 opacity-75 sm:size-3.5" />
         </button>
-        {canPreview ? <button type="button" disabled={busy} onClick={() => void open("preview")} className="mt-2 flex items-center gap-1.5 text-[11px] underline underline-offset-2 disabled:opacity-60" aria-label={`${t.chat_attachment_preview}: ${filename}`}><Eye className="size-3.5" />{t.chat_attachment_preview}</button> : null}
-        {message.attachment_is_e2e ? <p className="mt-1 text-[10px] opacity-70">{t.chat_secure_attachment_unscanned}</p> : null}
+        {canPreview ? <button type="button" disabled={busy} onClick={() => void open("preview")} className="mt-1.5 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium underline underline-offset-2 transition-colors hover:bg-background/15 disabled:opacity-60 sm:min-h-7 sm:px-1.5 sm:py-1 sm:text-[11px]" aria-label={`${t.chat_attachment_preview}: ${filename}`}><Eye className="size-3.5" />{t.chat_attachment_preview}</button> : null}
+        {message.attachment_is_e2e ? <p className="mt-1 text-[11px] opacity-75 sm:text-[10px]">{t.chat_secure_attachment_unscanned}</p> : null}
       </div>
       {error ? <p role="alert" className="mt-1 break-words text-xs text-destructive">{error}</p> : null}
       {preview ? <AttachmentPreview blob={preview} filename={filename} onClose={() => setPreview(null)} /> : null}

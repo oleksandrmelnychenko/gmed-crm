@@ -6,5 +6,5 @@ export function portalTabTone(selected: boolean) {
 }
 
 export function portalFilterClass(selected: boolean) {
-  return cn("inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm leading-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", portalTabTone(selected));
+  return cn("inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm leading-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9 sm:px-2.5 sm:py-1", portalTabTone(selected));
 }

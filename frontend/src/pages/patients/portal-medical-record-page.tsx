@@ -155,9 +155,9 @@ export function PatientMedicalRecordPage() {
   function section(icon: LucideIcon, heading: string, testId: string, count: number | null, body: React.ReactNode) {
     return (
       <section data-testid={testId} className="min-w-0 rounded-xl border border-border/70 bg-card">
-        <header className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-          <h2 className="text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
-          {count === null ? null : <Badge variant="outline" className="rounded-full text-[11px]">{count}</Badge>}
+        <header className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-3 sm:px-4">
+          <h2 className="min-w-0 text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
+          {count === null ? null : <Badge variant="outline" className="rounded-full text-xs sm:text-[11px]">{count}</Badge>}
         </header>
         {body}
       </section>
@@ -270,8 +270,8 @@ export function PatientMedicalRecordPage() {
   const dash = <span className="text-xs text-muted-foreground">—</span>;
   const columnTitle = (icon: LucideIcon, heading: string, count: number) => (
     <div className="mb-1.5 flex items-baseline gap-1.5">
-      <h2 className="text-[11px] font-semibold text-muted-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
-      {count > 0 ? <span className="text-[10px] font-medium text-muted-foreground/60">{count}</span> : null}
+      <h2 className="text-xs font-semibold text-muted-foreground sm:text-[11px]"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
+      {count > 0 ? <span className="text-xs font-medium text-muted-foreground/70 sm:text-[10px]">{count}</span> : null}
     </div>
   );
 
@@ -285,7 +285,7 @@ export function PatientMedicalRecordPage() {
             <Button
               type="button"
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-10 sm:min-h-0")}
               disabled={refreshing}
               onClick={() => {
                 clearApiCache("/me/medical-record");
@@ -306,12 +306,12 @@ export function PatientMedicalRecordPage() {
           {/* The head of the staff patient card (owner 2026-11-28): who the patient is,
               allergies, diagnoses, the doctors' recommendations, the treating doctors
               and the medication in one block; the other sections follow. */}
-          <section data-testid="portal-medical-summary" className="space-y-2.5 rounded-2xl border border-border/70 bg-card p-3 shadow-sm">
-            <div className="grid gap-x-5 gap-y-1.5 border-b border-border/60 pb-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
-              {facts.map(([label, value]) => (
-                <div key={label} className="min-w-0">
-                  <p className="text-[10px] text-muted-foreground">{label}</p>
-                  <p className="min-w-0 max-w-full break-words text-[13px] font-semibold text-foreground">{value?.trim() ? value : <span className="text-muted-foreground">—</span>}</p>
+          <section data-testid="portal-medical-summary" className="space-y-3 rounded-2xl border border-border/70 bg-card p-3 shadow-sm">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-b border-border/60 pb-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
+              {facts.map(([label, value], index) => (
+                <div key={label} className={cn("min-w-0", index === facts.length - 1 && "col-span-2 sm:col-span-1")}>
+                  <p className="text-xs text-muted-foreground sm:text-[11px]">{label}</p>
+                  <p className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground sm:text-[13px]">{value?.trim() ? value : <span className="text-muted-foreground">—</span>}</p>
                 </div>
               ))}
             </div>
@@ -321,7 +321,7 @@ export function PatientMedicalRecordPage() {
                   <div className="min-w-0" data-testid="portal-medical-allergies">
                     {columnTitle(Flower2, tx("Аллергии", "Allergien"), record.allergies.length)}
                     {record.allergies.length === 0 ? dash : (
-                      <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-orange-700 dark:text-orange-400">
+                      <ul className="space-y-1 text-sm font-medium leading-snug text-orange-700 dark:text-orange-400 sm:space-y-0.5 sm:text-[13px]">
                         {record.allergies.map((item) => (
                           <li key={item.id}>
                             {tr(item.label)}
@@ -335,21 +335,21 @@ export function PatientMedicalRecordPage() {
                   <div className="min-w-0" data-testid="portal-medical-diagnoses">
                     {columnTitle(Stethoscope, tx("Диагнозы", "Diagnosen"), diagnoses.length)}
                     {diagnoses.length === 0 ? dash : (
-                      <ul className="relative space-y-1 border-l border-border/70 pl-3">
+                      <ul className="relative space-y-1.5 border-l border-border/70 pl-3 sm:space-y-1">
                         {diagnoses.map((item) => (
                           <li key={item.id} className={cn("leading-snug", item.parent_id && "ml-3")}>
-                            <span className="flex flex-wrap items-baseline gap-x-1.5">
-                              {item.certainty === "verdacht" ? <span className="text-[13px] font-medium text-amber-700 dark:text-amber-400">V.a.</span> : null}
-                              {item.certainty === "zustand_nach" ? <span className="text-[13px] font-medium text-foreground">Z.n.</span> : null}
-                              <span className="text-[13px] font-medium text-sky-700 dark:text-sky-400">{tr(item.label)}</span>
-                              {item.icd_code ? <span className="font-mono text-[10px] text-muted-foreground">{item.icd_code}</span> : null}
-                              {item.status && diagnosisStatus[item.status] ? <span className="text-[10px] text-muted-foreground">{diagnosisStatus[item.status]}</span> : null}
+                            <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                              {item.certainty === "verdacht" ? <span className="text-sm font-medium text-amber-700 dark:text-amber-400 sm:text-[13px]">V.a.</span> : null}
+                              {item.certainty === "zustand_nach" ? <span className="text-sm font-medium text-foreground sm:text-[13px]">Z.n.</span> : null}
+                              <span className="text-sm font-medium text-sky-700 dark:text-sky-400 sm:text-[13px]">{tr(item.label)}</span>
+                              {item.icd_code ? <span className="font-mono text-xs text-muted-foreground sm:text-[11px]">{item.icd_code}</span> : null}
+                              {item.status && diagnosisStatus[item.status] ? <span className="text-xs text-muted-foreground sm:text-[11px]">{diagnosisStatus[item.status]}</span> : null}
                               {[item.grade, item.laterality].filter((part) => part?.trim()).map((part) => (
-                                <span key={part} className="text-[11px] text-muted-foreground">{part}</span>
+                                <span key={part} className="text-xs text-muted-foreground sm:text-[11px]">{part}</span>
                               ))}
                             </span>
                             {item.diagnosed_on ? (
-                              <span className="block text-[11px] text-muted-foreground">{tx("Впервые выявлен", "Erstdiagnose")} {clinicalDate(item.diagnosed_on)}</span>
+                              <span className="mt-0.5 block text-xs text-muted-foreground sm:text-[11px]">{tx("Впервые выявлен", "Erstdiagnose")} {clinicalDate(item.diagnosed_on)}</span>
                             ) : null}
                           </li>
                         ))}
@@ -359,12 +359,14 @@ export function PatientMedicalRecordPage() {
                   <div className="min-w-0" data-testid="portal-medical-recommendations">
                     {columnTitle(ClipboardCheck, tx("Рекомендации", "Empfehlungen"), activeRecommendations.length)}
                     {activeRecommendations.length === 0 ? dash : (
-                      <ul className="list-disc space-y-1 pl-3.5 marker:text-muted-foreground/50">
+                      <ul className="list-disc space-y-1.5 pl-4 marker:text-muted-foreground/50 sm:space-y-1 sm:pl-3.5">
                         {activeRecommendations.map((item) => (
                           <li key={item.recommendation_id || item.id} className="leading-snug">
-                            <StaffLink to="/recommendations" className="text-[13px] font-medium text-foreground hover:underline">{tr(item.title)}</StaffLink>
-                            {item.due_at ? <StatusChip className="ml-1.5 align-middle">{clinicalDate(item.due_at)}</StatusChip> : null}
-                            <ul className="mt-0.5 ml-3.5 list-disc text-[11px] leading-snug text-muted-foreground marker:text-muted-foreground/40">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                              <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center py-1 text-sm font-medium text-foreground hover:underline sm:min-h-0 sm:py-0 sm:text-[13px]">{tr(item.title)}</StaffLink>
+                              {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
+                            </div>
+                            <ul className="mt-0.5 ml-3.5 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
                               {item.source_doctor_name ? <li>{tx("Назначил", "Verordnet von")}: {item.source_doctor_name}</li> : null}
                               {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
                             </ul>
@@ -377,7 +379,89 @@ export function PatientMedicalRecordPage() {
                 <div className="min-w-0" data-testid="portal-medical-medications">
                   {columnTitle(Pill, tx("Назначенные препараты", "Verordnete Medikamente"), medicationList.length)}
                   {medicationList.length === 0 ? dash : (
-                    <div className="overflow-hidden rounded-lg border border-border/60">
+                    <>
+                    <div className="space-y-3 md:hidden" data-testid="portal-medical-medications-mobile">
+                      {medicationGroups.map((group) => (
+                        <div key={group.key} className="space-y-2">
+                          {medicationGroups.length > 1 || group.key === "planned" || group.key === "hold" || group.key === "ended" ? (
+                            <p className="rounded-md bg-muted/60 px-2.5 py-1 text-xs font-semibold text-muted-foreground">{group.label}</p>
+                          ) : null}
+                          <div className="space-y-2">
+                            {group.rows.map((item) => {
+                              const strengthForm = [item.staerke, item.form].filter((part) => part?.trim()).join(" · ");
+                              const hasAnyDose = Boolean(item.dose_morgens?.trim() || item.dose_mittags?.trim() || item.dose_abends?.trim() || item.dose_nachts?.trim());
+                              const dosageSlots = [
+                                [tx("Утро", "Morgens"), item.dose_morgens],
+                                [tx("День", "Mittags"), item.dose_mittags],
+                                [tx("Вечер", "Abends"), item.dose_abends],
+                                [tx("Ночь", "Nacht"), item.dose_nachts],
+                              ] as const;
+                              return (
+                                <article
+                                  key={item.id}
+                                  className={cn(
+                                    "min-w-0 space-y-2 rounded-xl border border-border/60 p-3 [overflow-wrap:anywhere]",
+                                    group.key === "ended" ? "bg-rose-50/70 dark:bg-rose-950/20" : group.key === "hold" ? "bg-amber-50/70 dark:bg-amber-950/20" : "bg-background",
+                                  )}
+                                >
+                                  <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-sm font-semibold leading-snug text-foreground">{item.wirkstoff || item.handelsname || "—"}</p>
+                                      {item.handelsname && item.wirkstoff && item.handelsname !== item.wirkstoff ? (
+                                        <p className="mt-0.5 text-xs text-muted-foreground">{item.handelsname}</p>
+                                      ) : null}
+                                    </div>
+                                    {strengthForm ? (
+                                      <span className="shrink-0 rounded-md border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-xs font-medium text-foreground">{strengthForm}</span>
+                                    ) : null}
+                                  </div>
+                                  {item.einnahme_bis ? (
+                                    <p className={cn("text-xs font-semibold", group.key === "ended" ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>
+                                      {group.key === "ended" ? tx("Приём завершён", "Einnahme beendet") : tx("Приём до", "Einnahme bis")} {clinicalDate(item.einnahme_bis)}
+                                    </p>
+                                  ) : null}
+                                  {group.key === "hold" && (item.hold_from || item.hold_until) ? (
+                                    <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                                      {item.hold_from ? `${tx("с", "seit")} ${clinicalDate(item.hold_from)} ` : ""}{item.hold_until ? `${tx("до", "bis")} ${clinicalDate(item.hold_until)}` : ""}
+                                    </p>
+                                  ) : null}
+                                  {hasAnyDose ? (
+                                    <div className="space-y-1">
+                                      <div className="grid grid-cols-4 gap-1 rounded-lg border border-border/50 bg-muted/30 p-1.5 text-center">
+                                        {dosageSlots.map(([slotLabel, slotValue]) => (
+                                          <div key={slotLabel} className="min-w-0">
+                                            <span className="block truncate text-[11px] text-muted-foreground">{slotLabel}</span>
+                                            <span className="mt-0.5 block font-mono text-sm font-semibold tabular-nums text-foreground">{dose(slotValue)}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                      {item.einheit?.trim() ? (
+                                        <p className="text-right text-xs text-muted-foreground">{tx("Ед.", "Einheit")}: {item.einheit}</p>
+                                      ) : null}
+                                    </div>
+                                  ) : item.einheit?.trim() ? (
+                                    <p className="text-xs text-muted-foreground">{tx("Ед.", "Einheit")}: {item.einheit}</p>
+                                  ) : null}
+                                  {item.hinweis?.trim() ? (
+                                    <p className="whitespace-pre-line text-xs leading-5 text-foreground">
+                                      <span className="font-medium text-muted-foreground">{tx("Указания", "Hinweise")}: </span>
+                                      {tr(item.hinweis)}
+                                    </p>
+                                  ) : null}
+                                  {item.grund?.trim() ? (
+                                    <p className="text-xs leading-5 text-muted-foreground">
+                                      <span className="font-medium">{tx("Показание", "Grund")}: </span>
+                                      <span className="text-foreground">{tr(item.grund)}</span>
+                                    </p>
+                                  ) : null}
+                                </article>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="hidden overflow-hidden rounded-lg border border-border/60 md:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left text-xs">
               <thead className="border-b border-border/40">
@@ -434,19 +518,20 @@ export function PatientMedicalRecordPage() {
             </table>
           </div>
                     </div>
+                    </>
                   )}
                 </div>
               </div>
               <aside data-testid="portal-medical-doctors" className="min-w-0 border-t border-border/60 pt-3 lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:bg-muted/30 lg:p-3">
                 {columnTitle(UsersRound, tx("Врачи", "Ärzte"), doctors.length)}
                 {doctors.length === 0 ? dash : (
-                  <ul className="space-y-1.5">
+                  <ul className="space-y-2 sm:space-y-1.5">
                     {doctors.map((doctor) => (
-                      <li key={doctor.id} className="leading-tight">
-                        {doctor.fachbereich ? <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">{(lang === "de" ? doctor.fachbereich_de : doctor.fachbereich_ru) ?? doctor.fachbereich}</p> : null}
-                        <p className="text-[13px] text-foreground">{[doctor.title, doctor.name].filter(Boolean).join(" ")}</p>
+                      <li key={doctor.id} className="leading-snug">
+                        {doctor.fachbereich ? <p className="text-xs font-semibold text-sky-700 dark:text-sky-400 sm:text-[11px]">{(lang === "de" ? doctor.fachbereich_de : doctor.fachbereich_ru) ?? doctor.fachbereich}</p> : null}
+                        <p className="text-sm text-foreground sm:text-[13px]">{[doctor.title, doctor.name].filter(Boolean).join(" ")}</p>
                         {doctor.treating ? (
-                          <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200">{tx("Лечащий", "Behandelnd")}</span>
+                          <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200 sm:px-1.5 sm:text-[10px]">{tx("Лечащий", "Behandelnd")}</span>
                         ) : null}
                       </li>
                     ))}
@@ -479,65 +564,117 @@ export function PatientMedicalRecordPage() {
           ))) : null}
 
           {labs.length > 0 ? section(TestTubes, tx("Анализы", "Laborwerte"), "portal-medical-labs", labs.length, (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-                <thead className="border-b border-border/40">
-                  <tr>
-                    <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
-                    <th scope="col" className={headCell}>{tx("Показатель", "Parameter")}</th>
-                    <th scope="col" className={headCell}>{tx("Результат", "Ergebnis")}</th>
-                    <th scope="col" className={headCell}>{tx("Референс", "Referenz")}</th>
-                    <th scope="col" className={headCell}>{tx("Лаборатория", "Labor")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/30">
-                  {labs.map((item) => (
-                    <tr key={item.id} className="even:bg-muted/20">
-                      <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
-                      <td className={cn(bodyCell, "font-medium")}>{item.analyte_name}{item.panel ? <span className="block text-[10px] font-normal text-muted-foreground">{item.panel}</span> : null}</td>
-                      <td className={cn(bodyCell, "font-mono font-semibold", labFlagClass(item.abnormal_flag))}>{item.result_text}{item.unit ? ` ${item.unit}` : ""}</td>
-                      <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.reference_text)}</td>
-                      <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.laboratory_name)}</td>
+            <>
+              <div className="space-y-2 p-3 md:hidden" data-testid="portal-medical-labs-mobile">
+                {labs.map((item) => (
+                  <article key={item.id} className="min-w-0 space-y-1.5 rounded-xl border border-border/50 bg-background p-3 [overflow-wrap:anywhere]">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold leading-snug text-foreground">{item.analyte_name}</p>
+                        {item.panel ? <p className="mt-0.5 text-xs text-muted-foreground">{item.panel}</p> : null}
+                      </div>
+                      <span className={cn("shrink-0 font-mono text-sm font-bold tabular-nums", labFlagClass(item.abnormal_flag))}>
+                        {item.result_text}{item.unit ? ` ${item.unit}` : ""}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>{clinicalDate(appDateKeyOf(item.measured_at))}</span>
+                      {item.reference_text ? <span>{tx("Референс", "Referenz")}: {item.reference_text}</span> : null}
+                      {item.laboratory_name ? <span>{item.laboratory_name}</span> : null}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead className="border-b border-border/40">
+                    <tr>
+                      <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
+                      <th scope="col" className={headCell}>{tx("Показатель", "Parameter")}</th>
+                      <th scope="col" className={headCell}>{tx("Результат", "Ergebnis")}</th>
+                      <th scope="col" className={headCell}>{tx("Референс", "Referenz")}</th>
+                      <th scope="col" className={headCell}>{tx("Лаборатория", "Labor")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {labs.map((item) => (
+                      <tr key={item.id} className="even:bg-muted/20">
+                        <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
+                        <td className={cn(bodyCell, "font-medium")}>{item.analyte_name}{item.panel ? <span className="block text-[10px] font-normal text-muted-foreground">{item.panel}</span> : null}</td>
+                        <td className={cn(bodyCell, "font-mono font-semibold", labFlagClass(item.abnormal_flag))}>{item.result_text}{item.unit ? ` ${item.unit}` : ""}</td>
+                        <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.reference_text)}</td>
+                        <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.laboratory_name)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )) : null}
 
           {vitals.length > 0 ? section(Gauge, tx("Показатели", "Vitalwerte"), "portal-medical-vitals", vitals.length, (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-                <thead className="border-b border-border/40">
-                  <tr>
-                    <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
-                    <th scope="col" className={headCell}>{tx("Давление", "Blutdruck")}</th>
-                    <th scope="col" className={headCell}>{tx("Пульс", "Puls")}</th>
-                    <th scope="col" className={headCell}>{tx("Температура, °C", "Temperatur, °C")}</th>
-                    <th scope="col" className={headCell}>SpO₂, %</th>
-                    <th scope="col" className={headCell}>{tx("Вес, кг", "Gewicht, kg")}</th>
-                    <th scope="col" className={headCell}>{tx("ИМТ", "BMI")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/30">
-                  {vitals.map((item, index) => (
-                    <tr key={`${item.measured_at}-${index}`} className="even:bg-muted/20">
-                      <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
-                      <td className={cn(bodyCell, "font-mono")}>
-                        {item.bp_systolic != null || item.bp_diastolic != null
-                          ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
-                          : cell(null)}
-                      </td>
-                      <td className={cn(bodyCell, "font-mono")}>{cell(item.heart_rate)}</td>
-                      <td className={cn(bodyCell, "font-mono")}>{cell(item.temperature_c)}</td>
-                      <td className={cn(bodyCell, "font-mono")}>{cell(item.oxygen_saturation)}</td>
-                      <td className={cn(bodyCell, "font-mono")}>{cell(item.weight_kg)}</td>
-                      <td className={cn(bodyCell, "font-mono")}>{cell(item.bmi)}</td>
+            <>
+              <div className="space-y-2 p-3 md:hidden" data-testid="portal-medical-vitals-mobile">
+                {vitals.map((item, index) => {
+                  const bpValue = item.bp_systolic != null || item.bp_diastolic != null
+                    ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
+                    : null;
+                  const entries = [
+                    { label: tx("Давление", "Blutdruck"), value: bpValue },
+                    { label: tx("Пульс", "Puls"), value: item.heart_rate != null ? String(item.heart_rate) : null },
+                    { label: tx("Темп., °C", "Temp., °C"), value: item.temperature_c != null && item.temperature_c !== "" ? String(item.temperature_c) : null },
+                    { label: "SpO₂, %", value: item.oxygen_saturation != null ? String(item.oxygen_saturation) : null },
+                    { label: tx("Вес, кг", "Gewicht, kg"), value: item.weight_kg != null && item.weight_kg !== "" ? String(item.weight_kg) : null },
+                    { label: tx("ИМТ", "BMI"), value: item.bmi != null && item.bmi !== "" ? String(item.bmi) : null },
+                  ].filter((entry) => entry.value !== null);
+                  return (
+                    <article key={`${item.measured_at}-${index}`} className="min-w-0 space-y-2 rounded-xl border border-border/50 bg-background p-3">
+                      <p className="text-xs font-semibold text-muted-foreground">{clinicalDate(appDateKeyOf(item.measured_at))}</p>
+                      <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
+                        {(entries.length > 0 ? entries : [{ label: tx("Показатели", "Vitalwerte"), value: "—" }]).map((entry) => (
+                          <div key={entry.label} className="min-w-0">
+                            <dt className="text-xs text-muted-foreground">{entry.label}</dt>
+                            <dd className="font-mono text-sm font-semibold tabular-nums text-foreground">{entry.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </article>
+                  );
+                })}
+              </div>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead className="border-b border-border/40">
+                    <tr>
+                      <th scope="col" className={headCell}>{tx("Дата", "Datum")}</th>
+                      <th scope="col" className={headCell}>{tx("Давление", "Blutdruck")}</th>
+                      <th scope="col" className={headCell}>{tx("Пульс", "Puls")}</th>
+                      <th scope="col" className={headCell}>{tx("Температура, °C", "Temperatur, °C")}</th>
+                      <th scope="col" className={headCell}>SpO₂, %</th>
+                      <th scope="col" className={headCell}>{tx("Вес, кг", "Gewicht, kg")}</th>
+                      <th scope="col" className={headCell}>{tx("ИМТ", "BMI")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {vitals.map((item, index) => (
+                      <tr key={`${item.measured_at}-${index}`} className="even:bg-muted/20">
+                        <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
+                        <td className={cn(bodyCell, "font-mono")}>
+                          {item.bp_systolic != null || item.bp_diastolic != null
+                            ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
+                            : cell(null)}
+                        </td>
+                        <td className={cn(bodyCell, "font-mono")}>{cell(item.heart_rate)}</td>
+                        <td className={cn(bodyCell, "font-mono")}>{cell(item.temperature_c)}</td>
+                        <td className={cn(bodyCell, "font-mono")}>{cell(item.oxygen_saturation)}</td>
+                        <td className={cn(bodyCell, "font-mono")}>{cell(item.weight_kg)}</td>
+                        <td className={cn(bodyCell, "font-mono")}>{cell(item.bmi)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )) : null}
 
           {record.vaccination?.trim() ? section(Syringe, tx("Статус вакцинации", "Impfstatus"), "portal-medical-vaccination", null, (

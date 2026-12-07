@@ -66,16 +66,16 @@ export function PortalPatientSwitcherBanner({
       data-testid="portal-patient-switcher"
       className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] px-3.5 py-3 shadow-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <UsersRound aria-hidden="true" className="size-4 shrink-0 text-primary" />
-          <span className="text-[13px] font-semibold text-foreground">{heading}</span>
+          <span className="min-w-0 break-words text-[13px] font-semibold text-foreground">{heading}</span>
           <StatusChip tone="neutral" className="py-0 text-[11px] leading-5 tabular-nums">
             {patients.length}
           </StatusChip>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col items-stretch gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:gap-2">
           <label
             htmlFor="portal-patient"
             className="text-xs font-medium text-muted-foreground"
@@ -84,7 +84,7 @@ export function PortalPatientSwitcherBanner({
           </label>
           <NativeComboboxSelect
             id="portal-patient"
-            className="h-8 min-w-44 max-w-full rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground"
+            className="h-11 w-full max-w-full rounded-lg border border-border bg-card px-3 text-base font-medium text-foreground sm:h-8 sm:w-auto sm:min-w-44 sm:px-2.5 sm:text-xs"
             value={selectedPatientId ?? ""}
             onChange={(event) => {
               if (event.target.value) onSelect(event.target.value);
@@ -119,7 +119,7 @@ export function PortalPatientSwitcherBanner({
               data-testid={`portal-patient-card-${patient.id}`}
               onClick={() => onSelect(patient.id)}
               className={cn(
-                "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-w-[15rem]",
+                "group flex min-h-12 min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:py-2 lg:min-w-[15rem]",
                 active
                   ? "border-primary bg-card shadow-sm ring-2 ring-primary/20"
                   : "border-border/80 bg-card/90 hover:border-primary/60 hover:bg-card",
@@ -243,7 +243,7 @@ export function PortalSidebarPatientSwitcher({
               aria-pressed={active}
               onClick={() => onSelect(patient.id)}
               className={cn(
-                "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                "flex min-w-0 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring max-lg:min-h-11 max-lg:px-2.5 max-lg:py-2",
                 active
                   ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-primary/40"
                   : "text-sidebar-foreground/85 hover:bg-card/80 hover:text-foreground",

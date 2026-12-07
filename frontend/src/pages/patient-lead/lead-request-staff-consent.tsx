@@ -47,7 +47,7 @@ export function StaffConsentRecordFields({
       <label className="block space-y-1 text-xs">
         <span className="font-mono font-medium text-foreground/80">{howLabel ?? text.consentHow}</span>
         <NativeComboboxSelect
-          className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+          className="h-11 w-full rounded-lg border border-input bg-background px-2 text-base sm:h-9 md:text-sm"
           value={how}
           disabled={busy}
           onChange={(event) => setHow(event.target.value as StaffConsentChannel | "")}
@@ -60,7 +60,7 @@ export function StaffConsentRecordFields({
       <label className="block space-y-1 text-xs">
         <span className="font-mono font-medium text-foreground/80">{text.consentNote}</span>
         <input
-          className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+          className="h-11 w-full rounded-lg border border-input bg-background px-2 text-base sm:h-9 md:text-sm"
           maxLength={STAFF_CONSENT_NOTE_MAX}
           value={note}
           disabled={busy}
@@ -71,7 +71,7 @@ export function StaffConsentRecordFields({
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className="min-h-8 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+          className="min-h-10 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-8"
           disabled={busy || actionDisabled || !how}
           onClick={() => { if (how) onRecord({ how, note }); }}
           data-testid={`${testId}-record-save`}
@@ -79,7 +79,7 @@ export function StaffConsentRecordFields({
           {actionLabel ?? text.recordConsent}
         </button>
         {onCancel ? (
-          <button type="button" className="h-8 rounded-lg border border-border px-3 text-xs" disabled={busy} onClick={onCancel}>
+          <button type="button" className="min-h-10 rounded-lg border border-border px-3 text-xs sm:min-h-8" disabled={busy} onClick={onCancel}>
             {text.cancel}
           </button>
         ) : null}

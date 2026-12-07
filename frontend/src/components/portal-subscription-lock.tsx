@@ -95,15 +95,14 @@ export function PortalSubscriptionLock({
     };
   }, [paused]);
 
-  const contacts = [
-    agency?.agency_phone ? `${text.phone} ${agency.agency_phone}` : null,
-    agency?.agency_email || null,
-  ].filter(Boolean);
+  const phone = agency?.agency_phone?.trim() || null;
+  const email = agency?.agency_email?.trim() || null;
+  const hasContact = Boolean(phone || email);
   const Icon = paused ? PauseCircle : LockKeyhole;
 
   const content = (
     <div
-      className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200"
+      className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm leading-6 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200"
       role="status"
       data-testid={paused ? "portal-subscription-paused" : "portal-subscription-lock"}
     >
@@ -117,15 +116,29 @@ export function PortalSubscriptionLock({
             {text.manager}: <span className="font-medium">{manager.name}</span>
           </p>
         ) : null}
-        {contacts.length > 0 ? (
+        {hasContact ? (
           <p className="text-sm [overflow-wrap:anywhere]" data-testid="portal-subscription-contact">
-            {text.contact}: {contacts.join(" · ")}
+            {text.contact}:{" "}
+            {phone ? (
+              <>
+                {text.phone}{" "}
+                <a href={`tel:${phone.replace(/[^\d+]/g, "") || phone}`} className="underline underline-offset-2">
+                  {phone}
+                </a>
+              </>
+            ) : null}
+            {phone && email ? " · " : null}
+            {email ? (
+              <a href={`mailto:${email}`} className="underline underline-offset-2">
+                {email}
+              </a>
+            ) : null}
           </p>
         ) : null}
         {paused ? (
           <Button
             type="button"
-            className="h-auto min-h-9 max-w-full whitespace-normal"
+            className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
             onClick={() => {
               onClose?.();
               staffGo(manager ? `/chat?peer=${manager.id}` : "/chat");
@@ -146,7 +159,7 @@ export function PortalSubscriptionLock({
         title={<span className="inline-flex items-center gap-2"><Icon className="size-5 text-[var(--brand)]" aria-hidden="true" />{label}</span>}
         description={paused ? text.pausedDescription : text.lockedDescription}
         maxWidthClassName="sm:max-w-xl"
-        footer={<div className="flex justify-end p-3"><Button variant="outline" onClick={onClose}>{text.close}</Button></div>}
+        footer={<div className="flex justify-end p-3"><Button variant="outline" className="min-h-11 w-full sm:h-9 sm:min-h-0 sm:w-auto" onClick={onClose}>{text.close}</Button></div>}
       >
         {content}
       </AdminDialogScaffold>

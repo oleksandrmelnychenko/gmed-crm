@@ -515,19 +515,32 @@ function usePatientDocumentsPageContent() {
   return (
     <TabShell className="mt-0 w-full min-w-0 max-w-none space-y-3">
       <PageHeader
-        pageAction={<Button onClick={() => dispatchDocumentsState({ uploadOpen: true })}><Upload className="size-4" />{t.portal_documents_upload_documents}</Button>}
+        pageAction={
+          <Button className="min-h-11 sm:min-h-9" onClick={() => dispatchDocumentsState({ uploadOpen: true })}>
+            <Upload className="size-4" />
+            {t.portal_documents_upload_documents}
+          </Button>
+        }
         title={<SectionHeading icon={Files}>{t.portal_documents_my_documents}</SectionHeading>}
         actions={
           <>
-            {pending > 0 ? <CountBadge>
-              {t.portal_documents_pending_confirmations}: {pending}
-            </CountBadge> : null}
-            {uploads.length > 0 ? <CountBadge>
-              {t.portal_documents_my_uploads}: {uploads.length}
-            </CountBadge> : null}
+            {pending > 0 || uploads.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 max-lg:col-span-2">
+                {pending > 0 ? (
+                  <CountBadge>
+                    {t.portal_documents_pending_confirmations}: {pending}
+                  </CountBadge>
+                ) : null}
+                {uploads.length > 0 ? (
+                  <CountBadge>
+                    {t.portal_documents_my_uploads}: {uploads.length}
+                  </CountBadge>
+                ) : null}
+              </div>
+            ) : null}
             <Button
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-11 rounded-lg sm:h-9 sm:min-h-0"
               onClick={() => {
                 // "Aktualisieren" asks the server again, not the 15-second client cache.
                 clearApiCache("/me/documents");
@@ -603,7 +616,7 @@ function usePatientDocumentsPageContent() {
                     <Button
                       type="button"
                       variant="outline"
-                      className="h-8 rounded-lg"
+                      className="min-h-11 w-full rounded-lg sm:h-8 sm:min-h-0 sm:w-auto"
                       onClick={startIdentityUpload}
                     >
                       <IdCard className="size-4" />
@@ -633,7 +646,11 @@ function usePatientDocumentsPageContent() {
       ) : null}
 
       {documents.length > 0 ? <div className="rounded-xl border border-border/60 bg-card p-1.5">
-        <div role="group" aria-label={t.portal_documents_category} className="flex flex-wrap justify-center gap-1">
+        <div
+          role="group"
+          aria-label={t.portal_documents_category}
+          className="flex snap-x flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:justify-center sm:overflow-visible"
+        >
           {PORTAL_DOCUMENT_CATEGORY_TABS.map((tab) => {
             const count = categoryCounts.get(tab.key) ?? 0;
             const label = l(tab.labelKey);
@@ -652,7 +669,10 @@ function usePatientDocumentsPageContent() {
                 type="button"
                 aria-pressed={activeCategory === tab.key}
                 onClick={() => dispatchDocumentsState({ activeCategory: tab.key })}
-                className={portalFilterClass(activeCategory === tab.key)}
+                className={cn(
+                  portalFilterClass(activeCategory === tab.key),
+                  "min-h-11 shrink-0 snap-start whitespace-nowrap px-3 sm:min-h-9 sm:px-2.5",
+                )}
               >
                 <CategoryIcon aria-hidden="true" className="size-4 shrink-0" />
                 <span>{label}</span>
@@ -721,36 +741,36 @@ function usePatientDocumentsPageContent() {
                             </StatusChip>
                           ) : null}
                         </div>
-                      <div className="flex shrink-0 flex-wrap gap-1.5 lg:max-w-64 lg:justify-end">
+                      <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5 lg:max-w-64 lg:justify-end">
                         <Button
                           variant="outline"
-                          className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
+                          className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1"
                           disabled={busy}
                           onClick={() => void handleDownload(item)}
                         >
-                          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+                          {busy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : <Download className="size-4 shrink-0" />}
                           {t.portal_documents_download}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1"
+                          disabled={busy}
+                          onClick={() => openTranslationDialog(item)}
+                        >
+                          <Languages aria-hidden="true" className="size-3.5 shrink-0" />
+                          {t.portal_documents_request_translation}
                         </Button>
                         {item.requires_confirmation && !item.confirmed ? (
                           <Button
                             variant="default"
-                            className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
+                            className="col-span-2 h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:col-span-1 sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1"
                             disabled={busy}
                             onClick={() => void handleConfirm(item.id)}
                           >
-                            {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                            {busy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : null}
                             {t.portal_documents_confirm_receipt}
                           </Button>
                         ) : null}
-                        <Button
-                          variant="outline"
-                          className="h-auto min-h-8 max-w-full whitespace-normal rounded-lg py-1 text-xs"
-                          disabled={busy}
-                          onClick={() => openTranslationDialog(item)}
-                        >
-                          <Languages aria-hidden="true" className="size-3.5" />
-                          {t.portal_documents_request_translation}
-                        </Button>
                       </div>
                       </div>
 
@@ -799,7 +819,7 @@ function usePatientDocumentsPageContent() {
               onSubmit={(event) => void handleUpload(event)}
               footer={
                 <div className="flex justify-end px-4 py-3">
-                  <Button type="submit" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={uploadBusy}>
+                  <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={uploadBusy}>
                     {uploadBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Upload className="size-4" />}
                     {t.portal_documents_send_upload}
                   </Button>
@@ -812,7 +832,7 @@ function usePatientDocumentsPageContent() {
                   id="portal-document-upload-kind"
                   value={uploadKind}
                   onChange={(event) => dispatchDocumentsState({ uploadKind: event.target.value })}
-                  className={selectClass}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
                 >
                   <option value="general">{t.portal_documents_general}</option>
                   <option value="correspondence">{t.portal_documents_correspondence}</option>
@@ -830,7 +850,7 @@ function usePatientDocumentsPageContent() {
                   value={uploadName}
                   onChange={(event) => dispatchDocumentsState({ uploadName: event.target.value })}
                   placeholder={t.portal_documents_optional_title}
-                  className={cn(inputClass, "w-full border border-input px-3 text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm")}
                 />
               </Field>
             </div>
@@ -861,7 +881,7 @@ function usePatientDocumentsPageContent() {
                   value={uploadNotes}
                   onChange={(event) => dispatchDocumentsState({ uploadNotes: event.target.value })}
                   placeholder={t.portal_documents_optional_context_for_the_care_team}
-                  className={cn(textareaClass, "min-h-24")}
+                  className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
                 />
               </Field>
               {uploadError ? <Banner tone="error">{uploadError}</Banner> : null}
@@ -918,7 +938,7 @@ function usePatientDocumentsPageContent() {
                         </div>
                         <Button
                           variant="outline"
-                          className="h-8 w-fit shrink-0 rounded-lg text-xs"
+                          className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit"
                           disabled={busy}
                           onClick={() => void handleUploadDownload(item)}
                         >
@@ -951,11 +971,11 @@ function usePatientDocumentsPageContent() {
           maxWidthClassName="sm:max-w-lg"
           bodyClassName="bg-card [&_label]:font-mono [&_label]:text-xs"
           footer={
-            <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
-              <Button type="button" variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={translationBusy} onClick={() => dispatchDocumentsState({ translationDocument: null })}>
+            <div className="flex flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:flex-wrap sm:justify-end">
+              <Button type="button" variant="outline" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={translationBusy} onClick={() => dispatchDocumentsState({ translationDocument: null })}>
                 {t.portal_documents_cancel}
               </Button>
-              <Button type="button" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={translationBusy} onClick={() => void handleRequestTranslation()}>
+              <Button type="button" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={translationBusy} onClick={() => void handleRequestTranslation()}>
                 {translationBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
                 {t.portal_documents_send_request}
               </Button>
@@ -967,7 +987,7 @@ function usePatientDocumentsPageContent() {
                 id="portal-translation-language"
                 value={translationLanguage}
                 onChange={(event) => dispatchDocumentsState({ translationLanguage: event.target.value })}
-                className={selectClass}
+                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
               >
                 {PORTAL_TRANSLATION_LANGUAGES.map((language) => (
                   <option key={language} value={language}>
@@ -982,7 +1002,7 @@ function usePatientDocumentsPageContent() {
                 value={translationNote}
                 onChange={(event) => dispatchDocumentsState({ translationNote: event.target.value })}
                 placeholder={t.portal_documents_optional_context_for_the_care_team}
-                className={cn(textareaClass, "min-h-24")}
+                className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
               />
             </Field>
             {translationError ? <Banner tone="error">{translationError}</Banner> : null}

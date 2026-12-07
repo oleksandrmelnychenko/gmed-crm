@@ -104,4 +104,20 @@
 
 @media (max-width: 639px) {
   .staff-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 40px; }
+  .patient-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
+  .gmed-picker-paper {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+  }
+  .gmed-picker-paper .MuiPickersLayout-root {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .gmed-picker-paper .MuiDateCalendar-root {
+    width: min(320px, calc(100vw - 24px));
+    max-width: 100%;
+  }
+  .gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
+    min-height: 40px;
+  }
 }

@@ -8,6 +8,7 @@ import { useAppearanceTheme } from "@/lib/use-appearance-theme";
 import { useLang } from "@/lib/i18n";
 import { useNavState } from "@/lib/nav-state";
 import { isLeadPortalUser, pageLabelKeyForPath } from "@/lib/staff-route-access";
+import { syncNativeChrome } from "@/lib/mobile/runtime";
 import { cn } from "@/lib/utils";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadShellNavLabel, leadShellText } from "@/pages/patient-lead/lead-shell-text";
@@ -16,6 +17,7 @@ import { useLocation } from "react-router-dom";
 
 import { NavPanel } from "../nav-panel";
 import { Topbar } from "../topbar";
+import { PatientMobileTabbar } from "./patient-mobile-tabbar";
 import { WorkspaceRailResolver, type WorkspaceRailKind } from "./workspace-rail-resolver";
 import "./patient-portal-theme.css";
 import "../ui/gmed-theme.css";
@@ -32,10 +34,11 @@ const DetachedDocumentHost = lazy(() =>
 type AppShellFrameProps = {
   children: ReactNode;
   workspaceRailKind: WorkspaceRailKind;
+  hideMobileTabbar?: boolean;
 };
 
-export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProps) {
-  const { collapsed, toggle } = useNavState();
+export function AppShellFrame({ children, workspaceRailKind, hideMobileTabbar = false }: AppShellFrameProps) {
+  const { collapsed, close } = useNavState();
   const { lang, t } = useLang();
   const { user } = useAuth();
   // The lead cabinet speaks DE, EN, UA and RU; its shell follows (QA 2026-10-24, A-7).
@@ -45,6 +48,7 @@ export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProp
   const toggleSidebarLabel = leadShell?.toggleSidebar ?? t.ui_toggle_sidebar;
   const leadPortal = leadShell !== null;
   const patientPortal = user?.role === "patient";
+  const portalMode = !user ? undefined : leadPortal ? "lead" : patientPortal ? "patient" : "staff";
   const themeScope = !user ? null : patientPortal ? "patient-portal-theme" : "staff-portal-theme";
   const detachedDocument = useDetachedDocument();
   const staffApp = Boolean(user) && !patientPortal && !leadPortal;
@@ -101,41 +105,59 @@ export function AppShellFrame({ children, workspaceRailKind }: AppShellFrameProp
     };
   }, [leadPortal, cabinetLang, lang]);
 
+  useEffect(() => {
+    const syncChrome = () => {
+      const dark = document.documentElement.classList.contains("dark");
+      const customSurface = controls?.surface ?? theme.colors.surface;
+      const surface = theme.id === DEFAULT_THEME.id && !controls?.surface
+        ? (dark ? "#232631" : "#ffffff")
+        : customSurface;
+      void syncNativeChrome({ backgroundColor: surface, dark });
+    };
+    syncChrome();
+    const observer = new MutationObserver(syncChrome);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, [controls?.surface, theme.colors.surface, theme.id]);
+
   return (
-    <div className={cn("h-dvh overflow-hidden bg-background", themeScope && "gmed-theme", themeScope)} style={themeScope ? themeVariables as CSSProperties : undefined}>
+    <div
+      data-portal-mode={portalMode}
+      className={cn("flex h-dvh min-h-0 min-w-0 flex-col overflow-x-clip bg-background", themeScope && "gmed-theme", themeScope)}
+      style={themeScope ? themeVariables as CSSProperties : undefined}
+    >
       <a
         href="#main-content"
-        className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background focus:not-sr-only focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="sr-only fixed left-3 top-[calc(0.75rem+var(--safe-area-top))] z-[60] rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background focus:not-sr-only focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {skipToContentLabel}
       </a>
-      <div className="flex h-full min-h-0 min-w-0 flex-col">
-        <Topbar />
-        <div className={cn("app-shell-body relative flex min-h-0 min-w-0 flex-1 overflow-hidden", patientPortal ? "bg-card" : "bg-muted/60")}>
-          <NavPanel />
-          {!collapsed ? (
-            <button
-              type="button"
-              className="fixed inset-x-0 bottom-0 top-12 z-30 bg-foreground/20 lg:hidden"
-              aria-label={toggleSidebarLabel}
-              onClick={toggle}
-            />
-          ) : null}
-          <WorkspaceRailResolver workspaceRailKind={workspaceRailKind} />
-          <main
-            id="main-content"
-            tabIndex={-1}
-            className={cn(
-              "min-w-0 flex-1 overflow-auto overscroll-contain bg-card px-2.5 py-3 sm:ml-1 sm:mt-1 sm:rounded-tl-lg sm:border-t sm:border-border/40 sm:px-4 sm:py-3.5 lg:px-5 lg:py-4 [&::-webkit-scrollbar-track]:my-1.5",
-              workspaceRailKind === "appointment" && "bg-card",
-              // Patients and leads on a phone: a 16 px gutter, not the dense staff spacing (owner 2026-10-27).
-              patientPortal && "px-4 py-4",
-            )}
-          >
-            {children}
-          </main>
-        </div>
+      <Topbar />
+      <div className={cn("app-shell-body relative flex min-h-0 min-w-0 flex-1 overflow-x-clip", patientPortal ? "bg-card" : "bg-muted/60")}>
+        <NavPanel />
+        {!collapsed ? (
+          <button
+            type="button"
+            className="fixed inset-0 z-40 bg-foreground/25 lg:hidden"
+            aria-label={toggleSidebarLabel}
+            onClick={close}
+          />
+        ) : null}
+        <WorkspaceRailResolver workspaceRailKind={workspaceRailKind} />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={cn(
+            "min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-card px-2.5 py-3 sm:ml-1 sm:mt-1 sm:rounded-tl-lg sm:border-t sm:border-border/40 sm:px-4 sm:py-3.5 lg:px-5 lg:py-4 [&::-webkit-scrollbar-track]:my-1.5",
+            workspaceRailKind === "appointment" && "bg-card",
+            // Patients and leads on a phone: a 16 px gutter, not the dense staff spacing (owner 2026-10-27).
+            patientPortal && "px-4 py-4",
+          )}
+        >
+          {children}
+        </main>
       </div>
+      {patientPortal && !leadPortal ? <PatientMobileTabbar hidden={hideMobileTabbar} /> : null}
       <CommandPalette />
       <Toaster />
       {staffApp && detachedDocument ? (

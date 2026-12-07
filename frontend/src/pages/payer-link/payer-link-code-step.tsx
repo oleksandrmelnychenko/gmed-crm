@@ -195,7 +195,7 @@ export function PayerCodeStep({
             <label htmlFor="payer-link-code" className="block text-sm font-medium">
               {text.codeLabel}
             </label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               <input
                 ref={codeInput}
                 id="payer-link-code"
@@ -209,11 +209,11 @@ export function PayerCodeStep({
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? "payer-link-code-error" : undefined}
                 // 16 px and more: a smaller text makes iOS zoom into the field.
-                className="h-11 w-40 rounded-lg border border-input bg-field px-3 text-center font-mono text-lg tracking-[0.35em] text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30 aria-invalid:border-destructive"
+                className="h-11 w-full rounded-lg border border-input bg-field px-3 text-center font-mono text-lg tracking-[0.35em] text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30 aria-invalid:border-destructive sm:w-44"
                 value={code}
                 onChange={(event) => setCode(codeDigits(event.target.value))}
               />
-              <Button type="submit" className="h-11 gap-2 px-4" disabled={busy !== null} data-testid="payer-link-verify">
+              <Button type="submit" className="min-h-11 w-full gap-2 px-4 sm:w-auto" disabled={busy !== null} data-testid="payer-link-verify">
                 {busy === "verify" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
                 {busy === "verify" ? text.confirming : text.confirmCode}
               </Button>
@@ -222,7 +222,7 @@ export function PayerCodeStep({
           <Button
             type="button"
             variant="link"
-            className="h-auto px-0 py-0 text-sm"
+            className="h-auto min-h-10 px-0 py-1.5 text-sm sm:min-h-0 sm:py-0"
             disabled={busy !== null || seconds > 0}
             onClick={() => void send()}
             data-testid="payer-link-resend"
@@ -231,16 +231,16 @@ export function PayerCodeStep({
           </Button>
         </form>
       ) : (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
           {/* A code mailed less than a minute ago and used since: the next one waits out the minute. */}
-          <Button type="button" className="h-10 gap-2 px-4" disabled={busy !== null || seconds > 0} onClick={() => void send()} data-testid="payer-link-send-code">
+          <Button type="button" className="min-h-11 w-full gap-2 px-4 sm:h-10 sm:min-h-0 sm:w-auto" disabled={busy !== null || seconds > 0} onClick={() => void send()} data-testid="payer-link-send-code">
             {busy === "send" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
             {busy === "send" ? text.sendingCode : seconds > 0 ? text.resendIn(seconds) : text.sendCode}
           </Button>
           <Button
             type="button"
             variant="link"
-            className="h-auto px-0 py-0 text-sm"
+            className="h-auto min-h-10 px-0 py-1.5 text-sm sm:min-h-0 sm:py-0"
             disabled={busy !== null}
             onClick={() => showCodeField(null)}
             data-testid="payer-link-have-code"

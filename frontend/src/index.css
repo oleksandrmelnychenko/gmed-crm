@@ -70,6 +70,7 @@
     --safe-area-right: env(safe-area-inset-right, 0px);
     --safe-area-bottom: env(safe-area-inset-bottom, 0px);
     --safe-area-left: env(safe-area-inset-left, 0px);
+    --topbar-height: 3rem;
     --background: oklch(0.97 0 0);
     --foreground: oklch(0.17 0 0);
     --card: oklch(1 0 0);
@@ -327,117 +328,6 @@
   cursor: not-allowed;
 }
 
-/* Fill the actual workspace height so short steps end at the same bottom edge
-   as long steps, without a viewport estimate or extra space after the footer. */
-/* `:is(…, html)`: one class more than `.patient-portal-theme #main-content { padding: 16px }`,
-   which is loaded later and otherwise put the bottom padding back — the step's sticky bar then
-   stood above the bottom edge with the form showing beneath it (release QA 2026-11-11). */
-:is(.patient-portal-theme, html) #main-content:has(.patient-request-wizard) {
-  display: flex;
-  flex-direction: column;
-  padding-bottom: 0;
-}
-
-#main-content [data-testid="lead-cabinet"]:has(.patient-request-wizard) {
-  display: flex;
-  flex: 1 0 auto;
-  flex-direction: column;
-}
-
-
-/* Sent forms stay read-only, but their values must remain readable. */
-.patient-request-wizard {
-  --cabinet-disabled-text: color-mix(in oklch, var(--foreground) 80%, var(--card));
-  --cabinet-disabled-border: color-mix(in oklch, var(--foreground) 18%, var(--card));
-}
-
-.patient-request-wizard :is(input, textarea, select, button):disabled,
-.patient-request-wizard [aria-disabled="true"] {
-  opacity: 1;
-  color: var(--cabinet-disabled-text);
-  -webkit-text-fill-color: var(--cabinet-disabled-text);
-}
-
-.patient-request-wizard :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select, button):disabled,
-.patient-request-wizard [role="combobox"][aria-disabled="true"] {
-  background-color: var(--muted);
-  border-color: var(--cabinet-disabled-border);
-  box-shadow: none;
-}
-
-.patient-request-wizard :is(input, textarea):disabled::placeholder {
-  color: var(--muted-foreground);
-  -webkit-text-fill-color: var(--muted-foreground);
-  opacity: 1;
-}
-
-.patient-request-wizard :is(.MuiPickersTextField-root, .MuiPickersInputBase-root).Mui-disabled,
-.patient-request-wizard fieldset:disabled .MuiPickersInputBase-root {
-  opacity: 1;
-  color: var(--cabinet-disabled-text);
-}
-
-.patient-request-wizard .MuiPickersInputBase-root.Mui-disabled,
-.patient-request-wizard fieldset:disabled .MuiPickersInputBase-root {
-  background-color: var(--muted);
-}
-
-.patient-request-wizard .Mui-disabled :is(.MuiPickersSectionList-sectionContent, .MuiPickersInputBase-sectionContent, .MuiPickersInputBase-input),
-.patient-request-wizard fieldset:disabled :is(.MuiPickersSectionList-sectionContent, .MuiPickersInputBase-sectionContent, .MuiPickersInputBase-input) {
-  color: var(--cabinet-disabled-text);
-  -webkit-text-fill-color: var(--cabinet-disabled-text);
-  opacity: 1;
-}
-
-.patient-request-wizard .Mui-disabled .MuiPickersOutlinedInput-notchedOutline,
-.patient-request-wizard fieldset:disabled .MuiPickersOutlinedInput-notchedOutline {
-  border-color: var(--cabinet-disabled-border) !important;
-}
-
-.patient-request-wizard, .patient-request-wizard [data-cabinet-section] {
-  border: 1px solid color-mix(in srgb, var(--border) 82%, var(--foreground));
-}
-
-.request-step-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px;
-}
-.request-step-tab {
-  display: flex;
-  min-width: 0;
-  min-height: 34px;
-  max-width: min(100%, 18rem);
-  align-items: flex-start;
-  gap: 6px;
-  border-radius: 8px;
-  padding: 8px;
-  font-size: 12px;
-  line-height: 16px;
-}
-.request-step-state {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 13px;
-  width: 13px;
-  height: 13px;
-  margin-top: 1.5px;
-  border: 1px solid var(--muted-foreground);
-  border-radius: 50%;
-}
-.request-step-state[data-step-state="complete"] {
-  border-color: var(--color-emerald-700);
-  background: var(--color-emerald-700);
-  color: white;
-}
-@media (max-width: 639px) {
-  .request-step-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); }
-  .request-step-tab { min-height: 40px; align-items: center; justify-content: center; padding-inline: 3px; }
-  .request-step-state { position: absolute; right: 1px; bottom: 3px; width: 10px; height: 10px; margin: 0; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .t-tabs-pill, .t-tab { transition: none !important; }
 }
@@ -493,6 +383,7 @@ html[data-native-platform] {
     min-height: 0;
     width: 100%;
     overflow: hidden;
+    overflow: clip;
     }
   body {
     @apply bg-background text-foreground;
@@ -506,13 +397,24 @@ html[data-native-platform] {
   html {
     @apply font-sans;
     color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    }
+  button,
+  [data-slot="button"],
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="combobox"],
+  summary,
+  label {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
     }
   button,
   [data-slot="button"],
   a {
     cursor: pointer;
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
     }
   button:disabled,
   [data-slot="button"]:disabled,

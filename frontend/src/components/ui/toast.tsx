@@ -75,7 +75,7 @@ export function Toaster() {
   if (list.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-3 top-3 z-[100] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-4">
+    <div className="pointer-events-none fixed inset-x-3 top-[calc(0.75rem+var(--safe-area-top))] z-[100] flex flex-col items-center gap-2 pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] sm:inset-x-auto sm:right-4 sm:top-[calc(1rem+var(--safe-area-top))] sm:items-end">
       {list.map((item) => (
         <ToastCard key={item.id} item={item} />
       ))}
@@ -126,9 +126,9 @@ function ToastCard({ item }: { item: ToastItem }) {
         type="button"
         aria-label={t.common_dismiss}
         onClick={() => remove(item.id)}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex size-9 sm:size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <X aria-hidden="true" className="size-3.5" />
+        <X aria-hidden="true" className="size-4 sm:size-3.5" />
       </button>
     </div>
   );

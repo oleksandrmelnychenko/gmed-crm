@@ -202,14 +202,17 @@ function PatientServicesRequestSection({
 }: PatientServicesRequestSectionProps) {
   const detailsKind = requestDetailsKind(form, taxonomyLeaves);
   const placeholders = serviceRequestPlaceholders(form.serviceKind, detailsKind, lang);
+  const mobileInputClass = cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm");
+  const mobileSelectClass = cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm");
+  const mobileDateTimeClass = cn(mobileInputClass, "w-full min-w-0 max-w-full");
   return (
     <AdminDialogScaffold
       title={t.services_request_title}
       bodyClassName="bg-card [&_label]:font-mono [&_label]:text-xs"
       onSubmit={(event) => void onSubmit(event)}
       footer={
-        <div className="flex justify-end px-4 py-3">
-          <Button type="submit" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={requestBusy}>
+        <div className="flex px-4 py-3 sm:justify-end">
+          <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={requestBusy}>
             {requestBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
             {t.services_submit}
           </Button>
@@ -227,7 +230,7 @@ function PatientServicesRequestSection({
                   serviceKind: event.target.value ?? "hotel",
                 }))
               }
-              className={selectClass}
+              className={mobileSelectClass}
             >
               <option value="hotel">{t.services_type_hotel}</option>
               <option value="transfer">{t.services_type_transfer}</option>
@@ -245,7 +248,7 @@ function PatientServicesRequestSection({
               value={form.title}
               onChange={(event) => onFormChange((current) => ({ ...current, title: event.target.value }))}
               placeholder={placeholders.title}
-              className={inputClass}
+              className={mobileInputClass}
               required
             />
           </Field>
@@ -259,7 +262,7 @@ function PatientServicesRequestSection({
             mode="leaf"
             placeholder={t.common_not_set}
             containerClassName="grid gap-2 sm:grid-cols-2"
-            selectClassName={selectClass}
+            selectClassName={mobileSelectClass}
             onChange={(taxonomyNodeId) =>
               onFormChange((current) => ({
                 ...current,
@@ -279,8 +282,8 @@ function PatientServicesRequestSection({
               value={form.details}
               lang={lang}
               idPrefix="portal-service-details"
-              inputClassName={inputClass}
-              textareaClassName={textareaClass}
+              inputClassName={mobileInputClass}
+              textareaClassName={cn(textareaClass, "text-base md:text-sm")}
               labelClassName="text-xs font-medium text-foreground"
               onChange={(key, value) =>
                 onFormChange((current) => ({
@@ -302,7 +305,7 @@ function PatientServicesRequestSection({
               value={form.vendorName}
               onChange={(event) => onFormChange((current) => ({ ...current, vendorName: event.target.value }))}
               placeholder={placeholders.vendor}
-              className={inputClass}
+              className={mobileInputClass}
             />
           </Field>
           <Field
@@ -314,7 +317,7 @@ function PatientServicesRequestSection({
               value={form.vendorContact}
               onChange={(event) => onFormChange((current) => ({ ...current, vendorContact: event.target.value }))}
               placeholder={t.services_form_vendor_contact_placeholder}
-              className={inputClass}
+              className={mobileInputClass}
             />
           </Field>
         </div>
@@ -325,7 +328,7 @@ function PatientServicesRequestSection({
               type="datetime-local"
               value={form.startsAt}
               onChange={(event) => onFormChange((current) => ({ ...current, startsAt: event.target.value }))}
-              className={inputClass}
+              className={mobileDateTimeClass}
             />
           </Field>
           <Field label={t.services_preferred_end}>
@@ -333,19 +336,19 @@ function PatientServicesRequestSection({
               type="datetime-local"
               value={form.endsAt}
               onChange={(event) => onFormChange((current) => ({ ...current, endsAt: event.target.value }))}
-              className={inputClass}
+              className={mobileDateTimeClass}
             />
           </Field>
         </div>
 
-        <Field label={t.services_form_budget} htmlFor="portal-service-budget" className="max-w-xs">
+        <Field label={t.services_form_budget} htmlFor="portal-service-budget" className="sm:max-w-xs">
           <MoneyInput
             id="portal-service-budget"
             allowZero
             value={form.costEstimate}
             onChange={(event) => onFormChange((current) => ({ ...current, costEstimate: event.target.value }))}
             placeholder="250,00"
-            className={inputClass}
+            className={mobileInputClass}
           />
         </Field>
 
@@ -355,7 +358,7 @@ function PatientServicesRequestSection({
             value={form.serviceNotes}
             onChange={(event) => onFormChange((current) => ({ ...current, serviceNotes: event.target.value }))}
             placeholder={placeholders.notes}
-            className={cn(textareaClass, "min-h-24")}
+            className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
           />
         </Field>
 
@@ -400,7 +403,7 @@ function CancelServiceButton({
           type="button"
           size="sm"
           variant="outline"
-          className={tokens.control.accessoryButton}
+          className={cn(tokens.control.accessoryButton, "min-h-11 flex-1 sm:h-8 sm:min-h-0 sm:flex-none")}
           disabled={busy}
           onClick={() => setConfirming(false)}
         >
@@ -411,7 +414,7 @@ function CancelServiceButton({
         type="button"
         size="sm"
         variant={confirming ? "destructive" : "outline"}
-        className={tokens.control.accessoryButton}
+        className={cn(tokens.control.accessoryButton, "min-h-11 flex-1 sm:h-8 sm:min-h-0 sm:flex-none")}
         disabled={busy}
         onClick={() => (confirming ? void confirmCancel() : setConfirming(true))}
       >
@@ -636,19 +639,19 @@ export function PatientServicesPage() {
     <div className="w-full min-w-0 max-w-none space-y-3">
       <PageHeader
         pageAction={subscriptionPaused ? undefined : tariffMissing ? (
-          <Button variant="outline" data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
+          <Button variant="outline" className="min-h-11 sm:min-h-9" data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
             <LockKeyhole className="size-4" aria-hidden="true" />{t.services_request_title}
           </Button>
-        ) : <Button onClick={() => setRequestOpen(true)}><Plus className="size-4" />{t.services_request_title}</Button>}
+        ) : <Button className="min-h-11 sm:min-h-9" onClick={() => setRequestOpen(true)}><Plus className="size-4" />{t.services_request_title}</Button>}
         title={t.services_title}
         actions={<>
           {/* Subscriptions have no menu entry of their own (owner 2026-11-28). */}
-          <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex h-9 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted">
+          <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted sm:h-9 sm:min-h-0">
             {t.nav_my_subscriptions}
           </StaffLink>
           <Button
             variant="outline"
-            className={tokens.control.primaryButton}
+            className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
             onClick={() => {
               clearApiCache("/me/concierge-services");
               setVersion((value) => value + 1);
@@ -706,8 +709,8 @@ export function PatientServicesPage() {
                 const period = formatPortalTimeWindow(start, end);
                 return (
                   <ListItem key={item.id} className="portal-service-card space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap gap-2">
                           <StatusBadge status={portalServiceStatus(item)} tone={serviceStatusBadgeTone(item.status)}>
                             {portalStatusLabel(portalServiceStatus(item))}
@@ -727,7 +730,7 @@ export function PatientServicesPage() {
                           {context || t.services_care_team_pending}
                         </p> : null}
                       </div>
-                      <Building2 className="size-5 text-muted-foreground" />
+                      <Building2 className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
                     </div>
 
                     {period && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

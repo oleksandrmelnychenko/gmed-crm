@@ -593,13 +593,13 @@ export function RepresentativeUpload({
         <Button
           type="button"
           variant={secondaryAction ? "outline" : "default"}
-          className="h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+          className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
           // Several uploads share the wording of the button: each is named with what it is for.
           aria-label={`${label}: ${text.uploadButton}`}
           disabled={!ready || uploading}
           onClick={() => fileInput.current?.click()}
         >
-          {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+          {uploading ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Upload aria-hidden="true" className="size-4 shrink-0" />}
           {buttonText}
         </Button>
       </div>
@@ -812,7 +812,7 @@ function RepresentativeBlock({
     <div
       role="group"
       aria-labelledby={`lead-request-representative-${slot}-title`}
-      className="space-y-3 rounded-xl border border-border bg-card px-3 py-3"
+      className="space-y-3 rounded-xl border border-border bg-card p-2.5 sm:p-3"
       data-testid={`lead-request-representative-${slot}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -824,13 +824,13 @@ function RepresentativeBlock({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 gap-1 text-xs"
+            className="h-auto min-h-10 gap-1.5 px-2.5 py-1.5 text-xs sm:h-8 sm:min-h-0 sm:py-0"
             // The uploads below have a "remove" of their own: this one names the person.
             aria-label={`${heading}: ${text.representativeRemove}`}
             disabled={removing}
             onClick={() => void remove()}
           >
-            <Trash2 aria-hidden="true" className="size-3.5" />
+            <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
             {text.representativeRemove}
           </Button>
         ) : null}
@@ -843,7 +843,7 @@ function RepresentativeBlock({
             </CabinetHint>
           ) : null}
           {hintsAbove ? null : (
-            <StatusChip tone="warning" className="items-start whitespace-normal rounded-lg px-2.5 py-1.5">
+            <StatusChip tone="warning" className="items-start whitespace-normal rounded-lg px-2.5 py-1.5 text-left">
               <CircleAlert aria-hidden="true" className="mt-[3px]" />
               <span>{text.namePassportHint}</span>
             </StatusChip>
@@ -851,9 +851,19 @@ function RepresentativeBlock({
           {(["first_name", "last_name"] as const).map((field) => {
             const suggestion = suggestPassportSpelling(form.draft[field], lang);
             return nameNeedsLatinSpelling(form.draft[field]) ? (
-              <div key={field} className="mt-2 text-xs text-amber-900 dark:text-amber-200">
-                {text.namePassportCorrection}
-                {suggestion && !control(field).disabled ? <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => form.set(field, suggestion)}>{suggestion}</Button> : null}
+              <div key={field} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+                <span>{text.namePassportCorrection}</span>
+                {suggestion && !control(field).disabled ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-auto min-h-10 max-w-full whitespace-normal px-3 py-1.5 text-left [overflow-wrap:anywhere] sm:min-h-7 sm:py-1"
+                    onClick={() => form.set(field, suggestion)}
+                  >
+                    {suggestion}
+                  </Button>
+                ) : null}
               </div>
             ) : null;
           })}
@@ -890,7 +900,7 @@ function RepresentativeBlock({
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
+              className="h-auto min-h-11 w-full justify-center whitespace-normal py-2 text-center leading-snug sm:min-h-8 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
               disabled={!hasChildAddress(childAddress ?? request.personal_data)}
               onClick={() => form.update((current) => withChildAddress(current, childAddress ?? request.personal_data))}
             >
@@ -1235,7 +1245,7 @@ export function RepresentationSection({
     return (
       // Nothing opens in a sent, read-only form: staff see the details at once (QA 2026-10-31, B-6).
       <Section icon={UsersRound} title={text.sectionLegalRepresentatives} accessory={representation.document_stage === false && !request.submitted_at ? (
-        <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={() => setShowDocumentDetails((value) => !value)} data-testid="lead-request-parent-document-details">
+        <Button type="button" variant="outline" size="sm" className="h-auto min-h-10 max-w-full whitespace-normal py-1.5 text-left sm:min-h-8" onClick={() => setShowDocumentDetails((value) => !value)} data-testid="lead-request-parent-document-details">
           {showDocumentDetails ? text.parentShortForm : text.parentDocumentDetails}
         </Button>
       ) : undefined}>

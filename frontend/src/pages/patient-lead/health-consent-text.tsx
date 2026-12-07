@@ -79,16 +79,16 @@ export function useAgencyContact(): AgencyContact | null {
 export function AgencyContactLine({ contact, label }: { contact: AgencyContact | null; label: string }) {
   if (!contact || (!contact.email && !contact.phone)) return null;
   return (
-    <p className="text-xs leading-5 text-muted-foreground" data-testid="health-consent-contact">
-      {label}{" "}
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-muted-foreground" data-testid="health-consent-contact">
+      <span>{label}</span>
       {contact.email ? (
-        <a href={`mailto:${contact.email}`} className="text-[var(--brand)] underline underline-offset-2">
+        <a href={`mailto:${contact.email}`} className="inline-flex min-h-9 items-center py-0.5 text-[var(--brand)] underline underline-offset-2 [overflow-wrap:anywhere] sm:min-h-0 sm:py-0">
           {contact.email}
         </a>
       ) : null}
-      {contact.email && contact.phone ? " · " : null}
+      {contact.email && contact.phone ? <span aria-hidden="true">·</span> : null}
       {contact.phone ? (
-        <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="text-[var(--brand)] underline underline-offset-2">
+        <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="inline-flex min-h-9 items-center py-0.5 text-[var(--brand)] underline underline-offset-2 sm:min-h-0 sm:py-0">
           {contact.phone}
         </a>
       ) : null}

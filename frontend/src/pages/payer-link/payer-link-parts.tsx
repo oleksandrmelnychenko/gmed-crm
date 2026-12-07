@@ -115,7 +115,7 @@ export function YesNoSelect({
   return (
     <NativeComboboxSelect
       id={id}
-      className={cn(selectClass, className)}
+      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm", className)}
       value={value}
       aria-label={label}
       aria-invalid={invalid || undefined}
@@ -246,7 +246,7 @@ export function UploadBlock({
         type="button"
         variant="outline"
         // The label may wrap on a phone instead of widening the page.
-        className="h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+        className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2 text-center sm:min-h-8 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
         disabled={disabled || busy}
         onClick={() => input.current?.click()}
       >
@@ -296,7 +296,7 @@ export function DocumentList({
               </span>
             </span>
             {onRemove && document.can_delete ? (
-              <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={() => onRemove(document.id)}>
+              <Button type="button" variant="ghost" size="sm" className="min-h-10 shrink-0 gap-1 px-2.5 text-xs sm:h-8 sm:min-h-0" onClick={() => onRemove(document.id)}>
                 <Trash2 aria-hidden="true" className="size-3.5" />
                 {text.removeDocument}
               </Button>

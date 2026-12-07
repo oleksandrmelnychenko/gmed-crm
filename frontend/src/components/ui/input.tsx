@@ -67,6 +67,17 @@ export function parseTimeValue(value: string | number | readonly string[] | unde
 // the field never swaps it for the modal calendar, also on touch devices and
 // in automation without a fine pointer (QA 2026-10-12 C2-02).
 const PICKER_DESKTOP_MODE = "@media all"
+const COMPACT_PICKER_QUERY = "(max-width: 639px)"
+
+function subscribeCompactPickerQuery(onChange: () => void) {
+  const query = typeof window === "undefined" ? undefined : window.matchMedia?.(COMPACT_PICKER_QUERY)
+  query?.addEventListener?.("change", onChange)
+  return () => query?.removeEventListener?.("change", onChange)
+}
+
+function getCompactPickerSnapshot() {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.(COMPACT_PICKER_QUERY).matches)
+}
 
 export function getTimePickerReferenceDate() {
   return dayjs(TIME_PICKER_REFERENCE_DATE)
@@ -249,6 +260,11 @@ function Input({
   const pickerKeyTypedRef = React.useRef(false)
   const pickerPauseTimerRef = React.useRef<number | null>(null)
   const onChangeRef = React.useRef(onChange)
+  const isCompactPicker = React.useSyncExternalStore(
+    subscribeCompactPickerQuery,
+    getCompactPickerSnapshot,
+    () => false,
+  )
 
   React.useEffect(() => {
     onChangeRef.current = onChange
@@ -463,6 +479,9 @@ function Input({
             "& .MuiPickersInputBase-input": {
               padding: "0.25rem 0.625rem",
               fontSize: "0.875rem",
+              "@media (max-width: 767px)": {
+                fontSize: "1rem",
+              },
             },
             "& .MuiPickersInputBase-sectionsContainer, & .MuiPickersSectionList-sectionContent, & .MuiPickersInputBase-sectionContent": {
               fontSize: "0.8125rem",
@@ -471,6 +490,9 @@ function Input({
               // text caret; the blinking caret in the empty leading section shows as a
               // stray "cursor before the field" (notably in Edge). Suppress it.
               caretColor: "transparent",
+              "@media (max-width: 767px)": {
+                fontSize: "1rem",
+              },
             },
           },
         },
@@ -501,6 +523,22 @@ function Input({
       </LocalizationProvider>
     )
 
+    const pickerPaperSlot = {
+      className: "gmed-picker-paper",
+      sx: {
+        maxWidth: "calc(100vw - 16px)",
+        overflowX: "auto",
+      },
+    }
+    const pickerPopperSlot = {
+      modifiers: [
+        {
+          name: "preventOverflow",
+          options: { padding: 8 },
+        },
+      ],
+    }
+
     if (type === "datetime-local") {
       return wrapPicker(
         <DateTimePicker
@@ -513,10 +551,11 @@ function Input({
           readOnly={props.readOnly}
           format={DATETIME_LOCAL_FORMAT}
           ampm={false}
-          displayWeekNumber
+          displayWeekNumber={!isCompactPicker}
           slotProps={{
-            desktopPaper: { className: "gmed-picker-paper" },
-            mobilePaper: { className: "gmed-picker-paper" },
+            desktopPaper: pickerPaperSlot,
+            mobilePaper: pickerPaperSlot,
+            popper: pickerPopperSlot,
             textField: sharedTextFieldProps,
           }}
         />
@@ -542,8 +581,9 @@ function Input({
           minutesStep={timePickerMinutesStep(step)}
           views={["hours", "minutes"]}
           slotProps={{
-            desktopPaper: { className: "gmed-picker-paper" },
-            mobilePaper: { className: "gmed-picker-paper" },
+            desktopPaper: pickerPaperSlot,
+            mobilePaper: pickerPaperSlot,
+            popper: pickerPopperSlot,
             textField: sharedTextFieldProps,
           }}
         />
@@ -560,10 +600,11 @@ function Input({
         disabled={disabled}
         readOnly={props.readOnly}
         format={DATE_FORMAT}
-        displayWeekNumber
+        displayWeekNumber={!isCompactPicker}
         slotProps={{
-          desktopPaper: { className: "gmed-picker-paper" },
-          mobilePaper: { className: "gmed-picker-paper" },
+          desktopPaper: pickerPaperSlot,
+          mobilePaper: pickerPaperSlot,
+          popper: pickerPopperSlot,
           textField: sharedTextFieldProps,
         }}
       />

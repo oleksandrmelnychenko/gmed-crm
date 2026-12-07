@@ -192,7 +192,7 @@ export function LanguageMultiSelect({
               onClick={() => removeLanguage(item)}
               disabled={disabled}
               className={cn(
-                "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-muted/40",
+                "inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-muted/40 sm:min-h-8 sm:px-2.5 sm:text-[12px]",
                 chipClassName,
                 disabled && "cursor-default opacity-80 hover:border-border hover:bg-card",
               )}
@@ -200,7 +200,7 @@ export function LanguageMultiSelect({
               aria-label={`${t.common_remove}: ${languageLabel(item, lang)}`}
             >
               <span className="min-w-0 truncate">{languageLabel(item, lang)}</span>
-              {!disabled ? <X className="size-3 shrink-0" /> : null}
+              {!disabled ? <X className="size-3.5 shrink-0 sm:size-3" /> : null}
             </button>
           ))}
         </div>

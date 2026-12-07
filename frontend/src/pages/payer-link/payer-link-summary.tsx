@@ -241,7 +241,7 @@ export function AnswersSummary({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="min-w-0 text-sm font-semibold">{stepTitle(text, group.step, questionnaire.payer_type, questionnaire.funds_required !== false)}</h3>
             {onEdit ? (
-              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onEdit(group.step)}>
+              <Button type="button" variant="ghost" size="sm" className="min-h-10 px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2" onClick={() => onEdit(group.step)}>
                 {text.edit}
               </Button>
             ) : null}
@@ -305,7 +305,7 @@ export function MissingList({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 text-sm font-medium">{stepTitle(text, group.step, questionnaire.payer_type, questionnaire.funds_required !== false)}</span>
               {group.step !== "summary" ? (
-                <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => onGoTo(group.step)}>
+                <Button type="button" variant="outline" size="sm" className="min-h-10 px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2" onClick={() => onGoTo(group.step)}>
                   {text.goToStep}
                 </Button>
               ) : null}
@@ -360,7 +360,7 @@ export function SummaryStep({
       <MissingList questionnaire={questionnaire} steps={steps} text={text} onGoTo={onGoTo} />
       <AnswersSummary questionnaire={questionnaire} steps={steps} text={text} lang={lang} onEdit={onGoTo} />
       <div className="space-y-3 rounded-lg border border-border bg-muted/10 px-3 py-3">
-        <label ref={confirmRef} className="flex items-start gap-3 text-sm">
+        <label ref={confirmRef} className="flex min-h-11 cursor-pointer items-start gap-3 text-sm sm:min-h-0">
           <input
             type="checkbox"
             aria-label={text.confirmLabel}
@@ -375,7 +375,7 @@ export function SummaryStep({
         </label>
         <Button
           type="button"
-          className="h-10 w-full gap-2 sm:w-auto"
+          className="min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto"
           disabled={submitting || (blockedReason !== null && !onlyConfirmMissing)}
           aria-describedby={blockedReason ? "payer-link-submit-hint" : undefined}
           onClick={() => {
@@ -463,7 +463,7 @@ export function ThankYou({
       </div>
       {signature ? <SignatureStatus signature={signature} text={text} /> : null}
       <div className="flex justify-center border-t border-border pt-4">
-        <Button type="button" variant="outline" className="h-auto min-h-9 whitespace-normal py-2" onClick={() => setViewAnswers(true)} data-testid="payer-link-view-submitted">
+        <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-9 sm:w-auto" onClick={() => setViewAnswers(true)} data-testid="payer-link-view-submitted">
           <FileCheck2 aria-hidden="true" className="size-4 shrink-0" />
           {text.viewSubmitted}
         </Button>

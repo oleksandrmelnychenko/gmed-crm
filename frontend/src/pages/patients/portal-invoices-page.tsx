@@ -1,10 +1,11 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalStatCard as StatCard, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
-import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
+import { startTransition, useEffect, useMemo, useReducer, useState, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   ChevronDown,
+  ChevronRight,
   CreditCard,
   Download,
   FileCheck,
@@ -530,12 +531,17 @@ function usePatientInvoicesPageContent() {
     // Only on arrival from Mollie or explicit retry.
   }, [molliePollNonce]);
   const payOnlineLabel = lang === "de" ? "Online bezahlen" : "Оплатить онлайн";
-  const payOnlineButton = (invoice: PortalInvoiceItem, compact = false) =>
+  const payOnlineButton = (invoice: PortalInvoiceItem, compact = false, extraClassName?: string) =>
     invoice.online_payment_available ? (
       <Button
         type="button"
         size="sm"
-        className={cn(compact ? "h-7 gap-1.5 rounded-md px-2 text-xs" : tokens.control.primaryButton)}
+        className={cn(
+          compact
+            ? "h-7 gap-1.5 rounded-md px-2 text-xs"
+            : cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto"),
+          extraClassName,
+        )}
         disabled={Boolean(payBusyId)}
         data-testid="portal-invoice-pay-online"
         onClick={(event) => {
@@ -674,14 +680,14 @@ function usePatientInvoicesPageContent() {
               to="/documents"
               data-slot="button"
               data-variant="outline"
-              className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton)}
+              className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
             >
               <Upload className="size-4" />
               {t.portal_invoices_open_documents}
             </StaffLink>
             <Button
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               onClick={() => {
                 setMollieReturnBanner(null);
                 clearApiCache("/me/invoices");
@@ -714,7 +720,7 @@ function usePatientInvoicesPageContent() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-7 gap-1.5 rounded-md px-2.5 text-xs"
+                  className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
                   data-testid="portal-mollie-poll-retry"
                   onClick={() => {
                     setMollieReturnBanner(null);
@@ -735,9 +741,10 @@ function usePatientInvoicesPageContent() {
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
 
-      <section className="grid gap-3 md:grid-cols-3">
+      <section className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
         <StatCard label={t.portal_invoices_visible_invoices} value={String(invoices.length)} />
         <StatCard
+          className="order-first col-span-2 md:order-none md:col-span-1"
           label={t.portal_invoices_outstanding_balance}
           value={hiddenAmountCount > 0 ? t.portal_invoices_partly_hidden : totalBalance}
           description={hiddenAmountCount > 0 ? undefined : outstandingCreditNote}
@@ -753,7 +760,7 @@ function usePatientInvoicesPageContent() {
               {accountStatement.available_currencies.length > 1 ? (
                 <NativeComboboxSelect
                   aria-label={lang === "de" ? "Währung" : "Валюта"}
-                  className={cn(inputClass, "h-8 w-[88px] py-1 text-xs")}
+                  className={cn(inputClass, "h-10 w-[88px] py-1 text-base md:h-8 md:text-xs")}
                   value={accountStatement.currency}
                   onChange={(event) => setAccountStatementCurrency(event.target.value)}
                 >
@@ -771,8 +778,8 @@ function usePatientInvoicesPageContent() {
               <Banner tone="warning">{lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка"}</Banner>
             </div>
           ) : null}
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {[
+          {(() => {
+            const summaryEntries = [
               { label: lang === "de" ? "Rechnungen gesamt" : "Всего по счетам", value: accountStatement.summary.invoiced_gross, hideWhenZero: false },
               { label: lang === "de" ? "Bezahlt" : "Оплачено", value: accountStatement.summary.cash_paid, hideWhenZero: false },
               { label: lang === "de" ? "Vorauszahlung verrechnet" : "Зачтено предоплат", value: accountStatement.summary.prepayment_applied, hideWhenZero: true },
@@ -782,17 +789,34 @@ function usePatientInvoicesPageContent() {
               { label: lang === "de" ? "Offen laut Rechnungen" : "Открыто по счетам", value: accountStatement.summary.invoice_due, hideWhenZero: false },
               { label: lang === "de" ? "Vorauszahlung verfügbar (noch nicht verrechnet)" : "Доступно предоплаты (ещё не зачтено)", value: accountStatement.summary.available_prepayment, hideWhenZero: true },
               { label: lang === "de" ? "Guthaben verfügbar (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", value: accountStatement.summary.credit_balance ?? "0", hideWhenZero: true },
-            ]
-              .filter((entry) => !entry.hideWhenZero || (entry.value != null && Number(entry.value) > 0.004))
-              .map(({ label, value }) => (
-              <InfoRow
-                key={label}
-                className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                label={label}
-                value={value == null || accountStatement.redaction.hidden_invoice_amount_count > 0 ? partlyHiddenLabel : formatPortalCurrency(value, accountStatement.currency)}
-              />
-            ))}
-          </div>
+            ].filter((entry) => !entry.hideWhenZero || (entry.value != null && Number(entry.value) > 0.004));
+            const formatEntry = (value: string | number | null | undefined) =>
+              value == null || accountStatement.redaction.hidden_invoice_amount_count > 0
+                ? partlyHiddenLabel
+                : formatPortalCurrency(value, accountStatement.currency);
+            return (
+              <>
+                <dl className="divide-y divide-border/50 rounded-xl border border-border/60 bg-muted/20 px-3 sm:hidden">
+                  {summaryEntries.map(({ label, value }) => (
+                    <div key={label} className="flex items-baseline justify-between gap-3 py-2 text-xs">
+                      <dt className="min-w-0 text-muted-foreground">{label}</dt>
+                      <dd className="shrink-0 font-mono font-semibold tabular-nums text-foreground">{formatEntry(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="hidden gap-3 sm:grid sm:grid-cols-2 xl:grid-cols-3">
+                  {summaryEntries.map(({ label, value }) => (
+                    <InfoRow
+                      key={label}
+                      className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
+                      label={label}
+                      value={formatEntry(value)}
+                    />
+                  ))}
+                </div>
+              </>
+            );
+          })()}
           {!accountStatement.amounts_complete ? (
             <div className="mt-4">
               <Banner tone="warning">
@@ -840,7 +864,7 @@ function usePatientInvoicesPageContent() {
           ) : null}
           {statementSplit.own.length > 0 || statementSplit.thirdParty.length > 0 ? (
             <details className="group mt-3 rounded-xl border border-border/70 bg-card">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-foreground select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-foreground select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
                 <span className="flex items-center gap-2">
                   <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
                   {lang === "de" ? "Einzelposten der Kontoübersicht" : "Детализация по счёту"}
@@ -913,9 +937,9 @@ function usePatientInvoicesPageContent() {
               const openAmount = portalStatementOpenAmount(item);
               const settled = portalStatementSettled(item);
               return (
-              <ListItem key={`${item.kind}:${item.id}`} className="space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+              <ListItem key={`${item.kind}:${item.id}`} className="space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
                     <div className={tokens.text.eyebrow}>
                       {isCreditAdjustment
                         ? item.kind === "credit_note"
@@ -939,22 +963,31 @@ function usePatientInvoicesPageContent() {
                     {portalAccountStateLabel(item.payment_state, lang)}
                   </StatusBadge>
                 </div>
-                <div className={cn("grid gap-3", !isCreditAdjustment && "sm:grid-cols-3")}>
-                  <InfoRow
-                    className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                    label={lang === "de" ? "Gesamt" : "Всего"}
-                    value={item.amounts_visible && item.amount_gross != null ? formatPortalCurrency(item.amount_gross, accountStatement.currency) : t.portal_invoices_hidden}
-                  />
-                  {!isCreditAdjustment ? <InfoRow
-                    className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                    label={lang === "de" ? "Bezahlt / verrechnet" : "Оплачено / зачтено"}
-                    value={item.amounts_visible ? formatPortalCurrency(settled.settled, accountStatement.currency) : t.portal_invoices_hidden}
-                  /> : null}
-                  {!isCreditAdjustment ? <InfoRow
-                    className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                    label={openAmount.kind === "available" ? (lang === "de" ? "Noch verfügbar" : "Ещё доступно") : (lang === "de" ? "Offen" : "Открыто")}
-                    value={item.amounts_visible ? formatPortalCurrency(openAmount.amount, accountStatement.currency) : t.portal_invoices_hidden}
-                  /> : null}
+                <div className={cn("grid gap-2", !isCreditAdjustment ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-1")}>
+                  <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+                    <div className="text-[11px] text-muted-foreground">{lang === "de" ? "Gesamt" : "Всего"}</div>
+                    <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
+                      {item.amounts_visible && item.amount_gross != null ? formatPortalCurrency(item.amount_gross, accountStatement.currency) : t.portal_invoices_hidden}
+                    </div>
+                  </div>
+                  {!isCreditAdjustment ? (
+                    <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+                      <div className="text-[11px] text-muted-foreground">{lang === "de" ? "Bezahlt / verrechnet" : "Оплачено / зачтено"}</div>
+                      <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
+                        {item.amounts_visible ? formatPortalCurrency(settled.settled, accountStatement.currency) : t.portal_invoices_hidden}
+                      </div>
+                    </div>
+                  ) : null}
+                  {!isCreditAdjustment ? (
+                    <div className={cn("col-span-2 flex items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 sm:col-span-1 sm:block", tokens.surface.mutedCard)}>
+                      <div className="text-[11px] text-muted-foreground">
+                        {openAmount.kind === "available" ? (lang === "de" ? "Noch verfügbar" : "Ещё доступно") : (lang === "de" ? "Offen" : "Открыто")}
+                      </div>
+                      <div className="font-mono text-sm font-semibold tabular-nums text-foreground sm:mt-0.5">
+                        {item.amounts_visible ? formatPortalCurrency(openAmount.amount, accountStatement.currency) : t.portal_invoices_hidden}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 {!isCreditAdjustment && item.amounts_visible && settled.overpayment > 0 ? (
                   <div className="text-xs text-muted-foreground">{overpaymentText(settled.overpayment)}</div>
@@ -1117,42 +1150,53 @@ function usePatientInvoicesPageContent() {
                     selectedInvoiceId === invoice.id && "border-primary/60 bg-primary/5 ring-2 ring-primary/15",
                   )}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       <div className={tokens.text.eyebrow}>{invoice.invoice_number}</div>
-                      <h2 className="mt-2 text-base font-semibold text-foreground">{invoice.order_number}</h2>
-                      <p className="mt-1 text-sm text-muted-foreground">
+                      <h2 className="mt-1 text-base font-semibold text-foreground">{invoice.order_number}</h2>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
                         {t.portal_invoices_issued} <PortalDateChip timestamp={invoice.issued_at} />
                       </p>
                       {portalInvoiceIsThirdParty(invoice) ? (
                         <p className="mt-1 text-xs text-muted-foreground">{thirdPartyPaidByText(invoice)}</p>
                       ) : null}
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <StatusBadge status={portalInvoiceShownStatus(invoice)}>
-                        {portalStatusLabel(portalInvoiceShownStatus(invoice))}
-                      </StatusBadge>
-                      <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
-                        {invoiceTypeLabel(invoice.invoice_type)}
-                      </StatusBadge>
+                    <div className="flex shrink-0 items-start gap-1.5">
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        <StatusBadge status={portalInvoiceShownStatus(invoice)}>
+                          {portalStatusLabel(portalInvoiceShownStatus(invoice))}
+                        </StatusBadge>
+                        <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
+                          {invoiceTypeLabel(invoice.invoice_type)}
+                        </StatusBadge>
+                      </div>
+                      <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground/70" />
                     </div>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <InfoRow
-                      className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                      label={t.portal_invoices_total}
-                      value={amountsVisible ? [formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency), portalInvoiceCreditLine(invoice, lang, formatPortalCurrency)].filter(Boolean).join(" · ") : t.portal_invoices_hidden}
-                    />
-                    <InfoRow
-                      className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                      label={t.portal_invoices_open}
-                      value={openAmountText(invoice)}
-                    />
-                    <InfoRow
-                      className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
-                      label={t.portal_invoices_payment_proof}
-                      value={paymentProofText(invoice)}
-                    />
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+                        <div className="text-[11px] text-muted-foreground">{t.portal_invoices_total}</div>
+                        <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
+                          {amountsVisible ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency) : t.portal_invoices_hidden}
+                        </div>
+                        {amountsVisible && portalInvoiceCreditLine(invoice, lang, formatPortalCurrency) ? (
+                          <div className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
+                            {portalInvoiceCreditLine(invoice, lang, formatPortalCurrency)}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+                        <div className="text-[11px] text-muted-foreground">{t.portal_invoices_open}</div>
+                        <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
+                          {openAmountText(invoice)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", tokens.surface.mutedCard)}>
+                      <span className="text-muted-foreground">{t.portal_invoices_payment_proof}</span>
+                      <span className="font-medium text-foreground">{paymentProofText(invoice)}</span>
+                    </div>
                   </div>
                   {payOnlineButton(invoice)}
                 </article>
@@ -1168,7 +1212,7 @@ function usePatientInvoicesPageContent() {
           <AdminSheetScaffold
             title={detail ? detail.invoice_number : t.portal_invoices_invoice_detail}
             headerClassName="px-4 py-3"
-            bodyClassName="min-h-0 overscroll-y-contain space-y-3 px-4 py-3"
+            bodyClassName="min-h-0 overscroll-y-contain [-webkit-overflow-scrolling:touch] space-y-3 px-4 py-3 pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))]"
           >
             <div className="space-y-3">
             {detailBusy ? (
@@ -1194,7 +1238,7 @@ function usePatientInvoicesPageContent() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 shrink-0 px-1.5 text-xs"
+                        className="size-10 shrink-0 px-0 text-xs sm:h-6 sm:w-auto sm:px-1.5"
                         aria-label={t.common_close}
                         onClick={() => dispatchInvoicesState({ detailActionError: "" })}
                       >
@@ -1204,19 +1248,27 @@ function usePatientInvoicesPageContent() {
                   </Banner>
                 ) : null}
                 <section className={cn("rounded-xl p-3", tokens.surface.card)}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className={cn(tokens.text.sectionTitle, "inline-flex items-center gap-2")}>
-                        <SectionHeading icon={ReceiptText}>{t.portal_invoices_invoice_overview}</SectionHeading>
-                      </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className={cn(tokens.text.sectionTitle, "inline-flex items-center gap-2")}>
+                      <SectionHeading icon={ReceiptText}>{t.portal_invoices_invoice_overview}</SectionHeading>
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge status={portalInvoiceShownStatus(detail)}>
+                        {portalStatusLabel(portalInvoiceShownStatus(detail))}
+                      </StatusBadge>
+                      <StatusBadge tone={invoiceTypeBadgeTone(detail.invoice_type)}>
+                        {invoiceTypeLabel(detail.invoice_type)}
+                      </StatusBadge>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {payOnlineButton(detail)}
+                  </div>
+                  {(detail.online_payment_available || invoicePdfVisible(detail)) ? (
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                      {payOnlineButton(detail, false, "col-span-2 sm:col-span-1")}
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        className={cn(!invoicePdfVisible(detail) && "hidden")}
+                        className={cn("min-h-11 w-full justify-center sm:min-h-8 sm:w-auto", !invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
                           dispatchInvoicesState({ detailActionError: "" });
                           void openPortalInvoicePdf(detail.id).catch((err) => {
@@ -1232,7 +1284,7 @@ function usePatientInvoicesPageContent() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        className={cn(!invoicePdfVisible(detail) && "hidden")}
+                        className={cn("min-h-11 w-full justify-center sm:min-h-8 sm:w-auto", !invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
                           dispatchInvoicesState({ detailActionError: "" });
                           void downloadPortalInvoicePdf(detail.id, `${detail.invoice_number}.pdf`).catch((err) => {
@@ -1245,14 +1297,11 @@ function usePatientInvoicesPageContent() {
                         <Download className="size-4" />
                         {t.portal_invoices_download_pdf}
                       </Button>
-                      <StatusBadge status={portalInvoiceShownStatus(detail)}>
-                        {portalStatusLabel(portalInvoiceShownStatus(detail))}
-                      </StatusBadge>
                       {portalInvoiceHasStornoDocument(detail) && invoicePdfVisible(detail) ? (
                         <Button
                           type="button"
                           variant="outline"
-                          className={tokens.control.primaryButton}
+                          className={cn(tokens.control.primaryButton, "col-span-2 min-h-11 w-full justify-center sm:col-span-1 sm:min-h-9 sm:w-auto")}
                           data-testid="portal-storno-download"
                           onClick={() => {
                             dispatchInvoicesState({ detailActionError: "" });
@@ -1267,46 +1316,62 @@ function usePatientInvoicesPageContent() {
                           {t.portal_invoices_storno_pdf}
                         </Button>
                       ) : null}
-                      <StatusBadge tone={invoiceTypeBadgeTone(detail.invoice_type)}>
-                        {invoiceTypeLabel(detail.invoice_type)}
-                      </StatusBadge>
                     </div>
-                  </div>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_issued_at} value={<PortalDateChip timestamp={detail.issued_at} />} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_due_date} value={<PortalDateChip>{formatPortalDate(detail.due_date)}</PortalDateChip>} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_order} value={detail.order_number} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_quote} value={detail.quote_number || t.portal_invoices_not_set} />
-                    <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_total_gross} value={invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.total_gross, detail.currency) : t.portal_invoices_hidden} />
-                    {invoiceAmountsVisible(detail) && Number(detail.credited_amount ?? 0) > 0 ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={lang === "de" ? "Gutschriften" : "Кредит-ноты"} value={`−${formatPortalCurrency(detail.credited_amount, detail.currency)}`} />
-                    ) : null}
-                    {/* The open balance nets out credited advances; without this row the
-                        patient cannot tell why it is lower than the total. */}
-                    {invoiceAmountsVisible(detail) && Number(detail.prepayment_applied_amount ?? 0) > 0 ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={lang === "de" ? "Angerechnete Vorauszahlung" : "Зачтённая предоплата"} value={`−${formatPortalCurrency(detail.prepayment_applied_amount, detail.currency)}`} />
-                    ) : null}
-                    {/* Payments, including credit moved here from another invoice: without
-                        this row the lines above do not add up to the open balance (QA D-10). */}
-                    {/* "Paid" is what was booked to this invoice; money above
-                        what it asks for is the credit row below, not "paid"
-                        on the invoice (QA 2026-11-11 L4). */}
-                    {invoiceAmountsVisible(detail) && Number(detail.paid_amount ?? 0) > 0 ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={lang === "de" ? "Bezahlt" : "Оплачено"} value={`−${formatPortalCurrency(Math.max(0, Number(detail.paid_amount ?? 0) - Math.max(0, Number(detail.credit_balance ?? 0))), detail.currency)}`} />
-                    ) : null}
-                    {/* The other parent's invoice: who pays it, no amount due (owner decision 2026-11-13). */}
-                    {detailPaidByRepresentative ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={lang === "de" ? "Zahler" : "Плательщик"} value={portalThirdPartyPayerLabel(detailListItem?.third_party_payer_name, detail.status === "paid", lang)} />
-                    ) : (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_open_balance} value={invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.balance_due, detail.currency) : t.portal_invoices_hidden} />
-                    )}
-                    {invoiceAmountsVisible(detail) && Number(detail.credit_balance ?? 0) > 0 ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={lang === "de" ? "Überzahlung als Guthaben (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)"} value={formatPortalCurrency(detail.credit_balance, detail.currency)} />
-                    ) : null}
-                    {invoiceAmountsVisible(detail) && !detailPaidByRepresentative && Number(detail.advance_credit_available ?? 0) > 0 ? (
-                      <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.finance_invoice_amount_to_pay} value={formatPortalCurrency(detail.amount_to_pay, detail.currency)} />
-                    ) : null}
-                  </div>
+                  ) : null}
+                  {(() => {
+                    const overviewRows: Array<{ label: string; value: ReactNode }> = [
+                      { label: t.portal_invoices_issued_at, value: <PortalDateChip timestamp={detail.issued_at} /> },
+                      { label: t.portal_invoices_due_date, value: <PortalDateChip>{formatPortalDate(detail.due_date)}</PortalDateChip> },
+                      { label: t.portal_invoices_order, value: detail.order_number },
+                      { label: t.portal_invoices_quote, value: detail.quote_number || t.portal_invoices_not_set },
+                      { label: t.portal_invoices_total_gross, value: invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.total_gross, detail.currency) : t.portal_invoices_hidden },
+                    ];
+                    if (invoiceAmountsVisible(detail) && Number(detail.credited_amount ?? 0) > 0) {
+                      overviewRows.push({ label: lang === "de" ? "Gutschriften" : "Кредит-ноты", value: `−${formatPortalCurrency(detail.credited_amount, detail.currency)}` });
+                    }
+                    // The open balance nets out credited advances; without this row the
+                    // patient cannot tell why it is lower than the total.
+                    if (invoiceAmountsVisible(detail) && Number(detail.prepayment_applied_amount ?? 0) > 0) {
+                      overviewRows.push({ label: lang === "de" ? "Angerechnete Vorauszahlung" : "Зачтённая предоплата", value: `−${formatPortalCurrency(detail.prepayment_applied_amount, detail.currency)}` });
+                    }
+                    // Payments, including credit moved here from another invoice: without
+                    // this row the lines above do not add up to the open balance (QA D-10).
+                    // "Paid" is what was booked to this invoice; money above
+                    // what it asks for is the credit row below, not "paid"
+                    // on the invoice (QA 2026-11-11 L4).
+                    if (invoiceAmountsVisible(detail) && Number(detail.paid_amount ?? 0) > 0) {
+                      overviewRows.push({ label: lang === "de" ? "Bezahlt" : "Оплачено", value: `−${formatPortalCurrency(Math.max(0, Number(detail.paid_amount ?? 0) - Math.max(0, Number(detail.credit_balance ?? 0))), detail.currency)}` });
+                    }
+                    // The other parent's invoice: who pays it, no amount due (owner decision 2026-11-13).
+                    if (detailPaidByRepresentative) {
+                      overviewRows.push({ label: lang === "de" ? "Zahler" : "Плательщик", value: portalThirdPartyPayerLabel(detailListItem?.third_party_payer_name, detail.status === "paid", lang) });
+                    } else {
+                      overviewRows.push({ label: t.portal_invoices_open_balance, value: invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.balance_due, detail.currency) : t.portal_invoices_hidden });
+                    }
+                    if (invoiceAmountsVisible(detail) && Number(detail.credit_balance ?? 0) > 0) {
+                      overviewRows.push({ label: lang === "de" ? "Überzahlung als Guthaben (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", value: formatPortalCurrency(detail.credit_balance, detail.currency) });
+                    }
+                    if (invoiceAmountsVisible(detail) && !detailPaidByRepresentative && Number(detail.advance_credit_available ?? 0) > 0) {
+                      overviewRows.push({ label: t.finance_invoice_amount_to_pay, value: formatPortalCurrency(detail.amount_to_pay, detail.currency) });
+                    }
+                    return (
+                      <>
+                        <dl className="mt-3 divide-y divide-border/50 rounded-xl border border-border/60 bg-muted/20 px-3 sm:hidden">
+                          {overviewRows.map((row) => (
+                            <div key={row.label} className="flex items-baseline justify-between gap-3 py-2 text-xs">
+                              <dt className="min-w-0 text-muted-foreground">{row.label}</dt>
+                              <dd className="shrink-0 text-right font-medium text-foreground">{row.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        <div className="mt-3 hidden gap-2 sm:grid sm:grid-cols-2">
+                          {overviewRows.map((row) => (
+                            <InfoRow key={row.label} className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={row.label} value={row.value} />
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
                   {detail.notes ? (
                     <div className={cn("mt-3 rounded-lg px-3 py-2 text-sm text-muted-foreground", tokens.surface.mutedCard)}>
                       {detail.notes}
@@ -1345,7 +1410,7 @@ function usePatientInvoicesPageContent() {
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="mt-1 h-7 px-2 text-xs"
+                                  className="mt-1.5 min-h-10 px-3 text-xs sm:mt-1 sm:h-7 sm:min-h-0 sm:px-2"
                                   onClick={() => {
                                     dispatchInvoicesState({ detailActionError: "" });
                                     void downloadPortalCreditNotePdf(detail.id, credit.id, credit.document_number).catch(() => {
@@ -1516,7 +1581,7 @@ function usePatientInvoicesPageContent() {
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-8 gap-1.5 rounded-lg"
+                            className="min-h-10 gap-1.5 rounded-lg px-3 sm:h-8 sm:min-h-0"
                             onClick={() => {
                               dispatchInvoicesState({ detailActionError: "" });
                               void downloadPortalDunningLetter(detail.id, letter).catch((err) => {
@@ -1563,7 +1628,7 @@ function usePatientInvoicesPageContent() {
                       <Button
                         type="button"
                         variant={detail.online_payment_available ? "outline" : "default"}
-                        className={tokens.control.primaryButton}
+                        className={cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto")}
                         disabled={uploadBusy || ["paid", "cancelled"].includes(detail.status)}
                         onClick={() => {
                           dispatchInvoicesState({ uploadError: "", uploadOpen: true });
@@ -1575,7 +1640,7 @@ function usePatientInvoicesPageContent() {
                     )}
                   </div>
                   {detailIsThirdParty && !(Number(detail.payment_proof_count ?? 0) > 0) ? null : (
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div className="mt-3 grid grid-cols-2 gap-2">
                       <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_uploaded_proofs} value={String(detail.payment_proof_count ?? 0)} />
                       <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
                         label={t.portal_invoices_latest_upload}
@@ -1636,17 +1701,17 @@ function usePatientInvoicesPageContent() {
           bodyClassName="bg-card [&_label]:font-mono [&_label]:text-xs"
           onSubmit={(event) => void handlePaymentProofUpload(event)}
           footer={
-            <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
+            <div className="flex flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:flex-wrap sm:justify-end">
               <Button
                 type="button"
                 variant="outline"
-                className="h-auto min-h-9 max-w-full whitespace-normal"
+                className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
                 disabled={uploadBusy}
                 onClick={() => dispatchInvoicesState({ uploadOpen: false, uploadFile: null, uploadNote: "", uploadError: "" })}
               >
                 {t.portal_invoices_cancel}
               </Button>
-              <Button type="submit" className="h-auto min-h-9 max-w-full whitespace-normal" disabled={uploadBusy}>
+              <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={uploadBusy}>
                 {uploadBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Upload className="size-4" />}
                 {t.portal_invoices_send_proof}
               </Button>
@@ -1672,7 +1737,7 @@ function usePatientInvoicesPageContent() {
             <Field label={t.portal_invoices_note} htmlFor="invoice-payment-proof-note">
               <textarea
                 id="invoice-payment-proof-note"
-                className={cn(textareaClass, "min-h-24")}
+                className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
                 placeholder={t.portal_invoices_optional_transfer_reference_payment_date_or_clarification}
                 value={uploadNote}
                 onChange={(event) => dispatchInvoicesState({ uploadNote: event.target.value })}
@@ -1707,7 +1772,7 @@ function InvoiceLineCard({ line, currency }: { line: PortalInvoiceLineItem; curr
   return (
     <article className={cn("rounded-xl px-3 py-3", tokens.surface.mutedCard)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-foreground">{description}</p>
           {figures.length > 0 ? (
             <p className={cn("mt-1", tokens.text.muted)}>{figures.join(" · ")}</p>

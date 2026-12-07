@@ -217,7 +217,7 @@ function WithdrawRequestButton({
           type="button"
           size="sm"
           variant="outline"
-          className="h-8 rounded-lg"
+          className="min-h-11 flex-1 rounded-lg sm:h-8 sm:min-h-0 sm:flex-none"
           disabled={busy}
           onClick={() => setConfirming(false)}
         >
@@ -228,7 +228,7 @@ function WithdrawRequestButton({
         type="button"
         size="sm"
         variant={confirming ? "destructive" : "outline"}
-        className="h-8 rounded-lg"
+        className="min-h-11 flex-1 rounded-lg sm:h-8 sm:min-h-0 sm:flex-none"
         disabled={busy}
         onClick={() => (confirming ? void withdraw() : setConfirming(true))}
       >
@@ -460,14 +460,14 @@ function usePatientAppointmentsPageContent() {
     <TabShell className="mt-0 w-full min-w-0 max-w-none space-y-3">
       <PageHeader
         // A paused subscription keeps the agreed visits readable; new requests are closed.
-        pageAction={subscriptionPaused ? undefined : <Button onClick={() => setRequestSheetOpen(true)}><Plus className="size-4" />{t.portal_appointments_send_appointment_request}</Button>}
+        pageAction={subscriptionPaused ? undefined : <Button className="min-h-11 sm:min-h-9" onClick={() => setRequestSheetOpen(true)}><Plus className="size-4" />{t.portal_appointments_send_appointment_request}</Button>}
         title={t.portal_appointments_my_appointments}
         actions={
           <>
 
             <Button
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-11 rounded-lg sm:h-9 sm:min-h-0"
               onClick={() => {
                 clearApiCache("/me/appointments");
                 clearApiCache("/me/appointment-requests");
@@ -531,18 +531,23 @@ function usePatientAppointmentsPageContent() {
                         {item.care_path_kind && <StatusBadge tone="brand" className="normal-case tracking-normal">{appointmentCarePathKindLabel(item.care_path_kind)}</StatusBadge>}
                       </div>
                     </div>
+                    {item.date || item.time_start || item.time_end ? (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium tabular-nums" data-slot="visit-schedule">
                       {isMultiDayAppointment(item) ? (
                         <PortalDateChip><time dateTime={item.date}>{multiDayAppointmentLabel(item, formatPortalDate)}</time></PortalDateChip>
                       ) : (
-                        <PortalDateChip><time dateTime={item.date}>{formatPortalDate(item.date)}</time>{item.time_start ? " · " + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? " · " + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}</PortalDateChip>
+                        <PortalDateChip>
+                          {item.date ? <time dateTime={item.date}>{formatPortalDate(item.date)}</time> : null}
+                          {item.time_start ? (item.date ? " · " : "") + item.time_start.slice(0, 5) + (item.time_end ? "–" + item.time_end.slice(0, 5) : "") : item.time_end ? (item.date ? " · " : "") + t.appointments_until + " " + item.time_end.slice(0, 5) : ""}
+                        </PortalDateChip>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground">
-                      {item.doctor_name ? <span className="inline-flex min-w-0 items-center gap-1.5"><UserRound aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />{item.doctor_name}</span> : null}
-                      {item.provider_name && !item.location?.toLocaleLowerCase().includes(item.provider_name.toLocaleLowerCase()) ? <span className="inline-flex min-w-0 items-center gap-1.5"><Building2 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />{item.provider_name}</span> : null}
+                    ) : null}
+                    <div className="flex flex-wrap items-start gap-x-4 gap-y-2 text-sm text-foreground">
+                      {item.doctor_name ? <span className="inline-flex min-w-0 items-start gap-1.5"><UserRound aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span>{item.doctor_name}</span></span> : null}
+                      {item.provider_name && !item.location?.toLocaleLowerCase().includes(item.provider_name.toLocaleLowerCase()) ? <span className="inline-flex min-w-0 items-start gap-1.5"><Building2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span>{item.provider_name}</span></span> : null}
                       {item.location ? (
-                        <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground"><MapPin aria-hidden="true" className="size-4 shrink-0" />{item.location}</span>
+                        <span className="inline-flex min-w-0 items-start gap-1.5 text-muted-foreground"><MapPin aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{item.location}</span></span>
                       ) : null}
                     </div>
                   </ListItem>
@@ -614,16 +619,29 @@ function usePatientAppointmentsPageContent() {
                           <p className="text-sm font-semibold text-foreground">
                             {item.order_number} / {portalOrderPhaseLabel(item.phase)}
                           </p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {t.portal_appointments_closure_anchor} <PortalDateChip timestamp={item.closure_anchor_at} />
-                          </p>
+                          {item.closure_anchor_at ? (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {t.portal_appointments_closure_anchor} <PortalDateChip timestamp={item.closure_anchor_at} />
+                            </p>
+                          ) : null}
                         </div>
                         <StatusBadge tone={item.followup_ready ? "success" : "warning"}>
                           {item.followup_ready ? t.portal_appointments_ready : t.portal_appointments_in_progress}
                         </StatusBadge>
                       </div>
 
-                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                      <dl className="divide-y divide-border/50 rounded-lg border border-border/60 bg-muted/20 px-3 sm:hidden">
+                        {milestoneRows.map((milestone) => (
+                          <div key={milestone.label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-xs">
+                            <dt className="min-w-0 text-muted-foreground">{milestone.label}</dt>
+                            <dd className="flex flex-wrap items-center justify-end gap-1.5">
+                              <StatusBadge className={milestone.tone}>{milestone.value}</StatusBadge>
+                              {milestone.date ? <PortalDateChip timestamp={milestone.date} /> : milestone.hint ? <span className="text-xs text-muted-foreground">{milestone.hint}</span> : null}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <div className="hidden gap-2 sm:grid sm:grid-cols-2 xl:grid-cols-3">
                         {milestoneRows.map((milestone) => (
                             <InfoRow
                               key={milestone.label}
@@ -689,10 +707,12 @@ function usePatientAppointmentsPageContent() {
                               ? uiText("portal_appointment_request_title_non_medical", lang)
                               : uiText("portal_appointment_request_title_medical", lang)}
                           </p>
-                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                            <span>{appointmentCarePathKindLabel(item.care_path_kind)}</span>
-                            <span>{t.portal_appointments_requested} <PortalDateChip timestamp={item.requested_at} /></span>
-                          </div>
+                          {item.care_path_kind || item.requested_at ? (
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                              {item.care_path_kind ? <span>{appointmentCarePathKindLabel(item.care_path_kind)}</span> : null}
+                              {item.requested_at ? <span>{t.portal_appointments_requested} <PortalDateChip timestamp={item.requested_at} /></span> : null}
+                            </div>
+                          ) : null}
                         </div>
                         {convertedVisitCancelled ? (
                           <StatusBadge status="cancelled" className={appointmentRequestStatusTone("cancelled")}>
@@ -705,7 +725,7 @@ function usePatientAppointmentsPageContent() {
                         )}
                       </div>
                       {preferredDates.value || item.preferred_time_of_day ? (
-                        <div className={cn("grid gap-2", preferredDates.value && item.preferred_time_of_day && "sm:grid-cols-2")}>
+                        <div className={cn("grid gap-2", preferredDates.value && item.preferred_time_of_day && "grid-cols-2")}>
                           {preferredDates.value ? (
                             <InfoRow
                               className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
@@ -776,8 +796,8 @@ function usePatientAppointmentsPageContent() {
                           {t.portal_appointments_scheduled_as}{" "}
                           <span className="font-medium text-foreground">
                             {item.converted_appointment_title || t.portal_appointments_appointment}
-                          </span>{" "}
-                          {t.portal_appointments_on} {formatPortalDate(item.converted_appointment_date)}
+                          </span>
+                          {item.converted_appointment_date ? ` ${t.portal_appointments_on} ${formatPortalDate(item.converted_appointment_date)}` : null}
                         </p>
                       ) : null}
                     </ListItem>
@@ -804,7 +824,7 @@ function usePatientAppointmentsPageContent() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-auto min-h-9 max-w-full whitespace-normal rounded-lg"
+                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg sm:min-h-9 sm:flex-none"
                 onClick={() => setRequestSheetOpen(false)}
               >
                 {t.common_cancel}
@@ -812,7 +832,7 @@ function usePatientAppointmentsPageContent() {
               <Button
                 type="submit"
                 size="sm"
-                className="h-auto min-h-9 max-w-full whitespace-normal rounded-lg gap-1.5"
+                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg gap-1.5 sm:min-h-9 sm:flex-none"
                 disabled={requestBusy}
               >
                 {requestBusy ? (
@@ -839,7 +859,7 @@ function usePatientAppointmentsPageContent() {
                         event.target.value === "medical" ? current.carePathKind : "regular",
                     }))
                   }
-                  className={selectClass}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
                 >
                   <option value="medical">{t.portal_appointments_medical}</option>
                   <option value="non_medical">{t.portal_appointments_non_medical}</option>
@@ -856,7 +876,7 @@ function usePatientAppointmentsPageContent() {
                     }))
                   }
                   disabled={requestForm.appointmentType !== "medical"}
-                  className={selectClass}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
                 >
                   <option value="regular">{t.portal_appointments_regular}</option>
                   <option value="preventive">{t.portal_appointments_preventive}</option>
@@ -874,7 +894,7 @@ function usePatientAppointmentsPageContent() {
                   type="date"
                   value={requestForm.preferredDateFrom}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredDateFrom: event.target.value }))}
-                  className={inputClass}
+                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
                 />
               </Field>
               <Field label={t.portal_appointments_preferred_to} htmlFor="portal-appointment-preferred-to">
@@ -883,7 +903,7 @@ function usePatientAppointmentsPageContent() {
                   type="date"
                   value={requestForm.preferredDateTo}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredDateTo: event.target.value }))}
-                  className={inputClass}
+                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
                 />
               </Field>
               <Field label={t.portal_appointments_time_window} htmlFor="portal-appointment-time-window">
@@ -891,7 +911,7 @@ function usePatientAppointmentsPageContent() {
                   id="portal-appointment-time-window"
                   value={requestForm.preferredTimeOfDay}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredTimeOfDay: event.target.value }))}
-                  className={selectClass}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
                 >
                   <option value="flexible">{t.portal_appointments_flexible}</option>
                   <option value="morning">{t.portal_appointments_morning}</option>
@@ -910,7 +930,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.specialty}
                   onChange={(event) => setRequestForm((current) => ({ ...current, specialty: event.target.value }))}
                   placeholder={t.portal_appointments_cardiology_diagnostics_transfer_hotel_etc}
-                  className={cn(inputClass, "w-full border border-input px-3 text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm")}
                 />
               </Field>
               <Field label={t.portal_appointments_location_preference} htmlFor="portal-appointment-location">
@@ -919,7 +939,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.location}
                   onChange={(event) => setRequestForm((current) => ({ ...current, location: event.target.value }))}
                   placeholder={t.portal_appointments_clinic_city_or_remote_request}
-                  className={cn(inputClass, "w-full border border-input px-3 text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm")}
                 />
               </Field>
             </div>
@@ -930,7 +950,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.reason}
                   onChange={(event) => setRequestForm((current) => ({ ...current, reason: event.target.value }))}
                   placeholder={t.portal_appointments_what_do_you_need_and_what_should_the_team_consider}
-                  className={cn(textareaClass, "min-h-[80px]")}
+                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm")}
                 />
               </Field>
               <Field label={t.portal_appointments_additional_note} htmlFor="portal-appointment-notes">
@@ -939,7 +959,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.notes}
                   onChange={(event) => setRequestForm((current) => ({ ...current, notes: event.target.value }))}
                   placeholder={t.portal_appointments_optional_logistical_or_clinical_context}
-                  className={cn(textareaClass, "min-h-[80px]")}
+                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm")}
                 />
               </Field>
             </div>

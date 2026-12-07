@@ -171,7 +171,7 @@ export function PayerQuestionnaireSection({
             <p role="alert" className="text-sm text-destructive">
               {text.payerQuestionnaireLoadFailed}
             </p>
-            <Button type="button" className="h-8" onClick={() => void load()}>
+            <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-8 sm:w-auto sm:py-1" onClick={() => void load()}>
               {text.retry}
             </Button>
           </div>
@@ -458,13 +458,23 @@ function PayerQuestionnaireForm({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-3 rounded-xl border border-border/60 bg-card p-3" data-testid="lead-request-payer-notice">
+      <div className="space-y-3 rounded-xl border border-border/60 bg-card p-2.5 sm:p-3" data-testid="lead-request-payer-notice">
         <h4 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={Info}>{text.payerNoticeTitle}</SectionHeading></h4>
         <CabinetHint><p className="whitespace-pre-line">{text.payerNotice}</p></CabinetHint>
-        <a href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer" className="text-xs text-[var(--brand)] underline">
+        <a
+          href={`/legal?notice=form&lang=${lang}#privacy`}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex min-h-10 items-center py-1 text-sm text-[var(--brand)] underline underline-offset-4 sm:min-h-0 sm:py-0 sm:text-xs"
+        >
           {text.privacyLink}
         </a>
-        <label className="flex items-start gap-3 text-sm">
+        <label
+          className={cn(
+            "flex min-h-11 items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-sm sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0",
+            !(acknowledged || noticeBusy) && "cursor-pointer",
+          )}
+        >
           <input
             type="checkbox"
             aria-label={text.payerNoticeAck}
@@ -490,9 +500,15 @@ function PayerQuestionnaireForm({
           <p id="lead-request-payer-channels-label" className="font-mono text-xs font-medium leading-5 text-foreground/75">
             {text.payerContactChannels}
           </p>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+          <div className="mt-2 grid gap-2 sm:flex sm:flex-wrap sm:gap-x-5 sm:gap-y-2">
             {CONTACT_CHANNELS.map((channel) => (
-              <label key={channel} className="inline-flex items-center gap-2 text-sm">
+              <label
+                key={channel}
+                className={cn(
+                  "flex min-h-11 items-center gap-2.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-sm sm:inline-flex sm:min-h-0 sm:gap-2 sm:border-transparent sm:bg-transparent sm:p-0",
+                  !(noticeBusy || submitted || submitting) && "cursor-pointer",
+                )}
+              >
                 <input
                   type="checkbox"
                   aria-label={text.contactChannelOptions[channel]}
@@ -604,7 +620,13 @@ function PayerQuestionnaireForm({
               </p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {FUNDS_SOURCES.map((source) => (
-                  <label key={source} className="inline-flex items-start gap-2 text-sm leading-snug">
+                  <label
+                    key={source}
+                    className={cn(
+                      "flex min-h-11 items-start gap-2.5 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-sm leading-snug sm:inline-flex sm:min-h-0 sm:gap-2 sm:border-transparent sm:bg-transparent sm:p-0",
+                      !readOnly && "cursor-pointer",
+                    )}
+                  >
                     <input
                       type="checkbox"
                       aria-label={text.fundsSourceOptions[source]}
@@ -662,15 +684,15 @@ function PayerQuestionnaireForm({
                   void uploadFiles(files);
                 }}
               />
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusChip tone="warning" className="whitespace-normal text-xs">{text.payerFundsProofHint}</StatusChip>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                <StatusChip tone="warning" className="rounded-lg whitespace-normal py-1 text-left text-xs">{text.payerFundsProofHint}</StatusChip>
                 <Button
                   type="button"
-                  className="h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+                  className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
                   disabled={readOnly || uploading}
                   onClick={() => fileInput.current?.click()}
                 >
-                  {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+                  {uploading ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Upload aria-hidden="true" className="size-4 shrink-0" />}
                   {uploading ? text.uploading : text.payerFundsProofUpload}
                 </Button>
               </div>
@@ -736,8 +758,8 @@ function PayerQuestionnaireForm({
           <p className="mt-0.5 text-xs opacity-80">{text.payerSubmittedNote}</p>
         </div>
       ) : (
-        <div className="space-y-3 rounded-lg border border-border bg-muted/10 px-3 py-3" data-testid="lead-request-payer-declaration">
-          <label className="flex items-start gap-3 text-sm">
+        <div className="space-y-3 rounded-lg border border-border bg-muted/10 p-3" data-testid="lead-request-payer-declaration">
+          <label className={cn("flex min-h-11 items-start gap-3 text-sm sm:min-h-0", acknowledged && !submitting && "cursor-pointer")}>
             <input
               type="checkbox"
               aria-label={text.payerDeclarationLabel}
@@ -750,7 +772,7 @@ function PayerQuestionnaireForm({
           </label>
           <Button
             type="button"
-            className="h-auto min-h-9 w-full gap-2 whitespace-normal py-1.5 sm:w-auto"
+            className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
             // Pressable while something is missing: the press lists it (QA 2026-10-25, R-1: a disabled
             // button said nothing, and the statement seemed sent).
             disabled={submitting || uploading}
@@ -758,7 +780,7 @@ function PayerQuestionnaireForm({
             data-testid="lead-request-payer-submit"
             onClick={() => void submit()}
           >
-            {submitting ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
+            {submitting ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Send aria-hidden="true" className="size-4 shrink-0" />}
             {submitting ? text.sending : text.payerSubmitButton}
           </Button>
           {sendNeeds.length > 0 ? (
@@ -832,7 +854,7 @@ export function PayerMissingLists({
           data-testid={`lead-request-payer-missing-${list.key}`}
         >
           <p className="font-medium">{list.title}</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <ul className="mt-1 list-disc space-y-1 pl-5 sm:space-y-0.5">
             {list.fields.map((field) => (
               <li key={field}>
                 {/* Each item answered elsewhere leads to its field in that section (owner report 2026-10-21). */}

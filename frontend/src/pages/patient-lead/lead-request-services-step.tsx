@@ -49,7 +49,7 @@ export function ServiceInfo({ title, text, more, close }: { title: string; text:
       <Popover.Trigger
         aria-label={`${more}: ${title}`}
         title={more}
-        className="mt-1 inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:size-7"
+        className="mt-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:mt-1 sm:size-7"
       >
         <Info className="size-4" />
       </Popover.Trigger>
@@ -58,8 +58,8 @@ export function ServiceInfo({ title, text, more, close }: { title: string; text:
           <Popover.Popup className="w-[min(22rem,calc(100vw-2rem))] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg outline-none">
             <div className="flex items-start justify-between gap-3">
               <Popover.Title className="text-sm font-semibold leading-5">{title}</Popover.Title>
-              <Popover.Close aria-label={close} className="-m-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="size-3.5" />
+              <Popover.Close aria-label={close} className="-mr-1.5 -mt-1.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground sm:-m-1 sm:size-6">
+                <X className="size-4 sm:size-3.5" />
               </Popover.Close>
             </div>
             <Popover.Description className="mt-2 text-sm leading-5 text-muted-foreground">{text}</Popover.Description>
@@ -142,7 +142,8 @@ export function ServicesStep({ request, text, lang, enqueue, onChange, missing, 
     ) };
   });
   const fieldStyle = "[&>label]:font-mono [&>label]:text-xs [&>label]:font-medium [&>label]:text-foreground/80";
-  const textareaStyle = cn(textareaClass, "min-h-16 resize-y disabled:cursor-default");
+  // 16 px on phones: a smaller text makes iOS Safari zoom into the textarea.
+  const textareaStyle = cn(textareaClass, "min-h-16 resize-y text-base md:text-sm disabled:cursor-default");
 
   // The browser's `min` only marks the field: the date was dropped with no word (QA 2026-10-31).
   // The picker does not pass a date before `min` on, so the draft alone never shows it
@@ -153,8 +154,8 @@ export function ServicesStep({ request, text, lang, enqueue, onChange, missing, 
   return (
     <StepFrame testId="lead-request-services" step="services" request={request} text={text} missing={missing} nav={nav} saveState={state}>
       {error && !locked ? <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-        <span>{error}</span>
-        <Button type="button" size="sm" onClick={() => void save(draft)}>{text.retry}</Button>
+        <span className="min-w-0 flex-1 break-words">{error}</span>
+        <Button type="button" size="sm" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-8 sm:w-auto sm:py-1" onClick={() => void save(draft)}>{text.retry}</Button>
       </div> : null}
       <CabinetSection icon={CalendarRange} title={wording.period} accessory={<span className="font-mono text-xs text-muted-foreground">{wording.optional}</span>}>
         <LabeledField id="lead-request-service-program_date_from" label={wording.from} className={cn(fieldStyle, "max-w-sm")}>

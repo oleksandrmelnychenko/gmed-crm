@@ -28,8 +28,21 @@ type LegalNotice = Partial<Record<
   string
 >>;
 
-const cardClass = "space-y-3 rounded-xl border border-border/50 bg-card p-3 sm:p-4";
+const cardClass = "space-y-3 rounded-xl border border-border/50 bg-card p-3.5 sm:p-4";
 const headingClass = "flex items-center gap-2 text-[13px] font-semibold tracking-tight text-foreground";
+
+function telHref(phone: string): string {
+  const digits = phone.replace(/[^\d+]/g, "");
+  return `tel:${digits || phone}`;
+}
+
+function safeWebsiteHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) return `https://${trimmed}`;
+  return null;
+}
 
 /**
  * Impressum and Datenschutzerklärung, reachable without signing in (Art. 13
@@ -95,23 +108,52 @@ export function LegalNoticePage() {
   const paragraphs = (key: string) => l(key).split("\n\n");
   const title = { de: "Impressum & Datenschutz", en: "Legal notice & data protection", uk: "Правова інформація та захист даних", ru: "Правовая информация и защита данных" }[noticeLang];
 
+  const websiteHref = notice?.agency_website ? safeWebsiteHref(notice.agency_website) : null;
+
   const content = (
     <>
       <section className={cardClass} data-testid="legal-imprint">
         <h2 className={headingClass}><SectionHeading icon={Scale}>{l("legal_imprint_title")}</SectionHeading></h2>
         {failed ? <p className="text-red-700 dark:text-red-400">{l("legal_load_error")}</p> : null}
-        <address className="break-words not-italic leading-6">
+        <address className="[overflow-wrap:anywhere] not-italic leading-7">
           <strong>{name}</strong>
           {notice?.agency_care_of ? <><br />{notice.agency_care_of}</> : null}
           {notice?.agency_address ? <><br />{notice.agency_address}</> : null}
-          {notice?.agency_phone ? <><br />{l("legal_phone")}: {notice.agency_phone}</> : null}
-          {notice?.agency_email ? <><br />{l("legal_email")}: {notice.agency_email}</> : null}
-          {notice?.agency_website ? <><br />{notice.agency_website}</> : null}
+          {notice?.agency_phone ? (
+            <>
+              <br />
+              {l("legal_phone")}:{" "}
+              <a href={telHref(notice.agency_phone)} className="underline underline-offset-2 hover:text-primary">
+                {notice.agency_phone}
+              </a>
+            </>
+          ) : null}
+          {notice?.agency_email ? (
+            <>
+              <br />
+              {l("legal_email")}:{" "}
+              <a href={`mailto:${notice.agency_email}`} className="underline underline-offset-2 hover:text-primary">
+                {notice.agency_email}
+              </a>
+            </>
+          ) : null}
+          {notice?.agency_website ? (
+            <>
+              <br />
+              {websiteHref ? (
+                <a href={websiteHref} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-primary">
+                  {notice.agency_website}
+                </a>
+              ) : (
+                notice.agency_website
+              )}
+            </>
+          ) : null}
           {notice?.agency_vat_id ? <><br />{l("legal_vat_id")}: {notice.agency_vat_id}</> : null}
         </address>
       </section>
 
-      <section id="privacy" className={`${cardClass} scroll-mt-4 leading-relaxed`} data-testid="legal-privacy">
+      <section id="privacy" className={`${cardClass} scroll-mt-4 [overflow-wrap:anywhere] leading-relaxed`} data-testid="legal-privacy">
         <h2 className={headingClass}><SectionHeading icon={ShieldCheck}>{l("legal_privacy_title")}</SectionHeading></h2>
         {/* In the reader's language (QA 2026-11-10, finding 21: English and Ukrainian read German below translated headings). */}
         {formNotice ? <FormPrivacyNotice lang={noticeLang} agency={notice} /> : <>
@@ -146,8 +188,8 @@ export function LegalNoticePage() {
     );
   }
   return (
-    <main className="h-dvh overflow-x-hidden overflow-y-auto overscroll-y-contain outline-none" tabIndex={0} data-testid="legal-public-scroll">
-      <div className="mx-auto w-full max-w-4xl space-y-3 px-4 py-4 text-[13px] text-foreground sm:px-6" data-testid="legal-notice">
+    <main className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] outline-none" tabIndex={0} data-testid="legal-public-scroll">
+      <div className="mx-auto w-full max-w-4xl space-y-3 pt-[max(1rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] text-[13px] text-foreground sm:px-6" data-testid="legal-notice">
       <header className="space-y-3 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <img src="/gmed-logo.png" alt="GMED" className="h-8 w-auto object-contain" />
@@ -160,9 +202,9 @@ export function LegalNoticePage() {
               event.preventDefault();
               window.history.back();
             } : undefined}
-            className={`${buttonVariants({ variant: "outline", size: "sm" })} h-8 rounded-lg bg-field text-xs`}
+            className={`${buttonVariants({ variant: "outline", size: "sm" })} min-h-11 rounded-lg bg-field px-3.5 text-sm sm:h-8 sm:min-h-0 sm:px-2.5 sm:text-xs`}
           >
-            <ArrowLeft aria-hidden="true" className="size-3.5" />{user ? signedInBack : l("legal_back")}
+            <ArrowLeft aria-hidden="true" className="size-4 sm:size-3.5" />{user ? signedInBack : l("legal_back")}
           </a>
         </div>
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>

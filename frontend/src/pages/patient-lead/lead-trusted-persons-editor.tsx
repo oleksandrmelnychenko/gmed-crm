@@ -28,35 +28,35 @@ export function TrustedPersonsList({ persons, lang, onRemove, disabled = false }
 }) {
   const text = consentFormText(lang);
   const fields = trustedPersonsText(lang);
-  return <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60 bg-card text-sm empty:hidden" data-testid="trusted-persons-list">
+  return <ul className="divide-y divide-border/60 overflow-x-clip rounded-lg border border-border/60 bg-card text-sm empty:hidden" data-testid="trusted-persons-list">
     {persons.map((person, index) => {
       const born = formatBirthDate(person.birth_date);
       const scopes = normalizeScopeCodes(person.scope_codes);
       const scopeLabels = scopes.length ? scopes.map((code) => cabinetScopeSummary([code], lang)) : [personScope(person, lang)].filter(Boolean);
       const contacts = [...new Set([person.phone?.trim(), person.contact?.trim()].filter((value): value is string => Boolean(value)))];
-      return <li key={index} className="flex items-start justify-between gap-2 break-words px-3 py-2">
+      return <li key={index} className="flex items-start justify-between gap-2 break-words px-3 py-2.5 sm:py-2">
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <UserRound aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="font-semibold text-foreground [overflow-wrap:anywhere]">{person.name}</span>
-            <StatusChip className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">{text.recipientRelations[person.relation] ?? text.recipientRelations.other}</StatusChip>
-            {born ? <StatusChip tone="info"><CalendarDays aria-hidden="true" />{fields.birthDateShort} {born}</StatusChip> : null}
+            <StatusChip className="rounded-lg border-violet-200 bg-violet-50 whitespace-normal text-left text-violet-800 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">{text.recipientRelations[person.relation] ?? text.recipientRelations.other}</StatusChip>
+            {born ? <StatusChip tone="info" className="rounded-lg whitespace-normal text-left"><CalendarDays aria-hidden="true" />{fields.birthDateShort} {born}</StatusChip> : null}
             {personCitizenships(person.citizenships).length
-              ? <StatusChip tone="info" data-testid="trusted-person-citizenships"><Flag aria-hidden="true" />{personCitizenships(person.citizenships).map((code) => countryLabel(code, lang)).join(", ")}</StatusChip>
+              ? <StatusChip tone="info" className="rounded-lg whitespace-normal text-left" data-testid="trusted-person-citizenships"><Flag aria-hidden="true" />{personCitizenships(person.citizenships).map((code) => countryLabel(code, lang)).join(", ")}</StatusChip>
               : null}
-            {contacts.map((contact) => <StatusChip key={contact} tone="neutral" className="text-foreground">
+            {contacts.map((contact) => <StatusChip key={contact} tone="neutral" className="rounded-lg whitespace-normal text-left text-foreground">
               {contact.includes("@") ? <Mail aria-hidden="true" /> : <Phone aria-hidden="true" />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{contact}</span>
             </StatusChip>)}
           </div>
           {scopeLabels.length ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-mono text-xs font-medium text-foreground/80">{fields.scope}:</span>
-            {scopeLabels.map((scope) => <StatusChip key={scope} tone="info">{scope}</StatusChip>)}
+            {scopeLabels.map((scope) => <StatusChip key={scope} tone="info" className="rounded-lg whitespace-normal text-left">{scope}</StatusChip>)}
           </div> : null}
         </div>
-        {onRemove ? <Button type="button" variant="ghost" size="sm" className="size-7 shrink-0 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" disabled={disabled}
+        {onRemove ? <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:size-7" disabled={disabled}
           aria-label={`${fields.removePerson}: ${person.name}`} title={fields.removePerson} data-testid="trusted-person-remove" onClick={() => onRemove(index)}>
-          <Trash2 aria-hidden="true" className="size-3.5" />
+          <Trash2 aria-hidden="true" className="size-4 sm:size-3.5" />
         </Button> : null}
       </li>;
     })}
@@ -142,12 +142,12 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
       const legacyContact = person.contact.trim() && (staff || unchangedStored(person)) ? person.contact.trim() : "";
       const institution = isInstitution(person.relation);
       const checked = checkedScopeCodes(person.scopeCodes);
-      return <div key={index} className="overflow-hidden rounded-xl border border-border/70 bg-card" data-testid="trusted-person-editor">
+      return <div key={index} className="overflow-x-clip rounded-xl border border-border/70 bg-card" data-testid="trusted-person-editor">
       <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/30 px-3 py-2">
         <span className="flex min-w-0 items-center gap-2 text-xs font-medium"><span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border/70 bg-card font-mono text-[11px] text-muted-foreground">{String(index + 1).padStart(2, "0")}</span><span className="truncate" title={person.name || undefined}>{person.name || fields.name}</span></span>
-        {single ? null : <Button type="button" variant="ghost" size="sm" className="size-7 shrink-0 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" disabled={disabled} aria-label={text.removeRecipient} title={text.removeRecipient} onClick={() => removeAt(index)}><Trash2 aria-hidden="true" className="size-3.5" /></Button>}
+        {single ? null : <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:size-7" disabled={disabled} aria-label={text.removeRecipient} title={text.removeRecipient} onClick={() => removeAt(index)}><Trash2 aria-hidden="true" className="size-4 sm:size-3.5" /></Button>}
       </div>
-      <div className="grid gap-x-3 gap-y-2.5 p-3 sm:grid-cols-2">
+      <div className="grid gap-x-3 gap-y-2.5 p-2.5 sm:grid-cols-2 sm:p-3">
       <label className="min-w-0 space-y-1.5 text-xs"><span className="font-mono font-medium leading-5 text-foreground/75">{fields.name}</span>
         <Input className={inputClass} value={person.name} maxLength={120} disabled={disabled} autoComplete="off" aria-invalid={problems.has("name") || undefined} aria-describedby={describedBy("name")} onChange={(event) => update(index, { name: event.target.value })} />
         {message("name", problems, index)}
@@ -215,8 +215,8 @@ export function TrustedPersonsEditor({ persons, onChange, lang, disabled = false
       </div>
     </div>;
     })}
-    {single ? null : persons.length < MAX_CONSENT_RECIPIENTS ? <Button type="button" size="sm" className="h-8 gap-1.5 rounded-lg" disabled={disabled} data-testid="trusted-person-add" onClick={() => onChange([...persons, blankRecipient()])}>
-      <Plus aria-hidden="true" className="size-3.5" />{text.addRecipient}
+    {single ? null : persons.length < MAX_CONSENT_RECIPIENTS ? <Button type="button" size="sm" className="h-auto min-h-11 w-full justify-center gap-1.5 whitespace-normal rounded-lg py-2.5 text-center leading-snug sm:min-h-8 sm:w-auto sm:py-1.5" disabled={disabled} data-testid="trusted-person-add" onClick={() => onChange([...persons, blankRecipient()])}>
+      <Plus aria-hidden="true" className="size-4 shrink-0 sm:size-3.5" />{text.addRecipient}
     </Button> : <p className="text-xs text-muted-foreground" data-testid="trusted-person-max">{fields.maxReached}</p>}
   </div>;
 }

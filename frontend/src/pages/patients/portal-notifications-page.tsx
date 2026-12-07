@@ -216,11 +216,11 @@ export function PatientNotificationsPage() {
         title={copy.title}
         actions={
           <>
-            <CountBadge>{copy.unread}: {unreadCount}</CountBadge>
+            <span className="self-center max-lg:col-span-2 max-lg:justify-self-start"><CountBadge>{copy.unread}: {unreadCount}</CountBadge></span>
             <Button
               type="button"
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               disabled={refreshing}
               onClick={() => setVersion((current) => current + 1)}
             >
@@ -230,7 +230,7 @@ export function PatientNotificationsPage() {
             <Button
               type="button"
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               disabled={unreadCount === 0 || busyId === "all"}
               onClick={() => void markAllRead()}
               // A phone shows the short label; the full one stays the button's name (QA 2026-11-10, A-9).
@@ -248,11 +248,20 @@ export function PatientNotificationsPage() {
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
 
       <section className="space-y-3">
-        <div className="flex flex-wrap justify-center gap-1 rounded-xl border border-border/60 bg-card p-1.5" role="group" aria-label={copy.filterLabel}>
+        <div
+          className="flex flex-nowrap gap-1 overflow-x-auto overscroll-x-contain rounded-xl border border-border/60 bg-card p-1.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:justify-center sm:overflow-visible"
+          role="group"
+          aria-label={copy.filterLabel}
+        >
           {([['all', copy.all], ['unread', copy.onlyUnread], ['read', copy.onlyRead]] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
-              className={portalFilterClass(filter === value)}>
-              {value === 'read' ? <CheckCheck className="size-4" aria-hidden="true" /> : value === "unread" ? <Mail className="size-4" aria-hidden="true" /> : <Inbox className="size-4" aria-hidden="true" />}{label}
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className={cn(portalFilterClass(filter === value), "min-h-11 shrink-0 sm:min-h-9")}
+            >
+              {value === 'read' ? <CheckCheck className="size-4 shrink-0" aria-hidden="true" /> : value === "unread" ? <Mail className="size-4 shrink-0" aria-hidden="true" /> : <Inbox className="size-4 shrink-0" aria-hidden="true" />}{label}
             </button>
           ))}
         </div>
@@ -274,11 +283,12 @@ export function PatientNotificationsPage() {
                   )}
                 >
                   <div className="flex items-start gap-3">
-                    <span className="mt-0.5 shrink-0 text-foreground">
+                    <span className="mt-0.5 hidden shrink-0 text-foreground sm:inline-flex">
                       <Bell aria-hidden="true" className="size-[22px]" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <Bell aria-hidden="true" className="size-4 shrink-0 text-muted-foreground sm:hidden" />
                         <p className="text-sm font-semibold text-foreground">{text.title}</p>
                         <StatusChip>{notificationCategory(item, portalLang)}</StatusChip>
                         <StatusChip tone={item.is_read ? "neutral" : "warning"}>{item.is_read ? copy.read : copy.new}</StatusChip>
@@ -288,12 +298,14 @@ export function PatientNotificationsPage() {
                     </div>
                   </div>
 
+                  {(!item.is_read || href) ? (
                   <div className="mt-3 flex flex-wrap justify-end gap-2">
                     {!item.is_read ? (
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
+                        className="min-h-11 flex-1 sm:h-8 sm:min-h-0 sm:flex-none"
                         disabled={busyId === item.id}
                         onClick={() => void markOneRead(item)}
                       >
@@ -306,6 +318,7 @@ export function PatientNotificationsPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        className="min-h-11 flex-1 sm:h-8 sm:min-h-0 sm:flex-none"
                         disabled={busyId === item.id}
                         onClick={() => void openNotification(item)}
                       >
@@ -314,6 +327,7 @@ export function PatientNotificationsPage() {
                       </Button>
                     ) : null}
                   </div>
+                  ) : null}
                 </article>
               );
             })}

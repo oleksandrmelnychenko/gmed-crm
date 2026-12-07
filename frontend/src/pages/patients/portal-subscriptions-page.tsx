@@ -167,7 +167,7 @@ export function PatientSubscriptionsPage() {
             <Button
               type="button"
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               onClick={() => staffGo("/invoices")}
             >
               <ReceiptText className="size-4" />
@@ -176,7 +176,7 @@ export function PatientSubscriptionsPage() {
             <Button
               type="button"
               variant="outline"
-              className={tokens.control.primaryButton}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
               disabled={refreshing}
               onClick={() => {
                 clearApiCache("/me/subscriptions");
@@ -207,8 +207,9 @@ export function PatientSubscriptionsPage() {
           <p className="text-sm text-muted-foreground">{t.portal_subscriptions_empty_title}</p>
         </Section>
       ) : <>
-        <section className="grid gap-3 md:grid-cols-3">
+        <section className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3">
           <StatCard
+            className="col-span-2 md:col-span-1"
             label={t.portal_subscriptions_total}
             value={String(subscriptions.length)}
             description={[
@@ -293,7 +294,32 @@ function SubscriptionCard({ subscription }: { subscription: PortalSubscriptionIt
         </div>
       </div>
 
-      <div className="portal-subscription-details grid gap-2 sm:grid-cols-2">
+      <dl className="divide-y divide-border/50 rounded-xl border border-border/60 bg-muted/20 px-3 sm:hidden">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-xs">
+          <dt className="text-muted-foreground">{t.portal_subscriptions_period}</dt>
+          <dd className="text-right font-medium text-foreground"><PortalDateChip>{period}</PortalDateChip></dd>
+        </div>
+        {subscription.order_number ? (
+          <div className="flex items-baseline justify-between gap-3 py-2 text-xs">
+            <dt className="text-muted-foreground">{t.portal_subscriptions_order}</dt>
+            <dd className="font-mono font-medium text-foreground">{subscription.order_number}</dd>
+          </div>
+        ) : null}
+        <div className="flex items-center justify-between gap-3 py-2 text-xs">
+          <dt className="text-muted-foreground">{t.portal_subscriptions_financial_status}</dt>
+          <dd>
+            <StatusBadge tone={financialTone(subscription.financial.status)}>
+              {financialLabel}
+            </StatusBadge>
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-2 text-xs">
+          <dt className="text-muted-foreground">{t.portal_subscriptions_balance_due}</dt>
+          <dd className="font-mono font-semibold tabular-nums text-foreground">{balanceValue}</dd>
+        </div>
+      </dl>
+
+      <div className="portal-subscription-details hidden gap-2 sm:grid sm:grid-cols-2">
         <InfoRow
           className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
           label={t.portal_subscriptions_period}

@@ -106,21 +106,21 @@ export function AppearanceSettings() {
         <div className="flex flex-wrap gap-2" role="group" aria-label={text.title}>
           {themes.map((item) => (
             <button key={item.id} type="button" onClick={() => select(item.id)} aria-pressed={theme.id === item.id}
-              className={cn("inline-flex min-h-8 max-w-full items-center gap-2 rounded-md border px-2.5 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring", theme.id === item.id ? "border-ring bg-accent" : "border-border bg-card hover:bg-muted")}>
+              className={cn("inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs", theme.id === item.id ? "border-ring bg-accent" : "border-border bg-card hover:bg-muted")}>
               <span className="flex shrink-0 overflow-hidden rounded-sm border border-border" aria-hidden="true">
-                {[item.colors.background, item.colors.primary, item.colors.headingMarker].map((color, index) => <span key={index} className="size-3" style={{ backgroundColor: color }} />)}
+                {[item.colors.background, item.colors.primary, item.colors.headingMarker].map((color, index) => <span key={index} className="size-3.5 sm:size-3" style={{ backgroundColor: color }} />)}
               </span>
-              <span className="min-w-0 truncate">{item.name}</span>{theme.id === item.id ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+              <span className="min-w-0 truncate">{item.name}</span>{theme.id === item.id ? <Check className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" /> : null}
             </button>
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label={contrastText.title}>
-          <span className="text-xs font-medium text-muted-foreground">{contrastText.title}</span>
+          <span className="w-full text-xs font-medium text-muted-foreground sm:w-auto">{contrastText.title}</span>
           {CONTRAST_LEVELS.map((level) => (
             <button key={level} type="button" aria-pressed={contrast === level} onClick={async () => {
               try { await save(p => ({ ...p, contrast: level })); setNotice({ error: false, message: text.saved }); } catch (cause) { fail(cause); }
             }}
-              className={cn("min-h-8 rounded-md border px-2.5 py-1 text-xs focus-visible:outline-2 focus-visible:outline-ring", contrast === level ? "border-ring bg-accent font-medium" : "border-border bg-card hover:bg-muted")}>
+              className={cn("min-h-11 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs", contrast === level ? "border-ring bg-accent font-medium" : "border-border bg-card hover:bg-muted")}>
               {contrastText.levels[level]}
             </button>
           ))}
@@ -140,7 +140,7 @@ export function AppearanceSettings() {
         </div>
         <AppearanceControlColors onError={fail} />
         <details className="max-w-6xl border-t border-border/60 pt-2">
-          <summary className="cursor-pointer text-sm font-medium">{text.custom}</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium sm:min-h-0">{text.custom}</summary>
           <div className="mt-2 space-y-2">
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => fileInput.current?.click()}><Upload />{text.import}</Button>
@@ -156,7 +156,7 @@ export function AppearanceSettings() {
             </div>
             <label htmlFor="appearance-json" className="block font-mono text-xs text-muted-foreground">{text.editor}</label>
             <textarea id="appearance-json" value={draft} onChange={(event) => { setDraft(event.target.value); setNotice(null); }} maxLength={MAX_THEME_JSON_LENGTH}
-              spellCheck={false} rows={7} className="block w-full rounded-lg border border-input bg-field p-3 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring" />
+              spellCheck={false} rows={7} className="block w-full rounded-lg border border-input bg-field p-3 font-mono text-base text-foreground focus-visible:outline-2 focus-visible:outline-ring md:text-xs" />
             {preview ? <div className="space-y-2 rounded-lg p-3" style={{ backgroundColor: preview.colors.background, borderColor: preview.colors.border, color: preview.colors.text, "--foreground": preview.colors.text, "--dot": preview.colors.dot ?? preview.colors.headingMarker } as CSSProperties} aria-label={text.preview}>
               <SectionHeading icon={Eye}>{text.preview} · {preview.name}</SectionHeading>
               <div className="flex flex-wrap items-center gap-3 rounded-md p-3" style={{ backgroundColor: preview.colors.surface }}>

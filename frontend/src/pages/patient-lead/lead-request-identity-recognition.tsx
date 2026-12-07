@@ -186,12 +186,12 @@ export function LeadRequestIdentityRecognition({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            className="h-auto min-h-10 w-full gap-2 whitespace-normal px-4 py-2 text-left sm:w-auto"
+            className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal px-4 py-2.5 text-center leading-snug sm:min-h-10 sm:w-auto sm:justify-start sm:py-2 sm:text-left"
             disabled={disabled || running}
             onClick={() => void run(newestFirst[0].id)}
             data-testid={`${testId}-run`}
           >
-            {running ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <ScanText aria-hidden="true" className="size-4" />}
+            {running ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <ScanText aria-hidden="true" className="size-4 shrink-0" />}
             {state.kind === "idle" ? words.run : words.again}
           </Button>
           <span className="min-w-0 text-xs leading-5 text-muted-foreground" data-testid={`${testId}-file`}>
@@ -208,13 +208,13 @@ export function LeadRequestIdentityRecognition({
                 <li key={document.id} className="flex flex-wrap items-center gap-2" data-active={active ? "true" : undefined}>
                   <Button
                     type="button"
-                    className="h-auto min-h-10 max-w-full gap-2 whitespace-normal px-4 py-2 text-left"
+                    className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal px-4 py-2.5 text-center leading-snug sm:min-h-10 sm:w-auto sm:justify-start sm:py-2 sm:text-left"
                     disabled={disabled || running}
                     onClick={() => void run(document.id)}
                     aria-label={`${words.read}: ${fileName(document.id)}`}
                     data-testid={`${testId}-run-${document.id}`}
                   >
-                    {running && active ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <ScanText aria-hidden="true" className="size-4" />}
+                    {running && active ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <ScanText aria-hidden="true" className="size-4 shrink-0" />}
                     {active && !running ? words.again : words.read}
                   </Button>
                   <span className={cn("min-w-0 text-xs [overflow-wrap:anywhere]", active ? "font-semibold text-foreground" : "text-muted-foreground")}>
@@ -259,7 +259,7 @@ export function LeadRequestIdentityRecognition({
           <ul className="space-y-1">
             {proposal.map((row) => (
               <li key={row.field} data-testid={`${testId}-${row.field}`} data-state={row.state}>
-                <label className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm", row.state !== "same" && "cursor-pointer")}>
+                <label className={cn("flex min-h-10 flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1 text-sm sm:min-h-0 sm:py-0", row.state !== "same" && "cursor-pointer")}>
                   {row.state !== "same" ? (
                     <input
                       type="checkbox"
@@ -284,10 +284,10 @@ export function LeadRequestIdentityRecognition({
             ))}
           </ul>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" disabled={taken.length === 0} onClick={apply} data-testid={`${testId}-apply`}>
+            <Button type="button" size="sm" className="h-auto min-h-10 flex-1 whitespace-normal py-2 sm:min-h-8 sm:flex-none sm:py-1" disabled={taken.length === 0} onClick={apply} data-testid={`${testId}-apply`}>
               {words.apply}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })} data-testid={`${testId}-dismiss`}>
+            <Button type="button" size="sm" variant="ghost" className="h-auto min-h-10 flex-1 whitespace-normal py-2 sm:min-h-8 sm:flex-none sm:py-1" onClick={() => setState({ kind: "idle" })} data-testid={`${testId}-dismiss`}>
               {words.dismiss}
             </Button>
           </div>

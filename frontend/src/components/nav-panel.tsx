@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { ChevronDown, LogOut, LockKeyhole } from "lucide-react";
+import { ChevronDown, LogOut, LockKeyhole, X } from "lucide-react";
+import { GmedWordmark } from "@/components/gmed-wordmark";
 import { navItemIcon } from "@/components/nav-item-icon";
 import { useAuth } from "@/lib/auth";
 import { formatUnknownValue, useLang, type Translations } from "@/lib/i18n";
@@ -88,12 +89,15 @@ export function NavPanel() {
   const { staffGo } = useStaffNavigate();
   const { lang, t } = useLang();
   const tr = t as unknown as Record<string, string>;
-  const { collapsed, toggle } = useNavState();
+  const { collapsed, compactViewport, close } = useNavState();
   const isPatientPortal = user?.role === "patient";
   const isLeadPortal = isLeadPortalUser(user);
   // The lead cabinet speaks DE, EN, UA and RU; its shell follows (QA 2026-10-24, A-7).
   const { lang: cabinetLang, settled: cabinetLangSettled } = useLeadCabinetLangState(user, lang);
   const shellText = isLeadPortal ? leadShellText(cabinetLang) : null;
+  const portalName = shellText?.portalName ?? t.portal_dashboard_patient_portal;
+  const navAriaLabel = shellText?.menu ?? (lang === "de" ? "Navigation" : "Навигация");
+  const closeDrawerLabel = shellText?.planDialog.close ?? t.common_close;
   // On the request page the cabinet may still take the language of the request over once it is
   // loaded: until then the side bar shows a neutral skeleton, not the portal language for a
   // moment first (QA 2026-10-25, E-13). Every other page keeps the fallback language.
@@ -151,25 +155,53 @@ export function NavPanel() {
         )
       : new Map<StaffNavSection, NavItem[]>();
   const closeOnCompactViewport = () => {
-    if (
-      !collapsed &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 1023px)").matches
-    ) {
-      toggle();
+    if (!collapsed && compactViewport) {
+      close();
     }
   };
+
+  useEffect(() => {
+    if (!compactViewport || collapsed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      close();
+      const trigger = document.querySelector<HTMLElement>('[data-testid="portal-menu-button"]');
+      trigger?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [close, collapsed, compactViewport]);
 
   return (
     <>
     <nav
+      aria-label={navAriaLabel}
+      inert={compactViewport && collapsed}
       className={cn(
-        "app-navigation relative z-40 flex shrink-0 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain bg-sidebar transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:relative lg:inset-auto lg:translate-x-0 max-lg:fixed max-lg:inset-y-12 max-lg:left-0 max-lg:w-72 max-lg:border-r max-lg:border-sidebar-border max-lg:shadow-xl",
+        "app-navigation relative z-40 flex min-h-0 shrink-0 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-sidebar transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:relative lg:inset-auto lg:translate-x-0 max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-50 max-lg:w-[min(20rem,86vw)] max-lg:border-r max-lg:border-sidebar-border max-lg:pt-[var(--safe-area-top)] max-lg:pl-[var(--safe-area-left)] max-lg:shadow-2xl",
         collapsed
           ? "w-14 items-center max-lg:pointer-events-none max-lg:-translate-x-full"
           : "w-60 max-lg:translate-x-0",
       )}
     >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-3 py-2 lg:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          <GmedWordmark className="h-5 w-auto shrink-0 text-foreground" />
+          <span className="truncate text-xs font-semibold text-foreground">
+            {isPatientPortal ? portalName : "CONSOLE"}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={close}
+          aria-label={closeDrawerLabel}
+          title={closeDrawerLabel}
+          data-testid="mobile-nav-close"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring motion-reduce:transition-none"
+        >
+          <X aria-hidden="true" className="size-5" />
+        </button>
+      </div>
       {user && (
         <div className={cn("shrink-0", collapsed ? "px-2 pt-3" : "px-3 pt-3")}>
           <UserCard
@@ -240,7 +272,7 @@ export function NavPanel() {
         )}
       </div>
 
-      <div className={cn("shrink-0 border-t border-sidebar-border", collapsed ? "py-2 px-2" : "py-3 px-3")}>
+      <div className={cn("shrink-0 border-t border-sidebar-border max-lg:pb-[max(0.75rem,var(--safe-area-bottom))]", collapsed ? "py-2 px-2" : "py-3 px-3")}>
         <button
           type="button"
           onClick={logout}
@@ -249,7 +281,7 @@ export function NavPanel() {
           aria-busy={shellPending || undefined}
           className={cn(
             "flex items-center rounded-lg text-sidebar-foreground/85 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
-            collapsed ? "justify-center size-11 mx-auto" : "gap-3 w-full px-3 py-2.5 text-sm",
+            collapsed ? "justify-center size-11 mx-auto" : "gap-3 w-full px-3 py-2.5 max-lg:min-h-11 text-sm",
           )}
         >
           <LogOut aria-hidden="true" className={cn("shrink-0", collapsed ? "size-5" : "size-[18px]")} />
@@ -406,8 +438,8 @@ function NavSkeleton({ collapsed }: { collapsed: boolean }) {
 }
 
 // Labels too long for one line of the open sidebar ("Правовая информация и защита данных",
-// "Meine Benachrichtigungen") wrap instead of being cut off; the others stay on one line.
-const WRAPPING_NAV_ITEM_IDS: ReadonlySet<string> = new Set(["trusted_persons", "legal", "notifications"]);
+// "Meine Benachrichtigungen", "Was nach der Anfrage kommt") wrap instead of being cut off.
+const WRAPPING_NAV_ITEM_IDS: ReadonlySet<string> = new Set(["trusted_persons", "legal", "notifications", "after_request"]);
 
 function NavGroup({
   items,
@@ -434,6 +466,7 @@ function NavGroup({
         const Icon = navItemIcon(item.id);
         const label = navItemLabel(item, tr, translations);
         const count = counters?.[item.id] ?? 0;
+        const wraps = WRAPPING_NAV_ITEM_IDS.has(item.id);
         if (item.locked) {
           return <button
             key={item.id}
@@ -445,11 +478,17 @@ function NavGroup({
             onClick={() => onLocked?.(item.id, label)}
             className={cn(
               "relative flex items-center rounded-lg text-left text-sm text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
-              collapsed ? "mx-auto size-10 justify-center" : "h-9 gap-3 px-3",
+              collapsed
+                ? "mx-auto size-10 justify-center"
+                : wraps
+                  ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5"
+                  : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5",
             )}
           >
             <Icon aria-hidden="true" strokeWidth={1.6} className={cn("shrink-0", collapsed ? "size-5" : "size-[18px]")} />
-            {!collapsed ? <span className="min-w-0 flex-1 truncate">{label}</span> : null}
+            {!collapsed ? (
+              <span className={cn("min-w-0 flex-1", wraps ? "whitespace-normal leading-5" : "truncate")}>{label}</span>
+            ) : null}
             <LockKeyhole aria-hidden="true" className={cn("shrink-0 text-muted-foreground", collapsed ? "absolute bottom-0.5 right-0.5 size-2.5" : "size-3.5")} />
           </button>;
         }
@@ -464,7 +503,11 @@ function NavGroup({
             className={({ isActive }: { isActive: boolean }) =>
               cn(
                 "relative flex items-center rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
-                collapsed ? "justify-center size-10 mx-auto" : WRAPPING_NAV_ITEM_IDS.has(item.id) ? "gap-3 px-3 py-2 min-h-9" : "gap-3 px-3 h-9",
+                collapsed
+                  ? "justify-center size-10 mx-auto"
+                  : wraps
+                    ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5"
+                    : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5",
                 isActive
                   ? "bg-muted text-foreground font-semibold before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r-full before:bg-[var(--brand)]"
                   : "text-sidebar-foreground/90 hover:text-sidebar-foreground hover:bg-sidebar-accent/60",

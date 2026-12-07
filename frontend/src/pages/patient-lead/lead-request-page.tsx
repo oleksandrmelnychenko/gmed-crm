@@ -1,8 +1,10 @@
 import { portalTabTone } from "@/components/ui/portal-tab-style";
 import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
 import { LeadRequestSwitcher, flushAndSwitchRequest } from "./lead-request-switcher";
+import "./lead-request-wizard.css";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
+  ArrowRight,
   Check,
   ClipboardCheck,
   ClipboardList,
@@ -12,8 +14,12 @@ import {
   Files,
   FileSignature,
   IdCard,
+  Inbox,
   ListPlus,
   LoaderCircle,
+  LockKeyhole,
+  LogOut,
+  RotateCw,
   Share2,
   ShieldPlus,
   UserRound,
@@ -419,18 +425,26 @@ export function LeadRequestPage({
   if (error) {
     return (
       <LeadCabinetFrame lang={lang} onLang={chooseLang}>
-        <Banner tone="error">{text.loadFailed}</Banner>
-        <Button type="button" variant="outline" onClick={() => void load()}>
-          {text.retry}
-        </Button>
+        <section className="mx-auto w-full max-w-xl space-y-4 rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6">
+          <Banner tone="error">{text.loadFailed}</Banner>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto min-h-11 w-full gap-2 whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5"
+            onClick={() => void load()}
+          >
+            <RotateCw aria-hidden="true" className="size-4 shrink-0" />
+            {text.retry}
+          </Button>
+        </section>
       </LeadCabinetFrame>
     );
   }
   if (!requests) {
     return (
       <LeadCabinetFrame lang={lang} onLang={chooseLang}>
-        <div role="status" className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
-          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        <div role="status" className="flex min-h-[14rem] items-center justify-center gap-2.5 rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">
+          <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
         </div>
       </LeadCabinetFrame>
     );
@@ -438,44 +452,72 @@ export function LeadRequestPage({
   if (!staffMode && linkedChild && requests.length > 0 && !requests.some((item) =>
     item.lead_id === linkedChild && item.access_kind === "guardian" && item.minor
   )) {
-    return <LeadCabinetFrame lang={lang} onLang={chooseLang}><Banner tone="warning">{text.guardianAccessEndedNeutral}</Banner></LeadCabinetFrame>;
+    return (
+      <LeadCabinetFrame lang={lang} onLang={chooseLang}>
+        <section className="mx-auto w-full max-w-xl rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6">
+          <Banner tone="warning">{text.guardianAccessEndedNeutral}</Banner>
+        </section>
+      </LeadCabinetFrame>
+    );
   }
   const request = requests.find((item) => item.lead_id === selected) ?? null;
   if (!request) {
+    const ClosedIcon = ownAccessClosed || guardianAccessEnded || requestArchived ? LockKeyhole : Inbox;
     return (
       <LeadCabinetFrame lang={lang} onLang={chooseLang}>
-        <h1 className="text-xl font-semibold">{text.title}</h1>
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid={ownAccessClosed ? "lead-request-guardian-only" : guardianAccessEnded ? "lead-request-guardian-access-ended" : requestArchived ? "lead-request-archived" : undefined}
-        >
-          {ownAccessClosed
-            ? text.guardianOnly
-            : guardianAccessEnded
-              ? guardianAccessEndedNeutral
-                ? text.guardianAccessEndedNeutral
-                : text.guardianAccessEnded
-              : requestArchived
-                ? text.requestArchived
-                : text.noRequest}
-        </p>
-        {/* The access ended: nothing to do here but to sign out (QA 2026-10-24, B-2). */}
-        {/* An account with a patient portal keeps working: the way there, no sign-out (QA 2026-10-31, B-8). */}
-        {(guardianAccessEnded || requestArchived) && !ownAccessClosed && leadMode ? (
-          <Button type="button" variant="outline" onClick={() => void logout()} data-testid="lead-request-sign-out">
-            {text.signOut}
-          </Button>
-        ) : null}
-        {/* The account has the patient portal (the request became a patient record): the way there. */}
-        {!ownAccessClosed && !leadMode && user?.role === "patient" ? (
-          <div className="space-y-3" data-testid="lead-request-patient-portal">
-            {/* Not "your request moved there": this access ended, nothing moved. */}
-            {guardianAccessEnded || requestArchived ? null : <p className="text-sm">{text.noRequestPortal}</p>}
-            <Button type="button" onClick={() => staffGo("/", { replace: true })}>
-              {text.openPatientPortal}
-            </Button>
+        <section className="mx-auto w-full max-w-xl space-y-4 rounded-xl border border-border bg-card p-5 shadow-2xs sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/50 text-muted-foreground">
+              <ClosedIcon aria-hidden="true" className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h1 className="text-lg font-semibold leading-tight text-foreground sm:text-xl">{text.title}</h1>
+              <p
+                className="text-sm leading-6 text-muted-foreground"
+                data-testid={ownAccessClosed ? "lead-request-guardian-only" : guardianAccessEnded ? "lead-request-guardian-access-ended" : requestArchived ? "lead-request-archived" : undefined}
+              >
+                {ownAccessClosed
+                  ? text.guardianOnly
+                  : guardianAccessEnded
+                    ? guardianAccessEndedNeutral
+                      ? text.guardianAccessEndedNeutral
+                      : text.guardianAccessEnded
+                    : requestArchived
+                      ? text.requestArchived
+                      : text.noRequest}
+              </p>
+            </div>
           </div>
-        ) : null}
+          {/* The access ended: nothing to do here but to sign out (QA 2026-10-24, B-2). */}
+          {/* An account with a patient portal keeps working: the way there, no sign-out (QA 2026-10-31, B-8). */}
+          {(guardianAccessEnded || requestArchived) && !ownAccessClosed && leadMode ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto min-h-11 w-full gap-2 whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5"
+              onClick={() => void logout()}
+              data-testid="lead-request-sign-out"
+            >
+              <LogOut aria-hidden="true" className="size-4 shrink-0" />
+              {text.signOut}
+            </Button>
+          ) : null}
+          {/* The account has the patient portal (the request became a patient record): the way there. */}
+          {!ownAccessClosed && !leadMode && user?.role === "patient" ? (
+            <div className="space-y-3" data-testid="lead-request-patient-portal">
+              {/* Not "your request moved there": this access ended, nothing moved. */}
+              {guardianAccessEnded || requestArchived ? null : <p className="text-sm leading-6">{text.noRequestPortal}</p>}
+              <Button
+                type="button"
+                className="h-auto min-h-11 w-full gap-2 whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5"
+                onClick={() => staffGo("/", { replace: true })}
+              >
+                {text.openPatientPortal}
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+              </Button>
+            </div>
+          ) : null}
+        </section>
       </LeadCabinetFrame>
     );
   }
@@ -566,7 +608,7 @@ function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang
     <div
       role="radiogroup"
       aria-label={leadRequestText(lang).language}
-      className="inline-flex rounded-lg border border-border bg-card p-0.5"
+      className="inline-flex max-w-full rounded-lg border border-border bg-card p-0.5"
       data-testid="lead-cabinet-language"
     >
       {LEAD_CABINET_LANGS.map((option) => (
@@ -578,7 +620,7 @@ function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-w-10 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+            "min-h-11 min-w-10 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-7 sm:py-1",
             lang === option.value
               ? "bg-muted font-semibold text-foreground ring-1 ring-inset ring-border"
               : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -1007,32 +1049,45 @@ function LeadRequestView({
     <RequestPatchContext.Provider value={patchRequest}>
       {/* `overflow-clip`, not `hidden`: a hidden box would be the scroll container of the sticky step footer. */}
       <article ref={topRef} className="patient-request-wizard flex min-w-0 flex-[1_0_auto] flex-col overflow-clip rounded-xl border border-border bg-card" data-testid="lead-request">
-        {/* The title and the deadline share one line (wrapping on a phone). */}
-        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/60 px-4 py-3 sm:px-5">
-          <h1 className="flex items-center gap-2.5 text-base font-semibold leading-tight">
-            {/* "Request for your child" only for a parent of a minor, "the child you represent" for its
-                guardian (Vormund); an adult's representative reads "Request for <name>". */}
-            <SectionHeading icon={ClipboardList}>{guardian ? guardianCabinetTitle(text, request, patientName) : text.title}</SectionHeading>
-          </h1>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {/* The server's date is the staff list's: null once the lead is out of the purge
-                (DSGVO signed, qualified). After sending it stays, worded as what happens then (R-11). */}
-            {deadline ? (
-              <div
-                className="flex max-w-full items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
-                data-testid="lead-request-deadline"
-              >
-                <Clock aria-hidden="true" className="size-4 shrink-0" />
-                <p className="font-medium">{request.submitted_at ? text.deadlineSent(deadline) : text.deadline(deadline)}</p>
+        {/* Compact mobile-first header: title + language switch share the top row, deadline & guardian CTA sit neatly below on phones. */}
+        <header className="flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4 sm:gap-y-2 sm:px-5 sm:py-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:contents">
+            <h1 className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold leading-tight sm:flex-initial">
+              {/* "Request for your child" only for a parent of a minor, "the child you represent" for its
+                  guardian (Vormund); an adult's representative reads "Request for <name>". */}
+              <SectionHeading icon={ClipboardList}>{guardian ? guardianCabinetTitle(text, request, patientName) : text.title}</SectionHeading>
+            </h1>
+            {languageSwitch ? (
+              <div className="shrink-0 sm:order-3">
+                <CabinetLanguageSwitch lang={languageSwitch.lang} onLang={languageSwitch.onLang} />
               </div>
             ) : null}
-            {onHome && !staffMode && guardian && request.minor && !request.submitted_at && (
-              <Button type="button" size="lg" onClick={() => go("person", false, { field: "first_name" })}>
-                {text.fillChildForm}
-              </Button>
-            )}
-            {languageSwitch ? <CabinetLanguageSwitch lang={languageSwitch.lang} onLang={languageSwitch.onLang} /> : null}
           </div>
+          {(deadline || (onHome && !staffMode && guardian && request.minor && !request.submitted_at)) ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:order-2 sm:ml-auto sm:justify-end">
+              {/* The server's date is the staff list's: null once the lead is out of the purge
+                  (DSGVO signed, qualified). After sending it stays, worded as what happens then (R-11). */}
+              {deadline ? (
+                <div
+                  className="flex min-w-0 max-w-full flex-1 items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs leading-snug text-amber-900 sm:flex-initial sm:leading-5 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+                  data-testid="lead-request-deadline"
+                >
+                  <Clock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 sm:size-4" />
+                  <p className="min-w-0 break-words font-medium">{request.submitted_at ? text.deadlineSent(deadline) : text.deadline(deadline)}</p>
+                </div>
+              ) : null}
+              {onHome && !staffMode && guardian && request.minor && !request.submitted_at && (
+                <Button
+                  type="button"
+                  size="lg"
+                  className="h-auto min-h-11 w-full whitespace-normal py-2 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
+                  onClick={() => go("person", false, { field: "first_name" })}
+                >
+                  {text.fillChildForm}
+                </Button>
+              )}
+            </div>
+          ) : null}
         </header>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1051,7 +1106,7 @@ function LeadRequestView({
             // A refused change of the sent request starts the step's forms anew from what GMED has.
             key={`${step}:${formEpoch}`}
             ref={stepRef}
-            className="flex min-w-0 flex-1 flex-col bg-background px-4 pt-3 sm:px-5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200 [&>section]:flex [&>section]:flex-1 [&>section]:flex-col"
+            className="flex min-w-0 flex-1 flex-col scroll-pb-28 bg-background px-2.5 pt-2.5 sm:px-5 sm:pt-3 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200 [&>section]:flex [&>section]:flex-1 [&>section]:flex-col"
             data-testid="lead-request-step"
             data-current-step={step}
           >
@@ -1147,13 +1202,42 @@ function StepNavBar({
   onSelect: (step: StepId) => void;
 }) {
   const position = steps.indexOf(current);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const progressPct = Math.round(((Math.max(position, 0) + 1) / Math.max(steps.length, 1)) * 100);
+
+  // Keep the active step pill centered in the horizontal mobile tab strip without scrolling the page vertically.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = list.querySelector<HTMLElement>(`[data-step="${current}"]`);
+    if (!active || list.scrollWidth <= list.clientWidth + 1) return;
+    const targetLeft = Math.max(0, active.offsetLeft - (list.clientWidth - active.offsetWidth) / 2);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    list.scrollTo?.({ left: targetLeft, behavior: reduced ? "auto" : "smooth" });
+  }, [current, steps.length]);
+
   return (
     <nav
       aria-label={text.stepsLabel}
-      className="min-w-0 shrink-0 border-b border-border/60 bg-card px-3 py-2.5 sm:px-4"
+      className="min-w-0 shrink-0 border-b border-border/60 bg-card px-2.5 py-2 sm:px-4 sm:py-2.5"
       data-testid="lead-request-steps"
     >
+      {/* On phones, show step progress + current step name concisely above the scrollable labeled pill strip. */}
+      <div className="mb-2 space-y-1.5 sm:hidden">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground" data-testid="lead-request-step-title">
+          <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">{text.stepOf(position + 1, steps.length)}</span>
+          <span aria-hidden="true">·</span>
+          <SectionHeading icon={STEP_ICONS[current]}>{text.steps[current]}</SectionHeading>
+        </p>
+        <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-[var(--brand,var(--primary))] transition-[width] duration-200 motion-reduce:transition-none"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
       <div
+        ref={listRef}
         role="tablist"
         aria-label={text.stepsLabel}
         className="request-step-list"
@@ -1176,11 +1260,14 @@ function StepNavBar({
               className={cn(
                 "request-step-tab relative border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 portalTabTone(selected),
+                selected
+                  ? "max-sm:border-primary/40 max-sm:bg-primary/10 max-sm:text-foreground"
+                  : "max-sm:border-border/70 max-sm:bg-background/60",
               )}
               onClick={() => onSelect(id)}
             >
               <Icon aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={1.75} />
-              <span className="min-w-0 break-words max-sm:sr-only">
+              <span className="min-w-0 sm:break-words">
                 {text.steps[id]}
               </span>
               {selected && <span className="hidden self-start pt-[5px] sm:flex"><HeadingMarker /></span>}
@@ -1193,8 +1280,7 @@ function StepNavBar({
                     aria-hidden="true"
                     data-testid="lead-request-step-badge"
                     className={cn(
-                      "inline-flex min-w-4 items-center justify-center rounded-full px-1 py-0.5 font-mono text-[10px] leading-none",
-                      "max-sm:absolute max-sm:right-0 max-sm:top-0",
+                      "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none sm:min-w-4 sm:px-1",
                       "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100",
                     )}
                   >
@@ -1209,11 +1295,6 @@ function StepNavBar({
           );
         })}
       </div>
-      {/* On a phone only the icons are visible: the current step is named below them. */}
-      <p className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground sm:hidden" data-testid="lead-request-step-title">
-        {text.stepOf(position + 1, steps.length)} ·{" "}
-        <SectionHeading icon={STEP_ICONS[current]}>{text.steps[current]}</SectionHeading>
-      </p>
     </nav>
   );
 }

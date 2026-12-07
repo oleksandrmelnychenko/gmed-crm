@@ -238,12 +238,12 @@ export function ConsentFormChoicesSection({
     : savedDisclosureAllowed(request) ? text.disclosureYes(recipients.length) : text.disclosureNo;
   const recipientsBlock = (
     <div className="space-y-1" data-testid="lead-request-consent-recipients">
-      <p className="text-sm">
+      <p className="text-sm leading-6">
         <span data-testid="disclosure-saved-status">{text.disclosureLabel}: {disclosureAnswer}</span>
         {sent ? null : <span aria-hidden="true" className="text-muted-foreground"> · </span>}
         {/* Inside the cabinet the step opens in place (the choices here are saved first), not by a page load. */}
         {sent ? null : <a
-          className="font-medium text-[var(--brand)] underline underline-offset-4"
+          className="inline-flex min-h-10 items-center py-1 font-medium text-[var(--brand)] underline underline-offset-4 sm:inline sm:min-h-0 sm:py-0"
           href={trustedPersonsPath(request.lead_id)}
           aria-label={personsText.edit}
           data-testid="lead-request-consent-recipients-edit"
@@ -264,8 +264,9 @@ export function ConsentFormChoicesSection({
     const missing = markMissing && CONSENT_FORM_CORE.includes(key) && !draft[key];
     return (
     <label key={key} className={cn(
-      "flex cursor-pointer items-start gap-3 rounded-lg bg-card py-2 text-sm transition-colors hover:bg-muted/30 focus-within:ring-2 focus-within:ring-ring",
-      missing && "px-2 ring-1 ring-destructive/60",
+      "flex min-h-11 items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-sm transition-colors hover:bg-muted/30 focus-within:ring-2 focus-within:ring-ring sm:min-h-0 sm:border-transparent sm:bg-card sm:px-0 sm:py-2",
+      !sent && "cursor-pointer",
+      missing && "border-destructive/60 px-2.5 ring-1 ring-destructive/60 sm:px-2",
     )}>
       <input
         type="checkbox"

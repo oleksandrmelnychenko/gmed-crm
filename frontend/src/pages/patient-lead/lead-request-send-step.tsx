@@ -191,13 +191,19 @@ export function SendStep({
               data-testid="lead-request-follow-up-open"
             >
               {/* One short neutral pointer (QA 2026-10-10): no title, never why. */}
-              <span className="flex items-start gap-2">
+              <span className="flex min-w-0 flex-1 items-start gap-2">
                 <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                <span>{text.followUpOpen}</span>
+                <span className="min-w-0 break-words">{text.followUpOpen}</span>
               </span>
-              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => onEdit("follow_up")}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-auto min-h-11 w-full justify-center gap-1.5 whitespace-normal py-2 text-center leading-snug sm:min-h-8 sm:w-auto sm:justify-start sm:py-1 sm:text-left"
+                onClick={() => onEdit("follow_up")}
+              >
                 {text.followUpGo}
-                <ArrowRight aria-hidden="true" className="size-3.5" />
+                <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
               </Button>
             </div>
           ) : null}
@@ -242,12 +248,12 @@ export function SendStep({
               <div key={step} data-testid={`lead-request-missing-${step}`}>
                 <button
                   type="button"
-                  className="text-xs font-semibold underline-offset-2 hover:underline"
+                  className="inline-flex min-h-10 items-center py-1 text-left text-xs font-semibold underline-offset-2 hover:underline sm:inline sm:min-h-0 sm:py-0"
                   onClick={() => onEdit(step, { field: byStep[step][0] })}
                 >
                   {text.steps[step]}
                 </button>
-                <ul className="list-disc space-y-0.5 pl-5">
+                <ul className="list-disc space-y-1 pl-5 sm:space-y-0.5">
                   {byStep[step].map((field) => (
                     <li key={field} className="break-words">
                       <MissingItemLink field={field} onClick={() => onEdit(step, { field })}>
@@ -259,8 +265,8 @@ export function SendStep({
               </div>
             ))}
             {previewMissing.length > 0 ? <div data-testid="lead-request-missing-follow_up">
-              <button type="button" className="text-xs font-semibold underline-offset-2 hover:underline" onClick={() => onEdit("follow_up", { field: `${previewMissing[0].block}:${previewMissing[0].key}` })}>{text.steps.follow_up}</button>
-              <ul className="list-disc space-y-0.5 pl-5">{previewMissing.map(({ block, key }) => <li key={`${block}:${key}`} className="break-words">
+              <button type="button" className="inline-flex min-h-10 items-center py-1 text-left text-xs font-semibold underline-offset-2 hover:underline sm:inline sm:min-h-0 sm:py-0" onClick={() => onEdit("follow_up", { field: `${previewMissing[0].block}:${previewMissing[0].key}` })}>{text.steps.follow_up}</button>
+              <ul className="list-disc space-y-1 pl-5 sm:space-y-0.5">{previewMissing.map(({ block, key }) => <li key={`${block}:${key}`} className="break-words">
                 <MissingItemLink field={`${block}:${key}`} onClick={() => onEdit("follow_up", { field: `${block}:${key}` })}>
                   {followUpFieldLabel(text, key, guardian, request.follow_up?.representatives, extraWorkSubject(request))}
                 </MissingItemLink>
@@ -270,7 +276,7 @@ export function SendStep({
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto min-h-9 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
+              className="h-auto min-h-11 w-full max-w-full justify-center gap-1.5 whitespace-normal py-2 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
               // To the first field that is still missing, in whichever step it is.
               onClick={() => {
                 if (!inquiryConsent) onEdit("person", { field: "inquiry_consent" });
@@ -280,7 +286,7 @@ export function SendStep({
                 else onEdit("person");
               }}
             >
-              <Pencil aria-hidden="true" className="size-3.5" />
+              <Pencil aria-hidden="true" className="size-3.5 shrink-0" />
               {text.editData}
             </Button>
           </div>
@@ -288,8 +294,8 @@ export function SendStep({
       </Section>
       {needsDeclaration && (sendable || declaredAt) ? (
         <Section icon={FileSignature} title={text.declarationTitle}>
-          <div ref={declarationRef} className="rounded-lg border border-border bg-muted/10 px-3 py-2" data-testid="lead-request-declaration">
-            <label className="flex items-start gap-3 text-sm">
+          <div ref={declarationRef} className="rounded-lg border border-border bg-muted/10 p-3" data-testid="lead-request-declaration">
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm has-[:disabled]:cursor-default">
               {/* Sent and unchanged: the confirmation given with that sending is shown, not asked again. */}
               <input
                 type="checkbox"
@@ -302,13 +308,13 @@ export function SendStep({
                 aria-describedby={declarationMissing ? "lead-request-declaration-reason" : undefined}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              <span className="space-y-1">
-                <span className="block leading-snug">
+              <span className="min-w-0 space-y-1">
+                <span className="block leading-relaxed sm:leading-snug">
                   {text.declarationLabel}
                   {sendable ? <RequiredMark /> : null}
                 </span>
                 {!sendable && declaredAt ? (
-                  <StatusChip tone="info" className="mt-1">
+                  <StatusChip tone="info" className="mt-1 rounded-lg whitespace-normal">
                     <CalendarDays aria-hidden="true" />
                     {text.declarationGivenAt(formatPortalTimestamp(declaredAt))}
                   </StatusChip>
@@ -340,7 +346,7 @@ export function SendStep({
             <label className="block space-y-1.5 text-xs">
               <span className="font-mono font-medium text-foreground/80">{cabinetStaffText(lang).consentNote}</span>
               <input
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-base md:text-sm"
                 maxLength={STAFF_CONSENT_NOTE_MAX}
                 value={sendNote}
                 disabled={busy}
@@ -366,20 +372,37 @@ export function SendStep({
       >
         {request.submitted_at ? (
           // Sent already: documents can still be added; the form itself is read-only.
-          <Button type="button" variant="outline" className="h-9 gap-1.5" onClick={() => onEdit("documents")} data-testid="lead-request-go-add-documents">
-            <Upload aria-hidden="true" className="size-3.5" />
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto min-h-11 w-full justify-center gap-1.5 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
+            onClick={() => onEdit("documents")}
+            data-testid="lead-request-go-add-documents"
+          >
+            <Upload aria-hidden="true" className="size-3.5 shrink-0" />
             {text.addDocumentsAfterSend}
           </Button>
         ) : (
-          <Button type="button" variant="outline" className="h-9" onClick={() => onEdit(request.service_preferences ? "services" : "documents")}>
-            <ArrowLeft aria-hidden="true" className="size-3.5" />
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto min-h-11 flex-1 whitespace-normal py-2.5 sm:min-h-9 sm:flex-none sm:py-1.5"
+            onClick={() => onEdit(request.service_preferences ? "services" : "documents")}
+          >
+            <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
             {text.back}
           </Button>
         )}
         {/* Staff stay signed in: «finish and sign out» is the client's. */}
         {sent && !staffMode ? (
-          <Button type="button" className="h-9 gap-2" disabled={signingOut} onClick={() => void finish()} data-testid="lead-request-finish">
-            {signingOut ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <LogOut aria-hidden="true" className="size-3.5" />}
+          <Button
+            type="button"
+            className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:py-1.5"
+            disabled={signingOut}
+            onClick={() => void finish()}
+            data-testid="lead-request-finish"
+          >
+            {signingOut ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <LogOut aria-hidden="true" className="size-3.5 shrink-0" />}
             {text.finishAndSignOut}
           </Button>
         ) : null}
@@ -387,20 +410,20 @@ export function SendStep({
           // The same primary action as the client's own send, at the same place.
           <Button
             type="button"
-            className="h-9 gap-2"
+            className="h-auto min-h-11 flex-1 justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:flex-none sm:py-1.5"
             // Without the confirmation the button stays pressable and leads to the box (QA 2026-11-10, A-3).
             disabled={!ready || busy || !sendHow}
             aria-describedby={declarationMissing ? "lead-request-declaration-reason" : undefined}
             onClick={() => { if (sendHow) void send({ how: sendHow, note: sendNote }); }}
             data-testid="lead-request-submit-record-save"
           >
-            {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Send aria-hidden="true" className="size-3.5" />}
+            {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Send aria-hidden="true" className="size-3.5 shrink-0" />}
             {busy ? text.sending : cabinetStaffText(lang).sendForClient}
           </Button>
         ) : sendable ? (
           <Button
             type="button"
-            className="h-9 gap-2"
+            className="h-auto min-h-11 flex-1 justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:flex-none sm:py-1.5"
             // Without the confirmation nothing is sent: pressed, the button leads to the box and names
             // the reason next to it, as «Next» does on a step (QA 2026-11-10, A-3).
             disabled={!ready || busy}
@@ -408,7 +431,7 @@ export function SendStep({
             onClick={() => void send()}
             data-testid="lead-request-submit"
           >
-            {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Send aria-hidden="true" className="size-3.5" />}
+            {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Send aria-hidden="true" className="size-3.5 shrink-0" />}
             {busy ? text.sending : text.sendButton}
           </Button>
         ) : null}
@@ -492,11 +515,11 @@ export function SummaryRows({ rows }: { rows: SummaryRow[] }) {
     );
   }
   return (
-    <dl className="mt-2 space-y-1.5 text-sm">
+    <dl className="mt-2 divide-y divide-border/40 text-sm sm:divide-y-0 sm:space-y-1.5">
       {rows.map((row, index) => (
-        // Stacked on a phone, label beside value from the tablet width on. A label
+        // Stacked on a phone with crisp row dividers, label beside value from the tablet width on. A label
         // can repeat (several trusted persons), so the position keys the row.
-        <div key={`${row.label}-${index}`} className="sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-3">
+        <div key={`${row.label}-${index}`} className="py-1.5 first:pt-0 last:pb-0 sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-3 sm:py-0">
           <dt className="font-mono text-xs leading-5 text-foreground/75">{row.label}</dt>
           <dd className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{row.value}</dd>
         </div>

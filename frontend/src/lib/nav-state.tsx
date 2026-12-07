@@ -1,18 +1,33 @@
-import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
 
 interface NavStateValue {
   collapsed: boolean;
+  compactViewport: boolean;
   toggle: () => void;
+  close: () => void;
 }
 
 const NavStateContext = createContext<NavStateValue | null>(null);
 
 const COMPACT_NAV_QUERY = "(max-width: 1023px)";
 
-function readInitialCollapsedState() {
+function matchesCompactViewport() {
   if (typeof window === "undefined") return false;
-  if (window.matchMedia?.(COMPACT_NAV_QUERY).matches) return true;
-  return localStorage.getItem("gmed_nav_collapsed") === "true";
+  return Boolean(window.matchMedia?.(COMPACT_NAV_QUERY).matches);
+}
+
+function readDesktopCollapsedPreference() {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem("gmed_nav_collapsed") === "true";
+  } catch {
+    return false;
+  }
+}
+
+function readInitialCollapsedState() {
+  if (matchesCompactViewport()) return true;
+  return readDesktopCollapsedPreference();
 }
 
 export function useNavState() {
@@ -22,28 +37,45 @@ export function useNavState() {
 }
 
 export function NavStateProvider({ children }: { children: ReactNode }) {
+  const [compactViewport, setCompactViewport] = useState(matchesCompactViewport);
   const [collapsed, setCollapsed] = useState(readInitialCollapsedState);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia?.(COMPACT_NAV_QUERY);
     if (!mediaQuery) return;
 
-    const collapseForCompactViewport = () => {
-      if (mediaQuery.matches) setCollapsed(true);
+    const syncViewportState = () => {
+      const compact = mediaQuery.matches;
+      setCompactViewport(compact);
+      setCollapsed(compact ? true : readDesktopCollapsedPreference());
     };
-    collapseForCompactViewport();
-    mediaQuery.addEventListener("change", collapseForCompactViewport);
-    return () => mediaQuery.removeEventListener("change", collapseForCompactViewport);
+    syncViewportState();
+    mediaQuery.addEventListener("change", syncViewportState);
+    return () => mediaQuery.removeEventListener("change", syncViewportState);
   }, []);
 
-  const toggle = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    localStorage.setItem("gmed_nav_collapsed", String(next));
-  };
+  const toggle = useCallback(() => {
+    setCollapsed((current) => {
+      const next = !current;
+      // Only persist the desktop sidebar rail state; opening/closing the mobile
+      // slide-over drawer must not overwrite the desktop preference.
+      if (!matchesCompactViewport()) {
+        try {
+          localStorage.setItem("gmed_nav_collapsed", String(next));
+        } catch {
+          // Ignore private-mode storage restrictions.
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const close = useCallback(() => {
+    setCollapsed(true);
+  }, []);
 
   return (
-    <NavStateContext.Provider value={{ collapsed, toggle }}>
+    <NavStateContext.Provider value={{ collapsed, compactViewport, toggle, close }}>
       {children}
     </NavStateContext.Provider>
   );

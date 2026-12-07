@@ -80,7 +80,7 @@ export function PrivacyStep({
         {text.privacyNotice(questionnaire.patient_name, questionnaire.payer_type !== "person").map((paragraph) => (
           <p key={paragraph}>{paragraph}</p>
         ))}
-        <a href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer" className="inline-block text-sm text-[var(--brand)] underline">
+        <a href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center text-sm text-[var(--brand)] underline sm:min-h-0">
           {text.privacyLink}
         </a>
       </div>
@@ -89,9 +89,9 @@ export function PrivacyStep({
         <p id="payer-link-contact-label" className={tokens.text.label}>
           {text.contactQuestion}
         </p>
-        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 sm:gap-x-5 sm:gap-y-2">
           {CONTACT_CHANNELS.map((channel) => (
-            <label key={channel} className="inline-flex items-center gap-2 text-sm">
+            <label key={channel} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0">
               <input
                 type="checkbox"
                 aria-label={text.contactChannels[channel]}
@@ -112,7 +112,7 @@ export function PrivacyStep({
       </div>
 
       <div className="rounded-lg border border-border bg-muted/10 px-3 py-3" data-testid="payer-link-privacy-ack">
-        <label className="flex items-start gap-3 text-sm">
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm sm:min-h-0">
           <input
             type="checkbox"
             aria-label={text.privacyAck}

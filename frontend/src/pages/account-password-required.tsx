@@ -70,23 +70,25 @@ export function AccountPasswordRequiredPage() {
   };
 
   return (
-    <div className="flex min-h-dvh items-start justify-center bg-background px-4 py-10 sm:items-center">
-      <div className="w-full max-w-2xl space-y-6 rounded-2xl border border-border bg-card p-6 shadow-sm" data-testid="password-required-page">
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold text-foreground">{l("account_password_required_title")}</h1>
-          <p className="text-sm leading-6 text-muted-foreground" data-testid="password-required-reason">
-            {l(passwordRequiredBodyKey(user.password_change_reason, user.role === "patient"))}
-          </p>
-          <p className="text-xs text-muted-foreground">{user.email}</p>
-        </div>
-        <ChangePasswordForm
-          onChanged={onChanged}
-          currentLabelKey={passwordRequiredCurrentLabelKey(user.password_change_reason)}
-        />
-        <div className="border-t border-border pt-4">
-          <Button type="button" variant="ghost" className="h-9 rounded-lg" onClick={() => void logout()}>
-            {t.nav_logout}
-          </Button>
+    <div className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
+      <div className="flex min-h-full items-start justify-center px-4 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(2rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] sm:items-center sm:py-10">
+        <div className="w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-card p-4 shadow-sm sm:space-y-6 sm:p-6" data-testid="password-required-page">
+          <div className="space-y-1">
+            <h1 className="text-lg font-semibold text-foreground">{l("account_password_required_title")}</h1>
+            <p className="text-sm leading-6 text-muted-foreground" data-testid="password-required-reason">
+              {l(passwordRequiredBodyKey(user.password_change_reason, user.role === "patient"))}
+            </p>
+            <p className="break-all text-xs text-muted-foreground">{user.email}</p>
+          </div>
+          <ChangePasswordForm
+            onChanged={onChanged}
+            currentLabelKey={passwordRequiredCurrentLabelKey(user.password_change_reason)}
+          />
+          <div className="border-t border-border pt-4">
+            <Button type="button" variant="ghost" className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto" onClick={() => void logout()}>
+              {t.nav_logout}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

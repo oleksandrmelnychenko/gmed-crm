@@ -30,6 +30,28 @@ export function PdfPagesPreview({
   const hostRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [containerWidth, setContainerWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let timer: number | undefined;
+    const measure = () => {
+      const next = Math.max(1, Math.floor(host.clientWidth - 16));
+      setContainerWidth((current) => (Math.abs(current - next) >= 16 || current === 0 ? next : current));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 120);
+    });
+    observer.observe(host);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,23 +77,24 @@ export function PdfPagesPreview({
         iccUrl: `${resources}iccs/`,
       });
       const pdf = await loadingTask.promise;
-      const width = Math.max(1, Math.floor((hostRef.current?.clientWidth ?? 600) - 24));
+      const width = containerWidth || Math.max(1, Math.floor((hostRef.current?.clientWidth ?? 600) - 16));
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         if (cancelled) return;
         const natural = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: width / natural.width });
-        // Limit the backing store on large pages and high-DPI displays.
+        // Cap DPR (<= 2) and pixel area to prevent iOS Safari canvas memory crashes.
         const ratio = Math.min(
           window.devicePixelRatio || 1,
           2,
-          Math.sqrt(16_000_000 / (viewport.width * viewport.height)),
+          Math.sqrt(12_000_000 / Math.max(1, viewport.width * viewport.height)),
         );
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
         canvas.height = Math.max(1, Math.floor(viewport.height * ratio));
         canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
+        canvas.style.maxWidth = "100%";
+        canvas.style.height = "auto";
         canvas.className = "block bg-white shadow-sm";
         canvas.setAttribute("role", "img");
         canvas.setAttribute("aria-label", `${pageLabel} ${pageNumber}`);
@@ -92,7 +115,7 @@ export function PdfPagesPreview({
       tasks.forEach((task) => task.cancel());
       if (loadingTask) void loadingTask.destroy();
     };
-  }, [data, pageLabel]);
+  }, [containerWidth, data, pageLabel]);
 
   useEffect(() => {
     if (!page || state !== "ready") return;

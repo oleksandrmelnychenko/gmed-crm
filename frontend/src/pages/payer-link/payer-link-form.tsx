@@ -798,7 +798,7 @@ function DraftForm({
               <li key={label} className="break-words">
                 <button
                   type="button"
-                  className="text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex min-h-9 items-center py-1 text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:py-0"
                   data-testid="payer-link-missing-item"
                   onClick={() => revealPayerField(key)}
                 >
@@ -814,16 +814,16 @@ function DraftForm({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
         {previous ? (
-          <Button type="button" variant="outline" className="h-9 gap-1.5" onClick={() => goTo(previous)}>
+          <Button type="button" variant="outline" className="min-h-11 flex-1 gap-1.5 sm:h-9 sm:min-h-0 sm:flex-none" onClick={() => goTo(previous)}>
             <ArrowLeft aria-hidden="true" className="size-4" />
             {text.back}
           </Button>
         ) : (
-          <span />
+          <span className="hidden sm:block" />
         )}
         {following ? (
           // Before the privacy notice is confirmed "next" says so when pressed, not beforehand.
-          <Button type="button" className="h-9 gap-1.5" onClick={() => void next()} data-testid="payer-link-next">
+          <Button type="button" className="min-h-11 flex-1 gap-1.5 sm:h-9 sm:min-h-0 sm:flex-none" onClick={() => void next()} data-testid="payer-link-next">
             {text.next}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>

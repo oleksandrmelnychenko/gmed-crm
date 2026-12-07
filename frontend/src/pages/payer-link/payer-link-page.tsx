@@ -384,7 +384,7 @@ export function PayerLinkPage() {
     <ComboboxTextContext.Provider value={comboboxTextFor(lang)}>
       {destination && location.pathname !== destination ? <Navigate to={destination} replace /> : null}
       <div lang={lang} className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground" data-testid="payer-link-page">
-        <header className="shrink-0 border-b border-border bg-card">
+        <header className="shrink-0 border-b border-border bg-card pt-[var(--safe-area-top,env(safe-area-inset-top))]">
           <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
             <span className="inline-flex shrink-0 items-center">
               <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
@@ -393,8 +393,8 @@ export function PayerLinkPage() {
             <LanguageSwitch lang={lang} label={text.language} onChange={chooseLang} />
           </div>
         </header>
-        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className={cn("mx-auto w-full px-4 py-6 pb-16", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
+        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+          <div className={cn("mx-auto w-full px-4 py-5 pb-[max(4rem,calc(1.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom))))] sm:py-6", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
             {/* Another link opened in this tab starts every step afresh. */}
             <div key={generation} className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">
               {body}
@@ -418,7 +418,7 @@ function LanguageSwitch({ lang, label, onChange }: { lang: LeadCabinetLang; labe
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-w-9 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+            "min-h-10 min-w-10 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:min-h-8 sm:min-w-9 sm:px-2",
             lang === option.value ? "bg-[var(--brand)] text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
           )}
           onClick={() => onChange(option.value)}

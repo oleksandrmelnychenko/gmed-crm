@@ -86,7 +86,7 @@ export function GoToSectionButton({
       type="button"
       variant="outline"
       size="sm"
-      className="mt-2 h-auto min-h-9 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
+      className="mt-2 h-auto min-h-11 w-full max-w-full justify-center gap-1.5 whitespace-normal py-2 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
       data-testid={testId}
       data-target-step={step}
       data-target-anchor={anchor}
@@ -349,14 +349,14 @@ export function CabinetSection({
   compact?: boolean;
 }) {
   return (
-    <section data-cabinet-section className={cn("min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card", className)}>
-      <div data-cabinet-section-header className={cn("flex flex-wrap items-center justify-between gap-2", compact ? "px-3 pt-3" : "px-4 pt-4")}>
+    <section data-cabinet-section className={cn("min-w-0 overflow-x-clip rounded-xl border border-border/60 bg-card", className)}>
+      <div data-cabinet-section-header className={cn("flex flex-wrap items-center justify-between gap-2", compact ? "px-2.5 pt-2.5 sm:px-3 sm:pt-3" : "px-2.5 pt-2.5 sm:px-4 sm:pt-4")}>
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{title}</SectionHeading></h3>
         </div>
         {accessory ? <div className="min-w-0 max-w-full">{accessory}</div> : null}
       </div>
-      <div data-cabinet-section-body className={cn("space-y-3", compact ? "p-3" : "p-4")}>{children}</div>
+      <div data-cabinet-section-body className={cn("space-y-3", compact ? "p-2.5 sm:p-3" : "p-2.5 sm:p-4")}>{children}</div>
     </section>
   );
 }
@@ -412,10 +412,10 @@ export function StepFooter({
 }) {
   return (
     // The step's flex gap separates content from the sticky bar without a scrolling colour strip.
-    <div className="sticky bottom-0 z-10 -mx-4 mt-auto shrink-0 bg-card sm:-mx-5">
-      <div className="border-t border-border/60 bg-card px-4 py-2.5 sm:px-5">
+    <div className="sticky bottom-0 z-10 -mx-2.5 mt-auto shrink-0 bg-card sm:-mx-5">
+      <div className="border-t border-border/60 bg-card px-2.5 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5 sm:py-2.5">
         {status ? (
-          <div className="mb-1.5 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground sm:mb-1.5 sm:justify-end sm:text-[11px]">
             {status}
           </div>
         ) : null}
@@ -655,8 +655,8 @@ export function ConsentCheckbox({
   }
 
   return (
-    <div data-testid={testId}>
-      <label className="flex items-start gap-2.5 text-sm">
+    <div data-testid={testId} className="space-y-1.5">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm transition-colors hover:bg-muted/35 has-[:disabled]:cursor-default has-[:disabled]:hover:bg-muted/20 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent">
         <input
           type="checkbox"
           aria-label={label}
@@ -676,22 +676,26 @@ export function ConsentCheckbox({
             void toggle(event.target.checked);
           }}
         />
-        <span className={cn("min-w-0", privacyLink ? "space-y-1.5" : "flex flex-wrap items-center gap-x-3 gap-y-1")}>
-          <span className={cn("leading-snug", privacyLink && "block")}>{label}</span>
-          {privacyLink || (given && consent?.given_at) ? (
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {privacyLink ? (
-                <a href={`/legal?notice=form&lang=${lang}#privacy`} target="_blank" rel="noreferrer" className="text-xs text-[var(--brand)] underline underline-offset-2">
-                  {text.privacyLink}
-                </a>
-              ) : null}
-              {given && consent?.given_at ? (
-                <ConsentGivenChip>{text.consentGivenAt(formatPortalTimestamp(consent.given_at))}</ConsentGivenChip>
-              ) : null}
-            </span>
-          ) : null}
-        </span>
+        <span className="min-w-0 leading-relaxed sm:leading-snug">{label}</span>
       </label>
+      {/* Keep privacy link & receipt outside `<label>` so tapping the link on mobile never toggles consent. */}
+      {privacyLink || (given && consent?.given_at) ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-1 sm:pl-7">
+          {privacyLink ? (
+            <a
+              href={`/legal?notice=form&lang=${lang}#privacy`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-10 items-center py-1 text-xs font-medium text-[var(--brand)] underline underline-offset-4 sm:min-h-0 sm:py-0"
+            >
+              {text.privacyLink}
+            </a>
+          ) : null}
+          {given && consent?.given_at ? (
+            <ConsentGivenChip>{text.consentGivenAt(formatPortalTimestamp(consent.given_at))}</ConsentGivenChip>
+          ) : null}
+        </div>
+      ) : null}
       {staffMode && recordOpen && !given ? (
         <StaffConsentRecordFields lang={lang} testId={testId} busy={busy}
           onRecord={(recorded) => void toggle(true, recorded)} onCancel={() => setRecordOpen(false)} />
@@ -705,10 +709,16 @@ export function ConsentCheckbox({
       {/* The consent to process health data is withdrawn here also after the send, as its text
           promises (owner 2026-11-10): an action of its own, with what follows said first. */}
       {Boolean(request.submitted_at) && given && !staffMode && withdrawAfterSend ? (
-        <div className="mt-2 space-y-1.5" data-testid={`${testId}-withdraw`}>
+        <div className="mt-2 space-y-2" data-testid={`${testId}-withdraw`}>
           <p className="text-xs leading-5 text-muted-foreground">{text.healthConsentWithdrawHint}</p>
-          <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal py-1.5 text-left text-destructive hover:bg-destructive/10 hover:text-destructive"
-            disabled={busy} onClick={() => void toggle(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto min-h-11 w-full whitespace-normal py-2 text-center leading-snug text-destructive hover:bg-destructive/10 hover:text-destructive sm:min-h-8 sm:w-auto sm:py-1.5 sm:text-left"
+            disabled={busy}
+            onClick={() => void toggle(false)}
+          >
             {text.healthConsentWithdraw}
           </Button>
         </div>
@@ -753,11 +763,11 @@ export function MissingList({
   });
   return (
     <div
-      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
       data-testid={testId}
     >
       <p className="font-medium">{title}</p>
-      <ul className="mt-1 list-outside list-disc space-y-0.5 pl-5 text-[13px] leading-5">
+      <ul className="mt-1.5 list-outside list-disc space-y-1 pl-5 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
         {items.map(({ label, field }) => (
           <li key={label} className="break-words">
             {goTo && step && field ? (
@@ -792,7 +802,7 @@ export function MissingItemLink({
     <button
       type="button"
       // `align-top`: a wrapped item keeps the list bullet beside its first line.
-      className="text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex min-h-10 items-center py-1 text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline sm:min-h-0 sm:py-0"
       data-testid="lead-request-missing-item"
       data-field={field}
       onClick={onClick}
@@ -895,14 +905,14 @@ export function FileUploadField({
         }}
       />
       <div className="flex flex-wrap items-center gap-2">
-        {consentReady ? <StatusChip tone="warning">{hint}</StatusChip> : null}
+        {consentReady ? <StatusChip tone="warning" className="rounded-lg whitespace-normal py-1 text-left">{hint}</StatusChip> : null}
         <Button
           type="button"
-          className="cabinet-upload-action h-auto min-h-8 w-full gap-2 whitespace-normal py-1.5 text-left sm:w-auto"
+          className="cabinet-upload-action h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
           disabled={!consentReady || uploading}
           onClick={() => fileInput.current?.click()}
         >
-          {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+          {uploading ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Upload aria-hidden="true" className="size-4 shrink-0" />}
           {uploading ? text.uploading : buttonLabel}
         </Button>
       </div>
@@ -939,13 +949,13 @@ export function SentLockHint({ text, className }: { text: LeadRequestText; class
       tone="success"
       role="note"
       className={cn(
-        "items-start gap-2 px-3 py-1.5",
+        "items-start gap-2 rounded-lg whitespace-normal px-3 py-2 text-left leading-5",
         className,
       )}
       data-testid="lead-request-sent-locked"
     >
       <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span>{text.sentLockedHint}</span>
+      <span className="min-w-0 break-words">{text.sentLockedHint}</span>
     </StatusChip>
   );
 }
@@ -977,7 +987,7 @@ export function IdentityDocumentStatusChip({
   if (documents.length > 0) {
     const reused = documents.every(isReusedIdentityDocument);
     return (
-      <StatusChip tone="success" data-testid={testId} data-identity-status={reused ? "reused" : "uploaded"}>
+      <StatusChip tone="success" className="max-w-full whitespace-normal text-left" data-testid={testId} data-identity-status={reused ? "reused" : "uploaded"}>
         <Check aria-hidden="true" className="size-3 shrink-0" />
         {reused ? text.identityDocumentReusedBadge : text.identityDocumentUploadedBadge}
       </StatusChip>
@@ -986,13 +996,13 @@ export function IdentityDocumentStatusChip({
   if (refusedCount > 0) return null;
   if (required) {
     return (
-      <StatusChip tone="warning" data-testid={testId} data-identity-status="required">
+      <StatusChip tone="warning" className="max-w-full whitespace-normal text-left" data-testid={testId} data-identity-status="required">
         {text.identityDocumentRequiredBadge}
       </StatusChip>
     );
   }
   return (
-    <StatusChip tone="neutral" data-testid={testId} data-identity-status="optional">
+    <StatusChip tone="neutral" className="max-w-full whitespace-normal text-left" data-testid={testId} data-identity-status="optional">
       {text.identityDocumentOptionalBadge}
     </StatusChip>
   );
@@ -1012,10 +1022,10 @@ export function IdentityDocumentReusedNotice({
     <p
       role="status"
       data-testid={testId}
-      className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200"
+      className="flex min-w-0 items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200"
     >
       <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-      <span>{own ? text.identityDocumentReusedHint : text.identityDocumentReusedOtherHint}</span>
+      <span className="min-w-0 break-words">{own ? text.identityDocumentReusedHint : text.identityDocumentReusedOtherHint}</span>
     </p>
   );
 }
@@ -1045,7 +1055,7 @@ export function UploadedFileList({
               <FileText aria-hidden="true" className="size-4 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate line-through">{document.file_name ?? "—"}</span>
-                <span className="mt-0.5 inline-flex w-fit items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+                <span className="mt-0.5 inline-flex w-fit max-w-full items-center rounded-lg border border-red-200 bg-red-50 px-2 py-0.5 text-left text-[11px] font-medium whitespace-normal text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
                   {[document.uploaded_at ? formatPortalTimestamp(document.uploaded_at) : null, text.documentRefused].filter(Boolean).join(" · ")}
                 </span>
                 <span
@@ -1068,28 +1078,30 @@ export function UploadedFileList({
     <ul className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card" data-testid={testId}>
       {documents.length === 0 ? null : (
         documents.map((document) => (
-          <li key={document.id} className="flex items-center gap-2.5 px-3 py-2 text-sm">
-            <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="min-w-0 break-words leading-5 [overflow-wrap:anywhere]">{document.file_name ?? "—"}</span>
-              <span className="flex flex-wrap items-center gap-1.5">
-                <PortalDateChip timestamp={document.uploaded_at} />
-                {document.added_after_submit ? <StatusChip tone="warning">{text.addedAfterSend}</StatusChip> : null}
-                {document.reviewed ? <StatusChip tone="success"><Check aria-hidden="true" />{text.documentTakenOver}</StatusChip> : null}
-                {document.from_other_request ? <StatusChip tone="info">{text.documentFromOtherRequest}</StatusChip> : null}
-                {document.from_patient_record ? <StatusChip tone="info">{text.documentFromPatientRecord}</StatusChip> : null}
-                {document.from_earlier_request ? <StatusChip tone="neutral">{text.documentFromEarlierRequest}</StatusChip> : null}
+          <li key={document.id} className="flex flex-col gap-2 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-2.5 sm:py-2">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+              <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0" />
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="min-w-0 break-words leading-5 [overflow-wrap:anywhere]">{document.file_name ?? "—"}</span>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <PortalDateChip timestamp={document.uploaded_at} />
+                  {document.added_after_submit ? <StatusChip tone="warning">{text.addedAfterSend}</StatusChip> : null}
+                  {document.reviewed ? <StatusChip tone="success"><Check aria-hidden="true" />{text.documentTakenOver}</StatusChip> : null}
+                  {document.from_other_request ? <StatusChip tone="info">{text.documentFromOtherRequest}</StatusChip> : null}
+                  {document.from_patient_record ? <StatusChip tone="info">{text.documentFromPatientRecord}</StatusChip> : null}
+                  {document.from_earlier_request ? <StatusChip tone="neutral">{text.documentFromEarlierRequest}</StatusChip> : null}
+                </span>
               </span>
-            </span>
+            </div>
             {document.can_delete ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-8 shrink-0 gap-1 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="h-auto min-h-10 w-full shrink-0 justify-center gap-1.5 rounded-lg border border-destructive/20 bg-destructive/5 py-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-8 sm:min-h-0 sm:w-auto sm:border-transparent sm:bg-transparent sm:py-0"
                 onClick={() => onRemove(document.id)}
               >
-                <Trash2 aria-hidden="true" className="size-3.5" />
+                <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
                 {text.removeDocument}
               </Button>
             ) : null}

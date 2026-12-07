@@ -115,6 +115,7 @@ export function FilePicker({
         data-slot="file-picker-button"
         className={cn(
           buttonVariants({ variant: "outline", size: "default" }),
+          "max-sm:h-auto max-sm:min-h-11 max-sm:px-3.5 max-sm:py-2 max-sm:whitespace-normal max-sm:text-left",
           "peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50",
           "peer-disabled:pointer-events-none peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
           buttonClassName,
@@ -128,7 +129,7 @@ export function FilePicker({
           data-slot="file-picker-selection"
           aria-live="polite"
           className={cn(
-            "min-w-0 flex-1 truncate text-sm",
+            "min-w-0 flex-1 break-words text-sm sm:truncate",
             shown.length ? "text-foreground" : "text-muted-foreground",
           )}
         >

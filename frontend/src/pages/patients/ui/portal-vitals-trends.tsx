@@ -86,7 +86,7 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
 
   return (
     <Section icon={Activity} title={de ? "Verlauf der Messwerte" : "Динамика показателей"} data-testid="portal-vitals-trends">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4">
         {charts.map(({ metric, data }) => {
           const last = data[data.length - 1];
           const latest = metric.series
@@ -100,11 +100,11 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
                 <span className="text-xs font-medium text-muted-foreground">{metric.title}</span>
                 <span className="text-xs text-muted-foreground">{last.date}</span>
               </figcaption>
-              <p className="mt-0.5 text-lg font-semibold tracking-normal text-foreground [font-variant-numeric:normal] [word-spacing:normal]">
+              <p className="mt-0.5 text-base font-semibold tracking-normal text-foreground [font-variant-numeric:normal] [word-spacing:normal] sm:text-lg">
                 {latest}{metric.unit ? <span className="ml-1 text-xs font-normal text-muted-foreground">{metric.unit}</span> : null}
               </p>
               {data.length > 1 ? (
-                <div className="mt-1 h-28">
+                <div className="mt-1 h-24 sm:h-28">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>
                       <CartesianGrid stroke="var(--border)" strokeOpacity={0.5} vertical={false} />

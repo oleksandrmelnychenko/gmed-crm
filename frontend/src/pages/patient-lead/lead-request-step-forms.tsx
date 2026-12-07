@@ -261,16 +261,16 @@ export function StepFrame({
       {showMissing ? <MissingList title={text.stepMissingTitle} labels={labels} fields={fields} step={step} testId="lead-request-step-missing" /> : null}
       {invalid.length > 0 && !locked ? (
         <div
-          className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+          className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm text-destructive"
           data-testid="lead-request-step-invalid"
         >
           <p className="font-medium">{text.stepInvalidTitle}</p>
-          <ul className="mt-1 list-outside list-disc space-y-0.5 pl-5 text-[13px] leading-5">
+          <ul className="mt-1.5 list-outside list-disc space-y-1 pl-5 text-sm leading-5 sm:mt-1 sm:space-y-0.5 sm:text-[13px]">
             {invalid.map(({ label, element }) => (
               <li key={label} className="break-words">
                 <button
                   type="button"
-                  className="text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex min-h-10 items-center py-1 text-left align-top underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline sm:min-h-0 sm:py-0"
                   onClick={() => { if (element.isConnected) revealCabinetTarget({ element, field: true }); }}
                 >
                   {label}
@@ -298,14 +298,24 @@ export function StepFrame({
       <StepFooter
         status={shownSaveState ? <SaveIndicator state={shownSaveState} text={text} /> : undefined}
       >
-        <Button type="button" variant="outline" className="h-9" disabled={!nav.onBack} onClick={() => nav.onBack?.()}>
-          <ArrowLeft aria-hidden="true" className="size-3.5" />
+        <Button
+          type="button"
+          variant="outline"
+          className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5"
+          disabled={!nav.onBack}
+          onClick={() => nav.onBack?.()}
+        >
+          <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
           {text.back}
         </Button>
         {nav.onNext ? (
-          <Button type="button" className="h-9" onClick={next}>
+          <Button
+            type="button"
+            className="h-auto min-h-11 flex-1 whitespace-normal py-2 sm:min-h-9 sm:flex-none sm:py-1.5"
+            onClick={next}
+          >
             {text.next}
-            <ArrowRight aria-hidden="true" className="size-3.5" />
+            <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
           </Button>
         ) : null}
       </StepFooter>
@@ -483,6 +493,7 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
             <Button
               type="button"
               size="xs"
+              className="h-auto min-h-10 whitespace-normal px-3 py-1.5 sm:h-6 sm:min-h-0 sm:px-2 sm:py-0.5"
               data-testid={`lead-request-${field}-latin-apply`}
               onClick={() => set(field, suggestion)}
             >
@@ -505,7 +516,7 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
   const consentSection = (
     <>
       {/* The consent the request and the upload of the identity document need, at the end of the step (owner 2026-10-29). */}
-      <Section icon={ShieldCheck} title={text.sectionConsent} className="[&>div:first-child]:px-3 [&>div:first-child]:pt-3 [&>div:last-child]:p-3">
+      <Section icon={ShieldCheck} title={text.sectionConsent} compact>
         <ConsentCheckbox
           request={request}
           purpose={INQUIRY_CONSENT}
@@ -620,7 +631,7 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
               onChange={(event) => set("date_of_birth", event.target.value)}
             />)}
             {dobLocked ? (
-              <StatusChip id="lead-request-date_of_birth-locked" data-testid="lead-request-date_of_birth-locked" role="status" tone="warning" className="mt-2 flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
+              <StatusChip id="lead-request-date_of_birth-locked" data-testid="lead-request-date_of_birth-locked" role="status" tone="warning" className="mt-2 flex items-start rounded-lg whitespace-normal px-2.5 py-1.5 text-left"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span className="min-w-0 break-words">
                 {text.dobStaffOnly}
               </span></StatusChip>
             ) : null}
@@ -1401,7 +1412,7 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
   const sent = Boolean(request.submitted_at);
   const consentSection = (
     <Section icon={HeartPulse} title={text.healthConsentTitle}>
-      <p className="whitespace-pre-line border-l-2 border-border pl-3 text-sm leading-6 text-foreground">
+      <p className="whitespace-pre-line break-words border-l-2 border-border pl-3 text-sm leading-relaxed text-foreground">
         <HealthConsentText text={consentText(request, HEALTH_CONSENT, lang)} lang={lang} />
       </p>
       <AgencyContactLine contact={agencyContact} label={text.healthConsentContact} />
@@ -1451,12 +1462,12 @@ export function DocumentsStep({ request, text, lang, enqueue, onChange, missing,
           <p className="min-w-0 flex-1 basis-64 text-xs leading-5 text-muted-foreground">{text.documentsIntro}</p>
           <Button
             type="button"
-            className="cabinet-upload-action h-auto min-h-9 max-w-full gap-1.5 whitespace-normal py-1.5 text-left"
+            className="cabinet-upload-action h-auto min-h-11 w-full max-w-full justify-center gap-1.5 whitespace-normal py-2.5 text-center leading-snug sm:min-h-9 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
             disabled={!consentReady || uploading || full}
             onClick={() => fileInput.current?.click()}
             data-testid={sent ? "lead-request-add-documents" : undefined}
           >
-            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
+            {uploading ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <Upload aria-hidden="true" className="size-4 shrink-0" />}
             {uploading ? text.uploading : sent ? text.addDocumentsAfterSend : text.uploadButton}
           </Button>
         </div>

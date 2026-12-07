@@ -336,12 +336,12 @@ function EmptyState({
 function FeedbackSummaryLine({ label, value }: { label: string; value?: string | null }) {
   const { portalNotSetLabel } = usePortalLabels();
   return (
-    <div className="flex min-w-0 items-center gap-2 px-3 py-1.5">
+    <div className="flex min-w-0 items-baseline gap-2 px-3 py-1.5">
       <span className="min-w-0 break-words text-xs font-medium text-muted-foreground">
         {label}
       </span>
-      <span className="h-px min-w-6 flex-1 bg-border/70" />
-      <span className="shrink-0 text-sm font-semibold leading-none text-foreground">
+      <span className="h-px min-w-3 flex-1 self-center bg-border/70" />
+      <span className="max-w-[55%] shrink-0 break-words text-right text-sm font-semibold leading-snug text-foreground">
         {value || portalNotSetLabel()}
       </span>
     </div>
@@ -612,8 +612,8 @@ function PatientRatingScale({
       data-cabinet-invalid={missing ? "true" : undefined}
       className="portal-rating-scale min-w-0 py-2"
     >
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <span className={cn("text-sm text-foreground", prominent ? "font-semibold" : "font-medium")}>
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <span className={cn("min-w-0 text-sm text-foreground", prominent ? "font-semibold" : "font-medium")}>
           {prominent ? titleWithDot(label, isNpsScale ? BarChart3 : Star) : label}
           {requiredLabel ? (
             <span className="text-destructive" title={requiredLabel} aria-label={requiredLabel}> *</span>
@@ -621,7 +621,7 @@ function PatientRatingScale({
         </span>
         <span
           className={cn(
-            "text-sm tabular-nums",
+            "shrink-0 text-right text-sm tabular-nums",
             value ? "font-semibold text-foreground" : missing ? "font-medium text-destructive" : "text-muted-foreground",
           )}
         >
@@ -643,7 +643,7 @@ function PatientRatingScale({
               aria-pressed={selected}
               aria-label={`${label}: ${option}`}
               className={cn(
-                "flex h-9 min-w-0 items-center justify-center rounded-lg border text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                "flex min-h-11 min-w-0 items-center justify-center rounded-lg border text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:h-9 sm:min-h-0",
                 selected
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-card text-foreground hover:border-ring hover:bg-muted",
@@ -755,7 +755,7 @@ function PatientScoreGrid({
               type="button"
               aria-pressed={form.treatmentSuccess === option}
               className={cn(
-                "min-h-10 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-10",
                 form.treatmentSuccess === option
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-card text-foreground hover:border-ring hover:bg-muted",
@@ -772,7 +772,7 @@ function PatientScoreGrid({
             </button>
           ))}
         </div>
-        <label className="mt-2 flex cursor-pointer items-center gap-2 py-1.5">
+        <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg py-1.5 sm:min-h-0">
           <input
             type="checkbox"
             checked={form.complicationReported}
@@ -810,7 +810,7 @@ function FeedbackFormNotes({
         <textarea
           value={form.comments}
           onChange={(event) => setForm((current) => ({ ...current, comments: event.target.value }))}
-          className={textareaClassName}
+          className={cn(textareaClassName, !includeInternal && "min-h-24 text-base md:text-sm")}
           placeholder={t.feedback_comment_placeholder}
         />
       </Field>
@@ -820,7 +820,7 @@ function FeedbackFormNotes({
           onChange={(event) =>
             setForm((current) => ({ ...current, improvementNotes: event.target.value }))
           }
-          className={textareaClassName}
+          className={cn(textareaClassName, !includeInternal && "min-h-24 text-base md:text-sm")}
           placeholder={t.feedback_improvement_notes_placeholder}
         />
       </Field>
@@ -995,7 +995,7 @@ function PatientFeedbackContent({
         actions={
           <Button
             variant="outline"
-            className="h-9 rounded-lg"
+            className="min-h-11 rounded-lg sm:h-9 sm:min-h-0"
             onClick={() => {
               clearApiCache("/me/feedback");
               clearApiCache("/me/appointments");
@@ -1012,16 +1012,47 @@ function PatientFeedbackContent({
       {error ? <Banner tone="error">{error}</Banner> : null}
 
       {feedback.length > 0 ? (
-        <div className="grid overflow-hidden rounded-xl border border-border bg-card px-3 py-3 sm:grid-cols-3 [&>article:not(:last-child)_.admin-inline-metric-separator]:sm:block">
-          <AdminInlineMetric icon={MessageSquare} label={t.feedback_submitted_feedback_metric} value={feedback.length} tone="sky" />
-          <AdminInlineMetric
-            icon={Star}
-            label={t.feedback_average_overall_metric}
-            value={averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall)}
-            tone="amber"
-          />
-          <AdminInlineMetric icon={Users} label={t.feedback_available_visits_metric} value={availableAppointments.length} tone="slate" />
-        </div>
+        <>
+          <dl className="grid grid-cols-3 divide-x divide-border/60 overflow-hidden rounded-xl border border-border bg-card sm:hidden">
+            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
+              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
+                {t.feedback_submitted_feedback_metric}
+              </dt>
+              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
+                <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span>{feedback.length}</span>
+              </dd>
+            </div>
+            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
+              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
+                {t.feedback_average_overall_metric}
+              </dt>
+              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
+                <Star aria-hidden="true" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>{averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall)}</span>
+              </dd>
+            </div>
+            <div className="flex min-w-0 flex-col-reverse items-center justify-center gap-0.5 px-2 py-2.5 text-center">
+              <dt className="w-full break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere]">
+                {t.feedback_available_visits_metric}
+              </dt>
+              <dd className="flex items-center gap-1 text-base font-semibold tabular-nums text-foreground">
+                <Users aria-hidden="true" className="size-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
+                <span>{availableAppointments.length}</span>
+              </dd>
+            </div>
+          </dl>
+          <div className="hidden overflow-hidden rounded-xl border border-border bg-card px-3 py-3 sm:grid sm:grid-cols-3 [&>article:not(:last-child)_.admin-inline-metric-separator]:sm:block">
+            <AdminInlineMetric icon={MessageSquare} label={t.feedback_submitted_feedback_metric} value={feedback.length} tone="sky" />
+            <AdminInlineMetric
+              icon={Star}
+              label={t.feedback_average_overall_metric}
+              value={averageOverall === null ? portalNotSetLabel() : formatPortalAverage(averageOverall)}
+              tone="amber"
+            />
+            <AdminInlineMetric icon={Users} label={t.feedback_available_visits_metric} value={availableAppointments.length} tone="slate" />
+          </div>
+        </>
       ) : null}
 
       <div className="grid min-w-0 grid-cols-1 gap-3">
@@ -1040,7 +1071,7 @@ function PatientFeedbackContent({
                           : event.target.value,
                     }))
                   }
-                  className={selectClassName}
+                  className={cn(selectClassName, "min-h-11 text-base! md:min-h-9 md:text-sm!")}
                 >
                   <option value="__general__">{t.feedback_general_feedback}</option>
                   {availableAppointments.map((item) => (
@@ -1062,7 +1093,7 @@ function PatientFeedbackContent({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button
                 type="submit"
-                className="h-9 w-full shrink-0 rounded-lg sm:w-auto"
+                className="min-h-11 w-full shrink-0 rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
                 disabled={submitting || submitDisabled}
                 aria-describedby={requiredMissing ? "feedback-required-missing" : undefined}
               >
@@ -1094,7 +1125,7 @@ function PatientFeedbackContent({
                     <button
                       key={item.id}
                       type="button"
-                      className="flex w-full items-center gap-3 rounded-xl border border-border/70 bg-card p-3 text-left transition-colors hover:border-ring hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-border/70 bg-card p-3 text-left transition-colors hover:border-ring hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => setActiveFeedbackId(item.id)}
                     >
                       <div className="min-w-0 flex-1">
@@ -1104,7 +1135,7 @@ function PatientFeedbackContent({
                           </StatusBadge>
                           <PortalDateChip timestamp={item.submitted_at} />
                         </div>
-                        <p className="mt-2 truncate text-sm font-medium text-foreground" title={item.appointment_title || t.feedback_general_feedback}>
+                        <p className="mt-2 line-clamp-2 text-sm font-medium text-foreground" title={item.appointment_title || t.feedback_general_feedback}>
                           {item.appointment_title || t.feedback_general_feedback}
                         </p>
                         <p className="mt-1 text-xs text-muted-foreground">
@@ -1136,6 +1167,7 @@ function PatientFeedbackContent({
             icon={MessageSquareText}
             title={t.feedback_detail_title}
             description={t.feedback_detail_description}
+            bodyClassName="min-h-0 overscroll-y-contain [-webkit-overflow-scrolling:touch] space-y-3 px-4 py-3 pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))]"
           >
             {activeFeedback ? feedbackCard(activeFeedback, t) : null}
           </AdminSheetScaffold>

@@ -3,7 +3,20 @@
   border: 0;
   border-radius: 0;
   margin: 0;
-  padding: 16px;
+  padding-top: 16px;
+  padding-right: max(16px, var(--safe-area-right));
+  padding-bottom: max(16px, var(--safe-area-bottom));
+  padding-left: max(16px, var(--safe-area-left));
+}
+
+.patient-portal-theme #main-content:has(.patient-request-wizard) {
+  padding-bottom: 0;
+}
+
+@media (max-height: 520px) {
+  .patient-portal-theme .patient-mobile-tabbar {
+    display: none;
+  }
 }
 
 .patient-portal-theme .portal-dashboard {
@@ -216,20 +229,76 @@
 }
 
 @media (max-width: 1199px) {
-  .patient-portal-theme #main-content { padding: 16px; }
+  .patient-portal-theme #main-content {
+    padding-top: 16px;
+    padding-right: max(16px, var(--safe-area-right));
+    padding-bottom: max(16px, var(--safe-area-bottom));
+    padding-left: max(16px, var(--safe-area-left));
+  }
+  .patient-portal-theme #main-content:has(.patient-request-wizard) { padding-bottom: 0; }
   .patient-portal-theme .portal-shortcuts > a { padding: 10px; gap: 8px; }
   .patient-portal-theme .portal-action-content { display: block; }
   .patient-portal-theme .portal-action-meta { margin-top: 8px; }
 }
 
+/* Zero iOS Safari auto-zoom: form inputs & date pickers stay >= 16px below md. */
+@media (max-width: 767px) {
+  .patient-portal-theme :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    textarea,
+    select
+  ) {
+    font-size: 16px;
+  }
+  .patient-portal-theme .MuiPickersInputBase-root {
+    min-height: 44px;
+    height: auto;
+  }
+  .patient-portal-theme :is(
+    .MuiPickersInputBase-input,
+    .MuiPickersInputBase-sectionsContainer,
+    .MuiPickersSectionList-sectionContent,
+    .MuiPickersInputBase-sectionContent
+  ) {
+    font-size: 16px;
+  }
+  .patient-portal-theme .MuiPickersInputBase-root .MuiIconButton-root {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
 @media (max-width: 639px) {
-  .patient-portal-theme #main-content { padding: 16px; }
-  .patient-portal-theme .portal-section { padding: 12px; border-radius: 14px; }
+  .patient-portal-theme #main-content {
+    padding-top: 14px;
+    padding-right: max(14px, var(--safe-area-right));
+    padding-bottom: max(20px, var(--safe-area-bottom));
+    padding-left: max(14px, var(--safe-area-left));
+  }
+  .patient-portal-theme #main-content:has(.patient-request-wizard) { padding-bottom: 0; }
+  .patient-portal-theme .portal-section { padding: 14px; border-radius: 14px; }
   .patient-portal-theme .portal-shortcuts > a { min-height: 52px; border-radius: 12px; gap: 8px; }
-  .patient-portal-theme .portal-shortcuts > a > span:nth-child(2) { font-size: 12px; }
+  .patient-portal-theme .portal-shortcuts > a > span:nth-child(2) { font-size: 13px; }
   .patient-portal-theme .portal-shortcuts > a > span:last-child { font-size: 18px; }
-  .patient-portal-theme .portal-action-row { gap: 8px; padding: 10px; }
+  .patient-portal-theme .portal-action-row { gap: 8px; padding: 12px 10px; }
   .patient-portal-theme .portal-action-link { min-height: 44px; }
+  .patient-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) {
+    min-height: 44px;
+  }
+  .patient-portal-theme [data-slot="button"][data-size^="icon"]:not([data-size="icon-xs"]) {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .patient-portal-theme [data-slot="tabs-list"] {
+    min-height: 44px;
+    height: auto;
+  }
+  .patient-portal-theme [data-slot="tabs-trigger"] {
+    min-height: 38px;
+  }
+  .patient-portal-theme [data-slot="file-picker-button"] {
+    min-height: 44px;
+  }
 }
 
 /* Form captions stay distinct from values and rating choices. */

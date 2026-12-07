@@ -113,7 +113,7 @@ export function TextInput({
   return (
     <Input
       {...controlProps(form, field)}
-      className={inputClass}
+      className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
       type={type}
       autoComplete={autoComplete}
       maxLength={maxLength}
@@ -147,7 +147,7 @@ export function DateInput({ context, field, max }: { context: StepContext; field
     <Input
       key={`${field}-${lang}`}
       {...controlProps(form, field)}
-      className={inputClass}
+      className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
       type="date"
       autoComplete="off"
       pickerLang={asLeadCabinetLang(lang) ?? undefined}
@@ -164,7 +164,7 @@ export function CountryInput({ context, field }: { context: StepContext; field: 
     <CountrySelect
       value={form.draft[field] || null}
       lang={lang}
-      className={selectClass}
+      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
       aria-label={fieldLabel(context.text, field, context.payerType)}
       onChange={(code) => form.set(field, code ?? "")}
     />
@@ -188,7 +188,7 @@ export function ChoiceInput<Value extends string>({
   return (
     <NativeComboboxSelect
       {...controlProps(form, field)}
-      className={selectClass}
+      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
       value={form.draft[field]}
       onChange={(event) => (onChange ? onChange(event.target.value) : form.set(field, event.target.value))}
     >

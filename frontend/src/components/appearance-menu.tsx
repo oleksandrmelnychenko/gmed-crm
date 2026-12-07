@@ -23,9 +23,9 @@ export const CONTRAST_LEVEL_TEXT = {
   uk: { title: "Контраст", levels: { standard: "Стандартний", soft: "Мʼякий", softer: "Дуже мʼякий" } },
 } as const;
 
-const ITEM_CLASS = "flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground";
+const ITEM_CLASS = "flex min-h-10 sm:min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-2 sm:px-2 sm:py-1.5 text-sm outline-none data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground";
 
-export function AppearanceMenu({ onOpen }: { onOpen?: () => void }) {
+export function AppearanceMenu({ onOpen, portalTouch = false }: { onOpen?: () => void; portalTouch?: boolean }) {
   const lang = useInterfaceLang();
   const { staffGo } = useStaffNavigate();
   const text = TEXT[lang as keyof typeof TEXT] ?? TEXT.en;
@@ -37,7 +37,11 @@ export function AppearanceMenu({ onOpen }: { onOpen?: () => void }) {
       <Menu.Trigger
         aria-label={`${text.title}: ${theme.name}`}
         title={`${text.title}: ${theme.name}`}
-        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted"
+        className={
+          portalTouch
+            ? "inline-flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-transparent px-0 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted lg:h-8 lg:w-auto lg:px-2"
+            : "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted"
+        }
       >
         <Palette aria-hidden="true" className="size-[17px]" />
         <span className="hidden xl:inline">{text.title}</span>

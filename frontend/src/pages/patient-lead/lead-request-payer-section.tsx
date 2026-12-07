@@ -892,7 +892,7 @@ export function MessengerField({
       error={invalid ? text.invalidField : undefined}
       // "Same as phone" sits on the label's line, so the field is as tall as its neighbours.
       aside={
-        <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 py-1 text-xs text-muted-foreground sm:min-h-0 sm:gap-1.5 sm:py-0">
           <input
             type="checkbox"
             aria-label={text.payerMessengerSameAsPhone}
@@ -950,8 +950,8 @@ export function PayerContactConsent({
     onChange(next);
   };
   return (
-    <div className="space-y-2 rounded-lg bg-card py-2" data-testid="lead-request-payer-consent">
-      <label className="flex items-start gap-3 text-sm">
+    <div className="space-y-2 rounded-lg bg-card py-1 sm:py-2" data-testid="lead-request-payer-consent">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm transition-colors hover:bg-muted/35 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent">
         <input
           type="checkbox"
           id="lead-request-payer_contact_consent"
@@ -1063,10 +1063,10 @@ export function CostEstimateConsent({
 
   return (
     <div
-      className={cn("space-y-2 rounded-lg bg-card py-2", className)}
+      className={cn("space-y-2 rounded-lg bg-card py-1 sm:py-2", className)}
       data-testid="lead-request-payer-cost-estimate-consent"
     >
-      <label className="flex items-start gap-3 text-sm">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm transition-colors hover:bg-muted/35 sm:min-h-0 sm:border-transparent sm:bg-transparent sm:p-0 sm:hover:bg-transparent">
         <input
           type="checkbox"
           id={id}

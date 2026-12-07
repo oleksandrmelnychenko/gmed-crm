@@ -136,15 +136,15 @@ export function PayLinkPage() {
 
   const message = info ? payLinkMessage(info, lang) : null;
   return (
-    <div lang={lang} className="flex min-h-dvh flex-col bg-background text-foreground" data-testid="pay-link-page">
-      <header className="border-b border-border bg-card">
+    <div lang={lang} className="flex h-dvh flex-col overflow-y-auto overscroll-contain bg-background text-foreground [-webkit-overflow-scrolling:touch]" data-testid="pay-link-page">
+      <header className="shrink-0 border-b border-border bg-card pt-[var(--safe-area-top,env(safe-area-inset-top))]">
         <div className="mx-auto flex w-full max-w-xl items-center px-4 py-3">
           <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
           <span className="sr-only">GMED</span>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-xl flex-1 px-4 py-8">
-        <div className="space-y-5 rounded-2xl border border-border bg-card px-5 py-6 shadow-sm">
+      <main className="mx-auto w-full max-w-xl flex-1 px-4 py-6 pb-[max(2rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] sm:py-8">
+        <div className="space-y-5 rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-5 sm:py-6">
           <h1 className="text-xl font-semibold leading-tight">{text.title}</h1>
           {!info && !problem ? (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -153,11 +153,11 @@ export function PayLinkPage() {
           ) : null}
           {info ? (
             <dl className="grid gap-3 rounded-lg border border-border/70 bg-muted/20 p-4 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <dt className="text-xs text-muted-foreground">{text.invoice}</dt>
-                <dd className="font-mono text-sm font-medium" data-testid="pay-link-number">{info.invoice_number ?? "—"}</dd>
+                <dd className="font-mono text-sm font-medium [overflow-wrap:anywhere]" data-testid="pay-link-number">{info.invoice_number ?? "—"}</dd>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <dt className="text-xs text-muted-foreground">{text.amount}</dt>
                 <dd className="text-lg font-semibold tabular-nums" data-testid="pay-link-amount">
                   {formatPayAmount(info.amount_to_pay, info.currency, lang)}
@@ -189,7 +189,7 @@ export function PayLinkPage() {
             <Button
               type="button"
               variant="outline"
-              className="h-10 w-full gap-2 sm:w-auto"
+              className="min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto"
               disabled={checkingStatus}
               onClick={() => void checkStatus()}
               data-testid="pay-link-check-status"
@@ -203,7 +203,7 @@ export function PayLinkPage() {
             </Button>
           ) : null}
           {info?.state === "payable" ? (
-            <Button type="button" className="h-10 w-full gap-2 sm:w-auto" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
+            <Button type="button" className="min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
               {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <CreditCard aria-hidden="true" className="size-4" />}
               {text.pay}
             </Button>
@@ -211,11 +211,11 @@ export function PayLinkPage() {
           {info && info.state !== "payable" ? (
             <div className="flex flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
               {/* The cabinet's invoices; without a session the login page comes first. */}
-              <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "h-10 gap-2")} data-testid="pay-link-cabinet">
+              <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto")} data-testid="pay-link-cabinet">
                 <ReceiptText aria-hidden="true" className="size-4" />
                 {text.toCabinet}
               </a>
-              <a href={GMED_WEBSITE} className={cn(buttonVariants({ variant: "outline" }), "h-10 gap-2")}>
+              <a href={GMED_WEBSITE} className={cn(buttonVariants({ variant: "outline" }), "min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto")}>
                 <Globe aria-hidden="true" className="size-4" />
                 {text.toWebsite}
               </a>

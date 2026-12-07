@@ -4,6 +4,7 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { inputClass, selectClass, textareaClass } from "@/components/record-workspace/primitives/design-tokens";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 import { saveRepresentativeCountryQuestions, type LeadRequest, type LeadRequestRepresentative, type RepresentativeCountryQuestions } from "./lead-request-api";
 import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-request-autosave";
@@ -165,7 +166,8 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
     <LabeledField id={id(key)} key={key} label={label(key)} required={!readOnly} error={error(key)} question={(REPRESENTATIVE_QUESTIONS as readonly string[]).includes(key)} className={wide ? "sm:col-span-2 lg:col-span-3" : undefined}>{control}</LabeledField>
   );
   const input = (key: RepresentativeCountryField, maxLength = 2000) => field(key, <Input id={id(key)} className={inputClass} value={draft[key]} maxLength={maxLength} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} aria-describedby={error(key) ? `${id(key)}-error` : undefined} onChange={(event) => update(key, event.target.value)} />);
-  const textarea = (key: RepresentativeCountryField) => field(key, <textarea id={id(key)} className={textareaClass} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
+  // 16 px on phones: a smaller text makes iOS Safari zoom into the field.
+  const textarea = (key: RepresentativeCountryField) => field(key, <textarea id={id(key)} className={cn(textareaClass, "text-base md:text-sm")} rows={2} value={draft[key]} maxLength={2000} disabled={readOnly} readOnly={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)} />, true);
   const choice = (key: "stay_reason" | "sanctions_link_kind", labels: Record<string, string>, options: readonly string[]) => field(key, (
     <NativeComboboxSelect id={id(key)} className={selectClass} value={draft[key]} disabled={readOnly} aria-invalid={Boolean(error(key)) || undefined} onChange={(event) => update(key, event.target.value)}>
       <option value="">{text.choose}</option>{options.map((option) => <option key={option} value={option}>{labels[option]}</option>)}
@@ -182,7 +184,7 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
   );
   const pep = draft.pep_self === "yes" || draft.pep_related === "yes";
   return (
-    <fieldset disabled={readOnly} className="min-w-0 rounded-xl border border-border bg-card p-3" data-testid={`lead-request-representative-${pepOnly ? "pep" : "questions"}-${person.id}`}>
+    <fieldset disabled={readOnly} className="min-w-0 rounded-xl border border-border bg-card p-2.5 sm:p-3" data-testid={`lead-request-representative-${pepOnly ? "pep" : "questions"}-${person.id}`}>
       <legend className="max-w-full break-words px-2 text-sm font-semibold">{pepOnly ? text.representativePepLegend : person.name}</legend>
       {readOnly ? (
         <CabinetHint className="mb-3" testId={`lead-request-representative-${pepOnly ? "pep" : "questions"}-${person.id}-locked`}>
