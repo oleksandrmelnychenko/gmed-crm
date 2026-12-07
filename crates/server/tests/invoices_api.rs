@@ -1485,15 +1485,17 @@ async fn overage_approved_after_the_final_invoice_holds_the_close_and_goes_on_an
         interim["id"].as_str()
     );
     release_invoice(&app, &billing_bearer, interim["id"].as_str().unwrap()).await;
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    let readiness = &order_detail["followup_flow"];
+    assert!(readiness["blocking_reasons"].is_array(), "{order_detail}");
     assert!(
         !readiness["blocking_reasons"]
             .to_string()

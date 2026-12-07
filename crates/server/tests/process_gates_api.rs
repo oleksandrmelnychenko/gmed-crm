@@ -1896,7 +1896,7 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
 
     // Operational closure and follow-up are decoupled from billing: open
     // approved services or draft invoices do not block leaving closure, while
-    // `followup-readiness` still reports `billing_closed: false` for visibility.
+    // the order's `followup_flow` still reports `billing_closed: false` for visibility.
     let approved_line: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_leistungen (order_id, patient_id, description, quantity, unit_price, currency, vat_rate, status, delivered_at)
            VALUES ($1, $2, 'Organisation der Behandlung', 1, 200, 'EUR', 0, 'approved', now())
@@ -1958,16 +1958,19 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
         .execute(&pool)
         .await
         .unwrap();
-    let (status, readiness) = json_request(
+    let (status, order_detail) = json_request(
         &app,
         "GET",
-        &format!("/api/v1/orders/{order_id}/followup-readiness"),
+        &format!("/api/v1/orders/{order_id}"),
         &pm_bearer,
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{readiness}");
-    assert_eq!(readiness["billing_closed"], true, "{readiness}");
+    assert_eq!(status, StatusCode::OK, "{order_detail}");
+    assert_eq!(
+        order_detail["followup_flow"]["billing_closed"], true,
+        "{order_detail}"
+    );
     let audited: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM audit_log
            WHERE action = 'update_phase' AND entity_id = $1
