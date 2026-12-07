@@ -84,11 +84,26 @@ function errorText(reason: unknown, fallback: string) {
   return reason instanceof Error && reason.message ? reason.message : fallback;
 }
 
+/** Accepted original invoice / receipt formats for Kostenübernahme uploads. */
+export const OUTLAY_RECEIPT_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
+
+type BasketProviderOption = {
+  id: string;
+  name: string;
+  legal_name?: string | null;
+  address_city?: string | null;
+  address_street?: string | null;
+  is_active?: boolean;
+};
+
 /** A supplier invoice GMED paid, handed over from «Счета клиник и партнёров». */
 export type BasketOutlayDraft = {
   key: number;
   description: string;
   amount: string;
+  /** Optional linked provider from «Провайдеры» (clinic, pharmacy, partner). */
+  providerId?: string;
+  providerName?: string;
   /** From the supplier invoice form: who issued the invoice, its number and date. */
   supplierName?: string;
   invoiceNumber?: string;
@@ -1156,7 +1171,7 @@ export function RemoveBasketItemDialog({ item, orderId, tx, money, onClose, onRe
 }
 
 /** Add or edit a basket item: a catalogue service or a Kostenübernahme. */
-function BasketItemDialog({
+export function BasketItemDialog({
   mode,
   item,
   draft = null,
@@ -1185,8 +1200,8 @@ function BasketItemDialog({
 }) {
   const ids = {
     catalog: useId(), quantity: useId(), price: useId(), from: useId(), to: useId(), note: useId(),
-    performer: useId(), description: useId(), amount: useId(), file: useId(), discount: useId(), reason: useId(),
-    account: useId(), method: useId(),
+    performer: useId(), provider: useId(), description: useId(), amount: useId(), file: useId(),
+    discount: useId(), reason: useId(), account: useId(), method: useId(),
   };
   const today = appDateKey(new Date());
   const editing = item !== null;
@@ -1206,10 +1221,21 @@ function BasketItemDialog({
   const [billable, setBillable] = useState(item?.patient_billable ?? true);
   const [reason, setReason] = useState(item?.not_billable_reason ?? "");
   const [description, setDescription] = useState(item ? item.description.replace(/^Kostenübernahme:\s*/, "") : draft?.description ?? "");
+  const [selectedProvider, setSelectedProvider] = useState<BasketProviderOption | null>(() => {
+    if (item?.provider_id) {
+      return { id: item.provider_id, name: item.provider_name || item.provider_id };
+    }
+    if (!editing && draft?.providerId) {
+      return { id: draft.providerId, name: draft.providerName || draft.supplierName || draft.providerId };
+    }
+    return null;
+  });
+  const [providerSearch, setProviderSearch] = useState("");
+  const [providerLookup, setProviderLookup] = useState<{ query: string; items: BasketProviderOption[]; error: boolean } | null>(null);
   const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : draft?.amount ?? "");
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
-  // The PDF is filed once: a retry after a refused item reuses the upload.
+  // The original receipt file is filed once: a retry after a refused item reuses the upload.
   const uploadedFile = useRef<{ file: File; id: string } | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1221,6 +1247,39 @@ function BasketItemDialog({
   const [method, setMethod] = useState<PaymentMethod>("bank_transfer");
   const recordsPayment = outlay && !editing && canRecordPayment;
   const currency = basket.currency || "EUR";
+  const providerQuery = providerSearch.trim();
+  const providerResults = providerLookup?.query === providerQuery ? providerLookup.items : [];
+  const providerOptions = selectedProvider && !providerResults.some((candidate) => candidate.id === selectedProvider.id)
+    ? [selectedProvider, ...providerResults]
+    : providerResults;
+
+  useEffect(() => {
+    if (!outlay || !factsEditable) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ active_only: "true" });
+      if (providerQuery) params.set("search", providerQuery);
+      void apiFetch<BasketProviderOption[]>(`/providers?${params}`, { signal: controller.signal })
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setProviderLookup({
+              query: providerQuery,
+              items: items.filter((candidate) => candidate.is_active !== false),
+              error: false,
+            });
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setProviderLookup({ query: providerQuery, items: [], error: true });
+          }
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [outlay, factsEditable, providerQuery]);
 
   useEffect(() => {
     if (!recordsPayment) return;
@@ -1299,7 +1358,8 @@ function BasketItemDialog({
             paid_on: from || null,
             outlay_kind: outlayKind,
             document_id: documentId,
-            ...(handedOver?.supplierName ? { supplier_name: handedOver.supplierName } : {}),
+            ...(selectedProvider ? { provider_id: selectedProvider.id, supplier_name: selectedProvider.name } : {}),
+            ...(!selectedProvider && handedOver?.supplierName ? { supplier_name: handedOver.supplierName } : {}),
             ...(handedOver?.invoiceNumber ? { external_invoice_number: handedOver.invoiceNumber } : {}),
             ...(handedOver?.invoiceDate && handedOver.invoiceDate <= today ? { invoice_date: handedOver.invoiceDate } : {}),
             ...common,
@@ -1341,7 +1401,15 @@ function BasketItemDialog({
       } else {
         const facts = factsEditable
           ? outlay
-            ? { description: description.trim(), amount_gross: amountValue, ...(from ? { service_date: from } : {}), outlay_kind: outlayKind || undefined }
+            ? {
+                description: description.trim(),
+                amount_gross: amountValue,
+                ...(from ? { service_date: from } : {}),
+                outlay_kind: outlayKind || undefined,
+                ...((selectedProvider?.id ?? null) !== (item.provider_id ?? null)
+                  ? { provider_id: selectedProvider?.id ?? null }
+                  : {}),
+              }
             : {
                 quantity: quantityValue,
                 ...(unitPrice.trim() ? { unit_price: parseMoneyInput(unitPrice) } : {}),
@@ -1380,6 +1448,45 @@ function BasketItemDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           {outlay ? (
             <>
+              <Field
+                htmlFor={ids.provider}
+                label={tx("Провайдер / аптека из системы (необязательно)", "Anbieter / Apotheke aus dem System (optional)")}
+                className="sm:col-span-2"
+              >
+                <NativeComboboxSelect
+                  id={ids.provider}
+                  data-testid="basket-outlay-provider"
+                  value={selectedProvider?.id ?? ""}
+                  disabled={!factsEditable}
+                  onSearchChange={setProviderSearch}
+                  emptyLabel={
+                    providerLookup?.query !== providerQuery
+                      ? tx("Поиск…", "Suche…")
+                      : providerLookup?.error
+                        ? tx("Список провайдеров недоступен — введите название ниже вручную.", "Anbieterliste nicht verfügbar — Namen unten manuell eingeben.")
+                        : tx("Провайдер не найден — оставьте пустым и введите вручную ниже.", "Kein Anbieter gefunden — leer lassen und unten manuell eingeben.")
+                  }
+                  onChange={(event) => {
+                    const next = providerOptions.find((candidate) => candidate.id === event.target.value) ?? null;
+                    const previousName = selectedProvider?.name?.trim() ?? "";
+                    setSelectedProvider(next);
+                    if (next && (!description.trim() || (previousName && description.trim() === previousName))) {
+                      setDescription(next.name);
+                    }
+                  }}
+                >
+                  <option value="">{tx("Не выбран (ввести вручную ниже)", "Kein Systemanbieter (unten manuell)")}</option>
+                  {providerOptions.map((candidate) => (
+                    <option
+                      key={candidate.id}
+                      value={candidate.id}
+                      data-search-text={[candidate.name, candidate.legal_name, candidate.address_city, candidate.address_street].filter(Boolean).join(" ")}
+                    >
+                      {[candidate.name, candidate.address_city, candidate.address_street].filter(Boolean).join(" · ")}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
               <Field htmlFor={ids.description} label={tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")} required className="sm:col-span-2">
                 <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
                   onChange={(event) => setDescription(event.target.value)} />
@@ -1438,8 +1545,8 @@ function BasketItemDialog({
                 </>
               ) : null}
               {!editing ? (
-                <Field htmlFor={ids.file} label={tx("Счёт (PDF)", "Rechnung (PDF)")} className="sm:col-span-2">
-                  <FilePicker id={ids.file} accept="application/pdf" selected={file}
+                <Field htmlFor={ids.file} label={tx("Счёт / чек (PDF, JPG, PNG)", "Rechnung / Beleg (PDF, JPG, PNG)")} className="sm:col-span-2">
+                  <FilePicker id={ids.file} accept={OUTLAY_RECEIPT_ACCEPT} selected={file}
                     onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
                 </Field>
               ) : null}

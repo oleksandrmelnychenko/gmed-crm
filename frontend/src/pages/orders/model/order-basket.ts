@@ -37,6 +37,8 @@ export type BasketItem = {
   document_id: string | null;
   document_name: string | null;
   external_invoice_id: string | null;
+  provider_id?: string | null;
+  provider_name?: string | null;
   added_by: string | null;
   added_by_name: string | null;
   performed_by: string | null;

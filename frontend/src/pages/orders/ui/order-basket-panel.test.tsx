@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BasketItem, OrderBasket } from "../model/order-basket";
 import {
   BasketInvoiceColumns,
+  BasketItemDialog,
   BasketTable,
+  OUTLAY_RECEIPT_ACCEPT,
   RemoveBasketItemDialog,
 } from "./order-basket-panel";
 
@@ -45,6 +47,7 @@ vi.mock("@/components/ui/dialog", () => ({
 }));
 
 vi.mock("@/components/ui/button", () => ({
+  buttonVariants: () => "",
   Button: ({ children, onClick, ...props }: ComponentProps<"button"> & { "data-testid"?: string }) => {
     const key = props["data-testid"];
     if (key && onClick) {
@@ -245,5 +248,51 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain("238.00 €");
     expect(html).toContain('data-testid="remove-basket-item-confirm"');
     expect(html).toContain("disabled");
+  });
+
+  it("outlay dialog accepts PDF, JPG, and PNG receipts and offers optional system provider picker", () => {
+    const emptyBasket: OrderBasket = {
+      order_id: "order-1",
+      currency: "EUR",
+      items: [],
+      staff: [],
+      sums: {
+        services: { net: "0.00", vat: "0.00", gross: "0.00" },
+        kostenuebernahme: { net: "0.00", vat: "0.00", gross: "0.00" },
+        kostenuebernahme_patient_invoice: { net: "0.00", vat: "0.00", gross: "0.00" },
+        kostenuebernahme_subcontractor: { net: "0.00", vat: "0.00", gross: "0.00" },
+        internal: { net: "0.00", vat: "0.00", gross: "0.00" },
+        total_gross: "0.00",
+      },
+    };
+    const html = renderToStaticMarkup(
+      <BasketItemDialog
+        mode="outlay"
+        item={null}
+        draft={{
+          key: 1,
+          description: "Wittelsbacher-Apotheke, Rezept 123",
+          amount: "48,50",
+          providerId: "prov-pharm-1",
+          providerName: "Wittelsbacher-Apotheke",
+        }}
+        basket={emptyBasket}
+        orderId="order-1"
+        patientId="patient-1"
+        currentUserId="user-1"
+        tx={tx}
+        de={false}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+      />,
+    );
+
+    expect(OUTLAY_RECEIPT_ACCEPT).toContain("application/pdf");
+    expect(OUTLAY_RECEIPT_ACCEPT).toContain("image/jpeg");
+    expect(OUTLAY_RECEIPT_ACCEPT).toContain("image/png");
+    expect(html).toContain("Счёт / чек (PDF, JPG, PNG)");
+    expect(html).toContain(`accept="${OUTLAY_RECEIPT_ACCEPT}"`);
+    expect(html).toContain('data-testid="basket-outlay-provider"');
+    expect(html).toContain("Wittelsbacher-Apotheke");
   });
 });

@@ -3238,6 +3238,8 @@ function useOrdersPageContent() {
       key: Date.now(),
       description,
       amount: externalInvoiceForm.amountGross.trim(),
+      providerId: provider?.id || undefined,
+      providerName: provider?.name?.trim() || undefined,
       supplierName: provider?.name?.trim() || undefined,
       invoiceNumber: number || undefined,
       invoiceDate: externalInvoiceForm.invoiceDate || undefined,

@@ -158,6 +158,9 @@ pub(super) struct CreateBasketItemRequest {
     document_id: Option<Uuid>,
     #[serde(default)]
     supplier_name: Option<String>,
+    /// Optional system provider (clinic, pharmacy, partner) for a Kostenübernahme.
+    #[serde(default)]
+    provider_id: Option<Uuid>,
     #[serde(default)]
     external_invoice_number: Option<String>,
     /// The date on the paid invoice; without it the payment day stands in.
@@ -205,6 +208,9 @@ pub(super) struct UpdateBasketItemRequest {
     /// Explicit `null` removes the performer.
     #[serde(default, deserialize_with = "double_option")]
     performed_by: Option<Option<Uuid>>,
+    /// Explicit `null` unlinks the system provider on a Kostenübernahme.
+    #[serde(default, deserialize_with = "double_option")]
+    provider_id: Option<Option<Uuid>>,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +409,7 @@ pub(super) async fn list_basket(
                   doc.auto_name AS document_auto_name,
                   added_by.name AS added_by_name,
                   line.performed_by, performer.name AS performed_by_name,
+                  line.provider_id, provider.name AS provider_name,
                   {billed} AS on_invoice,
                   {billed_quantity} AS billed_quantity,
                   EXISTS (
@@ -421,6 +428,7 @@ pub(super) async fn list_basket(
            LEFT JOIN documents doc ON doc.id = line.external_document_id
            LEFT JOIN users added_by ON added_by.id = line.basket_added_by
            LEFT JOIN users performer ON performer.id = line.performed_by
+           LEFT JOIN providers provider ON provider.id = line.provider_id
            WHERE line.order_id = $1
              AND line.status IN ('delivered', 'approved')
              AND line.billing_waived_at IS NULL
@@ -550,6 +558,8 @@ pub(super) async fn list_basket(
             "document_name": row.try_get::<Option<String>, _>("document_auto_name").unwrap_or_default()
                 .or_else(|| row.try_get::<Option<String>, _>("document_filename").unwrap_or_default()),
             "external_invoice_id": row.try_get::<Option<Uuid>, _>("external_invoice_id").unwrap_or_default(),
+            "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default(),
+            "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
             "added_by": row.try_get::<Option<Uuid>, _>("basket_added_by").unwrap_or_default(),
             "performed_by": row.try_get::<Option<Uuid>, _>("performed_by").unwrap_or_default(),
             "performed_by_name": row.try_get::<Option<String>, _>("performed_by_name").unwrap_or_default(),
@@ -684,6 +694,8 @@ pub(super) async fn list_basket(
             "document_id": Option::<Uuid>::None,
             "document_name": Option::<String>::None,
             "external_invoice_id": Option::<Uuid>::None,
+            "provider_id": Option::<Uuid>::None,
+            "provider_name": Option::<String>::None,
             "added_by": Option::<Uuid>::None,
             "performed_by": row.try_get::<Option<Uuid>, _>("assigned_concierge_id").unwrap_or_default(),
             "performed_by_name": row.try_get::<Option<String>, _>("assigned_concierge_name").unwrap_or_default(),
@@ -960,7 +972,7 @@ pub(super) async fn create_basket_item(
             Ok(item) => item,
             Err(response) => return response,
         },
-        KIND_KOSTENUEBERNAHME => match outlay_item(&body, today) {
+        KIND_KOSTENUEBERNAHME => match outlay_item(&state, &body, today).await {
             Ok(item) => item,
             Err(response) => return response,
         },
@@ -1018,10 +1030,10 @@ pub(super) async fn create_basket_item(
                is_cost_passthrough, tax_profile_id, vat_source, external_document_id,
                client_reference, status, delivered_at, service_date, service_date_to,
                invoice_note, basket_added_by, basket_added_at, outlay_kind,
-               patient_billable, not_billable_reason, performed_by
+               patient_billable, not_billable_reason, performed_by, provider_id
            ) VALUES (
                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-               'delivered', now(), $15, $16, $17, $18, now(), $19, $20, $21, $22
+               'delivered', now(), $15, $16, $17, $18, now(), $19, $20, $21, $22, $23
            )
            ON CONFLICT (order_id, client_reference) DO NOTHING
            RETURNING id"#,
@@ -1048,6 +1060,7 @@ pub(super) async fn create_basket_item(
     .bind(patient_billable)
     .bind(not_billable_reason.as_deref())
     .bind(performed_by)
+    .bind(item.provider_id)
     .fetch_optional(&mut *tx)
     .await;
     let line_id = match inserted {
@@ -1124,6 +1137,7 @@ pub(super) async fn create_basket_item(
                 "patient_billable": patient_billable,
                 "performed_by": performed_by,
                 "document_id": item.document_id,
+                "provider_id": item.provider_id,
                 "external_invoice_id": external_invoice_id,
             }),
         ),
@@ -1189,6 +1203,7 @@ struct NewItem {
     service_date_to: Option<NaiveDate>,
     outlay_kind: Option<&'static str>,
     document_id: Option<Uuid>,
+    provider_id: Option<Uuid>,
     supplier_name: Option<String>,
     external_invoice_number: Option<String>,
     invoice_date: Option<NaiveDate>,
@@ -1203,9 +1218,9 @@ async fn service_item(
     let Some(agency_service_id) = body.agency_service_id else {
         return Err(unprocessable("Choose the catalogue service"));
     };
-    if body.amount_gross.is_some() || body.outlay_kind.is_some() {
+    if body.amount_gross.is_some() || body.outlay_kind.is_some() || body.provider_id.is_some() {
         return Err(unprocessable(
-            "A service takes quantity and unit price, not an outlay amount",
+            "A service takes quantity and unit price, not an outlay amount or provider",
         ));
     }
     let day =
@@ -1270,13 +1285,30 @@ async fn service_item(
         service_date_to,
         outlay_kind: None,
         document_id: None,
+        provider_id: None,
         supplier_name: None,
         external_invoice_number: None,
         invoice_date: None,
     })
 }
 
-fn outlay_item(
+async fn load_provider_name(
+    state: &AppState,
+    provider_id: Uuid,
+) -> Result<String, axum::response::Response> {
+    match sqlx::query_scalar::<_, String>("SELECT name FROM providers WHERE id = $1")
+        .bind(provider_id)
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(Some(name)) => Ok(name),
+        Ok(None) => Err(unprocessable("Selected provider does not exist")),
+        Err(error) => Err(failed(error, "check provider for basket outlay")),
+    }
+}
+
+async fn outlay_item(
+    state: &AppState,
     body: &CreateBasketItemRequest,
     today: NaiveDate,
 ) -> Result<NewItem, axum::response::Response> {
@@ -1334,6 +1366,13 @@ fn outlay_item(
                 Some(text) => Ok(Some(text.to_string())),
             }
         };
+    let mut supplier_name = text(&body.supplier_name, 500)?;
+    if let Some(provider_id) = body.provider_id {
+        let provider_name = load_provider_name(state, provider_id).await?;
+        if supplier_name.is_none() {
+            supplier_name = Some(provider_name);
+        }
+    }
     Ok(NewItem {
         pass_through: true,
         agency_service_id: None,
@@ -1347,7 +1386,8 @@ fn outlay_item(
         service_date_to: None,
         outlay_kind: Some(outlay_kind),
         document_id: body.document_id,
-        supplier_name: text(&body.supplier_name, 500)?,
+        provider_id: body.provider_id,
+        supplier_name,
         external_invoice_number: text(&body.external_invoice_number, 120)?,
         invoice_date,
     })
@@ -1384,19 +1424,21 @@ async fn insert_outlay_supplier_invoice(
         .or_else(|| (item.service_date <= crate::app_time::today()).then_some(item.service_date));
     let id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO external_invoices (
-               order_id, patient_id, order_leistung_id, external_invoice_number, invoice_date,
+               order_id, patient_id, order_leistung_id, provider_id,
+               external_invoice_number, invoice_date,
                amount_net, amount_vat, amount_gross, currency, status, paid_by,
                service_delivered, notes, received_at, created_by, source_document_id,
                supplier_name
            ) VALUES (
-               $1, $2, $3, $4, $5, $6, 0, $6, $7, 'received', 'unpaid',
-               true, $8, now(), $9, $10, $11
+               $1, $2, $3, $4, $5, $6, $7, 0, $7, $8, 'received', 'unpaid',
+               true, $9, now(), $10, $11, $12
            )
            RETURNING id"#,
     )
     .bind(order_id)
     .bind(patient_id)
     .bind(line_id)
+    .bind(item.provider_id)
     .bind(&number)
     .bind(invoice_date)
     .bind(item.unit_price)
@@ -1458,6 +1500,7 @@ async fn insert_outlay_supplier_invoice(
                 "external_invoice_id": id,
                 "external_invoice_number": number,
                 "order_leistung_id": line_id,
+                "provider_id": item.provider_id,
                 "source_document_id": item.document_id,
                 "status": "received",
                 "paid_by": "unpaid",
@@ -1491,6 +1534,7 @@ struct CurrentLine {
     not_billable_reason: Option<String>,
     description: String,
     performed_by: Option<Uuid>,
+    provider_id: Option<Uuid>,
     /// An open estimate line bills it: its terms are the estimate's.
     quoted: bool,
 }
@@ -1506,7 +1550,7 @@ async fn lock_line(
                   line.quantity, line.unit_price, line.discount_percent,
                   line.service_date, line.service_date_to, line.invoice_note, line.outlay_kind,
                   line.patient_billable, line.not_billable_reason, line.description,
-                  line.performed_by,
+                  line.performed_by, line.provider_id,
                   EXISTS (
                       SELECT 1 FROM quotes quote
                       WHERE quote.order_id = line.order_id
@@ -1549,6 +1593,7 @@ async fn lock_line(
         not_billable_reason: row.try_get("not_billable_reason").unwrap_or_default(),
         description: row.try_get("description").unwrap_or_default(),
         performed_by: row.try_get("performed_by").unwrap_or_default(),
+        provider_id: row.try_get("provider_id").unwrap_or_default(),
         quoted: row.try_get("quoted").unwrap_or(false),
     })
 }
@@ -1601,7 +1646,8 @@ pub(super) async fn update_basket_item(
         || body.unit_price.is_some()
         || body.amount_gross.is_some()
         || body.description.is_some()
-        || body.outlay_kind.is_some();
+        || body.outlay_kind.is_some()
+        || body.provider_id.is_some();
     if let Err(response) = writable_order(&state, &auth, order_id).await {
         return response;
     }
@@ -1747,6 +1793,21 @@ pub(super) async fn update_basket_item(
         }
         Some(Some(user_id)) => Some(user_id),
     };
+    let (provider_id, provider_name_for_invoice) = match body.provider_id {
+        None => (current.provider_id, None),
+        Some(_) if !current.pass_through => {
+            return unprocessable("Only a Kostenübernahme links to a provider");
+        }
+        Some(None) => (None, None),
+        Some(Some(pid)) if Some(pid) != current.provider_id => {
+            let name = match load_provider_name(&state, pid).await {
+                Ok(name) => name,
+                Err(response) => return response,
+            };
+            (Some(pid), Some(name))
+        }
+        Some(Some(pid)) => (Some(pid), None),
+    };
     let patient_billable = body.patient_billable.unwrap_or(current.patient_billable);
     let not_billable_reason = if patient_billable {
         None
@@ -1765,7 +1826,7 @@ pub(super) async fn update_basket_item(
            SET service_date = $2, service_date_to = $3, quantity = $4, unit_price = $5,
                discount_percent = $6, invoice_note = $7, outlay_kind = $8,
                patient_billable = $9, not_billable_reason = $10, description = $11,
-               performed_by = $12
+               performed_by = $12, provider_id = $13
            WHERE id = $1"#,
     )
     .bind(line_id)
@@ -1780,14 +1841,17 @@ pub(super) async fn update_basket_item(
     .bind(not_billable_reason.as_deref())
     .bind(&description)
     .bind(performed_by)
+    .bind(provider_id)
     .execute(&mut *tx)
     .await
     {
         return failed(error, "update basket item");
     }
-    // The supplier invoice of a Kostenübernahme follows its amount while
-    // nothing was paid or approved on it.
-    if current.pass_through && unit_price != current.unit_price {
+    // The supplier invoice of a Kostenübernahme follows its amount and linked
+    // provider while nothing was paid or approved on it.
+    if current.pass_through
+        && (unit_price != current.unit_price || provider_id != current.provider_id)
+    {
         let open = sqlx::query_scalar::<_, Uuid>(
             r#"SELECT id FROM external_invoices
                WHERE order_leistung_id = $1 AND status <> 'cancelled'"#,
@@ -1802,11 +1866,15 @@ pub(super) async fn update_basket_item(
         for external_id in ids {
             let updated = sqlx::query(
                 r#"UPDATE external_invoices
-                   SET amount_net = $2, amount_vat = 0, amount_gross = $2
+                   SET amount_net = $2, amount_vat = 0, amount_gross = $2,
+                       provider_id = $3,
+                       supplier_name = COALESCE($4, supplier_name)
                    WHERE id = $1 AND status IN ('expected', 'received')"#,
             )
             .bind(external_id)
             .bind(unit_price)
+            .bind(provider_id)
+            .bind(provider_name_for_invoice.as_deref())
             .execute(&mut *tx)
             .await;
             match updated {

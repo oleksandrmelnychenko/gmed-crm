@@ -3250,3 +3250,113 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         "{outstanding}"
     );
 }
+
+#[tokio::test]
+async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_provider() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let pharmacy_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (name, provider_type) VALUES ('Wittelsbacher-Apotheke', 'pharmacy') RETURNING id",
+    )
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let other_provider_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (name, provider_type) VALUES ('Sonnen-Apotheke', 'pharmacy') RETURNING id",
+    )
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    // Unknown provider is rejected with 422.
+    let (status, bad) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/basket", case.order_id),
+        &case.manager,
+        Some(json!({
+            "kind": "kostenuebernahme",
+            "description": "Apotheke Rezept 123",
+            "amount_gross": "48.50",
+            "outlay_kind": "patient_invoice",
+            "provider_id": Uuid::new_v4(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
+
+    // Valid system provider links both order_leistungen and external_invoices.
+    let (status, created) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/basket", case.order_id),
+        &case.manager,
+        Some(json!({
+            "kind": "kostenuebernahme",
+            "description": "Wittelsbacher-Apotheke, Rezept 123",
+            "amount_gross": "48.50",
+            "outlay_kind": "patient_invoice",
+            "provider_id": pharmacy_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let line_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let external_invoice_id: Uuid = created["external_invoice_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let (ext_provider, ext_supplier): (Option<Uuid>, Option<String>) =
+        sqlx::query_as("SELECT provider_id, supplier_name FROM external_invoices WHERE id = $1")
+            .bind(external_invoice_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(ext_provider, Some(pharmacy_id));
+    assert_eq!(ext_supplier.as_deref(), Some("Wittelsbacher-Apotheke"));
+
+    let basket = case.basket(&case.manager).await;
+    let basket_item = item(&basket, line_id);
+    assert_eq!(basket_item["provider_id"], json!(pharmacy_id));
+    assert_eq!(basket_item["provider_name"], "Wittelsbacher-Apotheke");
+
+    // Switching the linked provider on an open outlay updates both records.
+    let (status, updated) = call(
+        &case.ctx.app,
+        "PATCH",
+        &format!("/api/v1/orders/{}/basket/{}", case.order_id, line_id),
+        &case.manager,
+        Some(json!({ "provider_id": other_provider_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated:?}");
+    let (ext_provider_after, ext_supplier_after): (Option<Uuid>, Option<String>) =
+        sqlx::query_as("SELECT provider_id, supplier_name FROM external_invoices WHERE id = $1")
+            .bind(external_invoice_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(ext_provider_after, Some(other_provider_id));
+    assert_eq!(ext_supplier_after.as_deref(), Some("Sonnen-Apotheke"));
+
+    // Explicit null unlinks the provider while keeping the outlay intact.
+    let (status, unlinked) = call(
+        &case.ctx.app,
+        "PATCH",
+        &format!("/api/v1/orders/{}/basket/{}", case.order_id, line_id),
+        &case.manager,
+        Some(json!({ "provider_id": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unlinked:?}");
+    let ext_provider_unlinked: Option<Uuid> =
+        sqlx::query_scalar("SELECT provider_id FROM external_invoices WHERE id = $1")
+            .bind(external_invoice_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(ext_provider_unlinked, None);
+}
