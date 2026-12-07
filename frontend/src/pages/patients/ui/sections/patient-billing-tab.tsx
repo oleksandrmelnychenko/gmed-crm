@@ -28,7 +28,7 @@ import { INVOICE_LINE_COMMENT_MAX_LENGTH, invoiceLineQuantityAvailable, isOverag
 import type { InvoiceLineItem, InvoiceType, QuoteOption } from "@/pages/invoices/model/types";
 import { finalLineAmounts, finalServiceAmounts } from "@/pages/invoices/model/final-invoice";
 import { PatientTerminationSettlements } from "@/pages/invoices/termination-settlement/ui";
-import { doubleBillingWarnings, proposedOrderForExpense } from "./patient-billing-double-billing";
+import { doubleBillingWarnings } from "./patient-billing-double-billing";
 import {
   conciergeLineAmounts,
   conciergeServiceState,
@@ -113,11 +113,41 @@ type WaiverAction =
   | { kind: "waive"; expense: BillingExpense; requestId: string }
   | { kind: "reverse"; expense: BillingExpense; waiver: RebillingWaiver };
 
+export type BillingOpenService = {
+  id: string;
+  order_id: string;
+  order_number: string;
+  order_status: string;
+  status: string;
+  description: string;
+  name: string;
+  unit: string | null;
+  service_date: string | null;
+  service_date_to: string | null;
+  quantity: string;
+  billed_quantity: string;
+  open_quantity: string;
+  unit_price: string;
+  vat_rate: string;
+  discount_percent: string;
+  currency: string;
+  net: string;
+  vat: string;
+  gross: string;
+  open_gross: string;
+  is_cost_passthrough: boolean;
+  outlay_kind?: string | null;
+  invoice_note?: string | null;
+  performed_by_name?: string | null;
+};
+
 type BillingWorkspace = {
   patient_id: string;
   patient_pid: string;
   patient_name: string;
   orders: BillingOrder[];
+  /** Open unbilled delivered/approved services & outlays across all non-cancelled orders. */
+  open_services?: BillingOpenService[];
   expenses: BillingExpense[];
   /** Ready concierge services of the patient (F-C8). */
   concierge_services?: BillingConciergeService[];
@@ -136,6 +166,42 @@ function availableQuantity(line: InvoiceLineItem, invoiceType: InvoiceType = "in
   // A final invoice bills the delivered quantity, above or below the quote (owner 2026-11-17).
   const value = Number(line.final_quantity ?? line.remaining_quantity ?? line.quantity);
   return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+export function visibleOpenServicesForDraft(
+  services: readonly BillingOpenService[],
+  orderId: string,
+): BillingOpenService[] {
+  return services.filter(service => !orderId || service.order_id === orderId);
+}
+
+export function selectableOpenServicesForDraft(
+  services: readonly BillingOpenService[],
+  orderId: string,
+  currency: string,
+): BillingOpenService[] {
+  const normalized = currency.trim().toUpperCase();
+  return visibleOpenServicesForDraft(services, orderId).filter(
+    service => service.currency.trim().toUpperCase() === normalized,
+  );
+}
+
+export function openServicesGrossTotal(services: readonly BillingOpenService[]): number {
+  return roundCents(services.reduce((sum, service) => sum + Number(service.open_gross || 0), 0));
+}
+
+export function buildDirectOrderServicesPayload(
+  selectedServices: readonly BillingOpenService[],
+  comments: Readonly<Record<string, string>>,
+) {
+  return selectedServices.map(service => {
+    const editedComment = comments[service.id];
+    return {
+      order_leistung_id: service.id,
+      quantity: service.open_quantity,
+      ...(editedComment !== undefined ? { comment: editedComment.trim() } : {}),
+    };
+  });
 }
 
 export function lineGross(line: InvoiceLineItem, invoiceType: InvoiceType) {
@@ -181,7 +247,6 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const [workspace, setWorkspace] = useState<BillingWorkspace | null>(null);
   const [quotes, setQuotes] = useState<QuoteOption[]>([]);
   const [orderId, setOrderId] = useState("");
-  const [proposedOrderId, setProposedOrderId] = useState<string | null>(null);
   const [billingCurrency, setBillingCurrency] = useState("EUR");
   const [quoteId, setQuoteId] = useState("");
   // A new invoice starts as final; interim is offered again (owner 2026-11-18).
@@ -189,6 +254,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const [dueDate, setDueDate] = useState("");
   const [selectedExpenses, setSelectedExpenses] = useState<string[]>([]);
   const [selectedConcierge, setSelectedConcierge] = useState<string[]>([]);
+  const [selectedOpenServices, setSelectedOpenServices] = useState<string[]>([]);
+  const [openServiceComments, setOpenServiceComments] = useState<Record<string, string>>({});
   const [selectedLines, setSelectedLines] = useState<number[]>([]);
   // Remarks printed under the selected positions, by quote line index.
   const [lineComments, setLineComments] = useState<Record<number, string>>({});
@@ -219,7 +286,12 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     conciergeSale: "Bereits als Concierge-Leistung berechnet",
     conciergeChosen: "Concierge-Leistung gewählt",
     viaConciergeService: "Auftrag der Concierge-Leistung",
-    proposedOrder: (order: string) => `Auftrag ${order} aus dem Beleg bzw. seiner Concierge-Leistung übernommen. Bei Bedarf einen anderen wählen.`,
+    openServices: "Offene Leistungen & Auslagen",
+    noOpenServices: "Keine offenen, noch nicht berechneten Leistungen oder Auslagen.",
+    selectAll: "Alle auswählen",
+    clearSelection: "Auswahl aufheben",
+    passthrough: "Kostenübernahme",
+    otherCurrency: "Andere Währung",
     transitWarning: (order: string, lines: string) => `Auftrag ${order} enthält eine Durchlaufposition (${lines}). Concierge-Kosten werden über die Belege weiterberechnet; eine Durchlaufposition gilt nur für einen vorab bekannten Preis. Prüfen, dass diese Kosten nicht zusätzlich über die Durchlaufposition berechnet werden.`,
     rebilledWarning: (lines: string, receipts: string) => `Die Durchlaufposition (${lines}) wird berechnet, obwohl Belege dieses Auftrags bereits weiterberechnet werden (${receipts}). Prüfen, dass der Patient dieselben Kosten nicht doppelt zahlt.`,
     overageOnly: (amount: string) => `Alle Positionen sind abgerechnet. Der Entwurf wird eine Zwischenrechnung über den Mehrverbrauch aus dem Tarif: ${amount}.`,
@@ -262,7 +334,12 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     conciergeSale: "Уже выставлено как услуга Concierge",
     conciergeChosen: "Выбрана услуга Concierge",
     viaConciergeService: "Заказ услуги Concierge",
-    proposedOrder: (order: string) => `Подставлен заказ ${order} из расхода или его услуги Concierge. При необходимости выберите другой.`,
+    openServices: "Открытые услуги и расходы",
+    noOpenServices: "Нет открытых, ещё не выставленных услуг или возмещений расходов.",
+    selectAll: "Выбрать все",
+    clearSelection: "Снять выбор",
+    passthrough: "Возмещение расходов",
+    otherCurrency: "Другая валюта",
     transitWarning: (order: string, lines: string) => `В заказе ${order} есть транзитная позиция (${lines}). Расходы Concierge выставляются через перевыставление чеков; транзитная позиция — только для заранее известной цены. Проверьте, что эти расходы не выставляются ещё раз через транзитную позицию.`,
     rebilledWarning: (lines: string, receipts: string) => `Выставляется транзитная позиция (${lines}), хотя расходы этого заказа уже перевыставлены по чекам (${receipts}). Проверьте, что пациент не оплатит одни и те же расходы дважды.`,
     overageOnly: (amount: string) => `Все позиции выставлены. Черновик станет промежуточным счётом на превышение по тарифу: ${amount}.`,
@@ -306,7 +383,12 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         ? current
         : "");
       setBillingCurrency((current) => {
-        const currencies = [...nextWorkspace.orders, ...nextWorkspace.expenses, ...(nextWorkspace.concierge_services ?? [])]
+        const currencies = [
+          ...nextWorkspace.orders,
+          ...(nextWorkspace.open_services ?? []),
+          ...nextWorkspace.expenses,
+          ...(nextWorkspace.concierge_services ?? []),
+        ]
           .map(item => item.currency?.trim().toUpperCase())
           .filter(Boolean);
         return currencies.includes(current) ? current : currencies[0] ?? "EUR";
@@ -324,12 +406,22 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   // An unreleased draft reserves the positions this type would bill (owner 2026-11-28).
   const heldDraft = quoteHeldByDraft(quote, invoiceType);
   const currencyOptions = Array.from(new Set(
-    [...(workspace?.orders ?? []), ...(workspace?.expenses ?? []), ...(workspace?.concierge_services ?? [])]
+    [
+      ...(workspace?.orders ?? []),
+      ...(workspace?.open_services ?? []),
+      ...(workspace?.expenses ?? []),
+      ...(workspace?.concierge_services ?? []),
+    ]
       .map(item => item.currency?.trim().toUpperCase())
       .filter(Boolean),
   ));
   if (!currencyOptions.includes("EUR")) currencyOptions.push("EUR");
   const activeCurrency = order?.currency || billingCurrency;
+  const visibleOpenServices = visibleOpenServicesForDraft(workspace?.open_services ?? [], orderId);
+  const selectableOpenServices = selectableOpenServicesForDraft(workspace?.open_services ?? [], orderId, activeCurrency);
+  const activeSelectedOpenServices = quote
+    ? []
+    : selectableOpenServices.filter(service => selectedOpenServices.includes(service.id));
   const readyExpenses = (workspace?.expenses ?? []).filter(expense => expense.billable && expense.currency === activeCurrency);
   const otherExpenses = (workspace?.expenses ?? []).filter(expense => !readyExpenses.some(item => item.id === expense.id));
   // Ready concierge services at their sale price (F-C8). One without a price
@@ -361,6 +453,15 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       });
       return next.length === current.length ? current : next;
     });
+    setSelectedOpenServices(current => {
+      if (quoteId) return current.length ? [] : current;
+      const next = current.filter(id => (workspace?.open_services ?? []).some(
+        service => service.id === id
+          && (!orderId || service.order_id === orderId)
+          && service.currency.toUpperCase() === activeCurrency.toUpperCase(),
+      ));
+      return next.length === current.length && next.every((id, index) => id === current[index]) ? current : next;
+    });
   }, [activeCurrency, orderId, quoteId, quotes, workspace, selectedExpenses]);
 
   // Delivered services outside the estimate go on the final invoice too.
@@ -369,14 +470,17 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     ? serviceLines.filter((line) => !(availableQuantity(line, "final") > 0) && Number(line.not_delivered_credit_gross ?? 0) > 0)
     : [];
   const creditTotal = creditLines.reduce((sum, line) => sum + Number(line.not_delivered_credit_gross ?? 0), 0);
-  const serviceTotal = roundCents(
-    selectedLines.reduce((sum, index) => {
-      const line = serviceLines[index];
-      return sum + (line ? lineGross(line, invoiceType) : 0);
-    }, 0)
-    + finalExtras.reduce((sum, extra) => sum + finalServiceAmounts(extra, Number(extra.quantity)).gross, 0)
-    - creditTotal,
-  );
+  const openServicesTotal = openServicesGrossTotal(activeSelectedOpenServices);
+  const serviceTotal = quote
+    ? roundCents(
+      selectedLines.reduce((sum, index) => {
+        const line = serviceLines[index];
+        return sum + (line ? lineGross(line, invoiceType) : 0);
+      }, 0)
+      + finalExtras.reduce((sum, extra) => sum + finalServiceAmounts(extra, Number(extra.quantity)).gross, 0)
+      - creditTotal,
+    )
+    : openServicesTotal;
   const expenseTotal = readyExpenses.filter(expense => selectedExpenses.includes(expense.id))
     .reduce((sum, expense) => sum + Number(expense.remaining_receivable_gross || 0), 0);
   // The approved overage the server adds to the invoice of the last open lines.
@@ -403,6 +507,10 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     const next = orderQuotes.find(item => item.id === nextId) ?? null;
     setQuoteId(next?.id ?? "");
     setSelectedLines(next ? next.line_items.map((line, index) => availableQuantity(line, invoiceType) > 0 ? index : -1).filter(index => index >= 0) : []);
+    if (next) {
+      setSelectedOpenServices([]);
+      setOpenServiceComments({});
+    }
     setLineComments({});
     setCreated(null);
   }
@@ -419,6 +527,9 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         selectedLines.length > 0 || (invoiceType === "final" && (finalExtras.length > 0 || creditLines.length > 0)) || overageOnly
           ? quote
           : null;
+      const directOrderServices = !billedQuote && activeSelectedOpenServices.length > 0
+        ? buildDirectOrderServicesPayload(activeSelectedOpenServices, openServiceComments)
+        : null;
       const invoice = await apiFetch<CreatedInvoice>(`/patients/${patientId}/billing-invoices`, {
         method: "POST",
         body: JSON.stringify({
@@ -436,7 +547,9 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
           concierge_service_ids: billableConciergeIds,
           ...(billedQuote && invoiceType === "final" && finalExtras.length > 0
             ? { order_services: finalExtras.map(extra => ({ order_leistung_id: extra.order_leistung_id, quantity: extra.quantity, ...(extra.invoice_note?.trim() ? { comment: extra.invoice_note.trim() } : {}) })) }
-            : {}),
+            : directOrderServices
+              ? { order_services: directOrderServices }
+              : {}),
         }),
       });
       setCreated(invoice);
@@ -446,6 +559,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       setRequestId(crypto.randomUUID());
       setSelectedExpenses([]);
       setSelectedConcierge([]);
+      setSelectedOpenServices([]);
+      setOpenServiceComments({});
       setQuoteId("");
       setSelectedLines([]);
       setLineComments({});
@@ -516,33 +631,26 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const linkedOrderNumber = (expense: BillingExpense) => expense.proposed_order_id
     ? workspace?.orders.find(item => item.id === expense.proposed_order_id)?.order_number ?? null
     : null;
-  // Ticking a receipt while no order is chosen proposes the order of the
-  // receipt or of its Concierge service, so the re-billed revenue lands in
-  // that order's economics (QA 2026-11-12 C-1). Staff may still change it.
+  // Ticking expenses or concierge services keeps "Ohne Auftrag" when no single
+  // order is chosen so items from multiple (including completed) orders can be
+  // combined onto one consolidated patient invoice.
   function toggleExpense(expense: BillingExpense, checked: boolean) {
-    if (checked && !orderId) {
-      const proposed = proposedOrderForExpense(expense, workspace?.orders ?? []);
-      if (proposed) {
-        setOrderId(proposed.id);
-        setBillingCurrency(proposed.currency);
-        setProposedOrderId(proposed.id);
-      }
-    }
+    setCreated(null);
     setSelectedExpenses(current => checked ? [...current, expense.id] : current.filter(id => id !== expense.id));
   }
-  // Ticking a concierge service while no order is chosen takes the service's
-  // order: its sale price belongs to that order's economics (F-C8).
   function toggleConcierge(service: BillingConciergeService, checked: boolean) {
-    if (checked && !orderId && service.order_id) {
-      const serviceOrder = workspace?.orders.find(item => item.id === service.order_id);
-      if (serviceOrder) {
-        setOrderId(serviceOrder.id);
-        setBillingCurrency(serviceOrder.currency);
-        setProposedOrderId(serviceOrder.id);
-      }
-    }
     setCreated(null);
     setSelectedConcierge(current => checked ? [...current, service.id] : current.filter(id => id !== service.id));
+  }
+  function toggleOpenService(service: BillingOpenService, checked: boolean) {
+    setCreated(null);
+    setSelectedOpenServices(current => checked ? [...current, service.id] : current.filter(id => id !== service.id));
+  }
+  const allOpenServicesSelected = selectableOpenServices.length > 0
+    && selectableOpenServices.every(service => selectedOpenServices.includes(service.id));
+  function toggleAllOpenServices() {
+    setCreated(null);
+    setSelectedOpenServices(allOpenServicesSelected ? [] : selectableOpenServices.map(service => service.id));
   }
   const paymentLabel = (expense: BillingExpense) => expense.paid_by === "patient"
     ? copy.patientPaid : Number(expense.company_paid_gross) > 0 ? copy.gmedPaid : copy.unpaid;
@@ -625,6 +733,79 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     </p> : null}
   </section>;
 
+  const openServicesSection = <section className="overflow-hidden rounded-xl border border-border/70" data-testid="patient-billing-open-services">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+      <AdminSectionTitle icon={BriefcaseMedical}>{copy.openServices}</AdminSectionTitle>
+      {!readOnly && selectableOpenServices.length > 0 ? (
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={saving} onClick={toggleAllOpenServices}>
+          {allOpenServicesSelected ? copy.clearSelection : copy.selectAll}
+        </Button>
+      ) : null}
+    </div>
+    {visibleOpenServices.length === 0 ? (
+      <p className="px-4 py-5 text-sm text-muted-foreground">
+        {order && orderQuotes.length > 0 ? copy.selectQuote : copy.noOpenServices}
+      </p>
+    ) : <div className="divide-y divide-border/60">
+      {visibleOpenServices.map(service => {
+        const currencyMatches = service.currency.toUpperCase() === activeCurrency.toUpperCase();
+        const checked = !readOnly && currencyMatches && selectedOpenServices.includes(service.id);
+        const orderStatusLabel = copy.orderStatus[service.order_status] ?? service.order_status;
+        const details = [
+          `${formatBillingQuantity(service.open_quantity)} × ${formatMoneyAmount(service.unit_price, service.currency)}`,
+          `${de ? "MwSt." : "НДС"} ${service.vat_rate}%`,
+          service.performed_by_name || null,
+        ].filter(Boolean).join(" · ");
+        const body = <>
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+              <ServiceDay date={service.service_date} />
+              {service.service_date_to && service.service_date_to !== service.service_date ? (
+                <span className="text-xs text-muted-foreground">– {formatAppDate(service.service_date_to) || service.service_date_to}</span>
+              ) : null}
+              <span className="min-w-0">{service.description}</span>
+              <span className="font-mono text-xs text-muted-foreground">{service.order_number} · {orderStatusLabel}</span>
+              {service.is_cost_passthrough ? <StatusBadge tone="neutral">{copy.passthrough}</StatusBadge> : null}
+              {!readOnly && !currencyMatches ? <StatusBadge tone="neutral">{copy.otherCurrency}</StatusBadge> : null}
+            </span>
+            <span className="mt-1 block text-xs text-muted-foreground">{details}</span>
+          </span>
+          <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{formatMoneyAmount(service.open_gross, service.currency)}</span>
+        </>;
+        if (readOnly) {
+          return <div key={service.id} data-testid="patient-billing-open-service" className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">{body}</div>;
+        }
+        return <div key={service.id} data-testid="patient-billing-open-service" className={cn(!checked && "bg-muted/15")}>
+          <label className="grid cursor-pointer grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3">
+            <input
+              className={checkboxClass}
+              type="checkbox"
+              checked={checked}
+              disabled={saving || !currencyMatches}
+              aria-label={`${copy.openServices}: ${service.description}`}
+              onChange={event => toggleOpenService(service, event.target.checked)}
+            />
+            {body}
+          </label>
+          {checked ? (
+            <label className="block space-y-1 px-4 pb-3 pl-[2.75rem] text-xs text-muted-foreground">
+              <span>{copy.comment}</span>
+              <Input
+                type="text"
+                maxLength={INVOICE_LINE_COMMENT_MAX_LENGTH}
+                disabled={saving}
+                aria-label={`${copy.comment}: ${service.description}`}
+                placeholder={copy.commentHint}
+                value={openServiceComments[service.id] ?? service.invoice_note ?? ""}
+                onChange={event => setOpenServiceComments(current => ({ ...current, [service.id]: event.target.value }))}
+              />
+            </label>
+          ) : null}
+        </div>;
+      })}
+    </div>}
+  </section>;
+
   return <div className="mt-4 min-w-0 space-y-4" data-testid="patient-billing">
     <PatientTerminationSettlements patientId={patientId} lang={lang} onChanged={() => setRevision(value => value + 1)} />
     <section className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
@@ -637,25 +818,25 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
             form and no write control (screens QA 2026-11-12, F-C11). */}
         <p className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground"><Eye className="size-4 shrink-0" />{copy.readOnly}</p>
         {error ? <Banner tone="error">{error}</Banner> : null}
+        {openServicesSection}
         {conciergeSection}
         <DataTableSurface rows={[...readyExpenses, ...otherExpenses]} columns={expenseColumns.filter(column => column.id !== "select" && column.id !== "waiver")} rowId={row => row.id} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-read-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={["provider", "payment", "patient_invoice", "amount"]} emptyState={copy.noExpenses} toolbarStart={<AdminSectionTitle icon={ReceiptText}>{copy.expenses}</AdminSectionTitle>} />
       </div> : <form className="space-y-4 p-4" onSubmit={submit}>
         <div className="grid gap-3 lg:grid-cols-5">
-          <Field label={copy.order}><NativeComboboxSelect value={orderId || "__none__"} disabled={busy || saving} onChange={event => { const nextOrderId = event.target.value === "__none__" ? "" : event.target.value; const nextOrder = workspace?.orders.find(item => item.id === nextOrderId); setOrderId(nextOrderId); setProposedOrderId(null); if (nextOrder) setBillingCurrency(nextOrder.currency); setQuoteId(""); setSelectedLines([]); setLineComments({}); setSelectedExpenses([]); setSelectedConcierge([]); setCreated(null); }}><option value="__none__">{copy.noOrder}</option>{workspace?.orders.map(item => <option key={item.id} value={item.id}>{item.order_number} · {item.cancellation_reason === "contract_terminated" ? (de ? "gekündigt" : "расторгнут") : copy.orderStatus[item.status] ?? item.status} · {item.currency}</option>)}</NativeComboboxSelect></Field>
-          <Field label={copy.currency}><NativeComboboxSelect value={activeCurrency} disabled={Boolean(order) || busy || saving} onChange={event => { setBillingCurrency(event.target.value); setSelectedExpenses([]); setCreated(null); }}>{currencyOptions.map(currency => <option key={currency} value={currency}>{currency}</option>)}</NativeComboboxSelect></Field>
+          <Field label={copy.order}><NativeComboboxSelect value={orderId || "__none__"} disabled={busy || saving} onChange={event => { const nextOrderId = event.target.value === "__none__" ? "" : event.target.value; const nextOrder = workspace?.orders.find(item => item.id === nextOrderId); setOrderId(nextOrderId); if (nextOrder) setBillingCurrency(nextOrder.currency); setQuoteId(""); setSelectedLines([]); setLineComments({}); setSelectedOpenServices([]); setOpenServiceComments({}); setSelectedExpenses([]); setSelectedConcierge([]); setCreated(null); }}><option value="__none__">{copy.noOrder}</option>{workspace?.orders.map(item => <option key={item.id} value={item.id}>{item.order_number} · {item.cancellation_reason === "contract_terminated" ? (de ? "gekündigt" : "расторгнут") : copy.orderStatus[item.status] ?? item.status} · {item.currency}</option>)}</NativeComboboxSelect></Field>
+          <Field label={copy.currency}><NativeComboboxSelect value={activeCurrency} disabled={Boolean(order) || busy || saving} onChange={event => { setBillingCurrency(event.target.value); setSelectedExpenses([]); setSelectedOpenServices([]); setCreated(null); }}>{currencyOptions.map(currency => <option key={currency} value={currency}>{currency}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.quote}><NativeComboboxSelect value={quoteId || "__empty__"} disabled={!order || busy || saving} onChange={event => selectQuote(event.target.value === "__empty__" ? "" : event.target.value)}><option value="__empty__">{copy.noQuote}</option>{orderQuotes.map(item => <option key={item.id} value={item.id}>{item.quote_number}</option>)}</NativeComboboxSelect></Field>
           <Field label={copy.type}><NativeComboboxSelect value={invoiceType} disabled={saving} onChange={event => { const value = event.target.value as InvoiceType; setInvoiceType(value); setSelectedLines(serviceLines.map((line, index) => availableQuantity(line, value) > 0 ? index : -1).filter(index => index >= 0)); }}><option value="interim">{copy.interim}</option><option value="final">{copy.final}</option></NativeComboboxSelect></Field>
           <Field label={copy.due}><ReleaseDueDateField ariaLabel={copy.due} disabled={saving} value={dueDate} onChange={setDueDate} /></Field>
         </div>
         {error ? <Banner tone="error">{error}</Banner> : null}
-        {proposedOrderId && proposedOrderId === orderId && order ? <p className="text-xs text-muted-foreground" data-testid="patient-billing-proposed-order">{copy.proposedOrder(order.order_number)}</p> : null}
         {billingWarnings.transitForSelectedExpenses.map(item => <div key={item.order.id} data-testid="patient-billing-transit-warning"><Banner tone="warning">{copy.transitWarning(item.order.order_number, item.names.join(", "))}</Banner></div>)}
         {billingWarnings.rebilledForTransitLines ? <div data-testid="patient-billing-rebilled-warning"><Banner tone="warning">{copy.rebilledWarning(billingWarnings.rebilledForTransitLines.lines.join(", "), billingWarnings.rebilledForTransitLines.expenses.map(expense => expense.latest_patient_invoice_number || expense.external_invoice_number).join(", "))}</Banner></div> : null}
         {created ? <div ref={createdRef} data-testid="patient-billing-created" role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><div className="flex flex-wrap items-center justify-between gap-3"><span className="flex items-center gap-2"><CheckCircle2 className="size-4" />{created.invoice_number ? `${created.invoice_number}: ` : ""}{copy.success}</span><StaffLink className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground" to={`/invoices?invoice=${created.id}`}>{copy.open}</StaffLink></div></div> : null}
 
-        <section className="overflow-hidden rounded-xl border border-border/70">
+        {!quote ? openServicesSection : <section className="overflow-hidden rounded-xl border border-border/70">
           <div className="border-b border-border/60 px-4 py-3"><AdminSectionTitle icon={BriefcaseMedical}>{copy.services}</AdminSectionTitle></div>
-          {!quote || (!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length && !creditLines.length) ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : <>{!order ? copy.noOrderForQuote : !quote ? (orderQuotes.length > 0 ? copy.selectQuote : copy.noOrderQuotes) : heldDraft ? <span data-testid="patient-billing-held-by-draft" className="flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-300"><span>{copy.heldByDraft}</span><StaffLink className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted" to={`/invoices?invoice=${heldDraft.id}`}>{copy.open}</StaffLink></span> : copy.noServices}</>}</p> : <div className="divide-y divide-border/60">
+          {!serviceLines.some(line => availableQuantity(line, invoiceType) > 0) && !finalExtras.length && !creditLines.length ? <p className="px-4 py-5 text-sm text-muted-foreground">{overageOnly ? copy.overageOnly(formatMoneyAmount(String(overageTotal), activeCurrency)) : heldDraft ? <span data-testid="patient-billing-held-by-draft" className="flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-300"><span>{copy.heldByDraft}</span><StaffLink className="inline-flex h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted" to={`/invoices?invoice=${heldDraft.id}`}>{copy.open}</StaffLink></span> : copy.noServices}</p> : <div className="divide-y divide-border/60">
             {serviceLines.map((line, index) => {
               const available = availableQuantity(line, invoiceType);
               if (available <= 0) return null;
@@ -688,7 +869,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
               <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">{formatMoneyAmount(String(finalServiceAmounts(extra, Number(extra.quantity)).gross), activeCurrency)}</span>
             </div>)}
           </div>}
-        </section>
+        </section>}
 
         {conciergeSection}
 

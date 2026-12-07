@@ -9955,7 +9955,178 @@ async fn get_patient_billing_workspace(
     .await;
 
     match payload {
-        Ok(Some(value)) => Json(value).into_response(),
+        Ok(Some(mut value)) => {
+            let open_services_sql = format!(
+                r#"SELECT line.id,
+                          line.order_id,
+                          linked_order.order_number,
+                          linked_order.status AS order_status,
+                          line.status,
+                          line.description,
+                          COALESCE(
+                              NULLIF(BTRIM(line.agency_service_name_snapshot), ''),
+                              catalog.service_name,
+                              line.description
+                          ) AS name,
+                          COALESCE(
+                              line.agency_service_unit_label_snapshot,
+                              catalog.unit_label
+                          ) AS unit,
+                          line.service_date,
+                          line.service_date_to,
+                          line.delivered_at,
+                          line.quantity,
+                          COALESCE(line.unit_price_snapshot, line.unit_price) AS unit_price,
+                          COALESCE(
+                              CASE WHEN line.tax_profile_id IS NOT NULL THEN profile.vat_rate END,
+                              line.vat_rate_snapshot,
+                              line.vat_rate
+                          ) AS vat_rate,
+                          line.discount_percent,
+                          UPPER(COALESCE(line.currency_snapshot, line.currency)) AS currency,
+                          line.is_cost_passthrough,
+                          line.outlay_kind,
+                          line.invoice_note,
+                          performer.name AS performed_by_name,
+                          {billed} AS on_invoice,
+                          {billed_quantity} AS billed_quantity
+                   FROM order_leistungen line
+                   JOIN orders linked_order ON linked_order.id = line.order_id
+                   LEFT JOIN agency_service_catalog catalog ON catalog.id = line.agency_service_id
+                   LEFT JOIN tax_profiles profile ON profile.id = line.tax_profile_id
+                   LEFT JOIN users performer ON performer.id = line.performed_by
+                   WHERE linked_order.patient_id = $1
+                     AND linked_order.status <> 'cancelled'
+                     AND line.billing_waived_at IS NULL
+                     AND COALESCE(line.patient_billable, true)
+                     AND line.quantity > 0
+                     AND NOT {billed}
+                     AND (
+                         line.status IN ('delivered', 'approved')
+                         OR (
+                             line.status = 'invoiced'
+                             AND EXISTS (
+                                 SELECT 1 FROM invoices credited
+                                 WHERE (credited.order_id = line.order_id
+                                        OR credited.patient_id = line.patient_id)
+                                   AND credited.status <> 'cancelled'
+                                   AND credited.total_gross > 0
+                                   AND credited.credited_amount >= credited.total_gross
+                                   AND (
+                                       EXISTS (
+                                           SELECT 1 FROM invoice_order_line_allocations allocation
+                                           WHERE allocation.invoice_id = credited.id
+                                             AND allocation.order_leistung_id = line.id
+                                       )
+                                       OR credited.line_items @> jsonb_build_array(
+                                           jsonb_build_object('source_order_leistung_id', line.id::text)
+                                       )
+                                   )
+                             )
+                         )
+                     )
+                   ORDER BY COALESCE(line.service_date, (line.delivered_at AT TIME ZONE 'Europe/Berlin')::date),
+                            line.created_at, line.id"#,
+                billed = crate::routes::orders::basket::LINE_BILLED_SQL,
+                billed_quantity = crate::routes::orders::basket::LINE_BILLED_QUANTITY_SQL,
+            );
+            let rows = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&open_services_sql))
+                .bind(patient_id)
+                .fetch_all(&state.db)
+                .await
+            {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::error!(%error, %patient_id, "load patient billing open services");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load patient billing workspace",
+                    );
+                }
+            };
+            let mut open_services = Vec::with_capacity(rows.len());
+            for row in rows {
+                let quantity = row.try_get::<Decimal, _>("quantity").unwrap_or_default();
+                let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
+                let vat_rate = row.try_get::<Decimal, _>("vat_rate").unwrap_or_default();
+                let discount = row
+                    .try_get::<Decimal, _>("discount_percent")
+                    .unwrap_or_default();
+                let pass_through = row
+                    .try_get::<bool, _>("is_cost_passthrough")
+                    .unwrap_or(false);
+                let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
+                let billed_quantity = row
+                    .try_get::<Decimal, _>("billed_quantity")
+                    .unwrap_or_default();
+                let open = crate::routes::orders::basket::open_quantity(
+                    quantity,
+                    on_invoice,
+                    billed_quantity,
+                );
+                if open <= Decimal::ZERO {
+                    continue;
+                }
+                let amounts = crate::routes::orders::basket::line_amounts(
+                    quantity,
+                    unit_price,
+                    vat_rate,
+                    discount,
+                    pass_through,
+                );
+                let open_amounts = crate::routes::orders::basket::line_amounts(
+                    open,
+                    unit_price,
+                    vat_rate,
+                    discount,
+                    pass_through,
+                );
+                let service_date = row
+                    .try_get::<Option<NaiveDate>, _>("service_date")
+                    .unwrap_or_default()
+                    .or_else(|| {
+                        row.try_get::<Option<DateTime<Utc>>, _>("delivered_at")
+                            .unwrap_or_default()
+                            .map(crate::app_time::date_of)
+                    });
+                open_services.push(json!({
+                    "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                    "order_id": row.try_get::<Uuid, _>("order_id").unwrap_or_default(),
+                    "order_number": row.try_get::<String, _>("order_number").unwrap_or_default(),
+                    "order_status": row.try_get::<String, _>("order_status").unwrap_or_default(),
+                    "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                    "description": row.try_get::<String, _>("description").unwrap_or_default(),
+                    "name": row.try_get::<String, _>("name").unwrap_or_default(),
+                    "unit": row.try_get::<Option<String>, _>("unit").unwrap_or_default(),
+                    "service_date": service_date.map(|day| day.to_string()),
+                    "service_date_to": row
+                        .try_get::<Option<NaiveDate>, _>("service_date_to")
+                        .unwrap_or_default()
+                        .map(|day| day.to_string()),
+                    "quantity": money::money_string(quantity.round_commercial(2)),
+                    "billed_quantity": money::money_string(billed_quantity.round_commercial(2)),
+                    "open_quantity": money::money_string(open.round_commercial(2)),
+                    "unit_price": money::money_string(unit_price),
+                    "vat_rate": money::money_string(money::billed_vat_rate(pass_through, vat_rate)),
+                    "discount_percent": money::money_string(discount),
+                    "currency": row
+                        .try_get::<String, _>("currency")
+                        .unwrap_or_else(|_| "EUR".to_string()),
+                    "net": money::money_string(amounts.net),
+                    "vat": money::money_string(amounts.vat),
+                    "gross": money::money_string(amounts.gross),
+                    "open_gross": money::money_string(open_amounts.gross),
+                    "is_cost_passthrough": pass_through,
+                    "outlay_kind": row.try_get::<Option<String>, _>("outlay_kind").unwrap_or_default(),
+                    "invoice_note": row.try_get::<Option<String>, _>("invoice_note").unwrap_or_default(),
+                    "performed_by_name": row.try_get::<Option<String>, _>("performed_by_name").unwrap_or_default(),
+                }));
+            }
+            if let Some(map) = value.as_object_mut() {
+                map.insert("open_services".to_string(), Value::Array(open_services));
+            }
+            Json(value).into_response()
+        }
         Ok(None) => err(StatusCode::NOT_FOUND, "Patient not found"),
         Err(error) => {
             tracing::error!(%error, %patient_id, "load patient billing workspace");
@@ -9965,6 +10136,266 @@ async fn get_patient_billing_workspace(
             )
         }
     }
+}
+
+/// Appends open delivered/approved `order_leistungen` across any non-cancelled
+/// orders of `patient_id` directly to a quote-less patient invoice (including
+/// consolidated orderless patient invoices with `order_id = None`). Locks each
+/// selected service `FOR UPDATE` and returns the billed service IDs for
+/// [`final_delivery::ensure_order_services_unbilled_tx`].
+#[allow(clippy::too_many_arguments)]
+async fn append_direct_order_services_tx(
+    conn: &mut sqlx::PgConnection,
+    patient_id: Uuid,
+    anchor_order_id: Option<Uuid>,
+    invoice_type: &str,
+    currency: &mut Option<String>,
+    selections: &[final_delivery::OrderServiceSelection],
+    line_items: &mut Vec<Value>,
+    totals: &mut (Decimal, Decimal, Decimal),
+) -> Result<Vec<Uuid>, axum::response::Response> {
+    if selections.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !matches!(invoice_type, "final" | "interim") {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid patient billing invoice type",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut parsed = Vec::with_capacity(selections.len());
+    for selection in selections {
+        if !seen.insert(selection.order_leistung_id) {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invoice line was selected more than once",
+            ));
+        }
+        let Some(quantity) = selection.quantity.parse_decimal() else {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invalid invoice line quantity",
+            ));
+        };
+        let quantity = quantity.round_commercial(2);
+        if quantity < Decimal::ZERO {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invoice line quantity must be greater than zero",
+            ));
+        }
+        if quantity == Decimal::ZERO {
+            continue;
+        }
+        parsed.push((selection, quantity));
+    }
+    if parsed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut lock_ids: Vec<Uuid> = parsed.iter().map(|(s, _)| s.order_leistung_id).collect();
+    lock_ids.sort_unstable();
+    let rows = sqlx::query(
+        r#"SELECT service.id,
+                  service.order_id,
+                  ord.patient_id AS order_patient_id,
+                  ord.status AS order_status,
+                  service.status,
+                  (service.delivered_at IS NOT NULL OR service.approved_at IS NOT NULL) AS delivery_recorded,
+                  service.quantity,
+                  service.agency_service_id,
+                  service.description,
+                  COALESCE(
+                      NULLIF(BTRIM(service.agency_service_name_snapshot), ''),
+                      catalog.service_name,
+                      service.description
+                  ) AS name,
+                  COALESCE(
+                      service.agency_service_unit_label_snapshot,
+                      catalog.unit_label
+                  ) AS unit,
+                  COALESCE(service.unit_price_snapshot, service.unit_price) AS unit_price,
+                  COALESCE(service.vat_rate_snapshot, service.vat_rate) AS vat_rate,
+                  service.discount_percent,
+                  service.is_cost_passthrough,
+                  service.tax_profile_id,
+                  profile.vat_category,
+                  profile.vat_rate AS tax_profile_vat_rate,
+                  service.billing_waived_at IS NOT NULL AS waived,
+                  COALESCE(service.patient_billable, true) AS patient_billable,
+                  service.invoice_note,
+                  UPPER(COALESCE(service.currency_snapshot, service.currency)) AS currency
+           FROM order_leistungen service
+           JOIN orders ord ON ord.id = service.order_id
+           LEFT JOIN agency_service_catalog catalog ON catalog.id = service.agency_service_id
+           LEFT JOIN tax_profiles profile ON profile.id = service.tax_profile_id
+           WHERE service.id = ANY($1)
+           ORDER BY service.id
+           FOR UPDATE OF service"#,
+    )
+    .bind(&lock_ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %patient_id, "lock patient billing order services");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create invoice")
+    })?;
+    let by_id: BTreeMap<Uuid, sqlx::postgres::PgRow> = rows
+        .into_iter()
+        .map(|row| (row.try_get::<Uuid, _>("id").unwrap_or_default(), row))
+        .collect();
+
+    let mut billed = Vec::with_capacity(parsed.len());
+    for (selection, quantity) in parsed {
+        let Some(row) = by_id.get(&selection.order_leistung_id) else {
+            return Err(coded_err(
+                StatusCode::CONFLICT,
+                final_delivery::ORDER_SERVICE_NOT_BILLABLE,
+                "The service is not a delivered, unbilled service of this patient",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        };
+        let order_patient_id = row
+            .try_get::<Uuid, _>("order_patient_id")
+            .unwrap_or_default();
+        let service_order_id = row.try_get::<Uuid, _>("order_id").unwrap_or_default();
+        let order_status = row.try_get::<String, _>("order_status").unwrap_or_default();
+        let status = row.try_get::<String, _>("status").unwrap_or_default();
+        let waived = row.try_get::<bool, _>("waived").unwrap_or(false);
+        let patient_billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        if order_patient_id != patient_id
+            || anchor_order_id.is_some_and(|anchor| anchor != service_order_id)
+            || order_status == "cancelled"
+            || waived
+            || !matches!(status.as_str(), "delivered" | "approved" | "invoiced")
+        {
+            return Err(coded_err(
+                StatusCode::CONFLICT,
+                final_delivery::ORDER_SERVICE_NOT_BILLABLE,
+                "The service is not a delivered, unbilled service of this patient",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
+        if !patient_billable {
+            return Err(coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                final_delivery::ORDER_SERVICE_NOT_PATIENT_BILLABLE,
+                "The service is recorded as not billed to the patient",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
+        let service_currency = row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string());
+        if currency.is_none() {
+            *currency = Some(service_currency.clone());
+        } else if currency.as_deref() != Some(service_currency.as_str()) {
+            return Err(err(
+                StatusCode::CONFLICT,
+                "Selected services must share one currency",
+            ));
+        }
+        let delivered_qty = row
+            .try_get::<Decimal, _>("quantity")
+            .unwrap_or(Decimal::ZERO)
+            .round_commercial(2);
+        if delivered_qty <= Decimal::ZERO {
+            return Err(coded_err(
+                StatusCode::CONFLICT,
+                final_delivery::ORDER_SERVICE_NOT_BILLABLE,
+                "The service has no open quantity to bill",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
+        if quantity > delivered_qty {
+            return Err(coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "order_service_quantity_above_delivered",
+                "The billed quantity is above the delivered quantity",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
+        if invoice_type == "interim" && quantity != delivered_qty {
+            return Err(coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "interim_order_service_whole",
+                "An interim invoice bills a service outside the estimate with its whole delivered quantity",
+                json!({ "order_leistung_id": selection.order_leistung_id }),
+            ));
+        }
+        let is_cost_passthrough = row
+            .try_get::<bool, _>("is_cost_passthrough")
+            .unwrap_or(false);
+        let tax_profile_id = row
+            .try_get::<Option<Uuid>, _>("tax_profile_id")
+            .unwrap_or_default();
+        let vat_category = tax_profile_id.and_then(|_| {
+            row.try_get::<Option<String>, _>("vat_category")
+                .unwrap_or_default()
+        });
+        let stored_rate = tax_profile_id
+            .and_then(|_| {
+                row.try_get::<Option<Decimal>, _>("tax_profile_vat_rate")
+                    .unwrap_or_default()
+            })
+            .unwrap_or_else(|| {
+                row.try_get::<Decimal, _>("vat_rate")
+                    .unwrap_or(Decimal::ZERO)
+            })
+            .round_commercial(2);
+        let invoice_note = row
+            .try_get::<Option<String>, _>("invoice_note")
+            .unwrap_or_default();
+        let comment = match selection.comment.as_deref() {
+            None => invoice_note.clone(),
+            Some(comment) => line_comments::normalize_line_comment(Some(comment))
+                .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))?,
+        };
+        let fact = final_delivery::OrderServiceFact {
+            id: selection.order_leistung_id,
+            status,
+            delivery_recorded: row.try_get::<bool, _>("delivery_recorded").unwrap_or(true),
+            quantity: delivered_qty,
+            reported_quantity: None,
+            reported_days: Vec::new(),
+            agency_service_id: row
+                .try_get::<Option<Uuid>, _>("agency_service_id")
+                .unwrap_or_default(),
+            description: row.try_get::<String, _>("description").unwrap_or_default(),
+            name: row.try_get::<String, _>("name").unwrap_or_default(),
+            unit: row
+                .try_get::<Option<String>, _>("unit")
+                .unwrap_or_default()
+                .map(|unit| unit.trim().to_string())
+                .filter(|unit| !unit.is_empty()),
+            unit_price: row
+                .try_get::<Decimal, _>("unit_price")
+                .unwrap_or(Decimal::ZERO)
+                .round_cents(),
+            vat_rate: money::billed_vat_rate(is_cost_passthrough, stored_rate),
+            discount_percent: row
+                .try_get::<Decimal, _>("discount_percent")
+                .unwrap_or(Decimal::ZERO),
+            is_cost_passthrough,
+            tax_profile_id,
+            vat_category,
+            billing_invoice_ids: Vec::new(),
+            credited_invoice_ids: Vec::new(),
+            waived: false,
+            patient_billable: true,
+            invoice_note,
+        };
+        let (mut line, amounts) = final_delivery::extra_service_line(&fact, quantity, comment);
+        if let Some(map) = line.as_object_mut() {
+            map.insert("source_order_id".to_string(), json!(service_order_id));
+        }
+        line_items.push(line);
+        totals.0 = (totals.0 + amounts.net).round_cents();
+        totals.1 = (totals.1 + amounts.vat).round_cents();
+        totals.2 = (totals.2 + amounts.gross).round_cents();
+        billed.push(fact.id);
+    }
+    Ok(billed)
 }
 
 async fn create_patient_billing_invoice(
@@ -10011,7 +10442,9 @@ async fn create_patient_billing_invoice(
         .clone()
         .unwrap_or_else(|| "interim".to_string());
     if !is_valid_invoice_type(&invoice_type)
-        || ((!body.external_invoice_ids.is_empty() || !body.concierge_service_ids.is_empty())
+        || ((!body.external_invoice_ids.is_empty()
+            || !body.concierge_service_ids.is_empty()
+            || !body.order_services.is_empty())
             && invoice_type == "advance")
     {
         return err(
@@ -10058,12 +10491,6 @@ async fn create_patient_billing_invoice(
         }
         None
     };
-    if quote_context.is_none() && !body.order_services.is_empty() {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Quote lines require a quote",
-        );
-    }
 
     let external_ids = body
         .external_invoice_ids
@@ -10180,6 +10607,7 @@ async fn create_patient_billing_invoice(
     if snapshot.line_items.as_array().is_none_or(Vec::is_empty)
         && external_ids.is_empty()
         && concierge_ids.is_empty()
+        && body.order_services.is_empty()
     {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -10253,15 +10681,6 @@ async fn create_patient_billing_invoice(
         {
             return response;
         }
-        if let Err(response) = final_delivery::ensure_order_services_unbilled_tx(
-            &mut transaction,
-            None,
-            &extra_service_ids,
-        )
-        .await
-        {
-            return response;
-        }
     } else if body.quote_id.is_some() {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -10279,6 +10698,37 @@ async fn create_patient_billing_invoice(
         .line_items
         .as_array_mut()
         .expect("invoice line array");
+    if quote_context.is_none() && !body.order_services.is_empty() {
+        let mut service_totals = (snapshot.total_net, snapshot.total_vat, snapshot.total_gross);
+        let direct_ids = match append_direct_order_services_tx(
+            &mut transaction,
+            patient_id,
+            body.order_id,
+            &invoice_type,
+            &mut currency,
+            &body.order_services,
+            line_items,
+            &mut service_totals,
+        )
+        .await
+        {
+            Ok(ids) => ids,
+            Err(response) => return response,
+        };
+        snapshot.total_net = service_totals.0;
+        snapshot.total_vat = service_totals.1;
+        snapshot.total_gross = service_totals.2;
+        extra_service_ids.extend(direct_ids);
+    }
+    if let Err(response) = final_delivery::ensure_order_services_unbilled_tx(
+        &mut transaction,
+        None,
+        &extra_service_ids,
+    )
+    .await
+    {
+        return response;
+    }
     for external_id in external_ids.iter().copied() {
         let source = match sqlx::query(
             r#"SELECT external.patient_id, external.status, external.paid_by,
@@ -10446,6 +10896,12 @@ async fn create_patient_billing_invoice(
     snapshot.total_net = concierge_totals.0;
     snapshot.total_vat = concierge_totals.1;
     snapshot.total_gross = concierge_totals.2;
+    if line_items.is_empty() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Select at least one invoice item",
+        );
+    }
     if let Err(response) = ensure_invoice_total_not_negative(&snapshot) {
         return response;
     }
@@ -19369,8 +19825,9 @@ async fn update_invoice_status(
                              WHERE invoice_id = $1
                                AND order_leistung_id IS NOT NULL
                              UNION
-                             -- Termination final invoices bill services outside
-                             -- any quote directly from the order line.
+                             -- Termination final invoices and orderless patient
+                             -- invoices bill services outside any quote directly
+                             -- from the order line.
                              SELECT (item.value ->> 'source_order_leistung_id')::UUID
                              FROM invoices cancelled_invoice
                              CROSS JOIN LATERAL jsonb_array_elements(
@@ -19379,6 +19836,8 @@ async fn update_invoice_status(
                              ) AS item(value)
                              WHERE cancelled_invoice.id = $1
                                AND item.value ->> 'source' IN ('termination_order_service', 'final_order_service')
+                               AND COALESCE(item.value ->> 'source_order_leistung_id', '')
+                                   ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                          )
                          AND NOT EXISTS (
                              SELECT 1
@@ -19399,6 +19858,22 @@ async fn update_invoice_status(
                                  NULLIF(quote.line_items -> allocation.quote_line_index ->> 'quantity', '')::NUMERIC,
                                  0
                              )
+                         )
+                         AND NOT EXISTS (
+                             SELECT 1
+                             FROM invoice_service_billings billing
+                             JOIN invoices active_invoice ON active_invoice.id = billing.invoice_id
+                             WHERE billing.order_leistung_id = service.id
+                               AND billing.quote_line_index IS NULL
+                               AND billing.quantity > 0
+                               AND active_invoice.id <> $1
+                               AND active_invoice.status <> 'cancelled'
+                               AND active_invoice.released_at IS NOT NULL
+                               AND active_invoice.invoice_type <> 'advance'
+                               AND (active_invoice.total_gross <= 0
+                                    OR active_invoice.credited_amount < active_invoice.total_gross)
+                             GROUP BY billing.order_leistung_id
+                             HAVING SUM(billing.quantity) >= round(service.quantity, 2)
                          )"#,
                 )
                 .bind(invoice_id)

@@ -829,7 +829,17 @@ async fn get_order_budget(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
-               WHERE invoice.order_id = $1
+               WHERE (
+                   invoice.order_id = $1
+                   OR (
+                       invoice.order_id IS NULL
+                       AND EXISTS (
+                           SELECT 1 FROM invoice_service_billings billing
+                           WHERE billing.invoice_id = invoice.id
+                             AND billing.order_id = $1
+                       )
+                   )
+               )
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(transaction.line_items) = 'array'
@@ -840,7 +850,17 @@ async fn get_order_budget(
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
+               WHERE (
+                   invoice.order_id = $1
+                   OR (
+                       invoice.order_id IS NULL
+                       AND EXISTS (
+                           SELECT 1 FROM invoice_service_billings billing
+                           WHERE billing.invoice_id = invoice.id
+                             AND billing.order_id = $1
+                       )
+                   )
+               )
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                GROUP BY transaction.invoice_id
@@ -861,7 +881,18 @@ async fn get_order_budget(
                LEFT JOIN line_credits lc
                       ON lc.invoice_id = invoice.id
                      AND lc.invoice_line_index = (line.position - 1)::INTEGER
-               WHERE invoice.order_id = $1
+               WHERE (
+                   invoice.order_id = $1
+                   OR (
+                       invoice.order_id IS NULL
+                       AND EXISTS (
+                           SELECT 1 FROM invoice_service_billings billing
+                           WHERE billing.invoice_id = invoice.id
+                             AND billing.order_id = $1
+                             AND billing.invoice_line_index = (line.position - 1)::INTEGER
+                       )
+                   )
+               )
                  AND UPPER(invoice.currency) = $2
                  AND invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')

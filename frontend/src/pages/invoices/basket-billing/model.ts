@@ -38,6 +38,11 @@ export function orderBasketHref(orderId: string): string {
   return `/orders/${encodeURIComponent(orderId)}?section=commercial&sub=basket`;
 }
 
+/** The patient's consolidated billing workspace across all orders. */
+export function patientBillingHref(patientId: string): string {
+  return `/patients/${encodeURIComponent(patientId)}?tab=billing`;
+}
+
 export function basketQueuePatientLabel(item: Pick<BasketBillingQueueItem, "patient_name" | "patient_pid">): string {
   const name = item.patient_name.trim();
   if (name && item.patient_pid) return `${name} · ${item.patient_pid}`;

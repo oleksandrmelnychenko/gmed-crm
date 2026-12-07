@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { basketQueuePatientLabel, basketQueuePeriod, canReadBasketBillingQueue, orderBasketHref } from "./model";
+import { basketQueuePatientLabel, basketQueuePeriod, canReadBasketBillingQueue, orderBasketHref, patientBillingHref } from "./model";
 
 describe("basket billing queue", () => {
-  it("opens the order's basket", () => {
+  it("opens the order's basket and the patient's consolidated billing workspace", () => {
     expect(orderBasketHref("o-1")).toBe("/orders/o-1?section=commercial&sub=basket");
+    expect(patientBillingHref("p-1")).toBe("/patients/p-1?tab=billing");
   });
 
   it("is read by Billing, CEO, CEO assistant and PM only", () => {

@@ -495,13 +495,25 @@ async fn a_ready_concierge_service_is_billed_once_from_the_patient_billing_tab()
         })
     };
 
-    // Without its order, without a price: refused.
+    // On another order, or without a price: refused. (Orderless patient
+    // invoices may combine concierge services across orders of the same patient.)
+    let other_order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-CB-OTHER-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let (status, body) = json_request(
         &app,
         "POST",
         &path,
         &billing,
-        draft_body(vec![priced_id], None),
+        draft_body(vec![priced_id], Some(other_order_id)),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

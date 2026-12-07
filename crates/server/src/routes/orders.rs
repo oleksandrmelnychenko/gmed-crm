@@ -1738,7 +1738,7 @@ async fn load_order_completion_blockers(
         r#"SELECT COUNT(*)
            FROM order_leistungen
            WHERE order_id = $1
-             AND (status = 'planned' OR (status = 'delivered' AND patient_billable))
+             AND status = 'planned'
              -- Billed at 0 by the released final (waived): settled, no
              -- approval by hand needed (verify2-A S3-10).
              AND billing_waived_at IS NULL"#,
@@ -1758,7 +1758,6 @@ async fn load_order_completion_blockers(
             "{unsettled_service_count} service item(s) are not approved or invoiced"
         ));
     }
-    reasons.extend(load_order_billing_closure_blockers(state, order_id).await?);
 
     Ok(reasons)
 }
@@ -3624,10 +3623,12 @@ async fn load_order_followup_readiness_scoped(
         blocking_reasons
             .push("No follow-up reminder, task or appointment has been launched yet".to_string());
     }
-    // Closing the order's billing is part of leaving the closure stage.
-    let billing_reasons = load_order_billing_closure_blockers(state, order_id).await?;
-    let billing_closed = billing_reasons.is_empty();
-    blocking_reasons.extend(billing_reasons);
+    // Operational follow-up / closure is decoupled from billing (late outlays
+    // and consolidated invoices may arrive months after completion). Report
+    // `billing_closed` as informational metadata without blocking follow-up.
+    let billing_closed = load_order_billing_closure_blockers(state, order_id)
+        .await?
+        .is_empty();
 
     let followup_ready = blocking_reasons.is_empty();
 
@@ -5836,7 +5837,17 @@ async fn get_order_economics(
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
+               WHERE (
+                   invoice.order_id = $1
+                   OR (
+                       invoice.order_id IS NULL
+                       AND EXISTS (
+                           SELECT 1 FROM invoice_service_billings billing
+                           WHERE billing.invoice_id = invoice.id
+                             AND billing.order_id = $1
+                       )
+                   )
+               )
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
@@ -5858,7 +5869,17 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
-               WHERE invoice.order_id = $1
+               WHERE (
+                   invoice.order_id = $1
+                   OR (
+                       invoice.order_id IS NULL
+                       AND EXISTS (
+                           SELECT 1 FROM invoice_service_billings billing
+                           WHERE billing.invoice_id = invoice.id
+                             AND billing.order_id = $1
+                       )
+                   )
+               )
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(invoice.line_items) = 'array'
@@ -5866,7 +5887,8 @@ async fn get_order_economics(
            ), service_revenue AS (
                -- Estimate allocations, lines outside the estimate (QA3 D
                -- S2-1) and a final's credit of a never delivered quantity
-               -- (negative, QA3 C S1-1).
+               -- (negative, QA3 C S1-1), including orderless patient invoices
+               -- attributed back to their order via `invoice_service_billings`.
                SELECT allocation.order_leistung_id,
                       COALESCE(SUM(CASE WHEN allocation.amount_net < 0 THEN allocation.amount_net
                           ELSE GREATEST(
@@ -5904,8 +5926,7 @@ async fn get_order_economics(
                              ELSE line_credit.quote_line_index = allocation.quote_line_index
                          END
                      )
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
+               WHERE UPPER(invoice.currency) = $2
                  AND allocation.order_id = $1
                  AND invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')

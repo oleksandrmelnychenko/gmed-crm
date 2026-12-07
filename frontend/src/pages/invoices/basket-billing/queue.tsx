@@ -20,6 +20,7 @@ import {
   basketQueuePeriod,
   canReadBasketBillingQueue,
   orderBasketHref,
+  patientBillingHref,
   type BasketBillingQueue as BasketBillingQueueData,
   type BasketBillingQueueItem,
 } from "./model";
@@ -173,11 +174,16 @@ export function BasketBillingQueue({
       id: "action",
       label: tx("Действие", "Aktion"),
       accessor: () => "",
-      width: 170,
+      width: 280,
       render: (row) => (
-        <StaffLink className="text-sm font-medium text-primary hover:underline" to={orderBasketHref(row.order_id)}>
-          {tx("Открыть корзину", "Korb öffnen")}
-        </StaffLink>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1" onClick={(event) => event.stopPropagation()}>
+          <StaffLink className="text-sm font-medium text-primary hover:underline" to={orderBasketHref(row.order_id)}>
+            {tx("Открыть корзину", "Korb öffnen")}
+          </StaffLink>
+          <StaffLink className="text-sm font-medium text-primary hover:underline" to={patientBillingHref(row.patient_id)}>
+            {tx("Счёт пациенту", "Patientenabrechnung")}
+          </StaffLink>
+        </span>
       ),
     },
   ];

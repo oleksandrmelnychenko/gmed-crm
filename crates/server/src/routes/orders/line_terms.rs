@@ -113,7 +113,7 @@ pub(super) async fn update_leistung_terms(
                         AND invoice.status <> 'cancelled'
                   ) OR EXISTS (
                       SELECT 1 FROM invoices invoice
-                      WHERE invoice.order_id = line.order_id
+                      WHERE (invoice.order_id = line.order_id OR invoice.patient_id = line.patient_id)
                         AND invoice.status <> 'cancelled'
                         AND invoice.line_items @> jsonb_build_array(
                             jsonb_build_object('source_order_leistung_id', line.id::text))

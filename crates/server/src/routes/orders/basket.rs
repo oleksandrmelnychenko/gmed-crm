@@ -76,7 +76,7 @@ pub(crate) const LINE_BILLED_SQL: &str = r#"(
           AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
     ) OR EXISTS (
         SELECT 1 FROM invoices invoice
-        WHERE invoice.order_id = line.order_id
+        WHERE (invoice.order_id = line.order_id OR invoice.patient_id = line.patient_id)
           AND invoice.status <> 'cancelled'
           AND invoice.invoice_type <> 'advance'
           AND (invoice.total_gross <= 0 OR invoice.credited_amount < invoice.total_gross)
@@ -737,22 +737,14 @@ pub(super) async fn list_basket(
     .into_response()
 }
 
-/// What a basket request changes: what was delivered, or only how the
-/// delivered work is billed (note, discount, «not billed», billing a part).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BasketWrite {
-    Facts,
-    Billing,
-}
-
-/// The patient and currency of an order the basket may write to. A completed
-/// order takes no new facts, but what it delivered is still billed; a
-/// cancelled one is settled by its termination.
+/// The patient and currency of an order the basket may write to. Completed
+/// orders still accept late outlays (Kostenübernahme) and delivered services
+/// as clinic/lab invoices arrive months later; only cancelled orders stay
+/// locked (settled by their termination).
 async fn writable_order(
     state: &AppState,
     auth: &AuthUser,
     order_id: Uuid,
-    write: BasketWrite,
 ) -> Result<(Uuid, String), axum::response::Response> {
     match super::can_access_order(state, auth, order_id, None).await {
         Ok(true) => {}
@@ -770,7 +762,7 @@ async fn writable_order(
         return Err(err(StatusCode::NOT_FOUND, "Order not found"));
     };
     let status = row.try_get::<String, _>("status").unwrap_or_default();
-    if status == "cancelled" || (status == "completed" && write == BasketWrite::Facts) {
+    if status == "cancelled" {
         return Err(super::order_closed_for_new_services());
     }
     let Some(patient_id) = row
@@ -933,11 +925,10 @@ pub(super) async fn create_basket_item(
         Ok(body) => body,
         Err(rejection) => return rejection,
     };
-    let (patient_id, order_currency) =
-        match writable_order(&state, &auth, order_id, BasketWrite::Facts).await {
-            Ok(value) => value,
-            Err(response) => return response,
-        };
+    let (patient_id, order_currency) = match writable_order(&state, &auth, order_id).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let reference = body.request_id.map(|id| format!("basket:{id}"));
     if let Some(reference) = reference.as_deref() {
         match existing_request(&state, order_id, reference).await {
@@ -1600,12 +1591,7 @@ pub(super) async fn update_basket_item(
         || body.amount_gross.is_some()
         || body.description.is_some()
         || body.outlay_kind.is_some();
-    let write = if changes_terms {
-        BasketWrite::Facts
-    } else {
-        BasketWrite::Billing
-    };
-    if let Err(response) = writable_order(&state, &auth, order_id, write).await {
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
         return response;
     }
     let today = crate::app_time::today();
@@ -1929,7 +1915,7 @@ pub(super) async fn delete_basket_item(
     if !crate::routes::invoices::service_reversal::is_valid_reason(&reason) {
         return unprocessable("A cancellation reason of 3 to 1000 characters is required");
     }
-    if let Err(response) = writable_order(&state, &auth, order_id, BasketWrite::Facts).await {
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
         return response;
     }
     let mut tx = match state.db.begin().await {
@@ -2114,7 +2100,7 @@ pub(super) async fn split_basket_item(
             Err(message) => return unprocessable(&message),
         }
     };
-    if let Err(response) = writable_order(&state, &auth, order_id, BasketWrite::Billing).await {
+    if let Err(response) = writable_order(&state, &auth, order_id).await {
         return response;
     }
     let mut tx = match state.db.begin().await {

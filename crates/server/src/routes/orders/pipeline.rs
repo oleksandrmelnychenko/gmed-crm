@@ -160,18 +160,22 @@ fn derive_stages(facts: &PipelineFacts) -> Vec<Stage> {
     );
 
     let mut closure_missing = Vec::new();
-    if facts.services_uninvoiced > 0 {
-        closure_missing.push("service_not_invoiced");
-    }
-    if facts.invoices_open > 0 {
-        closure_missing.push("invoice_unpaid");
-    }
+    // Operational closure is decoupled from patient billing (late outlays and
+    // consolidated invoices may follow months after completion). Once the order
+    // is operationally completed, the closure stage is done.
     if !facts.order_completed {
+        if facts.services_uninvoiced > 0 {
+            closure_missing.push("service_not_invoiced");
+        }
+        if facts.invoices_open > 0 {
+            closure_missing.push("invoice_unpaid");
+        }
         closure_missing.push("order_not_completed");
     }
     let closure = stage(
         "closure",
-        facts.services_total > 0 && facts.services_uninvoiced < facts.services_total,
+        facts.order_completed
+            || (facts.services_total > 0 && facts.services_uninvoiced < facts.services_total),
         closure_missing,
     );
 
@@ -786,5 +790,27 @@ mod tests {
             ..PipelineFacts::default()
         };
         assert_eq!(states(&facts), vec![StageState::Done; 5]);
+    }
+
+    #[test]
+    fn completed_order_with_open_billing_is_done_on_closure() {
+        let facts = PipelineFacts {
+            medical_required: true,
+            case_linked: true,
+            anamnesis_recorded: true,
+            treatment_plan_finalized: true,
+            providers: 1,
+            doctors: 1,
+            appointments_completed: 1,
+            services_total: 2,
+            services_uninvoiced: 2,
+            invoices_open: 1,
+            order_completed: true,
+            ..PipelineFacts::default()
+        };
+        let stages = derive_stages(&facts);
+        assert_eq!(stages[4].key, "closure");
+        assert_eq!(stages[4].state, StageState::Done);
+        assert!(stages[4].missing.is_empty());
     }
 }
