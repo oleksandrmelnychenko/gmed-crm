@@ -59,6 +59,10 @@ struct Facts {
     insurance_number: String,
     phone_primary: String,
     email: String,
+    /// Left out of the stored copies when empty: the facts, drafts and
+    /// document contexts saved before this field existed have no such key, and
+    /// they are compared with the current facts as JSON.
+    #[serde(skip_serializing_if = "String::is_empty")]
     address_supplement: String,
     address_street: String,
     address_city: String,
@@ -98,13 +102,14 @@ const ERASED_CONTEXT_PERSONS: [&str; 3] = ["identity", "patient", "lead"];
 /// Clears the copied record fields of one stored facts object
 /// (`baseline_facts`, `confirmed_facts`, a review's `before_facts` /
 /// `after_facts`) for the Art. 17 erasure. Only fields present are touched,
-/// and they become empty text, as [`facts`] reads an erased record. Whether
+/// and they become empty text, as [`facts`] reads an erased record; the
+/// address supplement goes, as [`Facts`] stores no empty one. Whether
 /// anything changed.
 pub(crate) fn erase_personal_facts(facts: &mut Value) -> bool {
     let Some(object) = facts.as_object_mut() else {
         return false;
     };
-    let mut changed = false;
+    let mut changed = object.remove("address_supplement").is_some();
     for field in ERASED_FACT_FIELDS {
         if let Some(value) = object.get_mut(field)
             && value.as_str() != Some("")
@@ -1361,7 +1366,7 @@ mod erasure_tests {
             insurance_number: "A123456789".into(),
             phone_primary: "+49 30 1234567".into(),
             email: "anna.muster@example.com".into(),
-            address_supplement: String::new(),
+            address_supplement: "c/o Familie Beispiel".into(),
             address_street: "Musterweg 1".into(),
             address_city: "Berlin".into(),
             address_zip: "10115".into(),
@@ -1385,6 +1390,10 @@ mod erasure_tests {
         assert_eq!(erased.email, "");
         assert_eq!(erased.address_street, "");
         assert_eq!(erased.phone_primary, "");
+        // No empty supplement is stored, so the erased copy equals the facts
+        // read from the erased record.
+        assert!(facts.get("address_supplement").is_none(), "{facts}");
+        assert_eq!(erased.address_supplement, "");
         assert_eq!(erased.pep_contract_partner, Some(false));
         assert_eq!(erased.representative_name, "Ben Muster");
         // Erasing twice changes nothing more; an empty object stays empty.
@@ -1392,6 +1401,29 @@ mod erasure_tests {
         let mut empty = json!({});
         assert!(!erase_personal_facts(&mut empty));
         assert_eq!(empty, json!({}));
+    }
+
+    /// Facts, drafts and document contexts stored before the address
+    /// supplement existed are compared with the current facts as JSON: a
+    /// patient without one must give the same object as before.
+    #[test]
+    fn facts_without_an_address_supplement_are_stored_as_before_the_field_existed() {
+        let without = Facts {
+            address_street: "Musterweg 1".into(),
+            ..Default::default()
+        };
+        let stored = json!(without);
+        assert!(stored.get("address_supplement").is_none(), "{stored}");
+        assert_eq!(stored.as_object().unwrap().len(), 16);
+        assert_eq!(serde_json::from_value::<Facts>(stored).unwrap(), without);
+
+        let with = Facts {
+            address_supplement: "Hinterhaus".into(),
+            ..without
+        };
+        let stored = json!(with);
+        assert_eq!(stored["address_supplement"], "Hinterhaus");
+        assert_eq!(serde_json::from_value::<Facts>(stored).unwrap(), with);
     }
 
     #[test]

@@ -67,7 +67,9 @@ export function intakeTotal(lines: IntakeLine[]) {
   }, 0));
 }
 export function changedFacts(before: IntakeFacts, after: IntakeFacts) {
-  return (Object.keys(before) as (keyof IntakeFacts)[]).filter(key => before[key] !== after[key]);
+  // The server leaves an empty address supplement out, so the key may be on one side only.
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])] as (keyof IntakeFacts)[];
+  return keys.filter(key => (before[key] ?? "") !== (after[key] ?? ""));
 }
 
 export const INTAKE_CHECK_LABELS: Record<string, [string, string]> = {

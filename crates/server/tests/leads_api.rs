@@ -3684,6 +3684,43 @@ async fn returning_patient_attach_reuses_identity_without_overwriting_master_dat
         .bind(artifacts.order_id).execute(pool).await.unwrap();
     sqlx::query("UPDATE documents SET order_intake_context=repeat_order_document_context(order_id) WHERE order_id=$1")
         .bind(artifacts.order_id).execute(pool).await.unwrap();
+    // Nobody here has an address supplement, so the context names none: the
+    // contexts stored before the field existed are compared by equality and
+    // must stay current. A recorded supplement is part of it.
+    let context: Value = sqlx::query_scalar("SELECT repeat_order_document_context($1)")
+        .bind(artifacts.order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(context["patient"]["id"].is_string(), "{context}");
+    assert!(context["lead"]["last_name"].is_string(), "{context}");
+    assert!(
+        context["patient"].get("address_supplement").is_none(),
+        "{context}"
+    );
+    assert!(
+        context["lead"].get("address_supplement").is_none(),
+        "{context}"
+    );
+    sqlx::query("UPDATE patients SET address_supplement = 'Hinterhaus' WHERE id = $1")
+        .bind(patient_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let with_supplement: Value = sqlx::query_scalar("SELECT repeat_order_document_context($1)")
+        .bind(artifacts.order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        with_supplement["patient"]["address_supplement"], "Hinterhaus",
+        "{with_supplement}"
+    );
+    sqlx::query("UPDATE patients SET address_supplement = NULL WHERE id = $1")
+        .bind(patient_id)
+        .execute(pool)
+        .await
+        .unwrap();
     // The scan of the new version stands for fresh documents here: the moved
     // period would otherwise leave the estimate outdated (document_terms_current).
     sqlx::query("UPDATE orders SET client_terms_changed_at=NULL WHERE id=$1")

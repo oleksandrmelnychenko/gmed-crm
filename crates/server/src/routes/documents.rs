@@ -1061,15 +1061,24 @@ fn german_country_names(value: Option<&str>) -> Option<String> {
 #[allow(dead_code)]
 impl DocPartyBlock {
     /// The payer as an order document prints it, for the reuse key of the
-    /// document (`_order_payer_fingerprint`).
+    /// document (`_order_payer_fingerprint`). The address supplement counts
+    /// only when one is recorded: a payer without it keeps the fingerprint of
+    /// the documents made before the field existed.
     fn payer_fingerprint(&self) -> String {
         use sha2::Digest;
-        let snapshot = json!({
-            "name": self.name, "birth_date": self.birth_date,
-            "address_supplement": self.address_supplement, "street": self.street,
+        let mut snapshot = json!({
+            "name": self.name, "birth_date": self.birth_date, "street": self.street,
             "zip": self.zip, "city": self.city, "country": self.country,
             "email": self.email, "phone": self.phone,
         });
+        if let Some(supplement) = self
+            .address_supplement
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            snapshot["address_supplement"] = json!(supplement);
+        }
         hex::encode(sha2::Sha256::digest(snapshot.to_string().as_bytes()))
     }
 
@@ -2386,6 +2395,49 @@ fn legal_status_effects_of_signed_document(
         _ => {}
     }
     effects
+}
+
+#[cfg(test)]
+mod payer_fingerprint_tests {
+    use super::DocPartyBlock;
+    use sha2::Digest;
+
+    fn payer() -> DocPartyBlock {
+        DocPartyBlock {
+            name: "Anna Zahler".into(),
+            birth_date: chrono::NaiveDate::from_ymd_opt(1980, 1, 15),
+            street: Some("Ringstr. 9".into()),
+            zip: Some("1010".into()),
+            city: Some("Wien".into()),
+            country: Some("AT".into()),
+            email: Some("anna.zahler@example.com".into()),
+            ..Default::default()
+        }
+    }
+
+    /// The reuse key of the order documents made before the address
+    /// supplement existed: a payer without one must give the same key, or
+    /// those documents count as outdated.
+    #[test]
+    fn a_payer_without_an_address_supplement_keeps_the_earlier_fingerprint() {
+        let earlier = r#"{"birth_date":"1980-01-15","city":"Wien","country":"AT","email":"anna.zahler@example.com","name":"Anna Zahler","phone":null,"street":"Ringstr. 9","zip":"1010"}"#;
+        let expected = hex::encode(sha2::Sha256::digest(earlier.as_bytes()));
+        assert_eq!(payer().payer_fingerprint(), expected);
+        let blank = DocPartyBlock {
+            address_supplement: Some("  ".into()),
+            ..payer()
+        };
+        assert_eq!(blank.payer_fingerprint(), expected);
+    }
+
+    #[test]
+    fn a_recorded_address_supplement_changes_the_fingerprint() {
+        let with = DocPartyBlock {
+            address_supplement: Some("c/o Kanzlei Beispiel".into()),
+            ..payer()
+        };
+        assert_ne!(with.payer_fingerprint(), payer().payer_fingerprint());
+    }
 }
 
 #[cfg(test)]

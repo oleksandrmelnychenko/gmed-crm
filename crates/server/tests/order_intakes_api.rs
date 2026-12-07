@@ -78,6 +78,13 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
         initial["facts"]["pep_contract_partner"].is_null(),
         "Unknown must not become No"
     );
+    // A patient without an address supplement has no such fact: the stored
+    // copies (facts, drafts, document contexts) are compared with the current
+    // facts as JSON, and those saved before the field existed have no key.
+    assert!(
+        initial["facts"].get("address_supplement").is_none(),
+        "{initial}"
+    );
     let before: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE patient_id=$1")
         .bind(patient)
         .fetch_one(&ctx.pool)
@@ -93,6 +100,20 @@ async fn returning_patient_intake_preserves_history_and_guards_every_transition(
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{ws}");
+    let (stored_baseline, stored_draft): (Value, Value) =
+        sqlx::query_as("SELECT baseline_facts, data FROM order_intakes WHERE order_id=$1")
+            .bind(Uuid::parse_str(ws["order_id"].as_str().unwrap()).unwrap())
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert!(
+        stored_baseline.get("address_supplement").is_none(),
+        "{stored_baseline}"
+    );
+    assert!(
+        stored_draft["facts"].get("address_supplement").is_none(),
+        "{stored_draft}"
+    );
     let (status, replay) = request(
         &ctx.app,
         &token,
