@@ -5395,6 +5395,133 @@ impl PassthroughAmounts {
     }
 }
 
+/// The invoices that count for an order's economics, each with the part that
+/// belongs to the order (`order_invoice_shares`). An invoice of the order
+/// counts in full. A patient invoice without an order bills several orders
+/// together (patient billing tab): it counts with its lines that name this
+/// order (`source_order_id`), with the credit notes on those lines (a credit
+/// note without lines pro rata) and with the same share of what was paid on
+/// the invoice, so the figures of its orders add up to the invoice.
+/// Parameters: `$1` the order, `$2` its currency, `$3` its patient.
+macro_rules! order_invoice_shares_cte {
+    () => {
+        r#"invoice_credit_totals AS (
+               SELECT transaction.invoice_id,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_net ELSE -transaction.amount_net END), 0) AS amount_net,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_vat ELSE -transaction.amount_vat END), 0) AS amount_vat,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_net ELSE -transaction.amount_net END)
+                          FILTER (WHERE COALESCE(jsonb_typeof(transaction.line_items), '') <> 'array'), 0) AS unlined_net,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_vat ELSE -transaction.amount_vat END)
+                          FILTER (WHERE COALESCE(jsonb_typeof(transaction.line_items), '') <> 'array'), 0) AS unlined_vat,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
+                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END)
+                          FILTER (WHERE COALESCE(jsonb_typeof(transaction.line_items), '') <> 'array'), 0) AS unlined_gross
+               FROM invoice_credit_note_transactions transaction
+               JOIN invoices invoice ON invoice.id = transaction.invoice_id
+               WHERE (invoice.order_id = $1 OR (invoice.order_id IS NULL AND invoice.patient_id = $3))
+                 AND UPPER(invoice.currency) = $2
+               GROUP BY transaction.invoice_id
+           ), orderless_line_credits AS (
+               SELECT transaction.invoice_id,
+                      NULLIF(credited.value ->> 'invoice_line_index', '')::INTEGER AS invoice_line_index,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                                   * COALESCE(NULLIF(credited.value ->> 'line_net', '')::NUMERIC, 0)), 0) AS amount_net,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                                   * COALESCE(NULLIF(credited.value ->> 'line_vat', '')::NUMERIC, 0)), 0) AS amount_vat,
+                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note' THEN 1 ELSE -1 END
+                                   * COALESCE(NULLIF(credited.value ->> 'line_gross', '')::NUMERIC, 0)), 0) AS amount_gross
+               FROM invoice_credit_note_transactions transaction
+               JOIN invoices invoice ON invoice.id = transaction.invoice_id
+               CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(transaction.line_items) = 'array'
+                        THEN transaction.line_items ELSE '[]'::jsonb END
+               ) AS credited(value)
+               WHERE invoice.order_id IS NULL
+                 AND invoice.patient_id = $3
+                 AND UPPER(invoice.currency) = $2
+               GROUP BY 1, 2
+           ), orderless_own_lines AS (
+               SELECT invoice.id AS invoice_id,
+                      COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_net', '')::NUMERIC, 0)), 0) AS own_net,
+                      COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_vat', '')::NUMERIC, 0)), 0) AS own_vat,
+                      COALESCE(SUM(COALESCE(NULLIF(line.value ->> 'line_gross', '')::NUMERIC, 0)), 0) AS own_gross,
+                      COALESCE(SUM(COALESCE(credit.amount_net, 0)), 0) AS credited_net,
+                      COALESCE(SUM(COALESCE(credit.amount_vat, 0)), 0) AS credited_vat,
+                      COALESCE(SUM(COALESCE(credit.amount_gross, 0)), 0) AS credited_gross
+               FROM invoices invoice
+               CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(invoice.line_items) = 'array'
+                        THEN invoice.line_items ELSE '[]'::jsonb END
+               ) WITH ORDINALITY AS line(value, position)
+               LEFT JOIN orderless_line_credits credit
+                      ON credit.invoice_id = invoice.id
+                     AND credit.invoice_line_index = (line.position - 1)::INTEGER
+               WHERE invoice.order_id IS NULL
+                 AND invoice.patient_id = $3
+                 AND UPPER(invoice.currency) = $2
+                 AND line.value ->> 'source_order_id' = $1::TEXT
+               GROUP BY invoice.id
+           ), orderless_shares AS (
+               SELECT own.invoice_id,
+                      own.own_net,
+                      own.own_vat,
+                      own.own_gross,
+                      ROUND(own.credited_net + CASE WHEN invoice.total_net > 0
+                          THEN COALESCE(credit.unlined_net, 0) * own.own_net / invoice.total_net
+                          ELSE 0 END, 2) AS credited_net,
+                      ROUND(own.credited_vat + CASE WHEN invoice.total_vat > 0
+                          THEN COALESCE(credit.unlined_vat, 0) * own.own_vat / invoice.total_vat
+                          ELSE 0 END, 2) AS credited_vat,
+                      ROUND(own.credited_gross + CASE WHEN invoice.total_gross > 0
+                          THEN COALESCE(credit.unlined_gross, 0) * own.own_gross / invoice.total_gross
+                          ELSE 0 END, 2) AS credited_gross,
+                      invoice.total_gross,
+                      invoice.total_gross - COALESCE(credit.amount_gross, 0) AS invoice_due_gross
+               FROM orderless_own_lines own
+               JOIN invoices invoice ON invoice.id = own.invoice_id
+               LEFT JOIN invoice_credit_totals credit ON credit.invoice_id = invoice.id
+           ), order_invoice_shares AS (
+               SELECT invoice.id AS invoice_id,
+                      invoice.total_net AS own_net,
+                      invoice.total_vat AS own_vat,
+                      invoice.total_gross AS own_gross,
+                      COALESCE(credit.amount_net, 0) AS credited_net,
+                      COALESCE(credit.amount_vat, 0) AS credited_vat,
+                      COALESCE(credit.amount_gross, 0) AS credited_gross,
+                      1::NUMERIC AS paid_share
+               FROM invoices invoice
+               LEFT JOIN invoice_credit_totals credit ON credit.invoice_id = invoice.id
+               WHERE invoice.order_id = $1
+                 AND UPPER(invoice.currency) = $2
+               UNION ALL
+               SELECT share.invoice_id,
+                      share.own_net,
+                      share.own_vat,
+                      share.own_gross,
+                      share.credited_net,
+                      share.credited_vat,
+                      share.credited_gross,
+                      -- What is paid on the invoice goes to its orders by what
+                      -- each still asks for after the credit notes.
+                      ROUND(CASE
+                          WHEN share.invoice_due_gross > 0
+                              THEN LEAST(GREATEST(
+                                  (share.own_gross - share.credited_gross) / share.invoice_due_gross, 0), 1)
+                          WHEN share.total_gross > 0
+                              THEN LEAST(GREATEST(share.own_gross / share.total_gross, 0), 1)
+                          ELSE 0
+                      END, 10) AS paid_share
+               FROM orderless_shares share
+           )"#
+    };
+}
+
 async fn get_order_economics(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -5458,52 +5585,40 @@ async fn get_order_economics(
         );
     }
 
-    let invoice = match sqlx::query(
-        r#"WITH credits AS (
-               SELECT transaction.invoice_id,
-                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
-                                        THEN transaction.amount_net ELSE -transaction.amount_net END), 0) AS amount_net,
-                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
-                                        THEN transaction.amount_vat ELSE -transaction.amount_vat END), 0) AS amount_vat,
-                      COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
-                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
-               FROM invoice_credit_note_transactions transaction
-               JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
-               GROUP BY transaction.invoice_id
-           ), payments AS (
+    let invoice = match sqlx::query(concat!(
+        "WITH ",
+        order_invoice_shares_cte!(),
+        r#", payments AS (
                SELECT transaction.invoice_id,
                       COALESCE(SUM(CASE WHEN transaction.transaction_type = 'payment'
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
                FROM invoice_payment_transactions transaction
-               JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
+               WHERE transaction.invoice_id IN (SELECT invoice_id FROM order_invoice_shares)
                GROUP BY transaction.invoice_id
            ), refunds AS (
                SELECT transaction.invoice_id,
                       COALESCE(SUM(CASE WHEN transaction.transaction_type = 'refund'
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
                FROM invoice_refund_transactions transaction
-               JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
+               WHERE transaction.invoice_id IN (SELECT invoice_id FROM order_invoice_shares)
                GROUP BY transaction.invoice_id
            ), eligible AS (
-               SELECT invoice.*,
-                      COALESCE(credits.amount_net, 0) AS credited_net,
-                      COALESCE(credits.amount_vat, 0) AS credited_vat,
-                      COALESCE(credits.amount_gross, 0) AS credited_gross,
-                      COALESCE(payments.amount_gross, 0) AS payment_gross,
-                      COALESCE(refunds.amount_gross, 0) AS refund_gross
-               FROM invoices invoice
-               LEFT JOIN credits ON credits.invoice_id = invoice.id
+               SELECT share.own_net AS total_net,
+                      share.own_vat AS total_vat,
+                      share.own_gross AS total_gross,
+                      share.credited_net,
+                      share.credited_vat,
+                      share.credited_gross,
+                      -- The order's part of what was paid on the invoice.
+                      ROUND((GREATEST(COALESCE(payments.amount_gross, 0) - COALESCE(refunds.amount_gross, 0), 0)
+                             + COALESCE(invoice.prepayment_applied_amount, 0)) * share.paid_share, 2) AS settled_gross,
+                      ROUND((COALESCE(payments.amount_gross, 0) - COALESCE(refunds.amount_gross, 0)
+                             + COALESCE(invoice.prepayment_applied_amount, 0)) * share.paid_share, 2) AS paid_gross
+               FROM order_invoice_shares share
+               JOIN invoices invoice ON invoice.id = share.invoice_id
                LEFT JOIN payments ON payments.invoice_id = invoice.id
                LEFT JOIN refunds ON refunds.invoice_id = invoice.id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
-                 AND invoice.invoice_type <> 'advance'
+               WHERE invoice.invoice_type <> 'advance'
                  AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
            )
            SELECT COALESCE(SUM(GREATEST(total_net - credited_net, 0)), 0) AS revenue_net,
@@ -5514,12 +5629,10 @@ async fn get_order_economics(
                   COALESCE(SUM(credited_gross), 0) AS credited_gross,
                   COALESCE(SUM(LEAST(
                       GREATEST(total_gross - credited_gross, 0),
-                      GREATEST(payment_gross - refund_gross, 0)
-                          + COALESCE(prepayment_applied_amount, 0)
+                      settled_gross
                   )), 0) AS invoice_settled_gross,
                   COALESCE(SUM(GREATEST(
-                      total_gross - credited_gross - payment_gross + refund_gross
-                          - COALESCE(prepayment_applied_amount, 0),
+                      total_gross - credited_gross - paid_gross,
                       0
                   )), 0) AS invoice_outstanding_gross,
                   (SELECT COUNT(*)
@@ -5527,10 +5640,11 @@ async fn get_order_economics(
                    WHERE mismatched.order_id = $1
                      AND mismatched.status IN ('sent', 'partially_paid', 'paid', 'overdue')
                      AND UPPER(mismatched.currency) <> $2) AS currency_mismatch_count
-           FROM eligible"#,
-    )
+           FROM eligible"#
+    ))
     .bind(order_id)
     .bind(&currency)
+    .bind(patient_id)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5602,33 +5716,36 @@ async fn get_order_economics(
         }
     };
 
-    let cash = match sqlx::query(
-        r#"WITH payments AS (
-               SELECT COALESCE(SUM(CASE WHEN transaction.transaction_type = 'payment'
-                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount
+    let cash = match sqlx::query(concat!(
+        "WITH ",
+        order_invoice_shares_cte!(),
+        r#", payments AS (
+               SELECT COALESCE(SUM(ROUND(CASE WHEN transaction.transaction_type = 'payment'
+                                              THEN transaction.amount_gross ELSE -transaction.amount_gross END
+                                         * share.paid_share, 2)), 0) AS amount
                FROM invoice_payment_transactions transaction
+               JOIN order_invoice_shares share ON share.invoice_id = transaction.invoice_id
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
-                 AND invoice.status <> 'cancelled'
+               WHERE invoice.status <> 'cancelled'
                  AND COALESCE(transaction.payment_method, '') <> 'credit_transfer'
            ), refunds AS (
-               SELECT COALESCE(SUM(CASE WHEN transaction.transaction_type = 'refund'
-                                        THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount
+               SELECT COALESCE(SUM(ROUND(CASE WHEN transaction.transaction_type = 'refund'
+                                              THEN transaction.amount_gross ELSE -transaction.amount_gross END
+                                         * share.paid_share, 2)), 0) AS amount
                FROM invoice_refund_transactions transaction
+               JOIN order_invoice_shares share ON share.invoice_id = transaction.invoice_id
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
-                 AND UPPER(invoice.currency) = $2
-                 AND invoice.status <> 'cancelled'
+               WHERE invoice.status <> 'cancelled'
                  AND COALESCE(transaction.payment_method, '') <> 'credit_transfer'
            )
            SELECT payments.amount AS received_gross,
                   refunds.amount AS refunded_gross,
                   payments.amount - refunds.amount AS collected_gross
-           FROM payments CROSS JOIN refunds"#,
-    )
+           FROM payments CROSS JOIN refunds"#
+    ))
     .bind(order_id)
     .bind(&currency)
+    .bind(patient_id)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -5643,9 +5760,12 @@ async fn get_order_economics(
     // advances not applied to a settlement invoice, and cash beyond what an
     // invoice asks for (overpayments, credit notes after payment). What is
     // still to be received from the patient is net of both.
-    let held = match sqlx::query(
-        r#"SELECT
-               COALESCE(SUM(GREATEST(
+    let held = match sqlx::query(concat!(
+        "WITH ",
+        order_invoice_shares_cte!(),
+        r#"
+           SELECT
+               COALESCE(SUM(ROUND(GREATEST(
                    LEAST(invoice.paid_amount, invoice.total_gross - invoice.credited_amount)
                    - COALESCE((
                        SELECT SUM(allocation.amount_gross)
@@ -5653,21 +5773,21 @@ async fn get_order_economics(
                        WHERE allocation.advance_invoice_id = invoice.id
                    ), 0),
                    0
-               )) FILTER (WHERE invoice.invoice_type = 'advance'), 0) AS advance_available_gross,
-               COALESCE(SUM(invoice.prepayment_applied_amount)
+               ) * share.paid_share, 2)) FILTER (WHERE invoice.invoice_type = 'advance'), 0) AS advance_available_gross,
+               COALESCE(SUM(ROUND(invoice.prepayment_applied_amount * share.paid_share, 2))
                    FILTER (WHERE invoice.invoice_type <> 'advance'), 0) AS advance_applied_gross,
-               COALESCE(SUM(GREATEST(
+               COALESCE(SUM(ROUND(GREATEST(
                    invoice.paid_amount + invoice.prepayment_applied_amount
                    - (invoice.total_gross - invoice.credited_amount),
                    0
-               )), 0) AS patient_credit_gross
+               ) * share.paid_share, 2)), 0) AS patient_credit_gross
            FROM invoices invoice
-           WHERE invoice.order_id = $1
-             AND UPPER(invoice.currency) = $2
-             AND invoice.status NOT IN ('draft', 'cancelled')"#,
-    )
+           JOIN order_invoice_shares share ON share.invoice_id = invoice.id
+           WHERE invoice.status NOT IN ('draft', 'cancelled')"#
+    ))
     .bind(order_id)
     .bind(&currency)
+    .bind(patient_id)
     .fetch_one(&mut *economics_transaction)
     .await
     {
@@ -6075,7 +6195,7 @@ async fn get_order_economics(
                                         THEN transaction.amount_gross ELSE -transaction.amount_gross END), 0) AS amount_gross
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
+               WHERE (invoice.order_id = $1 OR (invoice.order_id IS NULL AND invoice.patient_id = $3))
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
@@ -6091,7 +6211,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
-               WHERE invoice.order_id = $1
+               WHERE (invoice.order_id = $1 OR (invoice.order_id IS NULL AND invoice.patient_id = $3))
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(transaction.line_items) = 'array'
@@ -6125,7 +6245,14 @@ async fn get_order_economics(
            LEFT JOIN line_credits line_credit
                   ON line_credit.invoice_id = invoice.id
                  AND line_credit.invoice_line_index = link.invoice_line_index
-           WHERE invoice.order_id = $1
+           WHERE (
+                 invoice.order_id = $1
+                 OR (
+                     invoice.order_id IS NULL
+                     AND invoice.patient_id = $3
+                     AND invoice.line_items -> link.invoice_line_index ->> 'source_order_id' = $1::TEXT
+                 )
+             )
              AND UPPER(invoice.currency) = $2
              AND invoice.invoice_type <> 'advance'
              AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
@@ -6133,6 +6260,7 @@ async fn get_order_economics(
     )
     .bind(order_id)
     .bind(&currency)
+    .bind(patient_id)
     .fetch_all(&mut *economics_transaction)
     .await
     {
@@ -6158,7 +6286,7 @@ async fn get_order_economics(
                                         THEN transaction.amount_net ELSE -transaction.amount_net END), 0) AS amount_net
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
-               WHERE invoice.order_id = $1
+               WHERE (invoice.order_id = $1 OR (invoice.order_id IS NULL AND invoice.patient_id = $3))
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NULL
                GROUP BY transaction.invoice_id
@@ -6170,7 +6298,7 @@ async fn get_order_economics(
                FROM invoice_credit_note_transactions transaction
                JOIN invoices invoice ON invoice.id = transaction.invoice_id
                CROSS JOIN LATERAL jsonb_array_elements(transaction.line_items) AS credited(value)
-               WHERE invoice.order_id = $1
+               WHERE (invoice.order_id = $1 OR (invoice.order_id IS NULL AND invoice.patient_id = $3))
                  AND UPPER(invoice.currency) = $2
                  AND transaction.line_items IS NOT NULL
                  AND jsonb_typeof(transaction.line_items) = 'array'
@@ -6194,7 +6322,14 @@ async fn get_order_economics(
            LEFT JOIN line_credits line_credit
                   ON line_credit.invoice_id = invoice.id
                  AND line_credit.invoice_line_index = line.position - 1
-           WHERE invoice.order_id = $1
+           WHERE (
+                 invoice.order_id = $1
+                 OR (
+                     invoice.order_id IS NULL
+                     AND invoice.patient_id = $3
+                     AND line.value ->> 'source_order_id' = $1::TEXT
+                 )
+             )
              AND UPPER(invoice.currency) = $2
              AND invoice.invoice_type <> 'advance'
              AND invoice.status IN ('sent', 'partially_paid', 'paid', 'overdue')
@@ -6203,6 +6338,7 @@ async fn get_order_economics(
     )
     .bind(order_id)
     .bind(&currency)
+    .bind(patient_id)
     .fetch_one(&mut *economics_transaction)
     .await
     {

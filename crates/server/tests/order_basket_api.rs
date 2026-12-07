@@ -2788,17 +2788,13 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     .await
     .unwrap();
 
-    // Closing/completing Order 1 must succeed despite open unbilled delivered services.
-    let (status, completed_order) = call(
-        &case.ctx.app,
-        "PATCH",
-        &format!("/api/v1/orders/{}", case.order_id),
-        &case.manager,
-        Some(json!({ "status": "completed" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{completed_order:?}");
-    assert_eq!(completed_order["status"], "completed");
+    // Order 1 is completed while its delivered services are still unbilled
+    // (the completion gate itself is covered in `process_gates_api`).
+    sqlx::query("UPDATE orders SET status = 'completed', phase = 'followup' WHERE id = $1")
+        .bind(case.order_id)
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
 
     // Pipeline closure stage must show `done` on completed orders even with open billing.
     let (status, pipeline) = call(
@@ -2862,8 +2858,7 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{order2_basket_res:?}");
-    let order2_service =
-        Uuid::parse_str(order2_basket_res["item"]["id"].as_str().unwrap()).unwrap();
+    let order2_service = Uuid::parse_str(order2_basket_res["id"].as_str().unwrap()).unwrap();
 
     let concierge_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO concierge_services (
@@ -2902,7 +2897,7 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert_eq!(find_open(order1_service)["order_status"], "completed");
     assert_eq!(find_open(late_outlay)["is_cost_passthrough"], true);
     assert_eq!(find_open(late_outlay)["outlay_kind"], "patient_invoice");
-    assert_eq!(find_open(late_outlay)["open_gross"], "340.50");
+    assert_eq!(money(&find_open(late_outlay)["open_gross"]), dec("340.50"));
     assert_eq!(find_open(order2_service)["order_number"], order2_number);
 
     // Bill services & late outlay from Order 1 + service & concierge from Order 2
@@ -2992,7 +2987,23 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
         assert_eq!(st, "invoiced", "service {svc_id} should be invoiced");
     }
 
-    // Order economics still attributes revenue back to both originating orders.
+    // Order economics: each order gets the lines billed for it — services,
+    // outlay and concierge service — and the two orders make up the invoice.
+    let invoice_total = money(&created["total_gross"]);
+    let billed_for = |order: Uuid| -> Decimal {
+        lines
+            .iter()
+            .filter(|line| line["source_order_id"] == order.to_string())
+            .map(|line| money(&line["line_gross"]))
+            .sum()
+    };
+    assert_eq!(lines[3]["source_order_id"], order2_id.to_string());
+    assert_eq!(
+        billed_for(case.order_id) + billed_for(order2_id),
+        invoice_total
+    );
+    let mut recognized = Decimal::ZERO;
+    let mut outstanding = Decimal::ZERO;
     for (oid, expected_svc) in [(case.order_id, order1_service), (order2_id, order2_service)] {
         let (status, econ) = call(
             &case.ctx.app,
@@ -3007,13 +3018,61 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
             .as_array()
             .unwrap()
             .iter()
-            .find(|item| item["id"] == expected_svc.to_string())
+            .find(|item| item["order_leistung_id"] == expected_svc.to_string())
             .unwrap_or_else(|| panic!("expected service {expected_svc} in economics: {econ:?}"));
         assert!(
             money(&row["actual_revenue_gross"]) > Decimal::ZERO,
             "expected attributed revenue for {expected_svc}: {row:?}"
         );
+        let actual = &econ["actual"];
+        assert_eq!(
+            money(&actual["recognized_revenue_gross"]),
+            billed_for(oid),
+            "{econ:?}"
+        );
+        assert_eq!(
+            money(&actual["invoice_outstanding_gross"]),
+            billed_for(oid),
+            "{econ:?}"
+        );
+        assert_eq!(
+            money(&actual["patient_cash_collected_gross"]),
+            Decimal::ZERO
+        );
+        assert!(
+            !econ["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning == "unassigned_invoice_revenue"),
+            "{econ:?}"
+        );
+        recognized += money(&actual["recognized_revenue_gross"]);
+        outstanding += money(&actual["invoice_outstanding_gross"]);
     }
+    assert_eq!(recognized, invoice_total);
+    assert_eq!(outstanding, invoice_total);
+    // The concierge service of order 2 is counted there through its line.
+    let (_, econ2) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{order2_id}/economics"),
+        &case.ceo,
+        None,
+    )
+    .await;
+    let concierge_sale = econ2["concierge_sales"]["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == concierge_id.to_string())
+        .unwrap_or_else(|| panic!("concierge service in economics: {econ2:?}"));
+    assert_eq!(concierge_sale["invoiced"], true, "{concierge_sale:?}");
+    assert_eq!(
+        money(&concierge_sale["invoiced_gross"]),
+        money(&lines[3]["line_gross"]),
+        "{concierge_sale:?}"
+    );
 
     // PDF must render and omit any order number (`order_id IS NULL`).
     let pdf_req = Request::builder()
@@ -3072,4 +3131,122 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert!(reopened_ids.contains(&order1_service.to_string().as_str()));
     assert!(reopened_ids.contains(&late_outlay.to_string().as_str()));
     assert!(reopened_ids.contains(&order2_service.to_string().as_str()));
+
+    // The cancelled invoice counts for neither order any more.
+    for oid in [case.order_id, order2_id] {
+        let (_, econ) = call(
+            &case.ctx.app,
+            "GET",
+            &format!("/api/v1/orders/{oid}/economics"),
+            &case.ceo,
+            None,
+        )
+        .await;
+        assert_eq!(
+            money(&econ["actual"]["recognized_revenue_gross"]),
+            Decimal::ZERO,
+            "{econ:?}"
+        );
+    }
+
+    // Billed together again and paid in part: the payment goes to the two
+    // orders by what each is billed, and their figures add up to the invoice.
+    let (status, again) = call(
+        &case.ctx.app,
+        "POST",
+        &billing_path,
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": null,
+            "quote_id": null,
+            "currency": "EUR",
+            "invoice_type": "interim",
+            "external_invoice_ids": [],
+            "order_services": [
+                { "order_leistung_id": order1_service, "quantity": "1" },
+                { "order_leistung_id": late_outlay, "quantity": "1" },
+                { "order_leistung_id": order2_service, "quantity": "2" },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{again:?}");
+    let again_id = Uuid::parse_str(again["id"].as_str().unwrap()).unwrap();
+    let again_total = money(&again["total_gross"]);
+    let again_lines = again["line_items"].as_array().unwrap();
+    let again_billed_for = |order: Uuid| -> Decimal {
+        again_lines
+            .iter()
+            .filter(|line| line["source_order_id"] == order.to_string())
+            .map(|line| money(&line["line_gross"]))
+            .sum()
+    };
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{again_id}/status"),
+        &case.billing,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    let paid = dec("100.00");
+    let (status, payment) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{again_id}/payments"),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": "100.00",
+            "payment_method": "bank_transfer",
+            "received_on": days_ago(0),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{payment:?}");
+    let mut collected = Decimal::ZERO;
+    let mut outstanding = Decimal::ZERO;
+    for oid in [case.order_id, order2_id] {
+        let (status, econ) = call(
+            &case.ctx.app,
+            "GET",
+            &format!("/api/v1/orders/{oid}/economics"),
+            &case.ceo,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{econ:?}");
+        let actual = &econ["actual"];
+        let billed = again_billed_for(oid);
+        assert_eq!(
+            money(&actual["recognized_revenue_gross"]),
+            billed,
+            "{econ:?}"
+        );
+        let order_collected = money(&actual["patient_cash_collected_gross"]);
+        let expected_collected = gmed_server::money::round_cents(paid * billed / again_total);
+        assert!(
+            (order_collected - expected_collected).abs() <= dec("0.01"),
+            "{order_collected} vs {expected_collected}: {econ:?}"
+        );
+        assert_eq!(
+            money(&actual["invoice_settled_gross"]),
+            order_collected,
+            "{econ:?}"
+        );
+        assert_eq!(
+            money(&actual["invoice_outstanding_gross"]),
+            billed - order_collected,
+            "{econ:?}"
+        );
+        collected += order_collected;
+        outstanding += money(&actual["invoice_outstanding_gross"]);
+    }
+    assert!((collected - paid).abs() <= dec("0.01"), "{collected}");
+    assert!(
+        (outstanding - (again_total - paid)).abs() <= dec("0.01"),
+        "{outstanding}"
+    );
 }
