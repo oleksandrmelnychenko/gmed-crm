@@ -1388,3 +1388,247 @@ async fn interpreter_profiles_keep_several_citizenships() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body["profile"]["citizenships"], json!(["AT", "PL"]));
 }
+
+#[tokio::test]
+async fn ceo_assistant_has_read_only_interpreter_profile_access() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("interpreter-ceo-assistant");
+    let ceo_id = seed_user(&pool, &format!("{tag}-ceo"), "ceo").await;
+    let assistant_id = seed_user(&pool, &format!("{tag}-assistant"), "ceo_assistant").await;
+    let interpreter_id = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
+    let ceo_bearer = auth_header_for(ceo_id, "ceo");
+    let assistant_bearer = auth_header_for(assistant_id, "ceo_assistant");
+
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile"),
+        &ceo_bearer,
+        Some(json!({
+            "status": "active",
+            "contractType": "freelancer",
+            "finance": {
+                "hourlyRate": 45,
+                "billingStatus": "unpaid"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/interpreters/{interpreter_id}/languages"),
+        &ceo_bearer,
+        Some(json!({
+            "languages": [
+                {
+                    "languageCode": "de",
+                    "languageLabel": "Deutsch",
+                    "proficiency": "fluent",
+                    "cefrLevel": "C1"
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    let (status, body) = multipart_upload(
+        &app,
+        &format!("/api/v1/interpreters/{interpreter_id}/profile/documents"),
+        &ceo_bearer,
+        &[("documentKind", "confidentiality".to_string())],
+        "confidentiality.pdf",
+        "application/pdf",
+        b"%PDF-ceo-assistant-read%",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let document_id = Uuid::parse_str(body["id"].as_str().expect("uploaded document id")).unwrap();
+
+    let patient_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patients (
+                patient_id, first_name, last_name, birth_date, gender, created_by
+           ) VALUES ($1, 'Assistant', 'ReadOnly', CURRENT_DATE - interval '35 years', 'female', $2)
+           RETURNING id"#,
+    )
+    .bind(format!("P-{tag}"))
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, created_by)
+           VALUES ($1, $2, $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let appointment_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, interpreter_id, appointment_type, title,
+                date, time_start, time_end, status, interpreter_response, created_by
+           ) VALUES (
+                $1, $2, $3, 'medical', 'Assistant operations read test',
+                CURRENT_DATE, '09:00', '10:30', 'confirmed', 'accepted', $4
+           )
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(interpreter_id)
+    .bind(ceo_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let report_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO interpreter_reports (
+                appointment_id, interpreter_id, hours, approval_status
+           ) VALUES ($1, $2, 1.50, 'approved')
+           RETURNING id"#,
+    )
+    .bind(appointment_id)
+    .bind(interpreter_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        r#"INSERT INTO order_leistungen (
+                order_id, description, quantity, unit_price, status, source_interpreter_report_id
+           ) VALUES ($1, 'Interpreter report sync', 1, 90.00, 'approved', $2)"#,
+    )
+    .bind(order_id)
+    .bind(report_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // CEO Assistant can read list, profile, operations, languages, and profile documents.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/interpreters?search={tag}-int"),
+        &assistant_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert!(
+        body.as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == interpreter_id.to_string())
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile"),
+        &assistant_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["profile"]["status"], "active");
+    assert_eq!(
+        body["profile"]["finance"]["hourlyRate"].as_f64(),
+        Some(45.0)
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile/operations"),
+        &assistant_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["summary"]["assigned_patients"], 1);
+    assert_eq!(body["summary"]["synced_billing_net"].as_f64(), Some(90.0));
+    assert_eq!(body["billing_lines"][0]["unit_price"].as_f64(), Some(90.0));
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/interpreters/{interpreter_id}/languages"),
+        &assistant_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert!(
+        body.as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["language_code"] == "de")
+    );
+
+    let (status, bytes) = download_request(
+        &app,
+        &format!("/api/v1/interpreters/{interpreter_id}/profile/documents/{document_id}/download"),
+        &assistant_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&bytes).contains("%PDF-ceo-assistant-read%"));
+
+    // CEO Assistant remains strictly forbidden from all write routes.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/interpreters",
+        &assistant_bearer,
+        Some(json!({
+            "name": format!("Blocked Standalone {tag}"),
+            "profile": { "status": "active" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/interpreters/{interpreter_id}/profile"),
+        &assistant_bearer,
+        Some(json!({ "status": "vacation" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/interpreters/{interpreter_id}/languages"),
+        &assistant_bearer,
+        Some(json!({ "languages": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+
+    let (status, body) = multipart_upload(
+        &app,
+        &format!("/api/v1/interpreters/{interpreter_id}/profile/documents"),
+        &assistant_bearer,
+        &[("documentKind", "confidentiality".to_string())],
+        "blocked-upload.pdf",
+        "application/pdf",
+        b"%PDF-blocked%",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
+}

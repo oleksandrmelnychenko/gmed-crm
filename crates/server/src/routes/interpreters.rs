@@ -1561,25 +1561,38 @@ async fn load_interpreter_operations_payload(
     }))
 }
 
+fn interpreter_profile_role_allowed(
+    role: Role,
+    actor_id: Uuid,
+    interpreter_id: Uuid,
+    write: bool,
+) -> bool {
+    if write {
+        matches!(
+            role,
+            Role::Ceo | Role::PatientManager | Role::TeamleadInterpreter
+        )
+    } else {
+        // The CEO Assistant reads interpreter profiles too, read-only (owner
+        // decision 2026-10-11, QA final-C S3-C5), matching `list_interpreter_profiles`.
+        matches!(
+            role,
+            Role::Ceo
+                | Role::CeoAssistant
+                | Role::PatientManager
+                | Role::TeamleadInterpreter
+                | Role::Interpreter
+        ) && (role != Role::Interpreter || actor_id == interpreter_id)
+    }
+}
+
 async fn ensure_interpreter_profile_access(
     state: &AppState,
     auth: &AuthUser,
     interpreter_id: Uuid,
     write: bool,
 ) -> Result<InterpreterProfileKind, axum::response::Response> {
-    let allowed = if write {
-        matches!(
-            auth.role,
-            Role::Ceo | Role::PatientManager | Role::TeamleadInterpreter
-        )
-    } else {
-        matches!(
-            auth.role,
-            Role::Ceo | Role::PatientManager | Role::TeamleadInterpreter | Role::Interpreter
-        ) && (auth.role != Role::Interpreter || auth.user_id == interpreter_id)
-    };
-
-    if !allowed {
+    if !interpreter_profile_role_allowed(auth.role, auth.user_id, interpreter_id, write) {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
 
@@ -3178,4 +3191,75 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interpreter_profile_role_access_allows_ceo_assistant_read_only() {
+        let actor_id = Uuid::new_v4();
+        let other_id = Uuid::new_v4();
+
+        // Read-only for CEO Assistant.
+        assert!(interpreter_profile_role_allowed(
+            Role::CeoAssistant,
+            actor_id,
+            other_id,
+            false
+        ));
+        assert!(!interpreter_profile_role_allowed(
+            Role::CeoAssistant,
+            actor_id,
+            other_id,
+            true
+        ));
+
+        // Managers and CEO can read and write.
+        for role in [Role::Ceo, Role::PatientManager, Role::TeamleadInterpreter] {
+            assert!(interpreter_profile_role_allowed(
+                role, actor_id, other_id, false
+            ));
+            assert!(interpreter_profile_role_allowed(
+                role, actor_id, other_id, true
+            ));
+        }
+
+        // Interpreters can only read their own profile and never write.
+        assert!(interpreter_profile_role_allowed(
+            Role::Interpreter,
+            actor_id,
+            actor_id,
+            false
+        ));
+        assert!(!interpreter_profile_role_allowed(
+            Role::Interpreter,
+            actor_id,
+            other_id,
+            false
+        ));
+        assert!(!interpreter_profile_role_allowed(
+            Role::Interpreter,
+            actor_id,
+            actor_id,
+            true
+        ));
+
+        // Other roles have neither read nor write access.
+        for role in [
+            Role::Concierge,
+            Role::Billing,
+            Role::Sales,
+            Role::ItAdmin,
+            Role::Patient,
+        ] {
+            assert!(!interpreter_profile_role_allowed(
+                role, actor_id, other_id, false
+            ));
+            assert!(!interpreter_profile_role_allowed(
+                role, actor_id, other_id, true
+            ));
+        }
+    }
 }

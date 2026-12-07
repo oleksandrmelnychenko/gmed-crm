@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Search, ShieldCheck, UsersRound } from "lucide-react";
+import { KeyRound, Languages, Search, ShieldCheck, UsersRound } from "lucide-react";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
 import { DEFAULT_DATA_TABLE_PAGE_SIZE } from "@/components/data-table/data-table-pager";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
-import { Button } from "@/components/ui/button";
+import { StaffLink } from "@/components/staff-link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToolbarField } from "@/components/data-table/toolbar-field";
 import { Banner, PageHeader, StatusBadge, TabLoader } from "@/components/ui-shell";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatUnknownValue, useLang } from "@/lib/i18n";
+import { canAccessStaffRoute } from "@/lib/staff-route-access";
+import { cn } from "@/lib/utils";
 
 import { canManageStaffAccess } from "./employees/staff-access-model";
 import { StaffAccessSheet } from "./employees/staff-access-sheet";
@@ -33,8 +36,15 @@ export function EmployeesPage() {
   const [error, setError] = useState("");
   const [accessEmployee, setAccessEmployee] = useState<StaffDirectoryEntry | null>(null);
   const canManageAccess = canManageStaffAccess(user?.role);
+  const canOpenInterpreters = Boolean(
+    user?.role &&
+      canAccessStaffRoute(user.role, "/interpreters", user.capabilities),
+  );
   const accessLabel = lang === "de" ? "Zugriffe" : "Доступы";
   const fullAccessLabel = lang === "de" ? "Vollständiger Systemzugriff" : "Полный системный доступ";
+  const interpreterProfilesLabel =
+    lang === "de" ? "Dolmetscherprofile" : "Профили переводчиков";
+  const profileLabel = lang === "de" ? "Profil" : "Профиль";
 
   useEffect(() => {
     let cancelled = false;
@@ -101,7 +111,7 @@ export function EmployeesPage() {
         label: accessLabel,
         accessor: (row) => row.role === "ceo" ? fullAccessLabel : "",
         sortable: false,
-        width: 240,
+        width: 260,
         render: (row) => {
           if (row.role === "ceo") {
             return (
@@ -111,26 +121,50 @@ export function EmployeesPage() {
               </span>
             );
           }
-          if (!canManageAccess) return <span className="text-muted-foreground">—</span>;
+          const showProfileLink =
+            canOpenInterpreters &&
+            (row.role === "interpreter" || row.role === "teamlead_interpreter");
+          if (!canManageAccess && !showProfileLink) {
+            return <span className="text-muted-foreground">—</span>;
+          }
           return (
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              className="h-8 gap-1.5 rounded-lg"
-              onClick={(event) => {
-                event.stopPropagation();
-                setAccessEmployee(row);
-              }}
-            >
-              <KeyRound className="size-3.5" />
-              {accessLabel}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              {canManageAccess ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  className="h-6 gap-1 rounded-md px-2 text-xs"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setAccessEmployee(row);
+                  }}
+                >
+                  <KeyRound className="size-3" />
+                  {accessLabel}
+                </Button>
+              ) : null}
+              {showProfileLink ? (
+                <StaffLink
+                  to={`/interpreters/${encodeURIComponent(row.id)}`}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "xs" }),
+                    "h-6 gap-1 rounded-md px-2 text-xs",
+                  )}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                  }}
+                >
+                  <Languages className="size-3" />
+                  {profileLabel}
+                </StaffLink>
+              ) : null}
+            </div>
           );
         },
       },
     ],
-    [accessLabel, canManageAccess, fullAccessLabel, t, tr],
+    [accessLabel, canManageAccess, canOpenInterpreters, fullAccessLabel, profileLabel, t, tr],
   );
 
   const title = tr.nav_interpreters ?? (lang === "de" ? "Mitarbeiter" : "Сотрудники");
@@ -145,7 +179,24 @@ export function EmployeesPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={title} description={description} />
+      <PageHeader
+        title={title}
+        description={description}
+        actions={
+          canOpenInterpreters ? (
+            <StaffLink
+              to="/interpreters"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "gap-1.5 bg-card max-lg:col-span-2",
+              )}
+            >
+              <Languages className="size-3.5" />
+              {interpreterProfilesLabel}
+            </StaffLink>
+          ) : undefined
+        }
+      />
       {error ? <Banner tone="error">{error}</Banner> : null}
       {loading ? <TabLoader /> : null}
       {!loading && !error ? (

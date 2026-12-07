@@ -6,8 +6,10 @@ import {
   buildInterpreterProfileDocumentDownloadPath,
   buildInterpreterProfileDocumentsPath,
   canCreateInterpreterUserAccount,
+  canEditInterpreterProfiles,
   interpreterLanguagesToPayload,
   normalizeInterpreterAccountDraft,
+  resolveInterpreterAssignmentEligibility,
 } from "./interpreters.model";
 
 describe("buildInterpreterListPath", () => {
@@ -101,6 +103,7 @@ describe("interpreterLanguagesToPayload", () => {
     expect(
       interpreterLanguagesToPayload([
         {
+          formKey: "row-1",
           languageCode: " DE ",
           languageLabel: " Deutsch ",
           proficiency: "fluent",
@@ -108,6 +111,7 @@ describe("interpreterLanguagesToPayload", () => {
           specialization: " Medizin ",
         },
         {
+          formKey: "row-2",
           languageCode: "de",
           languageLabel: "Duplicate",
           proficiency: "basic",
@@ -115,6 +119,7 @@ describe("interpreterLanguagesToPayload", () => {
           specialization: "Everyday",
         },
         {
+          formKey: "row-3",
           languageCode: " ",
           languageLabel: "Blank",
           proficiency: "working",
@@ -131,5 +136,169 @@ describe("interpreterLanguagesToPayload", () => {
         specialization: "Medizin",
       },
     ]);
+  });
+});
+
+describe("resolveInterpreterAssignmentEligibility", () => {
+  it("marks active internal user accounts as eligible", () => {
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        { status: "active", employmentKind: "internal", contractType: "employee" },
+        "user",
+      ),
+    ).toEqual({
+      code: "eligible",
+      eligible: true,
+      needsAvv: false,
+      avvSigned: false,
+      isStandalone: false,
+    });
+  });
+
+  it("treats users without profile details as eligible like the backend SQL", () => {
+    expect(resolveInterpreterAssignmentEligibility({}, "user")).toMatchObject({
+      code: "eligible",
+      eligible: true,
+    });
+  });
+
+  it("blocks interpreters whose status is blocked or terminated regardless of AVV", () => {
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        { status: "blocked", employmentKind: "internal" },
+        "user",
+      ),
+    ).toMatchObject({ code: "blocked", eligible: false });
+
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "terminated",
+          employmentKind: "external",
+          compliance: { avvStatus: "pending" },
+        },
+        "user",
+      ),
+    ).toMatchObject({ code: "blocked", eligible: false, needsAvv: true, avvSigned: false });
+  });
+
+  it("requires a signed AVV for external interpreters and freelancers", () => {
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        { status: "active", employmentKind: "external" },
+        "user",
+      ),
+    ).toMatchObject({
+      code: "avv_missing",
+      eligible: false,
+      needsAvv: true,
+      avvSigned: false,
+    });
+
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          employmentKind: "internal",
+          contractType: "freelancer",
+          compliance: { avvStatus: "pending" },
+        },
+        "user",
+      ),
+    ).toMatchObject({
+      code: "avv_missing",
+      eligible: false,
+      needsAvv: true,
+      avvSigned: false,
+    });
+
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          employmentKind: "external",
+          contractType: "freelancer",
+          compliance: { avvStatus: "signed" },
+        },
+        "user",
+      ),
+    ).toMatchObject({
+      code: "eligible",
+      eligible: true,
+      needsAvv: true,
+      avvSigned: true,
+    });
+  });
+
+  it("prefers structured compliance.avvStatus over legacy top-level avvStatus and falls back when absent", () => {
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          employmentKind: "external",
+          avvStatus: "signed",
+          compliance: { avvStatus: "pending" },
+        },
+        "user",
+      ),
+    ).toMatchObject({ code: "avv_missing", eligible: false, avvSigned: false });
+
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          contractType: "freelancer",
+          avvStatus: "signed",
+        },
+        "user",
+      ),
+    ).toMatchObject({ code: "eligible", eligible: true, avvSigned: true });
+  });
+
+  it("distinguishes standalone profiles with and without a signed AVV", () => {
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          employmentKind: "external",
+          compliance: { avvStatus: "signed" },
+        },
+        "standalone",
+      ),
+    ).toEqual({
+      code: "standalone_only",
+      eligible: false,
+      needsAvv: true,
+      avvSigned: true,
+      isStandalone: true,
+    });
+
+    expect(
+      resolveInterpreterAssignmentEligibility(
+        {
+          status: "active",
+          employmentKind: "external",
+        },
+        "standalone",
+      ),
+    ).toEqual({
+      code: "avv_missing",
+      eligible: false,
+      needsAvv: true,
+      avvSigned: false,
+      isStandalone: true,
+    });
+  });
+});
+
+describe("canEditInterpreterProfiles", () => {
+  it("allows only CEO, patient manager, and interpreter team lead to edit profiles", () => {
+    expect(canEditInterpreterProfiles("ceo")).toBe(true);
+    expect(canEditInterpreterProfiles("patient_manager")).toBe(true);
+    expect(canEditInterpreterProfiles("teamlead_interpreter")).toBe(true);
+    expect(canEditInterpreterProfiles("ceo_assistant")).toBe(false);
+    expect(canEditInterpreterProfiles("interpreter")).toBe(false);
+    expect(canEditInterpreterProfiles("concierge")).toBe(false);
+    expect(canEditInterpreterProfiles(undefined)).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import { CalendarDays, LoaderCircle } from "lucide-react";
 import { Banner, Section } from "@/components/ui-shell";
 import { useLang } from "@/lib/i18n";
 import { appointmentSectionCardClassName } from "@/pages/appointments/appearance/surface-appearance";
+import { isClosedAppointmentStatus } from "@/pages/appointments/model/completion-rules";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import type {
   AppointmentAttentionItem,
@@ -285,15 +286,22 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
   const showWorkflowCompletionSection = permissions.canManageStatus;
   const showWorkflowStatusSection = permissions.canManageStatus;
   const showWorkflowScheduleSection = permissions.canEditSchedule;
+  const hasAssignedInterpreter = Boolean(detail.interpreter_id);
+  const isOwnInterpreterAssignment =
+    hasAssignedInterpreter && detail.interpreter_id === currentUserId;
+  const canRespondOnBehalf =
+    currentUserRole === "ceo" &&
+    hasAssignedInterpreter &&
+    !isOwnInterpreterAssignment;
   const interpreterInOverviewOnly =
     permissions.canRespondToAssignment &&
-    detail.interpreter_id === currentUserId &&
+    isOwnInterpreterAssignment &&
     !permissions.canAssignInterpreter;
   const showWorkflowInterpreterSection =
     permissions.canAssignInterpreter ||
     (permissions.canRespondToAssignment &&
-      detail.interpreter_id === currentUserId &&
-      !interpreterInOverviewOnly);
+      ((isOwnInterpreterAssignment && !interpreterInOverviewOnly) ||
+        canRespondOnBehalf));
   const showWorkflowChecklistSection = permissions.canManageChecklist;
   const showWorkflowRemindersSection = permissions.canViewReminders;
   const showWorkflowTasksSection = permissions.canViewTasks;
@@ -358,9 +366,12 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
       {showOverviewDetails ? (
         <>
           {/* The booking notification opens this tab: the booked interpreter
-              answers here, not only under "Workflow" (QA D-16). */}
+              answers here, not only under "Workflow" (QA D-16); the CEO can
+              also accept or decline in another assigned interpreter's place on
+              an open visit. */}
           {permissions.canRespondToAssignment &&
-          detail.interpreter_id === currentUserId ? (
+          (isOwnInterpreterAssignment ||
+            (canRespondOnBehalf && !isClosedAppointmentStatus(detail.status))) ? (
             <MemoizedAppointmentInterpreterSection
               detail={detail}
               interpreters={interpreters}

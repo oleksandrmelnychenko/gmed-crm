@@ -49,8 +49,10 @@ import { ToolbarField } from "@/components/data-table/toolbar-field";
 import type { ColumnDef } from "@/components/data-table/types";
 import {
   AdminSheetScaffold,
+  SheetActionsFooter,
   SheetFormFooter,
 } from "@/components/admin-page-patterns";
+import { ReadOnlyScope } from "@/components/read-only-scope";
 import { FilePicker } from "@/components/ui/file-picker";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
@@ -62,6 +64,7 @@ import {
   Field,
   PageHeader,
   Section,
+  StatusBadge,
   checkboxClass,
   inputClass,
   selectClass,
@@ -82,11 +85,14 @@ import {
   buildInterpreterProfileDocumentDownloadPath,
   buildInterpreterProfileDocumentsPath,
   canCreateInterpreterUserAccount,
+  canEditInterpreterProfiles,
   emptyInterpreterLanguage,
   interpreterLanguageRecordToForm,
   interpreterLanguagesToPayload,
   nextInterpreterFormKey,
   normalizeInterpreterAccountDraft,
+  resolveInterpreterAssignmentEligibility,
+  type InterpreterAssignmentEligibilityCode,
   type InterpreterLanguageForm,
   type InterpreterLanguageRecord,
 } from "./interpreters.model";
@@ -337,6 +343,7 @@ function staffPageCopy(lang: "de" | "ru") {
       saving: "Speichert...",
       coreData: "A. Kerndaten",
       status: "Status",
+      assignmentEligibility: "AVV / Einsatzbereit",
       contractType: "Vertragsart",
       employmentKind: "Intern / extern",
       userAccount: "Benutzerkonto",
@@ -386,6 +393,12 @@ function staffPageCopy(lang: "de" | "ru") {
       employmentKinds: {
         internal: "Intern",
         external: "Extern",
+      },
+      eligibility: {
+        blocked: "Gesperrt",
+        avvMissing: "AVV fehlt",
+        standaloneOnly: "Nur Profil",
+        eligible: "Einsatzbereit",
       },
       profile: {
         gender: "Geschlecht",
@@ -528,6 +541,7 @@ function staffPageCopy(lang: "de" | "ru") {
     saving: "Сохранение...",
     coreData: "A. Основные данные",
     status: "Статус",
+    assignmentEligibility: "Допуск к приёмам",
     contractType: "Тип договора",
     employmentKind: "Внутренний / внешний",
     userAccount: "Аккаунт пользователя",
@@ -577,6 +591,12 @@ function staffPageCopy(lang: "de" | "ru") {
     employmentKinds: {
       internal: "Внутренний",
       external: "Внешний",
+    },
+    eligibility: {
+      blocked: "Не допускается",
+      avvMissing: "Нет AVV",
+      standaloneOnly: "Только профиль",
+      eligible: "Допущен",
     },
     profile: {
       gender: "Пол",
@@ -730,6 +750,37 @@ function staffEmploymentKindLabel(employmentKind: string, copy: StaffPageCopy) {
     copy.employmentKinds[employmentKind as keyof typeof copy.employmentKinds] ??
     (employmentKind || copy.notSet)
   );
+}
+
+function assignmentEligibilityLabel(
+  code: InterpreterAssignmentEligibilityCode,
+  copy: StaffPageCopy,
+) {
+  switch (code) {
+    case "blocked":
+      return copy.eligibility.blocked;
+    case "avv_missing":
+      return copy.eligibility.avvMissing;
+    case "standalone_only":
+      return copy.eligibility.standaloneOnly;
+    case "eligible":
+      return copy.eligibility.eligible;
+  }
+}
+
+function assignmentEligibilityTone(
+  code: InterpreterAssignmentEligibilityCode,
+): "error" | "warning" | "neutral" | "success" {
+  switch (code) {
+    case "blocked":
+      return "error";
+    case "avv_missing":
+      return "warning";
+    case "standalone_only":
+      return "neutral";
+    case "eligible":
+      return "success";
+  }
 }
 
 /** A date of the workload block as DD.MM.YYYY (the rule of the whole UI). */
@@ -1033,6 +1084,7 @@ export function InterpretersPage() {
   const [contractFilter, setContractFilter] = useState("");
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const { user } = useAuth();
+  const canEditProfiles = canEditInterpreterProfiles(user?.role);
   const canCreateUserAccounts = hasCapability(user, "users.manage");
   const canCreateProfiles =
     canCreateUserAccounts || hasCapability(user, "interpreters.manage");
@@ -1067,7 +1119,8 @@ export function InterpretersPage() {
   const isEditingOwnProfile = Boolean(
     selected && user?.id && selected.id === user.id,
   );
-  const financeFieldsDisabled = !canManageFinance || isEditingOwnProfile;
+  const financeFieldsDisabled =
+    !canEditProfiles || !canManageFinance || isEditingOwnProfile;
   const employeesPagination = useDataTablePagination(
     items,
     `${deferredSearch}\u0000${statusFilter}\u0000${contractFilter}`,
@@ -1229,7 +1282,7 @@ export function InterpretersPage() {
     onUploaded: (document: UploadedProfileDocument) => void,
     uploadKey: string,
   ) {
-    if (!selected || !file) return;
+    if (!selected || !file || !canEditProfiles) return;
     setUploadingDocumentKey(uploadKey);
     setSheetError("");
     setSheetNotice("");
@@ -1274,7 +1327,7 @@ export function InterpretersPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (!selected || !canEditProfiles) return;
     setSaving(true);
     setSheetError("");
     setSheetNotice("");
@@ -1477,6 +1530,37 @@ export function InterpretersPage() {
             >
               {staffStatusLabel(status, copy)}
             </Badge>
+          );
+        },
+      },
+      {
+        id: "assignment_eligibility",
+        label: copy.assignmentEligibility,
+        accessor: (employee) => {
+          const eligibility = resolveInterpreterAssignmentEligibility(
+            employee.profile,
+            employee.profile_source,
+          );
+          return assignmentEligibilityLabel(eligibility.code, copy);
+        },
+        sortable: true,
+        width: 210,
+        render: (employee) => {
+          const eligibility = resolveInterpreterAssignmentEligibility(
+            employee.profile,
+            employee.profile_source,
+          );
+          return (
+            <div className="flex items-center gap-1">
+              <StatusBadge tone={assignmentEligibilityTone(eligibility.code)}>
+                {assignmentEligibilityLabel(eligibility.code, copy)}
+              </StatusBadge>
+              {eligibility.isStandalone && eligibility.code === "avv_missing" ? (
+                <StatusBadge tone="neutral">
+                  {copy.eligibility.standaloneOnly}
+                </StatusBadge>
+              ) : null}
+            </div>
           );
         },
       },
@@ -1844,16 +1928,30 @@ export function InterpretersPage() {
                   icon={Languages}
                   title={selected.name}
                   description={`${selected.email || copy.notSet} · ${staffRoleLabel(selected.role, copy)}`}
-                  footer={(
-                    <SheetFormFooter
-                      cancelLabel={t.common_cancel}
-                      submitLabel={copy.save}
-                      submittingLabel={copy.saving}
-                      submitting={saving}
-                      onCancel={() => setSelectedId("")}
-                    />
-                  )}
+                  footer={
+                    canEditProfiles ? (
+                      <SheetFormFooter
+                        cancelLabel={t.common_cancel}
+                        submitLabel={copy.save}
+                        submittingLabel={copy.saving}
+                        submitting={saving}
+                        onCancel={() => setSelectedId("")}
+                      />
+                    ) : (
+                      <SheetActionsFooter>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-8 rounded-lg"
+                          onClick={() => setSelectedId("")}
+                        >
+                          {t.common_close}
+                        </Button>
+                      </SheetActionsFooter>
+                    )
+                  }
                 >
+                  <ReadOnlyScope active={!canEditProfiles}>
                   {sheetError ? (
                     <Banner tone="error" withIcon>
                       {sheetError}
@@ -1955,6 +2053,7 @@ export function InterpretersPage() {
                       className={inputClass}
                       value={form.citizenships}
                       lang={lang}
+                      disabled={!canEditProfiles}
                       onChange={(citizenships) => patchForm({ citizenships })}
                     />
                   </Field>
@@ -1996,6 +2095,7 @@ export function InterpretersPage() {
                         type="checkbox"
                         className={checkboxClass}
                         checked={form.emailSecure}
+                        disabled={!canEditProfiles}
                         onChange={(event) =>
                           patchForm({ emailSecure: event.target.checked })
                         }
@@ -2044,15 +2144,17 @@ export function InterpretersPage() {
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4><SectionHeading icon={Languages}>{profileCopy.structuredLanguages}</SectionHeading></h4>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-8 px-2 text-xs"
-                      onClick={addLanguage}
-                    >
-                      <Plus className="size-3.5" />
-                      {profileCopy.addLanguage}
-                    </Button>
+                    {canEditProfiles ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-8 px-2 text-xs"
+                        onClick={addLanguage}
+                      >
+                        <Plus className="size-3.5" />
+                        {profileCopy.addLanguage}
+                      </Button>
+                    ) : null}
                   </div>
                   {languagesLoading ? (
                     <p className="border-t border-border pt-3 text-xs text-muted-foreground">
@@ -2134,17 +2236,19 @@ export function InterpretersPage() {
                             }
                           />
                         </Field>
-                        <div className="flex items-end">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="h-9 px-2 text-xs"
-                            onClick={() => removeLanguage(index)}
-                          >
-                            <Trash2 className="size-3.5" />
-                            {profileCopy.remove}
-                          </Button>
-                        </div>
+                        {canEditProfiles ? (
+                          <div className="flex items-end">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-9 px-2 text-xs"
+                              onClick={() => removeLanguage(index)}
+                            >
+                              <Trash2 className="size-3.5" />
+                              {profileCopy.remove}
+                            </Button>
+                          </div>
+                        ) : null}
                       </div>
                     ))
                   ) : (
@@ -2157,7 +2261,11 @@ export function InterpretersPage() {
                 <div className="grid gap-3 md:grid-cols-2">
                   <Field label={profileCopy.certificates}>
                     <textarea
-                      className={textareaClass}
+                      className={cn(
+                        textareaClass,
+                        "disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50",
+                      )}
+                      disabled={!canEditProfiles}
                       value={form.certificates}
                       onChange={(event) =>
                         patchForm({ certificates: event.target.value })
@@ -2187,15 +2295,17 @@ export function InterpretersPage() {
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4><SectionHeading icon={BadgeCheck}>{profileCopy.structuredCredentials}</SectionHeading></h4>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-8 px-2 text-xs"
-                      onClick={addCredential}
-                    >
-                      <Plus className="size-3.5" />
-                      {profileCopy.addCredential}
-                    </Button>
+                    {canEditProfiles ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-8 px-2 text-xs"
+                        onClick={addCredential}
+                      >
+                        <Plus className="size-3.5" />
+                        {profileCopy.addCredential}
+                      </Button>
+                    ) : null}
                   </div>
                   {form.credentials.length > 0 ? (
                     form.credentials.map((credential, index) => (
@@ -2285,28 +2395,34 @@ export function InterpretersPage() {
                               >
                                 {credential.documentName || profileCopy.downloadDocument}
                               </Button>
+                            ) : !canEditProfiles ? (
+                              <span className="flex h-9 items-center text-xs text-muted-foreground">
+                                {copy.notSet}
+                              </span>
                             ) : null}
-                            <FilePicker
-                              aria-label={profileCopy.document}
-                              showSelection={false}
-                              disabled={
-                                uploadingDocumentKey === `credential-${index}`
-                              }
-                              onChange={(event) => {
-                                const file = event.currentTarget.files?.[0];
-                                event.currentTarget.value = "";
-                                void uploadProfileDocument(
-                                  "credential",
-                                  file,
-                                  (document) =>
-                                    patchCredential(index, {
-                                      documentId: document.id,
-                                      documentName: document.original_filename,
-                                    }),
-                                  `credential-${index}`,
-                                );
-                              }}
-                            />
+                            {canEditProfiles ? (
+                              <FilePicker
+                                aria-label={profileCopy.document}
+                                showSelection={false}
+                                disabled={
+                                  uploadingDocumentKey === `credential-${index}`
+                                }
+                                onChange={(event) => {
+                                  const file = event.currentTarget.files?.[0];
+                                  event.currentTarget.value = "";
+                                  void uploadProfileDocument(
+                                    "credential",
+                                    file,
+                                    (document) =>
+                                      patchCredential(index, {
+                                        documentId: document.id,
+                                        documentName: document.original_filename,
+                                      }),
+                                    `credential-${index}`,
+                                  );
+                                }}
+                              />
+                            ) : null}
                           </div>
                         </Field>
                         <Field label={profileCopy.notes}>
@@ -2320,17 +2436,19 @@ export function InterpretersPage() {
                             }
                           />
                         </Field>
-                        <div className="flex items-end">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            className="h-9 px-2 text-xs"
-                            onClick={() => removeCredential(index)}
-                          >
-                            <Trash2 className="size-3.5" />
-                            {profileCopy.remove}
-                          </Button>
-                        </div>
+                        {canEditProfiles ? (
+                          <div className="flex items-end">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-9 px-2 text-xs"
+                              onClick={() => removeCredential(index)}
+                            >
+                              <Trash2 className="size-3.5" />
+                              {profileCopy.remove}
+                            </Button>
+                          </div>
+                        ) : null}
                       </div>
                     ))
                   ) : (
@@ -2384,29 +2502,35 @@ export function InterpretersPage() {
                           {form.confidentialityDocumentName ||
                             profileCopy.downloadDocument}
                         </Button>
+                      ) : !canEditProfiles ? (
+                        <span className="flex h-9 items-center text-xs text-muted-foreground">
+                          {copy.notSet}
+                        </span>
                       ) : null}
-                      <FilePicker
-                        aria-label={profileCopy.document}
-                        showSelection={false}
-                        disabled={
-                          uploadingDocumentKey === "confidentiality-document"
-                        }
-                        onChange={(event) => {
-                          const file = event.currentTarget.files?.[0];
-                          event.currentTarget.value = "";
-                          void uploadProfileDocument(
-                            "confidentiality",
-                            file,
-                            (document) =>
-                              patchForm({
-                                confidentialityDocumentId: document.id,
-                                confidentialityDocumentName:
-                                  document.original_filename,
-                              }),
-                            "confidentiality-document",
-                          );
-                        }}
-                      />
+                      {canEditProfiles ? (
+                        <FilePicker
+                          aria-label={profileCopy.document}
+                          showSelection={false}
+                          disabled={
+                            uploadingDocumentKey === "confidentiality-document"
+                          }
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            void uploadProfileDocument(
+                              "confidentiality",
+                              file,
+                              (document) =>
+                                patchForm({
+                                  confidentialityDocumentId: document.id,
+                                  confidentialityDocumentName:
+                                    document.original_filename,
+                                }),
+                              "confidentiality-document",
+                            );
+                          }}
+                        />
+                      ) : null}
                     </div>
                   </Field>
                   <Field label={profileCopy.avvWorkContract}>
@@ -2448,26 +2572,32 @@ export function InterpretersPage() {
                         >
                           {form.avvDocumentName || profileCopy.downloadDocument}
                         </Button>
+                      ) : !canEditProfiles ? (
+                        <span className="flex h-9 items-center text-xs text-muted-foreground">
+                          {copy.notSet}
+                        </span>
                       ) : null}
-                      <FilePicker
-                        aria-label={profileCopy.avvDocument}
-                        showSelection={false}
-                        disabled={uploadingDocumentKey === "avv-document"}
-                        onChange={(event) => {
-                          const file = event.currentTarget.files?.[0];
-                          event.currentTarget.value = "";
-                          void uploadProfileDocument(
-                            "avv",
-                            file,
-                            (document) =>
-                              patchForm({
-                                avvDocumentId: document.id,
-                                avvDocumentName: document.original_filename,
-                              }),
-                            "avv-document",
-                          );
-                        }}
-                      />
+                      {canEditProfiles ? (
+                        <FilePicker
+                          aria-label={profileCopy.avvDocument}
+                          showSelection={false}
+                          disabled={uploadingDocumentKey === "avv-document"}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            void uploadProfileDocument(
+                              "avv",
+                              file,
+                              (document) =>
+                                patchForm({
+                                  avvDocumentId: document.id,
+                                  avvDocumentName: document.original_filename,
+                                }),
+                              "avv-document",
+                            );
+                          }}
+                        />
+                      ) : null}
                     </div>
                   </Field>
                   <Field label={profileCopy.gdprTraining}>
@@ -2494,7 +2624,7 @@ export function InterpretersPage() {
               </Section>
 
               <Section icon={Wallet} title={profileCopy.financeAccess}>
-                {financeFieldsDisabled ? (
+                {canEditProfiles && financeFieldsDisabled ? (
                   <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
                     {isEditingOwnProfile
                       ? copy.selfPayEditHint
@@ -2774,7 +2904,11 @@ export function InterpretersPage() {
                 <div className="grid gap-3 md:grid-cols-2">
                   <Field label={profileCopy.internalNotes}>
                     <textarea
-                      className={textareaClass}
+                      className={cn(
+                        textareaClass,
+                        "disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50",
+                      )}
+                      disabled={!canEditProfiles}
                       value={form.internalNotes}
                       onChange={(event) =>
                         patchForm({ internalNotes: event.target.value })
@@ -2810,6 +2944,7 @@ export function InterpretersPage() {
                 </div>
               </Section>
                   </div>
+                  </ReadOnlyScope>
                 </AdminSheetScaffold>
               </form>
             ) : null}

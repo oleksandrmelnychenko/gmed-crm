@@ -40,6 +40,106 @@ export type InterpreterAccountDraft = InterpreterAccountEligibility & {
   createUserAccount: boolean;
 };
 
+export type InterpreterProfileSource = "user" | "standalone";
+
+export type InterpreterAssignmentEligibilityCode =
+  | "blocked"
+  | "avv_missing"
+  | "standalone_only"
+  | "eligible";
+
+export type InterpreterAssignmentEligibility = {
+  code: InterpreterAssignmentEligibilityCode;
+  eligible: boolean;
+  needsAvv: boolean;
+  avvSigned: boolean;
+  isStandalone: boolean;
+};
+
+function readProfileString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function readProfileObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * Mirrors `crates/server/src/services/assignment_eligibility.rs` plus the
+ * standalone-profile boundary (standalone records have no `users` row and
+ * cannot be assigned to appointments directly).
+ */
+export function resolveInterpreterAssignmentEligibility(
+  profile: Record<string, unknown> | null | undefined,
+  profileSource?: InterpreterProfileSource,
+): InterpreterAssignmentEligibility {
+  const root = readProfileObject(profile);
+  const compliance = readProfileObject(root.compliance);
+  const status = readProfileString(root.status);
+  const employmentKind = readProfileString(root.employmentKind);
+  const contractType = readProfileString(root.contractType);
+  const avvStatus =
+    readProfileString(compliance.avvStatus) || readProfileString(root.avvStatus);
+  const isStandalone = profileSource === "standalone";
+  const needsAvv =
+    employmentKind === "external" || contractType === "freelancer";
+  const avvSigned = avvStatus === "signed";
+
+  if (status === "blocked" || status === "terminated") {
+    return {
+      code: "blocked",
+      eligible: false,
+      needsAvv,
+      avvSigned,
+      isStandalone,
+    };
+  }
+
+  if (needsAvv && !avvSigned) {
+    return {
+      code: "avv_missing",
+      eligible: false,
+      needsAvv,
+      avvSigned,
+      isStandalone,
+    };
+  }
+
+  if (isStandalone) {
+    return {
+      code: "standalone_only",
+      eligible: false,
+      needsAvv,
+      avvSigned,
+      isStandalone,
+    };
+  }
+
+  return {
+    code: "eligible",
+    eligible: true,
+    needsAvv,
+    avvSigned,
+    isStandalone,
+  };
+}
+
+/**
+ * Mirrors write access in `ensure_interpreter_profile_access`
+ * (`crates/server/src/routes/interpreters.rs`).
+ */
+export function canEditInterpreterProfiles(
+  role: string | null | undefined,
+): boolean {
+  return (
+    role === "ceo" ||
+    role === "patient_manager" ||
+    role === "teamlead_interpreter"
+  );
+}
+
 export function buildInterpreterListPath(filters: InterpreterListFilters = {}) {
   const params = new URLSearchParams();
   const search = filters.search?.trim();

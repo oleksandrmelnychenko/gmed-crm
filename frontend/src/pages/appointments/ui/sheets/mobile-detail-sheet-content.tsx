@@ -213,11 +213,18 @@ function useAppointmentMobileDetailSheetContentContent({
   } = detailDisplay;
   const isInterpreterRole =
     currentUserRole === "interpreter" || currentUserRole === "teamlead_interpreter";
+  const hasAssignedInterpreter = Boolean(detail?.interpreter_id);
+  const isOwnInterpreterAssignment =
+    hasAssignedInterpreter && detail?.interpreter_id === currentUserId;
+  const canRespondOnBehalf =
+    currentUserRole === "ceo" &&
+    hasAssignedInterpreter &&
+    !isOwnInterpreterAssignment;
   const canShowInterpreterSection = Boolean(
     detail &&
       (permissions.canAssignInterpreter ||
         (permissions.canRespondToAssignment &&
-          detail.interpreter_id === currentUserId)),
+          (isOwnInterpreterAssignment || canRespondOnBehalf))),
   );
   const hoistInterpreterSection = isInterpreterRole && canShowInterpreterSection;
   const hoistReportSection =
@@ -428,7 +435,7 @@ function useAppointmentMobileDetailSheetContentContent({
               {permissions.canManageStatus ||
               permissions.canAssignInterpreter ||
               (permissions.canRespondToAssignment &&
-                detail.interpreter_id === currentUserId) ||
+                (isOwnInterpreterAssignment || canRespondOnBehalf)) ||
               permissions.canManageChecklist ||
               permissions.canViewReminders ? (
                 <>

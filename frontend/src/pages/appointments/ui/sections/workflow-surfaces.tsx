@@ -339,6 +339,14 @@ function AppointmentWorkflowTab({
   interpreterInOverview = false,
 }: AppointmentWorkflowTabProps) {
   const { appointmentText, reportApprovalLabel } = useAppointmentLabels();
+  const { user } = useAuth();
+  const actorUserId = currentUserId ?? user?.id;
+  const isOwnInterpreterAssignment =
+    Boolean(detail.interpreter_id) && detail.interpreter_id === actorUserId;
+  const isCeoOnBehalfAssignment =
+    user?.role === "ceo" &&
+    Boolean(detail.interpreter_id) &&
+    !isOwnInterpreterAssignment;
   const showCompletionSection = permissions.canManageStatus;
   const showStatusSection = permissions.canManageStatus && !statusInHeader;
   const showScheduleSection = permissions.canEditSchedule;
@@ -346,7 +354,7 @@ function AppointmentWorkflowTab({
     permissions.canAssignInterpreter ||
     (!interpreterInOverview &&
       permissions.canRespondToAssignment &&
-      detail.interpreter_id === currentUserId);
+      (isOwnInterpreterAssignment || isCeoOnBehalfAssignment));
   const showChecklistSection = permissions.canViewChecklist;
   const showReminderSection = permissions.canViewReminders;
   const showTaskSection = permissions.canViewTasks;
@@ -623,6 +631,18 @@ function AppointmentInterpreterSection({
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { formatScheduleConflictError } = useScheduleWarnings();
   const { appointmentText } = useAppointmentLabels();
+  const { user } = useAuth();
+  const actorUserId = currentUserId ?? user?.id;
+  const hasAssignedInterpreter = Boolean(detail.interpreter_id);
+  const isOwnAssignment = hasAssignedInterpreter && detail.interpreter_id === actorUserId;
+  // The CEO may accept or decline in another assigned interpreter's place
+  // (matching OrderInterpretersByDay and POST /appointments/:id/interpreter-response).
+  const isOnBehalf =
+    user?.role === "ceo" && hasAssignedInterpreter && !isOwnAssignment;
+  const showResponseControls =
+    canRespond &&
+    detail.status !== "cancelled" &&
+    (isOwnAssignment || isOnBehalf);
   const [
     {
       assignInterpreterId,
@@ -845,17 +865,17 @@ function AppointmentInterpreterSection({
         />
       ) : null}
       {/* A cancelled visit asks for no answer (concierge QA 2026-11-12, E F6). */}
-      {canRespond &&
-      detail.interpreter_id === currentUserId &&
-      detail.status !== "cancelled" ? (
+      {showResponseControls ? (
         // The assignee answers on a page that is otherwise read-only for them.
         <WritableScope>
           <InterpreterResponseControls
-            key={detail.id}
+            key={`${detail.id}:${detail.interpreter_id ?? ""}`}
             busyAction={busyAction}
             closed={isClosedAppointmentStatus(detail.status)}
             interpreterResponse={detail.interpreter_response}
             savedComment={detail.interpreter_response_comment ?? null}
+            onBehalf={isOnBehalf}
+            interpreterName={detail.interpreter_name}
             onResponse={handleInterpreterResponse}
           />
         </WritableScope>
@@ -1100,6 +1120,8 @@ function InterpreterResponseControls({
   closed,
   interpreterResponse,
   savedComment,
+  onBehalf = false,
+  interpreterName,
   onResponse,
 }: {
   busyAction: string;
@@ -1107,6 +1129,9 @@ function InterpreterResponseControls({
   closed: boolean;
   interpreterResponse: InterpreterResponse | null;
   savedComment: string | null;
+  /** CEO answering in another assigned interpreter's place (accept/decline only). */
+  onBehalf?: boolean;
+  interpreterName?: string | null;
   onResponse: (response: InterpreterResponse, comment: string) => void | Promise<void>;
 }) {
   const { appointmentText, responseLabel } = useAppointmentLabels();
@@ -1124,20 +1149,47 @@ function InterpreterResponseControls({
     declined: { label: de ? "Ablehnen" : "Отклонить", icon: X },
     discussion_requested: { label: de ? "Rückfrage" : "Нужно обсудить", icon: MessageCircleQuestion },
   };
+  const responseOptions = INTERPRETER_RESPONSE_OPTIONS.filter(
+    (value): value is Exclude<InterpreterResponse, "pending"> =>
+      value !== "pending" && (!onBehalf || value !== "discussion_requested"),
+  );
   const answered = interpreterResponse && interpreterResponse !== "pending" ? interpreterResponse : null;
+  const pendingStateLabel = onBehalf
+    ? de
+      ? "Antwort steht aus"
+      : "Ждёт ответа"
+    : de
+      ? "Antwort steht aus"
+      : "Ждёт вашего ответа";
+  const onBehalfLabel = interpreterName
+    ? de
+      ? `Im Namen von ${interpreterName} antworten`
+      : `Ответить за переводчика: ${interpreterName}`
+    : de
+      ? "Im Namen des Dolmetschers antworten"
+      : "Ответить за переводчика";
   return (
     <Section icon={MessageCircle} title={appointmentText("appointments_interpreter_response")}>
-      <div className="mb-3">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <StatusChip
           data-testid="interpreter-response-state"
           tone={answered === "accepted" ? "success" : answered === "declined" ? "error" : "warning"}
         >
-          {answered ? responseLabel(answered) : (de ? "Antwort steht aus" : "Ждёт вашего ответа")}
+          {answered ? responseLabel(answered) : pendingStateLabel}
         </StatusChip>
+        {onBehalf ? (
+          <span
+            data-testid="interpreter-response-on-behalf"
+            className="text-xs text-muted-foreground"
+          >
+            {onBehalfLabel}
+          </span>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
-        {/* "pending" is the state before an answer, not an answer. */}
-        {INTERPRETER_RESPONSE_OPTIONS.filter((value): value is Exclude<InterpreterResponse, "pending"> => value !== "pending").map((value) => {
+        {/* "pending" is the state before an answer, not an answer; on-behalf
+            CEO answers only accept or decline (server rejects discussion_requested). */}
+        {responseOptions.map((value) => {
           const Icon = actions[value].icon;
           const sameStateWithoutCommentChange =
             interpreterResponse === value && (value === "accepted" || !commentChanged);
@@ -1171,7 +1223,11 @@ function InterpreterResponseControls({
       </div>
       <label className="mt-3 block space-y-1.5">
         <span className="text-xs font-medium text-muted-foreground">
-          {appointmentText("appointments_interpreter_response_comment")}
+          {onBehalf
+            ? de
+              ? "Kommentar (bei Ablehnung)"
+              : "Комментарий (при отказе)"
+            : appointmentText("appointments_interpreter_response_comment")}
         </span>
         <textarea
           value={comment}
@@ -1180,7 +1236,13 @@ function InterpreterResponseControls({
           className={textareaClassName}
           disabled={closed || Boolean(busyAction)}
           onChange={(event) => setComment(event.target.value)}
-          placeholder={appointmentText("appointments_interpreter_response_comment_placeholder")}
+          placeholder={
+            onBehalf
+              ? de
+                ? "Grund für die Ablehnung (optional)"
+                : "Причина отказа (необязательно)"
+              : appointmentText("appointments_interpreter_response_comment_placeholder")
+          }
         />
       </label>
     </Section>

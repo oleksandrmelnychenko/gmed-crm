@@ -8,7 +8,7 @@ import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
-import { StatusChip } from "@/components/ui/status-chip";
+import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { Banner, Field, PageHeader, SuccessBanner } from "@/components/ui-shell";
 import {
   describeSessionDevice,
@@ -23,7 +23,7 @@ import {
   type ProfileLanguage,
 } from "@/lib/account";
 import { apiFetch, clearApiCache } from "@/lib/api";
-import { formatAppDateTime } from "@/lib/app-time-zone";
+import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang, type Lang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
@@ -121,38 +121,272 @@ const LEAD_CABINET_LANGUAGE_OPTIONS: readonly { value: ProfileLanguage; label: s
   { value: "ru", label: "Русский" },
 ];
 
-type InterpreterSelfProfilePayload = {
-  profile?: {
-    status?: string | null;
-    contractType?: string | null;
-    employmentKind?: string | null;
-    workCountries?: string[] | null;
-    workLocations?: string[] | null;
+export type InterpreterSelfProfile = {
+  status?: string | null;
+  contractType?: string | null;
+  employmentKind?: string | null;
+  workCountries?: string[] | null;
+  workLocations?: string[] | null;
+  workPermitValidUntil?: string | null;
+  weeklyCapacityHours?: number | string | null;
+  gdprTrainingAt?: string | null;
+  confidentialityStatus?: string | null;
+  availability?: {
+    weeklyHours?: number | string | null;
+  } | null;
+  compliance?: {
+    confidentialityStatus?: string | null;
+    gdprTrainingAt?: string | null;
     workPermitValidUntil?: string | null;
-    availability?: {
-      weeklyHours?: number | string | null;
-    } | null;
-    compliance?: {
-      confidentialityStatus?: string | null;
-      gdprTrainingAt?: string | null;
-      workPermitValidUntil?: string | null;
-    } | null;
   } | null;
 };
 
-type InterpreterSelfLanguage = {
+type InterpreterSelfProfilePayload = {
+  profile?: InterpreterSelfProfile | null;
+};
+
+export type InterpreterSelfLanguage = {
   id: string;
   language_code: string;
-  proficiency_level?: string | null;
-  is_primary?: boolean | null;
+  language_label?: string | null;
+  proficiency?: string | null;
+  cefr_level?: string | null;
+  specialization?: string | null;
+  is_active?: boolean | null;
 };
+
+const INTERPRETER_PROFICIENCY_LABELS: Record<string, { ru: string; de: string }> = {
+  native: { ru: "Родной", de: "Muttersprache" },
+  fluent: { ru: "Свободно", de: "Fließend" },
+  working: { ru: "Рабочий", de: "Arbeitssicher" },
+  basic: { ru: "Базовый", de: "Basis" },
+  unknown: { ru: "Неизвестно", de: "Unbekannt" },
+};
+
+const INTERPRETER_STATUS_LABELS: Record<string, { ru: string; de: string }> = {
+  active: { ru: "Активен", de: "Aktiv" },
+  vacation: { ru: "В отпуске", de: "Im Urlaub" },
+  sick: { ru: "На больничном", de: "Krankgemeldet" },
+  inactive: { ru: "Неактивен", de: "Inaktiv" },
+  training: { ru: "Обучение", de: "Training" },
+  blocked: { ru: "Заблокирован", de: "Gesperrt" },
+  terminated: { ru: "Уволен", de: "Beendet" },
+};
+
+const INTERPRETER_CONFIDENTIALITY_LABELS: Record<string, { ru: string; de: string }> = {
+  signed: { ru: "Подписано", de: "Unterzeichnet" },
+  missing: { ru: "Отсутствует", de: "Fehlt" },
+  pending: { ru: "Ожидает", de: "Ausstehend" },
+};
+
+export function filterActiveInterpreterLanguages(
+  languages: readonly InterpreterSelfLanguage[],
+): InterpreterSelfLanguage[] {
+  return languages.filter(
+    (item) =>
+      item.is_active !== false &&
+      Boolean((item.language_code ?? "").trim() || item.language_label?.trim()),
+  );
+}
+
+export function interpreterLanguageProficiencyLabel(
+  proficiency: string | null | undefined,
+  lang: Lang,
+): string | null {
+  const key = proficiency?.trim().toLowerCase() ?? "";
+  const entry = INTERPRETER_PROFICIENCY_LABELS[key];
+  if (!entry) return null;
+  return lang === "de" ? entry.de : entry.ru;
+}
+
+export function formatInterpreterSelfLanguage(
+  item: InterpreterSelfLanguage,
+  lang: Lang,
+): string {
+  const code = (item.language_code ?? "").trim().toUpperCase();
+  const label = item.language_label?.trim() ?? "";
+  const name = code && label && label.toUpperCase() !== code ? `${code} (${label})` : code || label;
+  const proficiencyKey = item.proficiency?.trim().toLowerCase() ?? "";
+  const cefr = item.cefr_level?.trim().toUpperCase() ?? "";
+  const proficiencyLabel =
+    proficiencyKey === "unknown" && cefr
+      ? null
+      : interpreterLanguageProficiencyLabel(proficiencyKey, lang);
+  return [name, proficiencyLabel, cefr].filter(Boolean).join(" · ");
+}
+
+export function interpreterSelfStatusLabel(
+  status: string | null | undefined,
+  lang: Lang,
+): string {
+  const trimmed = status?.trim() ?? "";
+  if (!trimmed) return "—";
+  const entry = INTERPRETER_STATUS_LABELS[trimmed.toLowerCase()];
+  if (!entry) return trimmed;
+  return lang === "de" ? entry.de : entry.ru;
+}
+
+export function interpreterSelfStatusTone(
+  status: string | null | undefined,
+): StatusChipTone {
+  switch (status?.trim().toLowerCase()) {
+    case "active":
+      return "success";
+    case "blocked":
+    case "terminated":
+      return "error";
+    case "vacation":
+    case "sick":
+    case "training":
+      return "warning";
+    default:
+      return "neutral";
+  }
+}
+
+export function interpreterConfidentialityLabel(
+  status: string | null | undefined,
+  lang: Lang,
+): string | null {
+  const trimmed = status?.trim() ?? "";
+  if (!trimmed) return null;
+  const entry = INTERPRETER_CONFIDENTIALITY_LABELS[trimmed.toLowerCase()];
+  if (!entry) return trimmed;
+  return lang === "de" ? entry.de : entry.ru;
+}
+
+function normalizeWeeklyHoursValue(value: number | string | null | undefined): string | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  return null;
+}
+
+export function formatInterpreterWeeklyHours(
+  profile: InterpreterSelfProfile | null | undefined,
+  lang: Lang,
+): string | null {
+  const raw =
+    normalizeWeeklyHoursValue(profile?.weeklyCapacityHours) ??
+    normalizeWeeklyHoursValue(profile?.availability?.weeklyHours);
+  if (raw === null) return null;
+  const formattedNumber = /^-?\d+\.\d+$/.test(raw) ? raw.replace(".", ",") : raw;
+  return `${formattedNumber} ${lang === "de" ? "Std." : "ч"}`;
+}
+
+export function formatInterpreterSelfDate(
+  value: string | null | undefined,
+): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return formatAppDate(trimmed) || trimmed;
+}
+
+export function InterpreterSelfProfileCard({
+  profile,
+  languages,
+  lang,
+}: {
+  profile: InterpreterSelfProfile;
+  languages: readonly InterpreterSelfLanguage[];
+  lang: Lang;
+}) {
+  const de = lang === "de";
+  const tx = (ru: string, german: string) => (de ? german : ru);
+  const statusLabel = interpreterSelfStatusLabel(profile.status, lang);
+  const statusTone = interpreterSelfStatusTone(profile.status);
+  const activeLanguages = filterActiveInterpreterLanguages(languages);
+  const locations = [...(profile.workLocations ?? []), ...(profile.workCountries ?? [])].filter(Boolean);
+  const workPermit = formatInterpreterSelfDate(
+    profile.compliance?.workPermitValidUntil?.trim() || profile.workPermitValidUntil,
+  );
+  const gdprTraining = formatInterpreterSelfDate(
+    profile.compliance?.gdprTrainingAt?.trim() || profile.gdprTrainingAt,
+  );
+  const confidentiality = interpreterConfidentialityLabel(
+    profile.compliance?.confidentialityStatus?.trim() || profile.confidentialityStatus,
+    lang,
+  );
+  const weeklyHours = formatInterpreterWeeklyHours(profile, lang);
+
+  return (
+    <AccountSection
+      title={tx("Профиль переводчика", "Dolmetscherprofil")}
+      icon={Languages}
+      accessory={
+        <StatusChip tone={statusTone}>
+          {statusLabel}
+        </StatusChip>
+      }
+    >
+      <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4" data-testid="interpreter-self-profile">
+        <div>
+          <div className="text-muted-foreground">{tx("Языки", "Sprachen")}</div>
+          <div className="mt-0.5 flex flex-wrap gap-1 font-medium text-foreground">
+            {activeLanguages.length > 0 ? (
+              activeLanguages.map((item) => (
+                <span
+                  key={item.id}
+                  title={item.specialization?.trim() || undefined}
+                  className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 text-[11px]"
+                >
+                  {formatInterpreterSelfLanguage(item, lang)}
+                </span>
+              ))
+            ) : (
+              <span>—</span>
+            )}
+          </div>
+        </div>
+        <div>
+          <div className="text-muted-foreground">{tx("Регионы и локации", "Einsatzorte")}</div>
+          <div className="mt-0.5 font-medium text-foreground">
+            {locations.length > 0 ? locations.join(", ") : "—"}
+          </div>
+        </div>
+        {weeklyHours ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Часов в неделю", "Wochenkapazität")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{weeklyHours}</div>
+          </div>
+        ) : null}
+        {workPermit ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Разрешение на работу до", "Arbeitserlaubnis bis")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{workPermit}</div>
+          </div>
+        ) : null}
+        {gdprTraining ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Обучение DSGVO", "DSGVO-Schulung")}</div>
+            <div className="mt-0.5 font-mono font-medium text-foreground">{gdprTraining}</div>
+          </div>
+        ) : null}
+        {confidentiality ? (
+          <div>
+            <div className="text-muted-foreground">{tx("Конфиденциальность", "Vertraulichkeit")}</div>
+            <div className="mt-0.5 font-medium text-foreground">{confidentiality}</div>
+          </div>
+        ) : null}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {tx(
+          "Данные профиля переводчика обновляются менеджером или тимлидом переводчиков.",
+          "Profildaten für Dolmetscher werden von der Einsatzleitung gepflegt.",
+        )}
+      </p>
+    </AccountSection>
+  );
+}
 
 function InterpreterSelfProfileSection({ userId }: { userId: string }) {
   const { lang } = useLang();
-  const de = lang === "de";
-  const tx = (ru: string, german: string) => (de ? german : ru);
   const [data, setData] = useState<{
-    profile: NonNullable<InterpreterSelfProfilePayload["profile"]>;
+    profile: InterpreterSelfProfile;
     languages: InterpreterSelfLanguage[];
   } | null>(null);
 
@@ -183,88 +417,7 @@ function InterpreterSelfProfileSection({ userId }: { userId: string }) {
 
   if (!data) return null;
 
-  const { profile, languages } = data;
-  const statusMap: Record<string, string> = {
-    active: tx("Активен", "Aktiv"),
-    vacation: tx("В отпуске", "Im Urlaub"),
-    sick: tx("На больничном", "Krankgemeldet"),
-    inactive: tx("Неактивен", "Inaktiv"),
-  };
-  const statusLabel = (profile.status && statusMap[profile.status]) || profile.status || "—";
-  const locations = [...(profile.workLocations ?? []), ...(profile.workCountries ?? [])].filter(Boolean);
-  const workPermit = profile.compliance?.workPermitValidUntil || profile.workPermitValidUntil || null;
-  const gdprTraining = profile.compliance?.gdprTrainingAt || null;
-  const confidentiality = profile.compliance?.confidentialityStatus || null;
-  const weeklyHours = profile.availability?.weeklyHours;
-
-  return (
-    <AccountSection
-      title={tx("Профиль переводчика", "Dolmetscherprofil")}
-      icon={Languages}
-      accessory={
-        <StatusChip tone={profile.status === "active" ? "success" : "neutral"}>
-          {statusLabel}
-        </StatusChip>
-      }
-    >
-      <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4" data-testid="interpreter-self-profile">
-        <div>
-          <div className="text-muted-foreground">{tx("Языки", "Sprachen")}</div>
-          <div className="mt-0.5 flex flex-wrap gap-1 font-medium text-foreground">
-            {languages.length > 0 ? (
-              languages.map((item) => (
-                <span
-                  key={item.id}
-                  className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[11px]"
-                >
-                  {item.language_code.toUpperCase()}
-                  {item.proficiency_level ? ` · ${item.proficiency_level}` : ""}
-                </span>
-              ))
-            ) : (
-              <span>—</span>
-            )}
-          </div>
-        </div>
-        <div>
-          <div className="text-muted-foreground">{tx("Регионы и локации", "Einsatzorte")}</div>
-          <div className="mt-0.5 font-medium text-foreground">
-            {locations.length > 0 ? locations.join(", ") : "—"}
-          </div>
-        </div>
-        {weeklyHours != null && String(weeklyHours).trim() !== "" ? (
-          <div>
-            <div className="text-muted-foreground">{tx("Часов в неделю", "Wochenkapazität")}</div>
-            <div className="mt-0.5 font-mono font-medium text-foreground">{weeklyHours} h</div>
-          </div>
-        ) : null}
-        {workPermit ? (
-          <div>
-            <div className="text-muted-foreground">{tx("Разрешение на работу до", "Arbeitserlaubnis bis")}</div>
-            <div className="mt-0.5 font-mono font-medium text-foreground">{workPermit}</div>
-          </div>
-        ) : null}
-        {gdprTraining ? (
-          <div>
-            <div className="text-muted-foreground">{tx("Обучение DSGVO", "DSGVO-Schulung")}</div>
-            <div className="mt-0.5 font-mono font-medium text-foreground">{gdprTraining}</div>
-          </div>
-        ) : null}
-        {confidentiality ? (
-          <div>
-            <div className="text-muted-foreground">{tx("Конфиденциальность", "Vertraulichkeit")}</div>
-            <div className="mt-0.5 font-medium text-foreground">{confidentiality}</div>
-          </div>
-        ) : null}
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {tx(
-          "Данные профиля переводчика обновляются менеджером или тимлидом переводчиков.",
-          "Profildaten für Dolmetscher werden von der Einsatzleitung gepflegt.",
-        )}
-      </p>
-    </AccountSection>
-  );
+  return <InterpreterSelfProfileCard profile={data.profile} languages={data.languages} lang={lang} />;
 }
 
 function ProfileSection() {
