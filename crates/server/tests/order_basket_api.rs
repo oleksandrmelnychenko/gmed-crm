@@ -2653,3 +2653,73 @@ async fn work_recorded_as_not_billed_is_no_open_money() {
         .unwrap_or_else(|| panic!("the waived service is on the statement: {statement:?}"));
     assert_eq!(row["payment_state"], "not_billable", "{row:?}");
 }
+
+/// Adding delivered actuals in the order basket beside planned estimate services
+/// must NOT inflate `order_service_total_gross` / `orders.total_estimated`, and
+/// `GET /orders/{id}` marks basket rows with `basket_item = true` so the
+/// estimate view («Услуги и сметы») keeps planned lines separate from basket
+/// actuals.
+#[tokio::test]
+async fn basket_actuals_do_not_inflate_estimate_total_and_are_flagged_on_order() {
+    let Some(case) = case().await else {
+        return;
+    };
+
+    let planned_total: Decimal = sqlx::query_scalar("SELECT order_service_total_gross($1)")
+        .bind(case.order_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap();
+    assert!(planned_total > Decimal::ZERO);
+
+    let basket_line = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 2,
+                "service_date": days_ago(1),
+            }),
+        )
+        .await;
+
+    let total_after: Decimal = sqlx::query_scalar("SELECT order_service_total_gross($1)")
+        .bind(case.order_id)
+        .fetch_one(&case.ctx.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        total_after, planned_total,
+        "basket actuals must not inflate order_service_total_gross when planned services exist"
+    );
+
+    let (status, order) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}", case.order_id),
+        &case.ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order:?}");
+    assert_eq!(money(&order["total_estimated"]), planned_total, "{order:?}");
+
+    let lines = order["leistungen"].as_array().unwrap();
+    let planned_row = lines
+        .iter()
+        .find(|line| line["id"] == case.planned_id.to_string())
+        .expect("planned line present");
+    assert_eq!(planned_row["basket_item"], false, "{planned_row:?}");
+    assert!(planned_row["basket_added_at"].is_null(), "{planned_row:?}");
+
+    let basket_row = lines
+        .iter()
+        .find(|line| line["id"] == basket_line.to_string())
+        .expect("basket line present for supplier invoice lookups");
+    assert_eq!(basket_row["basket_item"], true, "{basket_row:?}");
+    assert!(
+        basket_row["basket_added_at"].as_str().is_some(),
+        "{basket_row:?}"
+    );
+}

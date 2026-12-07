@@ -176,6 +176,9 @@ export type Leistung = {
   external_document_id?: string | null;
   external_document_auto_name?: string | null;
   external_document_filename?: string | null;
+  /** True when added directly in the order basket as a delivered billing actual (not a planned estimate line). */
+  basket_item?: boolean;
+  basket_added_at?: string | null;
 };
 
 export type ExternalInvoice = {

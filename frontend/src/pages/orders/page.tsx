@@ -287,6 +287,7 @@ import {
   formatDateOnly,
   formatDateTime,
   formatNumber,
+  estimateServices,
   externalInvoiceCreateStatuses,
   externalInvoiceStatusTransitions,
   inputDateTimeToApiValue,
@@ -1690,9 +1691,13 @@ function useOrdersPageContent() {
     ? allOrderTableColumns.filter((column) => column.group !== "finance")
     : allOrderTableColumns;
 
-  const leistungMetrics = useMemo(
-    () => summarizeLeistungMetrics(orderDetail?.leistungen ?? []),
+  const estimateLeistungen = useMemo(
+    () => estimateServices(orderDetail?.leistungen),
     [orderDetail],
+  );
+  const leistungMetrics = useMemo(
+    () => summarizeLeistungMetrics(estimateLeistungen),
+    [estimateLeistungen],
   );
   const orderNeedSummary = useMemo(
     () => summarizeOrderNeeds(orderDetail?.needs_description),
@@ -2204,7 +2209,7 @@ function useOrdersPageContent() {
         : null;
       setLeistungError(null);
       // The order's tariff of a service it already has (owner 2026-11-18).
-      const tariff = service ? orderServiceTariff(orderDetail?.leistungen, service.id) : null;
+      const tariff = service ? orderServiceTariff(estimateLeistungen, service.id) : null;
       if (tariff) {
         setLeistungForm((current) => ({
           ...current,
@@ -2722,7 +2727,7 @@ function useOrdersPageContent() {
 
     setLeistungError(null);
     // A service the order already has keeps the order's tariff (owner 2026-11-18).
-    const tariff = orderServiceTariff(orderDetail.leistungen, service.id);
+    const tariff = orderServiceTariff(estimateLeistungen, service.id);
     setLeistungForm({
       ...blankLeistungForm(),
       agencyServiceId: service.id,
@@ -2742,6 +2747,7 @@ function useOrdersPageContent() {
   }, [
     agencyServices,
     agencyServicesLoaded,
+    estimateLeistungen,
     lang,
     leistungOpen,
     orderDetail,
@@ -5749,7 +5755,7 @@ function useOrdersPageContent() {
                           label={lang === "de" ? "Auftragssumme (brutto)" : "Сумма заказа (с НДС)"}
                           value={
                             <span className="inline-flex flex-wrap items-baseline gap-x-1.5">
-                              <span>{formatMoney(orderDetail.total_estimated ?? leistungMetrics.gross)}</span>
+                              <span>{formatMoney(estimateLeistungen.length > 0 ? (orderDetail.total_estimated ?? leistungMetrics.gross) : leistungMetrics.gross)}</span>
                               <span className="text-[11px] font-normal text-muted-foreground">
                                 {lang === "de" ? "netto " : "нетто "}
                                 {formatMoney(leistungMetrics.net)}
@@ -5778,12 +5784,12 @@ function useOrdersPageContent() {
 
                     <SectionCard icon={BriefcaseMedical} title={tx.providers_services}>
                       <div className="space-y-2">
-                        {orderDetail.leistungen.length === 0 ? (
+                        {estimateLeistungen.length === 0 ? (
                           <EmptyState
                             title={tx.common_not_set}
                           />
                         ) : (
-                          orderDetail.leistungen.map((leistung, index) => {
+                          estimateLeistungen.map((leistung, index) => {
                             const lineAmounts = leistungLineAmounts(leistung);
                             const taxonomyLabel = providerTaxonomyLabel(
                               leistung,

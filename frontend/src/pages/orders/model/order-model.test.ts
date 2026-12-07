@@ -5,6 +5,7 @@ import { ApiRequestError } from "@/lib/api";
 import {
   blankLeistungForm,
   canCompleteOrderChecklistItem,
+  estimateServices,
   externalInvoiceCreateStatuses,
   externalInvoiceStatusTransitions,
   formatDate,
@@ -180,6 +181,23 @@ describe("summarizeLeistungMetrics", () => {
     expect(metrics.delivered).toBe(0);
     expect(metrics.approved).toBe(0);
     expect(metrics.awaitingApproval).toBe(0);
+  });
+
+  it("excludes basket actuals from estimateServices so basket items never duplicate into the estimate or double totals", () => {
+    const planned1 = line("planned", { id: "p1", quantity: "4", unit_price: "60", basket_item: false });
+    const planned2 = line("planned", { id: "p2", quantity: "1", unit_price: "360", basket_item: false });
+    const planned3 = line("planned", { id: "p3", quantity: "2", unit_price: "100", basket_item: false });
+    const basket1 = line("delivered", { id: "b1", quantity: "1", unit_price: "360", delivered_at: "2026-11-17T10:00:00Z", basket_item: true });
+    const basket2 = line("delivered", { id: "b2", quantity: "2", unit_price: "100", delivered_at: "2026-11-27T10:00:00Z", basket_item: true });
+
+    const estimate = estimateServices([planned1, planned2, planned3, basket1, basket2]);
+    expect(estimate.map((item) => item.id)).toEqual(["p1", "p2", "p3"]);
+
+    const metrics = summarizeLeistungMetrics(estimate);
+    expect(metrics.total).toBe(3);
+    expect(metrics.awaitingApproval).toBe(0);
+    expect(metrics.net).toBe(800);
+    expect(metrics.gross).toBe(952);
   });
 });
 

@@ -213,6 +213,15 @@ export function blankCreateOrderForm(): CreateOrderFormState {
 }
 
 /**
+ * The planned / estimate services of an order («Услуги и сметы»): basket
+ * actuals (`basket_item === true`) are delivered billing records managed in
+ * «Корзина» and must not duplicate into the estimate list or inflate its total.
+ */
+export function estimateServices(leistungen: readonly Leistung[] | undefined): Leistung[] {
+  return (leistungen ?? []).filter((line) => !line.basket_item);
+}
+
+/**
  * The tariff the order already has for a catalogue service (owner 2026-11-18):
  * the price version, price, VAT and discount of its first line that is not
  * cancelled. A later line of the same service takes it, not the catalogue's

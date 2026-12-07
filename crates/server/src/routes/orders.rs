@@ -4625,6 +4625,7 @@ async fn get_order(
                   ol.patient_billable, ol.not_billable_reason,
                   ol.discount_percent,
                   ol.is_cost_passthrough, ol.status, ol.delivered_at, ol.service_date,
+                  ol.basket_added_at,
                   ol.approved_at, ol.notes,
                   ol.cancelled_at, ol.cancellation_reason,
                   ol.client_reference,
@@ -4956,6 +4957,8 @@ async fn get_order(
             "external_document_id": l.try_get::<Option<Uuid>, _>("external_document_id").unwrap_or_default(),
             "external_document_auto_name": l.try_get::<Option<String>, _>("external_document_auto_name").unwrap_or_default(),
             "external_document_filename": l.try_get::<Option<String>, _>("external_document_filename").unwrap_or_default(),
+            "basket_item": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("basket_added_at").unwrap_or_default().is_some(),
+            "basket_added_at": l.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("basket_added_at").unwrap_or_default().map(|v| v.to_rfc3339()),
         }));
     }
 
