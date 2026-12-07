@@ -12,6 +12,8 @@ import type {
   PatientOption,
   PrepaymentAdvancePreview,
   QuoteOption,
+  RecipientDirectoryItem,
+  TaxProfileOption,
 } from "../model/types";
 import type { DraftEditorPayload } from "../model/draft-editor";
 import type { FinalInvoicePreview } from "../model/final-invoice";
@@ -112,6 +114,38 @@ export function fetchFinalInvoicePreview(quoteId: string, payload: JsonPayload) 
 
 export function createInvoice(quoteId: string, payload: JsonPayload) {
   return postJson<InvoiceItem>(`/quotes/${quoteId}/invoices`, payload);
+}
+
+/** Creates a standalone outgoing invoice to a clinic/provider, doctor, or counterparty. */
+export function createCounterpartyInvoice(payload: JsonPayload) {
+  return postJson<InvoiceItem>("/invoices", payload);
+}
+
+/** Searches clinics/providers, doctors, staff, patients, leads, interpreters, and insurers for counterparty invoicing. */
+export async function searchInvoiceRecipientDirectory(params: {
+  search?: string;
+  entityType?: string;
+  limit?: number;
+} = {}) {
+  const query = new URLSearchParams();
+  if (params.search?.trim()) query.set("search", params.search.trim());
+  if (params.entityType?.trim()) query.set("entity_type", params.entityType.trim());
+  if (params.limit) query.set("limit", String(params.limit));
+  const suffix = query.size ? `?${query.toString()}` : "";
+  const response = await apiFetch<{ items: RecipientDirectoryItem[] }>(
+    `/invoices/recipients/directory${suffix}`,
+  );
+  return response.items ?? [];
+}
+
+/** Loads active VAT/tax profiles for free-form counterparty invoice line items. */
+export async function fetchInvoiceTaxProfiles(): Promise<TaxProfileOption[]> {
+  const response = await apiFetch<TaxProfileOption[] | { items?: TaxProfileOption[] }>(
+    "/tax-profiles",
+    { cacheTtlMs: INVOICE_LOOKUPS_CACHE_TTL_MS },
+  );
+  const rows = Array.isArray(response) ? response : response.items ?? [];
+  return rows.filter((profile) => profile.is_active !== false);
 }
 
 export function updateInvoiceStatus(invoiceId: string, payload: JsonPayload) {

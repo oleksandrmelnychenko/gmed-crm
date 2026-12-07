@@ -20,7 +20,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::{
-    can_manage_invoice_finance, ensure_patient_access, err, load_invoice_detail,
+    can_manage_invoice_finance, ensure_invoice_access, err, load_invoice_detail,
     write_invoice_audit_tx,
 };
 use crate::auth::middleware::AuthUser;
@@ -119,7 +119,7 @@ pub(super) async fn load_dunning_block_state(
 async fn locked_invoice(
     conn: &mut PgConnection,
     invoice_id: Uuid,
-) -> Result<Option<(Uuid, String, bool)>, sqlx::Error> {
+) -> Result<Option<(Option<Uuid>, String, bool)>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT patient_id, status, released_at IS NOT NULL AS released FROM invoices WHERE id = $1 FOR UPDATE",
     )
@@ -128,7 +128,8 @@ async fn locked_invoice(
     .await?;
     Ok(row.map(|row| {
         (
-            row.try_get("patient_id").unwrap_or_default(),
+            row.try_get::<Option<Uuid>, _>("patient_id")
+                .unwrap_or_default(),
             row.try_get("status").unwrap_or_default(),
             row.try_get("released").unwrap_or(false),
         )
@@ -171,7 +172,7 @@ async fn change_block(
         Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error),
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id).await {
         return response;
     }
     let (action, block_id) = if set {

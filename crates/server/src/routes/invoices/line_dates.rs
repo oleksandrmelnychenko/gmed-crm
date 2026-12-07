@@ -87,6 +87,14 @@ fn own_day(item: &Value) -> Option<NaiveDate> {
             .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
             .map(|instant| crate::app_time::date_of(instant.with_timezone(&Utc)));
     }
+    if source_of(item) == Some(super::counterparty::COUNTERPARTY_LINE_SOURCE)
+        && let Some(day) = item
+            .get(SERVICE_DATE_KEY)
+            .and_then(Value::as_str)
+            .and_then(|raw| NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok())
+    {
+        return Some(day);
+    }
     item.get("source_invoice_date")
         .and_then(Value::as_str)
         .and_then(|raw| NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok())

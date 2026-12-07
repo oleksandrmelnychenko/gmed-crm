@@ -37,6 +37,7 @@ pub(crate) mod advance_settlement;
 mod closing_final;
 mod concierge_lines;
 mod correction_einvoice;
+mod counterparty;
 mod credit_note_pdf;
 pub(crate) mod credit_notes;
 mod credit_transfers;
@@ -148,7 +149,14 @@ pub fn router() -> Router<AppState> {
             "/invoices/issuer-tax-registration",
             get(get_issuer_tax_registration),
         )
-        .route("/invoices", get(list_invoices))
+        .route(
+            "/invoices/recipients/directory",
+            get(counterparty::search_recipient_directory),
+        )
+        .route(
+            "/invoices",
+            get(list_invoices).post(counterparty::create_counterparty_invoice),
+        )
         .route(
             "/invoices/{invoice_id}",
             get(get_invoice).delete(drafts::discard_invoice_draft),
@@ -284,6 +292,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 struct ListInvoicesQuery {
     search: Option<String>,
+    scope: Option<String>,
     patient_id: Option<Uuid>,
     order_id: Option<Uuid>,
     quote_id: Option<Uuid>,
@@ -410,7 +419,7 @@ struct ApplyInvoicePrepaymentRequest {
     // credited by hand (owner decision 2026-11-12); serde ignores the field.
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum MoneyInput {
     String(String),
@@ -798,7 +807,7 @@ struct InvoiceLineAllocationSnapshot {
 
 struct InvoiceDunningContext {
     invoice_id: Uuid,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     status: String,
     due_date: Option<NaiveDate>,
     total_gross: Decimal,
@@ -823,7 +832,7 @@ struct ExternalInvoiceAccountingContext {
 struct InvoicePaymentContext {
     invoice_id: Uuid,
     order_id: Option<Uuid>,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     invoice_number: String,
     invoice_status: String,
     total_vat: Decimal,
@@ -841,7 +850,7 @@ struct AccountingEntryInsert<'a> {
     source_invoice_id: Option<Uuid>,
     source_external_invoice_id: Option<Uuid>,
     order_id: Option<Uuid>,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     entry_date: NaiveDate,
     description: String,
     amount_net: Decimal,
@@ -933,7 +942,7 @@ struct InvoicePdfAgency {
 struct InvoicePdfContext {
     currency: String,
     invoice_id: Uuid,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     invoice_number: String,
     invoice_type: String,
     /// Issued (numbered) invoice; drafts render as marked previews.
@@ -2194,7 +2203,7 @@ pub async fn sync_external_invoice_accounting_entries_tx(
             source_invoice_id: None,
             source_external_invoice_id: Some(context.external_invoice_id),
             order_id: Some(context.order_id),
-            patient_id: context.patient_id,
+            patient_id: Some(context.patient_id),
             entry_date,
             description: format!(
                 "External invoice payment {}",
@@ -4489,6 +4498,32 @@ async fn ensure_patient_access(
     }
 }
 
+async fn can_access_invoice(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Option<Uuid>,
+) -> Result<bool, axum::response::Response> {
+    match patient_id {
+        Some(patient_id) => can_access_patient(state, auth, patient_id).await,
+        None => Ok(matches!(
+            auth.role,
+            Role::Ceo | Role::CeoAssistant | Role::Billing
+        )),
+    }
+}
+
+async fn ensure_invoice_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Option<Uuid>,
+) -> Result<(), axum::response::Response> {
+    match can_access_invoice(state, auth, patient_id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
+        Err(resp) => Err(resp),
+    }
+}
+
 async fn load_quote_invoice_context(
     state: &AppState,
     quote_id: Uuid,
@@ -6030,7 +6065,9 @@ async fn load_invoice_dunning_context(
 
     Ok(Some(InvoiceDunningContext {
         invoice_id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
-        patient_id: row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
+        patient_id: row
+            .try_get::<Option<Uuid>, _>("patient_id")
+            .unwrap_or_default(),
         status: row.try_get::<String, _>("status").unwrap_or_default(),
         due_date: row
             .try_get::<Option<NaiveDate>, _>("due_date")
@@ -6453,7 +6490,7 @@ async fn load_invoice_detail(
     auth: &AuthUser,
 ) -> Result<Option<Value>, axum::response::Response> {
     let row = sqlx::query(
-        r#"SELECT i.id, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
+        r#"SELECT i.id, i.invoice_scope, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
                   i.status, i.issued_at, i.due_date, i.total_net, i.total_vat, i.total_gross,
                   i.paid_amount, i.credited_amount, i.prepayment_applied_amount, i.paid_at, i.line_items, i.notes,
                   i.internal_note, i.payment_received_on, i.payment_received_amount,
@@ -6468,6 +6505,12 @@ async fn load_invoice_detail(
                   i.payer_address_country,
                   i.payer_updated_at, i.payer_patient_id, i.payer_role,
                   i.payer_contact_is_organisation,
+                  i.recipient_provider_id, i.recipient_provider_doctor_id,
+                  i.recipient_entity_type, i.recipient_entity_id,
+                  i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference,
+                  i.recipient_language,
+                  rprov.name AS recipient_provider_name,
+                  COALESCE(NULLIF(trim(rdoc.display_name), ''), rdoc.name) AS recipient_provider_doctor_name,
                   NULLIF(trim(concat_ws(' ', payer_person.first_name, payer_person.last_name)), '') AS payer_patient_name,
                   payer_person.patient_id AS payer_patient_pid,
                   o.order_number, i.currency, o.contract_id, q.quote_number,
@@ -6478,7 +6521,9 @@ async fn load_invoice_detail(
                   rp.patient_id AS payer_relation_patient_pid
            FROM invoices i
            LEFT JOIN orders o ON o.id = i.order_id
-           JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN providers rprov ON rprov.id = i.recipient_provider_id
+           LEFT JOIN provider_doctors rdoc ON rdoc.id = i.recipient_provider_doctor_id
            LEFT JOIN quotes q ON q.id = i.quote_id
            LEFT JOIN patient_relations pr ON pr.id = i.payer_patient_relation_id
            LEFT JOIN patients rp ON rp.id = pr.related_patient_id
@@ -6497,8 +6542,10 @@ async fn load_invoice_detail(
         return Ok(None);
     };
 
-    let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    ensure_patient_access(state, auth, patient_id).await?;
+    let patient_id = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    ensure_invoice_access(state, auth, patient_id).await?;
 
     let total_gross = row
         .try_get::<Decimal, _>("total_gross")
@@ -7032,40 +7079,44 @@ async fn load_invoice_detail(
         (storno, block)
     };
     // Relatives of the patient the payer can be picked from (staff only).
-    let payer_relation_options = sqlx::query(
-        r#"SELECT relation.id, relation.related_name, relation.relation_type,
-                  relative.patient_id AS related_patient_pid,
-                  NULLIF(btrim(concat_ws(' ', relative.first_name, relative.last_name)), '')
-                      AS related_patient_name,
-                  (COALESCE(btrim(relation.address_street), '') <> ''
-                   OR COALESCE(btrim(relative.address_street), '') <> '') AS has_address,
-                  relation.is_default_payer
-           FROM patient_relations relation
-           LEFT JOIN patients relative ON relative.id = relation.related_patient_id
-           WHERE relation.patient_id = $1
-           ORDER BY relation.is_default_payer DESC, relation.is_emergency_contact DESC,
-                    relation.created_at, relation.id"#,
-    )
-    .bind(patient_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice payer relations");
-        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load invoice")
-    })?
-    .into_iter()
-    .map(|relation| {
-        json!({
-            "id": relation.try_get::<Uuid, _>("id").unwrap_or_default(),
-            "related_name": relation.try_get::<String, _>("related_name").unwrap_or_default(),
-            "relation_type": relation.try_get::<String, _>("relation_type").unwrap_or_default(),
-            "related_patient_pid": relation.try_get::<Option<String>, _>("related_patient_pid").unwrap_or_default(),
-            "related_patient_name": relation.try_get::<Option<String>, _>("related_patient_name").unwrap_or_default(),
-            "has_address": relation.try_get::<bool, _>("has_address").unwrap_or(false),
-            "is_default_payer": relation.try_get::<bool, _>("is_default_payer").unwrap_or(false),
+    let payer_relation_options = if let Some(pid) = patient_id {
+        sqlx::query(
+            r#"SELECT relation.id, relation.related_name, relation.relation_type,
+                      relative.patient_id AS related_patient_pid,
+                      NULLIF(btrim(concat_ws(' ', relative.first_name, relative.last_name)), '')
+                          AS related_patient_name,
+                      (COALESCE(btrim(relation.address_street), '') <> ''
+                       OR COALESCE(btrim(relative.address_street), '') <> '') AS has_address,
+                      relation.is_default_payer
+               FROM patient_relations relation
+               LEFT JOIN patients relative ON relative.id = relation.related_patient_id
+               WHERE relation.patient_id = $1
+               ORDER BY relation.is_default_payer DESC, relation.is_emergency_contact DESC,
+                        relation.created_at, relation.id"#,
+        )
+        .bind(pid)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice payer relations");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load invoice")
+        })?
+        .into_iter()
+        .map(|relation| {
+            json!({
+                "id": relation.try_get::<Uuid, _>("id").unwrap_or_default(),
+                "related_name": relation.try_get::<String, _>("related_name").unwrap_or_default(),
+                "relation_type": relation.try_get::<String, _>("relation_type").unwrap_or_default(),
+                "related_patient_pid": relation.try_get::<Option<String>, _>("related_patient_pid").unwrap_or_default(),
+                "related_patient_name": relation.try_get::<Option<String>, _>("related_patient_name").unwrap_or_default(),
+                "has_address": relation.try_get::<bool, _>("has_address").unwrap_or(false),
+                "is_default_payer": relation.try_get::<bool, _>("is_default_payer").unwrap_or(false),
+            })
         })
-    })
-    .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
 
     let (advance_categories, expected_prepayment) =
         advance_detail_figures(state, invoice_id, &row).await?;
@@ -7115,6 +7166,62 @@ async fn load_invoice_detail(
     })
     .collect::<Vec<_>>();
 
+    let patient_name_opt = patient_id.map(|_| {
+        format!(
+            "{} {}",
+            row.try_get::<Option<String>, _>("first_name")
+                .unwrap_or_default()
+                .unwrap_or_default(),
+            row.try_get::<Option<String>, _>("last_name")
+                .unwrap_or_default()
+                .unwrap_or_default()
+        )
+        .trim()
+        .to_string()
+    });
+    let patient_pid_opt = row
+        .try_get::<Option<String>, _>("patient_pid")
+        .unwrap_or_default();
+
+    let payer_json = serde_json::json!({
+        "patient_id": row.try_get::<Option<Uuid>, _>("payer_patient_id").unwrap_or_default(),
+        "patient_name": row.try_get::<Option<String>, _>("payer_patient_name").unwrap_or_default(),
+        "patient_pid": row.try_get::<Option<String>, _>("payer_patient_pid").unwrap_or_default(),
+        "role": row.try_get::<Option<String>, _>("payer_role").unwrap_or_default(),
+        "patient_relation_id": row.try_get::<Option<Uuid>, _>("payer_patient_relation_id").unwrap_or_default(),
+        "contact_name": row.try_get::<Option<String>, _>("payer_contact_name").unwrap_or_default(),
+        // Who pays by the order: a parent may only receive the invoice
+        // while the other pays and contracts (QA 2026-11-01, V3).
+        "order_contact_name": row.try_get::<Option<String>, _>("order_payer_contact_name").unwrap_or_default(),
+        // The box "Организация" of the payer dialog: the stored answer,
+        // else how the screening takes the name (legal form).
+        "contact_is_organisation": payer::contact_organisation_shown(
+            row.try_get::<Option<String>, _>("payer_contact_name").unwrap_or_default(),
+            row.try_get::<Option<bool>, _>("payer_contact_is_organisation").unwrap_or_default(),
+        ),
+        "contact_email": row.try_get::<Option<String>, _>("payer_contact_email").unwrap_or_default(),
+        "contact_phone": row.try_get::<Option<String>, _>("payer_contact_phone").unwrap_or_default(),
+        "contact_relationship": row.try_get::<Option<String>, _>("payer_contact_relationship").unwrap_or_default(),
+        "relation_type": row.try_get::<Option<String>, _>("payer_relation_type").unwrap_or_default(),
+        "relation_patient_name": row.try_get::<Option<String>, _>("payer_relation_patient_name").unwrap_or_default(),
+        "relation_patient_pid": row.try_get::<Option<String>, _>("payer_relation_patient_pid").unwrap_or_default(),
+        "address_street": row.try_get::<Option<String>, _>("payer_address_street").unwrap_or_default(),
+        "address_zip": row.try_get::<Option<String>, _>("payer_address_zip").unwrap_or_default(),
+        "address_city": row.try_get::<Option<String>, _>("payer_address_city").unwrap_or_default(),
+        "address_country": row.try_get::<Option<String>, _>("payer_address_country").unwrap_or_default(),
+        "vat_id": row.try_get::<Option<String>, _>("payer_vat_id").unwrap_or_default(),
+        "tax_number": row.try_get::<Option<String>, _>("payer_tax_number").unwrap_or_default(),
+        "buyer_reference": row.try_get::<Option<String>, _>("payer_buyer_reference").unwrap_or_default(),
+        "provider_id": row.try_get::<Option<Uuid>, _>("recipient_provider_id").unwrap_or_default(),
+        "provider_name": row.try_get::<Option<String>, _>("recipient_provider_name").unwrap_or_default(),
+        "provider_doctor_id": row.try_get::<Option<Uuid>, _>("recipient_provider_doctor_id").unwrap_or_default(),
+        "provider_doctor_name": row.try_get::<Option<String>, _>("recipient_provider_doctor_name").unwrap_or_default(),
+        "entity_type": row.try_get::<Option<String>, _>("recipient_entity_type").unwrap_or_default(),
+        "entity_id": row.try_get::<Option<Uuid>, _>("recipient_entity_id").unwrap_or_default(),
+        "notes": row.try_get::<Option<String>, _>("payer_notes").unwrap_or_default(),
+        "updated_at": row.try_get::<Option<DateTime<Utc>>, _>("payer_updated_at").unwrap_or_default().map(|v| v.to_rfc3339()),
+    });
+
     let mut detail = serde_json::json!({
         "advance_categories": advance_categories,
         "expected_prepayment_gross": expected_prepayment.map(decimal_to_string),
@@ -7133,12 +7240,8 @@ async fn load_invoice_detail(
         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
         "contract_id": row.try_get::<Option<Uuid>, _>("contract_id").unwrap_or_default(),
         "patient_id": patient_id,
-        "patient_name": format!(
-            "{} {}",
-            row.try_get::<String, _>("first_name").unwrap_or_default(),
-            row.try_get::<String, _>("last_name").unwrap_or_default()
-        ).trim().to_string(),
-        "patient_pid": row.try_get::<String, _>("patient_pid").unwrap_or_default(),
+        "patient_name": patient_name_opt,
+        "patient_pid": patient_pid_opt,
         "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
         "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
         "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
@@ -7205,35 +7308,7 @@ async fn load_invoice_detail(
         "portal_visibility": row_invoice_portal_visibility(&row),
         "visibility_note": row.try_get::<Option<String>, _>("visibility_note").unwrap_or_default(),
         "visibility_updated_at": row.try_get::<Option<DateTime<Utc>>, _>("visibility_updated_at").unwrap_or_default().map(|v| v.to_rfc3339()),
-        "payer": {
-            "patient_id": row.try_get::<Option<Uuid>, _>("payer_patient_id").unwrap_or_default(),
-            "patient_name": row.try_get::<Option<String>, _>("payer_patient_name").unwrap_or_default(),
-            "patient_pid": row.try_get::<Option<String>, _>("payer_patient_pid").unwrap_or_default(),
-            "role": row.try_get::<Option<String>, _>("payer_role").unwrap_or_default(),
-            "patient_relation_id": row.try_get::<Option<Uuid>, _>("payer_patient_relation_id").unwrap_or_default(),
-            "contact_name": row.try_get::<Option<String>, _>("payer_contact_name").unwrap_or_default(),
-            // Who pays by the order: a parent may only receive the invoice
-            // while the other pays and contracts (QA 2026-11-01, V3).
-            "order_contact_name": row.try_get::<Option<String>, _>("order_payer_contact_name").unwrap_or_default(),
-            // The box "Организация" of the payer dialog: the stored answer,
-            // else how the screening takes the name (legal form).
-            "contact_is_organisation": payer::contact_organisation_shown(
-                row.try_get::<Option<String>, _>("payer_contact_name").unwrap_or_default(),
-                row.try_get::<Option<bool>, _>("payer_contact_is_organisation").unwrap_or_default(),
-            ),
-            "contact_email": row.try_get::<Option<String>, _>("payer_contact_email").unwrap_or_default(),
-            "contact_phone": row.try_get::<Option<String>, _>("payer_contact_phone").unwrap_or_default(),
-            "contact_relationship": row.try_get::<Option<String>, _>("payer_contact_relationship").unwrap_or_default(),
-            "relation_type": row.try_get::<Option<String>, _>("payer_relation_type").unwrap_or_default(),
-            "relation_patient_name": row.try_get::<Option<String>, _>("payer_relation_patient_name").unwrap_or_default(),
-            "relation_patient_pid": row.try_get::<Option<String>, _>("payer_relation_patient_pid").unwrap_or_default(),
-            "address_street": row.try_get::<Option<String>, _>("payer_address_street").unwrap_or_default(),
-            "address_zip": row.try_get::<Option<String>, _>("payer_address_zip").unwrap_or_default(),
-            "address_city": row.try_get::<Option<String>, _>("payer_address_city").unwrap_or_default(),
-            "address_country": row.try_get::<Option<String>, _>("payer_address_country").unwrap_or_default(),
-            "notes": row.try_get::<Option<String>, _>("payer_notes").unwrap_or_default(),
-            "updated_at": row.try_get::<Option<DateTime<Utc>>, _>("payer_updated_at").unwrap_or_default().map(|v| v.to_rfc3339()),
-        },
+        "payer": payer_json,
         "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
         // Staff only (removed for the portal, see STAFF_ONLY_INVOICE_KEYS).
         "internal_note": row.try_get::<Option<String>, _>("internal_note").unwrap_or_default(),
@@ -7245,6 +7320,50 @@ async fn load_invoice_detail(
     // within the macro recursion limit.
     detail["recipient_credit_available"] =
         serde_json::json!(decimal_to_string(recipient_credit_available));
+    detail["invoice_scope"] = json!(
+        row.try_get::<String, _>("invoice_scope")
+            .unwrap_or_else(|_| "patient".to_string())
+    );
+    detail["recipient_language"] = json!(
+        row.try_get::<Option<String>, _>("recipient_language")
+            .unwrap_or_default()
+    );
+    detail["recipient_provider_id"] = json!(
+        row.try_get::<Option<Uuid>, _>("recipient_provider_id")
+            .unwrap_or_default()
+    );
+    detail["recipient_provider_name"] = json!(
+        row.try_get::<Option<String>, _>("recipient_provider_name")
+            .unwrap_or_default()
+    );
+    detail["recipient_provider_doctor_id"] = json!(
+        row.try_get::<Option<Uuid>, _>("recipient_provider_doctor_id")
+            .unwrap_or_default()
+    );
+    detail["recipient_provider_doctor_name"] = json!(
+        row.try_get::<Option<String>, _>("recipient_provider_doctor_name")
+            .unwrap_or_default()
+    );
+    detail["recipient_entity_type"] = json!(
+        row.try_get::<Option<String>, _>("recipient_entity_type")
+            .unwrap_or_default()
+    );
+    detail["recipient_entity_id"] = json!(
+        row.try_get::<Option<Uuid>, _>("recipient_entity_id")
+            .unwrap_or_default()
+    );
+    detail["payer_vat_id"] = json!(
+        row.try_get::<Option<String>, _>("payer_vat_id")
+            .unwrap_or_default()
+    );
+    detail["payer_tax_number"] = json!(
+        row.try_get::<Option<String>, _>("payer_tax_number")
+            .unwrap_or_default()
+    );
+    detail["payer_buyer_reference"] = json!(
+        row.try_get::<Option<String>, _>("payer_buyer_reference")
+            .unwrap_or_default()
+    );
     Ok(Some(detail))
 }
 
@@ -7350,6 +7469,7 @@ async fn load_invoice_pdf_context_on(
                   i.portal_visible, i.hide_amounts_from_patient, i.pdf_visible_to_patient,
                   i.service_period_from, i.service_period_to,
                   i.payment_received_on, i.payment_received_amount,
+                  i.recipient_language,
                   o.order_number, i.currency, q.quote_number,
                   p.patient_id AS patient_pid, p.title, p.first_name, p.last_name,
                   p.languages,
@@ -7368,7 +7488,7 @@ async fn load_invoice_pdf_context_on(
                   {tax_number} AS agency_tax_number
            FROM invoices i
            LEFT JOIN orders o ON o.id = i.order_id
-           JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN patients p ON p.id = i.patient_id
            LEFT JOIN quotes q ON q.id = i.quote_id
            WHERE i.id = $1"#,
         recipient_columns = document::RECIPIENT_COLUMNS,
@@ -7384,7 +7504,9 @@ async fn load_invoice_pdf_context_on(
         return Ok(None);
     };
 
-    let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
+    let patient_id = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
     let mut line_items = row
         .try_get::<Value, _>("line_items")
         .unwrap_or_else(|_| serde_json::json!([]));
@@ -7395,7 +7517,8 @@ async fn load_invoice_pdf_context_on(
         crate::order_document_texts::germanize_legacy_catalog_lines(&mut line_items);
     }
     let languages = row
-        .try_get::<Vec<String>, _>("languages")
+        .try_get::<Option<Vec<String>>, _>("languages")
+        .unwrap_or_default()
         .unwrap_or_default();
     // One answer for the printed invoice, the e-invoice and the warning
     // before the release (QA 2026-11-10, D-01).
@@ -7568,11 +7691,18 @@ async fn load_invoice_pdf_context_on(
             .unwrap_or_default()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty() && !third_party_payer),
-        patient_pid: row.try_get::<String, _>("patient_pid").unwrap_or_default(),
+        patient_pid: row
+            .try_get::<Option<String>, _>("patient_pid")
+            .unwrap_or_default()
+            .unwrap_or_default(),
         patient_name: format!(
             "{} {}",
-            row.try_get::<String, _>("first_name").unwrap_or_default(),
-            row.try_get::<String, _>("last_name").unwrap_or_default()
+            row.try_get::<Option<String>, _>("first_name")
+                .unwrap_or_default()
+                .unwrap_or_default(),
+            row.try_get::<Option<String>, _>("last_name")
+                .unwrap_or_default()
+                .unwrap_or_default()
         )
         .trim()
         .to_string(),
@@ -7600,7 +7730,11 @@ async fn load_invoice_pdf_context_on(
         quote_number: row
             .try_get::<Option<String>, _>("quote_number")
             .unwrap_or_default(),
-        language: resolve_invoice_pdf_language(&languages),
+        language: row
+            .try_get::<Option<String>, _>("recipient_language")
+            .unwrap_or_default()
+            .filter(|lang| !lang.trim().is_empty())
+            .unwrap_or_else(|| resolve_invoice_pdf_language(&languages)),
         pay_link_url: None,
         line_items: pdf_lines,
         agency: InvoicePdfAgency {
@@ -8298,13 +8432,35 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         ));
     }
     // Under Leistungsempfänger the same name a second time says nothing.
-    if context.recipient.service_recipient_name.as_deref() != Some(context.patient_name.as_str()) {
-        meta_cells.push((invoice_pdf_label(language, "patient_name"), patient_line));
+    if context.patient_id.is_some() {
+        if !context.patient_name.is_empty()
+            && context.recipient.service_recipient_name.as_deref()
+                != Some(context.patient_name.as_str())
+        {
+            meta_cells.push((invoice_pdf_label(language, "patient_name"), patient_line));
+        }
+        if !context.patient_pid.is_empty() {
+            meta_cells.push((
+                invoice_pdf_label(language, "patient_id"),
+                context.patient_pid.clone(),
+            ));
+        }
     }
-    meta_cells.push((
-        invoice_pdf_label(language, "patient_id"),
-        context.patient_pid.clone(),
-    ));
+    if let Some(buyer_reference) = context
+        .recipient
+        .buyer_reference
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let label = match language {
+            "uk" => "Референс покупця",
+            "ru" => "Референс покупателя",
+            "en" => "Buyer reference",
+            _ => "Leitweg-ID / Referenz",
+        };
+        meta_cells.push((label, buyer_reference.to_string()));
+    }
     if !context.order_number.is_empty() {
         meta_cells.push((
             invoice_pdf_label(language, "order_number"),
@@ -9398,6 +9554,12 @@ async fn list_invoices(
     {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid invoice type");
     }
+    let scope_filter = match query.scope.as_deref().map(str::trim) {
+        None | Some("") | Some("all") => None,
+        Some("patient") => Some("patient"),
+        Some("counterparty") => Some("counterparty"),
+        Some(_) => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid invoice scope"),
+    };
     let page = match normalize_invoice_list_page(query.page) {
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
@@ -9410,36 +9572,48 @@ async fn list_invoices(
     let advance_covered_filter = query.status.as_deref() == Some(INVOICE_FILTER_ADVANCE_COVERED);
 
     match sqlx::query(
-        r#"SELECT i.id, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
+        r#"SELECT i.id, i.invoice_scope, i.quote_id, i.order_id, i.patient_id, i.invoice_number, i.invoice_type,
                   i.status, i.issued_at, i.due_date, i.total_net, i.total_vat, i.total_gross,
                   i.paid_amount, i.credited_amount, i.prepayment_applied_amount, i.paid_at, i.created_at, i.updated_at,
                   i.released_at,
                   i.portal_visible, i.hide_amounts_from_patient, i.line_items_visible_to_patient,
                   i.pdf_visible_to_patient, i.payer_contact_name, i.payer_contact_relationship,
+                  i.recipient_provider_id, i.recipient_provider_doctor_id,
+                  i.recipient_entity_type, i.recipient_entity_id,
+                  i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference,
+                  i.recipient_language,
                   rcpt.value ->> 'name' AS recipient_name,
                   COALESCE((rcpt.value ->> 'is_payer')::boolean, false) AS recipient_is_payer,
                   rcpt.value ->> 'kind' AS recipient_kind,
+                  rcpt.value ->> 'entity_type' AS resolved_entity_type,
                   o.order_number, i.currency, q.quote_number, p.first_name, p.last_name, p.patient_id AS patient_pid,
                   block.reason AS dunning_block_reason, block.blocked_at AS dunning_blocked_at
            FROM invoices i
            LEFT JOIN invoice_dunning_blocks block
              ON block.invoice_id = i.id AND block.cleared_at IS NULL
            LEFT JOIN orders o ON o.id = i.order_id
-           JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN providers rprov ON rprov.id = i.recipient_provider_id
+           LEFT JOIN provider_doctors rdoc ON rdoc.id = i.recipient_provider_doctor_id
            LEFT JOIN quotes q ON q.id = i.quote_id
            CROSS JOIN LATERAL (
                SELECT COALESCE(i.recipient_snapshot, invoice_recipient_resolve(
                    i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
                    i.payer_contact_name, i.payer_contact_email,
                    i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-                   i.payer_address_country)) AS value
+                   i.payer_address_country,
+                   i.recipient_provider_id, i.recipient_provider_doctor_id,
+                   i.recipient_entity_type, i.recipient_entity_id,
+                   i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference)) AS value
            ) rcpt
            WHERE ($1::text IS NULL
                    OR de_normalize(concat_ws(' ',
                         i.invoice_number, o.order_number, i.currency, q.quote_number,
                         p.patient_id, p.first_name, p.last_name,
                         p.email, p.phone_primary, p.phone_secondary,
+                        rprov.name, rprov.legal_name, rdoc.name, rdoc.display_name,
                         i.payer_contact_name, i.payer_contact_email, i.payer_contact_phone,
+                        i.payer_vat_id, i.payer_buyer_reference,
                         rcpt.value ->> 'name', rcpt.value ->> 'email'
                       )) LIKE de_normalize($1)
                    OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
@@ -9465,6 +9639,7 @@ async fn list_invoices(
              AND ($8::bool IS NOT TRUE
                   OR (i.status IN ('sent', 'partially_paid', 'overdue')
                       AND i.total_gross - i.credited_amount - i.paid_amount > 0))
+             AND ($9::text IS NULL OR i.invoice_scope = $9)
            ORDER BY i.issued_at DESC, i.created_at DESC"#,
     )
     .bind(query.search.as_ref().map(|value| format!("%{}%", value.trim())))
@@ -9475,14 +9650,17 @@ async fn list_invoices(
     .bind(query.invoice_type)
     .bind(query.created_within_days.map(|days| days.clamp(1, 3660)))
     .bind(query.open)
+    .bind(scope_filter)
     .fetch_all(&state.db)
     .await
     {
         Ok(rows) => {
             let mut items = Vec::new();
             for row in rows {
-                let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-                match can_access_patient(&state, &auth, patient_id).await {
+                let patient_id = row
+                    .try_get::<Option<Uuid>, _>("patient_id")
+                    .unwrap_or_default();
+                match can_access_invoice(&state, &auth, patient_id).await {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(resp) => return resp,
@@ -9500,20 +9678,41 @@ async fn list_invoices(
                 let prepayment_applied_amount = row
                     .try_get::<Decimal, _>("prepayment_applied_amount")
                     .unwrap_or(Decimal::ZERO);
+                let patient_name_opt = patient_id.map(|_| {
+                    format!(
+                        "{} {}",
+                        row.try_get::<Option<String>, _>("first_name")
+                            .unwrap_or_default()
+                            .unwrap_or_default(),
+                        row.try_get::<Option<String>, _>("last_name")
+                            .unwrap_or_default()
+                            .unwrap_or_default()
+                    )
+                    .trim()
+                    .to_string()
+                });
+                let patient_pid_opt = row
+                    .try_get::<Option<String>, _>("patient_pid")
+                    .unwrap_or_default();
 
                 items.push(serde_json::json!({
                     "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                    "invoice_scope": row.try_get::<String, _>("invoice_scope").unwrap_or_else(|_| "patient".to_string()),
                     "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
                     "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
                     "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
                     "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
                     "patient_id": patient_id,
-                    "patient_name": format!(
-                        "{} {}",
-                        row.try_get::<String, _>("first_name").unwrap_or_default(),
-                        row.try_get::<String, _>("last_name").unwrap_or_default()
-                    ).trim().to_string(),
-                    "patient_pid": row.try_get::<String, _>("patient_pid").unwrap_or_default(),
+                    "patient_name": patient_name_opt,
+                    "patient_pid": patient_pid_opt,
+                    "recipient_provider_id": row.try_get::<Option<Uuid>, _>("recipient_provider_id").unwrap_or_default(),
+                    "recipient_provider_doctor_id": row.try_get::<Option<Uuid>, _>("recipient_provider_doctor_id").unwrap_or_default(),
+                    "recipient_entity_type": row.try_get::<Option<String>, _>("recipient_entity_type").unwrap_or_default(),
+                    "recipient_entity_id": row.try_get::<Option<Uuid>, _>("recipient_entity_id").unwrap_or_default(),
+                    "payer_vat_id": row.try_get::<Option<String>, _>("payer_vat_id").unwrap_or_default(),
+                    "payer_tax_number": row.try_get::<Option<String>, _>("payer_tax_number").unwrap_or_default(),
+                    "payer_buyer_reference": row.try_get::<Option<String>, _>("payer_buyer_reference").unwrap_or_default(),
+                    "recipient_language": row.try_get::<Option<String>, _>("recipient_language").unwrap_or_default(),
                     "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
                     "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
                     "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
@@ -9546,11 +9745,12 @@ async fn list_invoices(
                         "contact_relationship": row.try_get::<Option<String>, _>("payer_contact_relationship").unwrap_or_default(),
                     },
                     // Rechnungsempfänger as printed: a relative, another
-                    // patient or a contact when a payer is set.
+                    // patient, a clinic/doctor, or a contact.
                     "recipient": {
                         "name": row.try_get::<Option<String>, _>("recipient_name").unwrap_or_default(),
                         "is_payer": row.try_get::<bool, _>("recipient_is_payer").unwrap_or(false),
                         "kind": row.try_get::<Option<String>, _>("recipient_kind").unwrap_or_default(),
+                        "entity_type": row.try_get::<Option<String>, _>("resolved_entity_type").unwrap_or_default(),
                     },
                     "created_at": row.try_get::<DateTime<Utc>, _>("created_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
                     "updated_at": row.try_get::<DateTime<Utc>, _>("updated_at").map(|v| v.to_rfc3339()).unwrap_or_default(),
@@ -12630,7 +12830,7 @@ async fn list_invoice_payments(
     if !can_read_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT patient_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -12647,7 +12847,7 @@ async fn list_invoice_payments(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -12879,7 +13079,7 @@ async fn list_invoice_credit_notes(
     if !can_read_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT patient_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -12896,7 +13096,7 @@ async fn list_invoice_credit_notes(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
     match load_invoice_credit_note_history(&state, invoice_id, CreditNoteHistoryView::staff()).await
@@ -13462,7 +13662,7 @@ async fn create_invoice_payment(
             return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid payment date");
         }
     };
-    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
         "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -13479,7 +13679,7 @@ async fn create_invoice_payment(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -13768,7 +13968,7 @@ async fn reverse_invoice_payment(
         Ok(None) => crate::app_time::today(),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid reversal date"),
     };
-    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
         "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -13785,7 +13985,7 @@ async fn reverse_invoice_payment(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -14162,7 +14362,7 @@ async fn correct_invoice_payment(
     let payment_reference = normalize_optional(body.payment_reference.as_deref());
     let note = normalize_optional(body.note.as_deref());
 
-    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
         "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -14176,7 +14376,7 @@ async fn correct_invoice_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -14816,23 +15016,24 @@ async fn create_invoice_credit_note(
     };
     let request_selection = selection.to_json();
     let request_id = body.request_id;
-    let patient_id =
-        match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
-            .bind(invoice_id)
-            .fetch_optional(&state.db)
-            .await
-        {
-            Ok(Some(patient_id)) => patient_id,
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
-            Err(e) => {
-                tracing::error!(error = %e, invoice_id = %invoice_id, "load credit-note access");
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to create credit note",
-                );
-            }
-        };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT patient_id FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(patient_id)) => patient_id,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(e) => {
+            tracing::error!(error = %e, invoice_id = %invoice_id, "load credit-note access");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create credit note",
+            );
+        }
+    };
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -15058,7 +15259,7 @@ struct CreditNoteIssue<'a> {
 struct IssuedCreditNote {
     pub id: Uuid,
     pub invoice_id: Uuid,
-    pub patient_id: Uuid,
+    pub patient_id: Option<Uuid>,
     pub invoice_number: String,
     pub document_number: String,
     pub mode: &'static str,
@@ -15515,7 +15716,7 @@ async fn load_invoice_for_credit_note(
         order_id: row
             .try_get::<Option<Uuid>, _>("order_id")
             .unwrap_or_default(),
-        patient_id: row.try_get::<Uuid, _>("patient_id")?,
+        patient_id: row.try_get::<Option<Uuid>, _>("patient_id")?,
         invoice_number: row
             .try_get::<Option<String>, _>("invoice_number")
             .unwrap_or_default()
@@ -15564,7 +15765,7 @@ async fn reverse_credit_note_tx(
     reason: &str,
     issued_on: NaiveDate,
     actor_id: Uuid,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
 ) -> Result<ReversedCreditNote, axum::response::Response> {
     // The reversal is a numbered correction document as well (QA D2-09).
     release::ensure_issuer_tax_registration(transaction).await?;
@@ -16067,7 +16268,7 @@ async fn reverse_invoice_credit_note(
         Ok(None) => crate::app_time::today(),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid reversal date"),
     };
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT patient_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -16084,7 +16285,7 @@ async fn reverse_invoice_credit_note(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -16330,20 +16531,21 @@ async fn list_invoice_refunds(
     if !can_read_invoices(auth.role) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
     }
-    let patient_id =
-        match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
-            .bind(invoice_id)
-            .fetch_optional(&state.db)
-            .await
-        {
-            Ok(Some(patient_id)) => patient_id,
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
-            Err(e) => {
-                tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice refund access");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load refunds");
-            }
-        };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT patient_id FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(patient_id)) => patient_id,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(e) => {
+            tracing::error!(error = %e, invoice_id = %invoice_id, "load invoice refund access");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to load refunds");
+        }
+    };
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
     match load_invoice_refund_history(&state, invoice_id, true).await {
@@ -16464,7 +16666,7 @@ async fn create_invoice_refund(
     let payment_reference = normalize_optional(body.payment_reference.as_deref());
     let note = normalize_optional(body.note.as_deref());
 
-    let patient_id = match sqlx::query_scalar::<_, Uuid>(
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT patient_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -16478,7 +16680,7 @@ async fn create_invoice_refund(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to record refund");
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -16791,7 +16993,7 @@ async fn reverse_invoice_refund(
         Ok(None) => crate::app_time::today(),
         _ => return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid reversal date"),
     };
-    let (patient_id, order_id) = match sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+    let (patient_id, order_id) = match sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
         "SELECT patient_id, order_id FROM invoices WHERE id = $1",
     )
     .bind(invoice_id)
@@ -16808,7 +17010,7 @@ async fn reverse_invoice_refund(
             );
         }
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
 
@@ -17137,7 +17339,7 @@ async fn download_invoice_pdf(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_patient_access(&state, &auth, context.patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, context.patient_id).await {
         return resp;
     }
 
@@ -17185,7 +17387,7 @@ async fn download_my_invoice_pdf(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if context.patient_id != patient_id {
+    if context.patient_id != Some(patient_id) {
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     }
     if !context.released || !context.portal_visible {
@@ -17315,7 +17517,7 @@ async fn load_einvoice(
                   {vat_id} AS issued_vat_id,
                   {tax_number} AS issued_tax_number
            FROM invoices i
-           JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN patients p ON p.id = i.patient_id
            LEFT JOIN orders o ON o.id = i.order_id
            WHERE i.id = $1"#,
         recipient_columns = document::RECIPIENT_COLUMNS,
@@ -17339,7 +17541,8 @@ async fn load_einvoice(
     let recipient = document::read_recipient(
         conn,
         &row,
-        row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
+        row.try_get::<Option<Uuid>, _>("patient_id")
+            .unwrap_or_default(),
         order_id,
     )
     .await?;
@@ -17551,6 +17754,7 @@ async fn load_einvoice(
         service_note: einvoice_service_note(services_not_rendered),
         currency,
         order_number: optional("order_number"),
+        buyer_reference: recipient.buyer_reference.clone(),
         note: optional("notes").filter(|_| !third_party_payer),
         seller: zugferd::EInvoiceParty {
             name: setting("agency_name").unwrap_or_default(),
@@ -17675,8 +17879,10 @@ async fn download_invoice_zugferd_xml(
                 );
             }
         };
-    let patient_id = row.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
     let released_at = row
@@ -17950,7 +18156,7 @@ async fn list_dunning_events(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_patient_access(&state, &auth, ctx.patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id).await {
         return resp;
     }
 
@@ -17990,7 +18196,7 @@ async fn create_dunning_event(
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
 
-    if let Err(resp) = ensure_patient_access(&state, &auth, ctx.patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id).await {
         return resp;
     }
 
@@ -18330,7 +18536,7 @@ async fn download_dunning_letter(
     }) else {
         return err(StatusCode::NOT_FOUND, "Invoice not found");
     };
-    if let Err(resp) = ensure_patient_access(&state, &auth, ctx.patient_id).await {
+    if let Err(resp) = ensure_invoice_access(&state, &auth, ctx.patient_id).await {
         return resp;
     }
     let mut conn = match state.db.acquire().await {
@@ -18565,8 +18771,10 @@ async fn update_invoice_internal_note(
             );
         }
     };
-    let patient_id = current.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    if let Err(response) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = current
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id).await {
         return response;
     }
     let previous = current
@@ -18666,9 +18874,17 @@ async fn update_invoice_visibility(
         }
     };
 
-    let patient_id = current.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = current
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
+    }
+    if patient_id.is_none() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Portal visibility is only available for patient invoices",
+        );
     }
 
     let portal_visible = body
@@ -18841,8 +19057,10 @@ async fn update_invoice_status(
         }
     };
 
-    let patient_id = current.try_get::<Uuid, _>("patient_id").unwrap_or_default();
-    if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = current
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    if let Err(resp) = ensure_invoice_access(&state, &auth, patient_id).await {
         return resp;
     }
     if body
@@ -20561,7 +20779,7 @@ mod tests {
         InvoicePdfContext {
             currency: "EUR".to_string(),
             invoice_id: Uuid::new_v4(),
-            patient_id: Uuid::new_v4(),
+            patient_id: Some(Uuid::new_v4()),
             invoice_number: "INV-UNIT-1".to_string(),
             invoice_type: "final".to_string(),
             released: true,
@@ -21627,7 +21845,7 @@ mod invoice_cash_target_tests {
         let context = InvoicePaymentContext {
             invoice_id: Uuid::nil(),
             order_id: Some(Uuid::nil()),
-            patient_id: Uuid::nil(),
+            patient_id: Some(Uuid::nil()),
             invoice_number: "INV-20260928-0014".to_string(),
             invoice_status: "sent".to_string(),
             total_vat: dec("248.90"),

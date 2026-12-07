@@ -84,6 +84,7 @@ pub(super) async fn load_dunning_letter_context(
     let sql = format!(
         r#"SELECT dunning.level, dunning.sent_at, dunning.payment_due_date, dunning.balance_due,
                   i.invoice_number, i.issued_at, i.due_date, i.currency, i.total_gross,
+                  i.recipient_language,
                   p.patient_id AS patient_pid, p.title, p.first_name, p.last_name, p.languages,
                   COALESCE((
                       SELECT SUM(GREATEST(
@@ -91,19 +92,26 @@ pub(super) async fn load_dunning_letter_context(
                               - (other.total_gross - other.credited_amount),
                           0))
                       FROM invoices other
-                      WHERE other.patient_id = i.patient_id
+                      WHERE other.patient_id IS NOT DISTINCT FROM i.patient_id
                         AND other.currency = i.currency
                         AND other.id <> i.id
                         AND other.status NOT IN ('draft', 'cancelled')
-                        AND COALESCE(invoice_recipient_identity(other.recipient_snapshot), '')
-                            = COALESCE(invoice_recipient_identity(i.recipient_snapshot), '')
+                        AND (
+                            (i.patient_id IS NOT NULL
+                             AND COALESCE(invoice_recipient_identity(other.recipient_snapshot), '')
+                                 = COALESCE(invoice_recipient_identity(i.recipient_snapshot), ''))
+                            OR (i.patient_id IS NULL
+                                AND NULLIF(btrim(COALESCE(invoice_recipient_identity(i.recipient_snapshot), '')), '') IS NOT NULL
+                                AND invoice_recipient_identity(other.recipient_snapshot)
+                                    = invoice_recipient_identity(i.recipient_snapshot))
+                        )
                   ), 0) AS available_credit,
                   {recipient_columns},
                   (SELECT jsonb_object_agg(key, value #>> '{{}}') FROM system_settings
                     WHERE key LIKE 'agency\_%') AS agency
            FROM invoice_dunning_events dunning
            JOIN invoices i ON i.id = dunning.invoice_id
-           JOIN patients p ON p.id = i.patient_id
+           LEFT JOIN patients p ON p.id = i.patient_id
            WHERE dunning.id = $1 AND dunning.invoice_id = $2"#,
         recipient_columns = document::RECIPIENT_COLUMNS,
     );
@@ -184,11 +192,21 @@ pub(super) async fn load_dunning_letter_context(
             .try_get::<Decimal, _>("available_credit")
             .unwrap_or(Decimal::ZERO),
         patient_name,
-        patient_pid: row.try_get::<String, _>("patient_pid").unwrap_or_default(),
-        language: resolve_invoice_pdf_language(
-            &row.try_get::<Vec<String>, _>("languages")
-                .unwrap_or_default(),
-        ),
+        patient_pid: row
+            .try_get::<Option<String>, _>("patient_pid")
+            .unwrap_or_default()
+            .unwrap_or_default(),
+        language: row
+            .try_get::<Option<String>, _>("recipient_language")
+            .unwrap_or_default()
+            .filter(|lang| !lang.trim().is_empty())
+            .unwrap_or_else(|| {
+                resolve_invoice_pdf_language(
+                    &row.try_get::<Option<Vec<String>>, _>("languages")
+                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                )
+            }),
         recipient: document::recipient_from_row(&row),
         agency: InvoicePdfAgency {
             name: setting("agency_name")

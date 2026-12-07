@@ -266,12 +266,77 @@ export function canEditInvoiceDueDate(
 
 export const DEFAULT_FILTERS: Filters = {
   search: "",
+  scope: "",
   patientId: "",
   orderId: "",
   quoteId: "",
   status: "",
   invoiceType: "",
 };
+
+/** Whether an invoice is a standalone counterparty / clinic / B2B invoice without a patient context. */
+export function isCounterpartyInvoice(
+  invoice: Pick<InvoiceItem, "invoice_scope" | "patient_id"> | null | undefined,
+): boolean {
+  if (!invoice) return false;
+  return invoice.invoice_scope === "counterparty" || invoice.patient_id === null;
+}
+
+/** Primary display subject for an invoice: patient name for patient invoices, recipient/provider name for counterparty invoices. */
+export function invoiceSubjectName(
+  invoice:
+    | Pick<
+        InvoiceItem,
+        | "patient_name"
+        | "recipient"
+        | "recipient_provider_name"
+        | "recipient_provider_doctor_name"
+        | "payer"
+      >
+    | null
+    | undefined,
+  fallback = "-",
+): string {
+  if (!invoice) return fallback;
+  return (
+    invoice.patient_name?.trim() ||
+    invoice.recipient?.name?.trim() ||
+    invoice.recipient_provider_doctor_name?.trim() ||
+    invoice.recipient_provider_name?.trim() ||
+    invoice.payer?.contact_name?.trim() ||
+    invoice.payer?.provider_doctor_name?.trim() ||
+    invoice.payer?.provider_name?.trim() ||
+    invoice.payer?.patient_name?.trim() ||
+    fallback
+  );
+}
+
+/** Localized badge label for a counterparty recipient's entity type. */
+export function recipientEntityTypeLabel(
+  entityType: string | null | undefined,
+  lang: "de" | "ru",
+): string | null {
+  switch (entityType) {
+    case "provider":
+      return lang === "de" ? "Klinik / Anbieter" : "Клиника / провайдер";
+    case "provider_doctor":
+      return lang === "de" ? "Arzt" : "Врач";
+    case "provider_staff":
+      return lang === "de" ? "Klinik-Kontakt" : "Контакт клиники";
+    case "lead":
+      return lang === "de" ? "Lead" : "Лид";
+    case "interpreter":
+      return lang === "de" ? "Dolmetscher" : "Переводчик";
+    case "insurance_provider":
+      return lang === "de" ? "Versicherung" : "Страховая";
+    case "patient":
+      return lang === "de" ? "Patient" : "Пациент";
+    case "custom":
+      return lang === "de" ? "Empfänger" : "Контрагент";
+    default:
+      return null;
+  }
+}
 
 export const DEFAULT_INVOICE_PAGE_SIZE = 50;
 
@@ -313,6 +378,7 @@ export function buildInvoicesPath(
   const params = new URLSearchParams();
   if (createdWithinDays) params.set("created_within_days", String(createdWithinDays));
   if (filters.search.trim()) params.set("search", filters.search.trim());
+  if (filters.scope) params.set("scope", filters.scope);
   if (filters.patientId) params.set("patient_id", filters.patientId);
   if (filters.orderId) params.set("order_id", filters.orderId);
   if (filters.quoteId) params.set("quote_id", filters.quoteId);
@@ -964,6 +1030,13 @@ export function invoiceToPayerForm(invoice: InvoiceItem): PayerForm {
   return {
     payerPatientRelationId: invoice.payer?.patient_relation_id ?? "",
     payerPatientPid: invoice.payer?.patient_pid ?? "",
+    recipientProviderId: invoice.payer?.provider_id ?? invoice.recipient_provider_id ?? "",
+    recipientProviderDoctorId:
+      invoice.payer?.provider_doctor_id ?? invoice.recipient_provider_doctor_id ?? "",
+    recipientEntityType:
+      invoice.payer?.entity_type ?? invoice.recipient_entity_type ?? "",
+    recipientEntityId:
+      invoice.payer?.entity_id ?? invoice.recipient_entity_id ?? "",
     payerRole: knownPayerRole(invoice.payer?.role),
     contactName,
     isOrganisation: Boolean(contactName.trim()) && invoice.payer?.contact_is_organisation === true,
@@ -976,6 +1049,14 @@ export function invoiceToPayerForm(invoice: InvoiceItem): PayerForm {
     addressZip: invoice.payer?.address_zip ?? "",
     addressCity: invoice.payer?.address_city ?? "",
     addressCountry: invoice.payer?.address_country ?? "",
+    vatId: invoice.payer?.vat_id ?? invoice.payer_vat_id ?? invoice.recipient?.vat_id ?? "",
+    taxNumber:
+      invoice.payer?.tax_number ?? invoice.payer_tax_number ?? invoice.recipient?.tax_number ?? "",
+    buyerReference:
+      invoice.payer?.buyer_reference ??
+      invoice.payer_buyer_reference ??
+      invoice.recipient?.buyer_reference ??
+      "",
     notes: invoice.payer?.notes ?? "",
   };
 }
@@ -985,12 +1066,19 @@ export function invoiceToPayerForm(invoice: InvoiceItem): PayerForm {
  * clear the stored value. A payer is a relative or another patient record
  * (by patient number), never both: the relative wins when both are filled.
  */
-export function payerFormToPayload(form: PayerForm) {
-  const text = (value: string) => value.trim() || null;
+export function payerFormToPayload(
+  form: PayerForm,
+  options: { includeCounterpartyFields?: boolean } = {},
+) {
+  const text = (value: string | undefined) => value?.trim() || null;
   const relationId = form.payerPatientRelationId || null;
-  const payerPid = relationId ? null : text(form.payerPatientPid);
-  const hasPayer = Boolean(relationId || payerPid || text(form.contactName));
-  return {
+  const providerDoctorId = form.recipientProviderDoctorId?.trim() || null;
+  const providerId = providerDoctorId ? null : form.recipientProviderId?.trim() || null;
+  const payerPid = relationId || providerId || providerDoctorId ? null : text(form.payerPatientPid);
+  const hasPayer = Boolean(
+    relationId || providerId || providerDoctorId || payerPid || text(form.contactName),
+  );
+  const payload: Record<string, unknown> = {
     payer_patient_relation_id: relationId,
     payer_patient_pid: payerPid,
     payer_role: hasPayer ? form.payerRole || null : null,
@@ -1006,6 +1094,25 @@ export function payerFormToPayload(form: PayerForm) {
     // Only a contact name carries the answer; the server stores none without one.
     payer_contact_is_organisation: text(form.contactName) ? form.isOrganisation : null,
   };
+  if (
+    options.includeCounterpartyFields ||
+    providerId ||
+    providerDoctorId ||
+    text(form.recipientEntityType) ||
+    text(form.recipientEntityId) ||
+    text(form.vatId) ||
+    text(form.taxNumber) ||
+    text(form.buyerReference)
+  ) {
+    payload.recipient_provider_id = providerId;
+    payload.recipient_provider_doctor_id = providerDoctorId;
+    payload.recipient_entity_type = text(form.recipientEntityType);
+    payload.recipient_entity_id = text(form.recipientEntityId);
+    payload.payer_vat_id = text(form.vatId);
+    payload.payer_tax_number = text(form.taxNumber);
+    payload.payer_buyer_reference = text(form.buyerReference);
+  }
+  return payload;
 }
 
 /** Label of a relative offered as payer: name, relation and patient number. */

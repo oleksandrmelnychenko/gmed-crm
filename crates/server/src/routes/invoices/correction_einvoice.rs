@@ -275,6 +275,10 @@ pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
             .order_number
             .clone()
             .filter(|value| !value.trim().is_empty()),
+        buyer_reference: context
+            .recipient
+            .as_ref()
+            .and_then(|recipient| recipient.buyer_reference.clone()),
         // Staff write the reason in their own words, it may name the
         // treatment: a third party who pays does not read it (as on the PDF).
         note: (!third_party_payer && !context.reason.trim().is_empty()).then(|| {
@@ -429,7 +433,7 @@ mod tests {
             invoice_line_terms: Vec::new(),
             credit_note_id: Uuid::nil(),
             invoice_id: Uuid::nil(),
-            patient_id: Uuid::nil(),
+            patient_id: Some(Uuid::nil()),
             transaction_type: "credit_note".to_string(),
             document_number: "CN-20261117-0101".to_string(),
             reversed_document_number: None,

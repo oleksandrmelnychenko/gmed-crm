@@ -163,6 +163,8 @@ pub(super) struct EInvoice {
     pub service_note: Option<String>,
     pub currency: String,
     pub order_number: Option<String>,
+    /// Buyer reference / Leitweg-ID / purchase order reference (EN 16931 BT-10).
+    pub buyer_reference: Option<String>,
     pub note: Option<String>,
     pub seller: EInvoiceParty,
     pub buyer: EInvoiceParty,
@@ -603,6 +605,12 @@ pub(super) fn build_cii_xml(invoice: &EInvoice) -> String {
     }
 
     xml.push_str("<ram:ApplicableHeaderTradeAgreement>");
+    if let Some(buyer_reference) = text(&invoice.buyer_reference) {
+        xml.push_str(&format!(
+            "<ram:BuyerReference>{}</ram:BuyerReference>",
+            escape(buyer_reference)
+        ));
+    }
     xml.push_str(&party_xml("SellerTradeParty", &invoice.seller));
     xml.push_str(&party_xml("BuyerTradeParty", &invoice.buyer));
     // GMED's own order number: the sales order reference (BT-14), issued by
@@ -977,6 +985,7 @@ mod tests {
             service_note: None,
             currency: "EUR".to_string(),
             order_number: Some("ORD-1".to_string()),
+            buyer_reference: None,
             note: Some("Danke & bis bald <GMed>".to_string()),
             seller: EInvoiceParty {
                 name: "GMed".to_string(),
@@ -1949,5 +1958,38 @@ mod tests {
         assert_eq!(unit_code(Some("Tage")), "DAY");
         assert_eq!(unit_code(Some("unit")), "C62");
         assert_eq!(unit_code(None), "C62");
+    }
+
+    #[test]
+    fn counterparty_b2b_invoice_emits_bt10_before_seller_and_bt48_vat_id() {
+        let mut invoice = sample();
+        invoice.order_number = None;
+        invoice.buyer_reference = Some("04011000-12345-67".to_string());
+        invoice.buyer = EInvoiceParty {
+            name: "Universitätsklinikum Beispiel GmbH".to_string(),
+            address_line: Some("Klinikstraße 12".to_string()),
+            postcode: Some("80336".to_string()),
+            city: Some("München".to_string()),
+            country_code: Some("DE".to_string()),
+            email: Some("finance@klinik.example".to_string()),
+            vat_id: Some("DE987654321".to_string()),
+            tax_number: None,
+        };
+        assert!(missing_requirements(&invoice).is_empty());
+        let xml = build_cii_xml(&invoice);
+        let buyer_ref_pos = xml
+            .find("<ram:BuyerReference>04011000-12345-67</ram:BuyerReference>")
+            .expect("BT-10 BuyerReference must be emitted");
+        let seller_pos = xml
+            .find("<ram:SellerTradeParty>")
+            .expect("SellerTradeParty must be emitted");
+        assert!(
+            buyer_ref_pos < seller_pos,
+            "EN 16931 CII requires ram:BuyerReference before ram:SellerTradeParty"
+        );
+        assert!(
+            xml.contains(r#"<ram:ID schemeID="VA">DE987654321</ram:ID>"#),
+            "BT-48 buyer VAT ID must be emitted: {xml}"
+        );
     }
 }

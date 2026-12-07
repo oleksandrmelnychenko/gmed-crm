@@ -198,7 +198,7 @@ pub(crate) async fn book_mollie_payment(
     .fetch_one(&mut *transaction)
     .await
     .map_err(|e| failed(e, "lock invoice"))?;
-    let patient_id: Uuid = row.get("patient_id");
+    let patient_id: Option<Uuid> = row.try_get("patient_id").unwrap_or_default();
     let context = InvoicePaymentContext {
         invoice_id,
         order_id: row.get("order_id"),
@@ -317,14 +317,16 @@ pub(crate) async fn book_mollie_payment(
         }),
     )
     .await;
-    patient_notices::notify_patient(
-        state,
-        invoice_id,
-        patient_notices::PatientInvoiceNotice::PaymentRecorded {
-            amount_gross: receipt.amount_gross,
-        },
-    )
-    .await;
+    if patient_id.is_some() {
+        patient_notices::notify_patient(
+            state,
+            invoice_id,
+            patient_notices::PatientInvoiceNotice::PaymentRecorded {
+                amount_gross: receipt.amount_gross,
+            },
+        )
+        .await;
+    }
     Ok(BookingResult::Booked(payment_id))
 }
 

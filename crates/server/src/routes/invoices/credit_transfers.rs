@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::{
     InvoicePaymentContext, JsonBody, MoneyInput, can_manage_invoice_finance, coded_err,
-    decimal_to_string, ensure_patient_access, err, insert_invoice_payment_accounting_entries,
+    decimal_to_string, ensure_invoice_access, err, insert_invoice_payment_accounting_entries,
     insert_invoice_refund_accounting_entries, invoice_balance_due, load_invoice_detail,
     normalize_optional, parse_optional_date, read_json_body, recompute_invoice_settlement_status,
     run_paid_invoice_follow_up, write_invoice_audit_tx,
@@ -191,18 +191,21 @@ fn recipient_value(alias: &str) -> String {
             {alias}.patient_id, {alias}.payer_patient_id, {alias}.payer_patient_relation_id,
             {alias}.payer_contact_name, {alias}.payer_contact_email,
             {alias}.payer_address_street, {alias}.payer_address_zip, {alias}.payer_address_city,
-            {alias}.payer_address_country))"
+            {alias}.payer_address_country,
+            {alias}.recipient_provider_id, {alias}.recipient_provider_doctor_id,
+            {alias}.recipient_entity_type, {alias}.recipient_entity_id,
+            {alias}.payer_vat_id, {alias}.payer_tax_number, {alias}.payer_buyer_reference))"
     )
 }
 
-/// Open invoices of the same patient, currency and invoice recipient person a
-/// credit balance can settle, each with its recipient. Invoices of another
-/// recipient are left out: credit never moves to another person (owner
-/// decision 2026-11-12).
+/// Open invoices of the same patient (or same counterparty recipient), currency
+/// and invoice recipient person a credit balance can settle, each with its
+/// recipient. Invoices of another recipient are left out: credit never moves
+/// to another person (owner decision 2026-11-12).
 pub(crate) async fn load_credit_transfer_targets(
     state: &AppState,
     invoice_id: Uuid,
-    patient_id: Uuid,
+    patient_id: Option<Uuid>,
     currency: &str,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -211,12 +214,23 @@ pub(crate) async fn load_credit_transfer_targets(
                   invoice.paid_amount, invoice.prepayment_applied_amount,
                   orders.order_number,
                   ({recipient}) ->> 'name' AS recipient_name,
-                  invoice_recipient_identity(invoice.recipient_snapshot)
-                      IS NOT DISTINCT FROM (
-                          SELECT invoice_recipient_identity(source.recipient_snapshot)
-                          FROM invoices source
-                          WHERE source.id = $2
-                      ) AS same_recipient,
+                  CASE
+                      WHEN invoice.patient_id IS NULL THEN
+                          NULLIF(btrim(COALESCE(invoice_recipient_identity(invoice.recipient_snapshot), '')), '') IS NOT NULL
+                          AND invoice_recipient_identity(invoice.recipient_snapshot)
+                              = (
+                                  SELECT invoice_recipient_identity(source.recipient_snapshot)
+                                  FROM invoices source
+                                  WHERE source.id = $2
+                              )
+                      ELSE
+                          invoice_recipient_identity(invoice.recipient_snapshot)
+                              IS NOT DISTINCT FROM (
+                                  SELECT invoice_recipient_identity(source.recipient_snapshot)
+                                  FROM invoices source
+                                  WHERE source.id = $2
+                              )
+                  END AS same_recipient,
                   invoice.payer_role AS payer_role,
                   (SELECT ({source_recipient}) ->> 'name'
                    FROM invoices source WHERE source.id = $2) AS source_recipient_name,
@@ -224,7 +238,7 @@ pub(crate) async fn load_credit_transfer_targets(
                    FROM invoices source WHERE source.id = $2) AS source_payer_role
            FROM invoices invoice
            LEFT JOIN orders ON orders.id = invoice.order_id
-           WHERE invoice.patient_id = $1
+           WHERE invoice.patient_id IS NOT DISTINCT FROM $1
              AND invoice.id <> $2
              AND UPPER(invoice.currency) = UPPER($3)
              AND invoice.status NOT IN ('draft', 'cancelled')
@@ -366,20 +380,21 @@ pub(crate) async fn create_credit_transfer(
     };
     let note = normalize_optional(body.note.as_deref());
 
-    let patient_id =
-        match sqlx::query_scalar::<_, Uuid>("SELECT patient_id FROM invoices WHERE id = $1")
-            .bind(invoice_id)
-            .fetch_optional(&state.db)
-            .await
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
-            Err(error) => {
-                tracing::error!(%error, %invoice_id, "load credit transfer access");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
-            }
-        };
-    if let Err(response) = ensure_patient_access(&state, &auth, patient_id).await {
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT patient_id FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => {
+            tracing::error!(%error, %invoice_id, "load credit transfer access");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
+    if let Err(response) = ensure_invoice_access(&state, &auth, patient_id).await {
         return response;
     }
 
@@ -474,9 +489,15 @@ pub(crate) async fn create_credit_transfer(
     // invoice belongs to a cancelled order (owner decision 2026-11-12, QA
     // L12; before, billing could confirm a move to another recipient).
     let recipients = match sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT invoice_recipient_identity(source.recipient_snapshot)
-                  IS NOT DISTINCT FROM invoice_recipient_identity(target.recipient_snapshot)
-                  AS same_recipient,
+        r#"SELECT CASE
+                      WHEN source.patient_id IS NULL THEN
+                          NULLIF(btrim(COALESCE(invoice_recipient_identity(source.recipient_snapshot), '')), '') IS NOT NULL
+                          AND invoice_recipient_identity(source.recipient_snapshot)
+                              = invoice_recipient_identity(target.recipient_snapshot)
+                      ELSE
+                          invoice_recipient_identity(source.recipient_snapshot)
+                              IS NOT DISTINCT FROM invoice_recipient_identity(target.recipient_snapshot)
+                  END AS same_recipient,
                   ({source}) ->> 'name' AS source_recipient_name,
                   ({target}) ->> 'name' AS target_recipient_name,
                   source.payer_role AS source_payer_role,
@@ -499,28 +520,30 @@ pub(crate) async fn create_credit_transfer(
     };
     // The patient and the patient's own name at another invoice address are
     // one recipient, as at the release of a final invoice (QA D R-02).
+    // Counterparty invoices require exact matching recipient identity.
     let same_recipient = recipients
         .try_get::<bool, _>("same_recipient")
         .unwrap_or(false)
-        || super::payer::advance_names_same_person(
-            recipients
-                .try_get::<Option<String>, _>("source_recipient_name")
-                .unwrap_or_default()
-                .as_deref(),
-            recipients
-                .try_get::<Option<String>, _>("source_payer_role")
-                .unwrap_or_default()
-                .as_deref(),
-            recipients
-                .try_get::<Option<String>, _>("target_recipient_name")
-                .unwrap_or_default()
-                .as_deref()
-                .unwrap_or_default(),
-            recipients
-                .try_get::<Option<String>, _>("target_payer_role")
-                .unwrap_or_default()
-                .as_deref(),
-        );
+        || (source.context.patient_id.is_some()
+            && super::payer::advance_names_same_person(
+                recipients
+                    .try_get::<Option<String>, _>("source_recipient_name")
+                    .unwrap_or_default()
+                    .as_deref(),
+                recipients
+                    .try_get::<Option<String>, _>("source_payer_role")
+                    .unwrap_or_default()
+                    .as_deref(),
+                recipients
+                    .try_get::<Option<String>, _>("target_recipient_name")
+                    .unwrap_or_default()
+                    .as_deref()
+                    .unwrap_or_default(),
+                recipients
+                    .try_get::<Option<String>, _>("target_payer_role")
+                    .unwrap_or_default()
+                    .as_deref(),
+            ));
     if !same_recipient {
         // Both recipients, so the refusal names whose credit it is (QA D3-04).
         return coded_err(
@@ -666,7 +689,7 @@ pub(crate) async fn reverse_credit_transfer(
         }
     };
     drop(conn);
-    if let Err(response) = ensure_patient_access(&state, &auth, transfer_row.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, transfer_row.patient_id).await {
         return response;
     }
     let (source_id, target_id) = (transfer_row.source_id, transfer_row.target_id);
@@ -975,7 +998,7 @@ pub(crate) struct StoredTransfer {
     pub transferred_on: NaiveDate,
     pub refund_id: Uuid,
     pub payment_id: Uuid,
-    pub patient_id: Uuid,
+    pub patient_id: Option<Uuid>,
 }
 
 pub(crate) async fn load_stored_transfer(
@@ -1250,7 +1273,7 @@ mod tests {
             context: InvoicePaymentContext {
                 invoice_id: Uuid::nil(),
                 order_id: None,
-                patient_id: Uuid::nil(),
+                patient_id: Some(Uuid::nil()),
                 invoice_number: "INV-1".to_string(),
                 invoice_status: status.to_string(),
                 total_vat: Decimal::ZERO,

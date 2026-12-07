@@ -421,26 +421,26 @@ pub async fn publish_invoice_event(
         tracing::error!(%error, %order_id, "notify invoice payment change");
     }
 
-    let patient_id: Uuid = match row.try_get("patient_id") {
-        Ok(value) => value,
-        Err(_) => return,
-    };
+    let patient_id: Option<Uuid> = row.try_get("patient_id").unwrap_or_default();
     let created_by: Option<Uuid> = row.try_get("created_by").unwrap_or_default();
-    let mut target_user_ids = load_active_patient_assignment_user_ids(state, patient_id)
-        .await
-        .unwrap_or_default();
+    let mut target_user_ids = if let Some(pid) = patient_id {
+        load_active_patient_assignment_user_ids(state, pid)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     target_user_ids.extend([actor_user_id, created_by].into_iter().flatten());
 
-    publish_event(
-        state,
-        RealtimeEvent::new(event_type, "invoice", invoice_id)
-            .patient_id(patient_id)
-            .actor(actor_user_id)
-            .target_users(target_user_ids)
-            .roles(&["ceo", "ceo_assistant", "billing"])
-            .payload(payload),
-    )
-    .await;
+    let mut event = RealtimeEvent::new(event_type, "invoice", invoice_id)
+        .actor(actor_user_id)
+        .target_users(target_user_ids)
+        .roles(&["ceo", "ceo_assistant", "billing"])
+        .payload(payload);
+    if let Some(pid) = patient_id {
+        event = event.patient_id(pid);
+    }
+    publish_event(state, event).await;
 }
 
 pub async fn publish_privacy_request_event(

@@ -2,6 +2,47 @@ import type { ReceivedPaymentForm, ServicePeriodForm } from "./document-terms";
 import type { InvoiceCreditTransfer, InvoiceCreditTransferTarget } from "./overpayment";
 
 export type InvoiceType = "advance" | "interim" | "final";
+export type InvoiceScope = "patient" | "counterparty";
+export type InvoiceDocumentLanguage = "de" | "en" | "ru" | "uk";
+export type RecipientEntityType =
+  | "provider"
+  | "provider_doctor"
+  | "provider_staff"
+  | "lead"
+  | "interpreter"
+  | "insurance_provider"
+  | "patient"
+  | "custom";
+
+export type RecipientDirectoryItem = {
+  entity_type: RecipientEntityType | string;
+  entity_id: string;
+  display_name: string;
+  subtitle?: string | null;
+  is_organisation: boolean;
+  email?: string | null;
+  phone?: string | null;
+  address_street?: string | null;
+  address_zip?: string | null;
+  address_city?: string | null;
+  address_country?: string | null;
+  vat_id?: string | null;
+  tax_number?: string | null;
+  provider_id?: string | null;
+  provider_doctor_id?: string | null;
+  payer_patient_id?: string | null;
+  patient_pid?: string | null;
+};
+
+export type TaxProfileOption = {
+  id: string;
+  profile_key: string;
+  name: string;
+  vat_rate: string | number;
+  vat_category: string;
+  is_active?: boolean;
+};
+
 export type InvoiceStatus =
   | "draft"
   | "sent"
@@ -311,6 +352,12 @@ type InvoicePayer = {
   patient_id?: string | null;
   patient_name?: string | null;
   patient_pid?: string | null;
+  provider_id?: string | null;
+  provider_name?: string | null;
+  provider_doctor_id?: string | null;
+  provider_doctor_name?: string | null;
+  entity_type?: RecipientEntityType | string | null;
+  entity_id?: string | null;
   /**
    * `contracting_party`; `cost_bearer` for a deliberately different recipient
    * (Zahler); `invoice_address` for the contracting party at another
@@ -336,6 +383,9 @@ type InvoicePayer = {
   address_zip?: string | null;
   address_city?: string | null;
   address_country?: string | null;
+  vat_id?: string | null;
+  tax_number?: string | null;
+  buyer_reference?: string | null;
   notes?: string | null;
   updated_at?: string | null;
 };
@@ -353,17 +403,23 @@ export type InvoiceRecipient = {
   has_complete_address?: boolean;
   missing_address_parts?: string[];
   email?: string | null;
-  kind?: "patient" | "relation" | "payer_patient" | "contact" | string;
+  kind?: "patient" | "relation" | "payer_patient" | "provider" | "provider_doctor" | "contact" | string;
   /** Frozen at release (§ 14 UStG, GoBD): later documents use this recipient. */
   frozen?: boolean;
   /** Leistungsempfänger printed when the invoice goes to someone else. */
   service_recipient_name?: string | null;
   /**
    * USt-IdNr. and Steuernummer of the recipient from the patient's payer
-   * declaration (printed and in the e-invoice); frozen at release.
+   * declaration or counterparty fields (printed and in the e-invoice); frozen at release.
    */
   vat_id?: string | null;
   tax_number?: string | null;
+  /** Leitweg-ID / Bestellreferenz (EN 16931 BT-10). */
+  buyer_reference?: string | null;
+  provider_id?: string | null;
+  provider_doctor_id?: string | null;
+  entity_type?: RecipientEntityType | string | null;
+  entity_id?: string | null;
 };
 
 export type PayerRole = "contracting_party" | "cost_bearer" | "invoice_address";
@@ -453,14 +509,25 @@ export type InvoiceItem = {
   service_period?: { from: string | null; to: string } | null;
   currency?: string;
   id: string;
+  invoice_scope?: InvoiceScope | string;
   quote_id: string | null;
   quote_number: string | null;
   order_id: string | null;
   order_number: string | null;
   contract_id: string | null;
-  patient_id: string;
-  patient_name: string;
-  patient_pid: string;
+  patient_id: string | null;
+  patient_name: string | null;
+  patient_pid: string | null;
+  recipient_provider_id?: string | null;
+  recipient_provider_name?: string | null;
+  recipient_provider_doctor_id?: string | null;
+  recipient_provider_doctor_name?: string | null;
+  recipient_entity_type?: RecipientEntityType | string | null;
+  recipient_entity_id?: string | null;
+  payer_vat_id?: string | null;
+  payer_tax_number?: string | null;
+  payer_buyer_reference?: string | null;
+  recipient_language?: InvoiceDocumentLanguage | string | null;
   /** Assigned when the invoice is released; drafts have none. */
   invoice_number: string | null;
   invoice_type: InvoiceType | string;
@@ -709,6 +776,7 @@ export type QuoteOption = {
 
 export type Filters = {
   search: string;
+  scope: "" | InvoiceScope;
   patientId: string;
   orderId: string;
   quoteId: string;
@@ -772,6 +840,10 @@ export type PayerForm = {
   payerPatientRelationId: string;
   /** Patient number of a payer who is another patient record. */
   payerPatientPid: string;
+  recipientProviderId?: string;
+  recipientProviderDoctorId?: string;
+  recipientEntityType?: string;
+  recipientEntityId?: string;
   payerRole: PayerRole | "";
   contactName: string;
   /** The contact is an organisation (box "Организация"; sanctions screening). */
@@ -785,6 +857,9 @@ export type PayerForm = {
   addressZip: string;
   addressCity: string;
   addressCountry: string;
+  vatId?: string;
+  taxNumber?: string;
+  buyerReference?: string;
   notes: string;
 };
 

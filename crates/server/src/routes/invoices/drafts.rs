@@ -38,7 +38,7 @@ use uuid::Uuid;
 use super::{
     CreateInvoiceLineSelection, InvoiceCreationSnapshot, MoneyInput, QuoteInvoiceContext,
     build_selected_invoice_snapshot, closed_quote_invoice_message, coded_err, decimal_to_string,
-    document_terms, ensure_interim_leaves_open_advance, ensure_patient_access,
+    document_terms, ensure_interim_leaves_open_advance, ensure_invoice_access,
     ensure_quote_line_parts_within_totals, err, invoice_json_decimal, line_comments,
     link_package_consumptions_tx, load_allocated_quote_quantities, load_billed_quote_lines,
     load_invoice_detail, load_prepayment_advance_groups, load_prepayment_advance_groups_on,
@@ -256,11 +256,14 @@ pub(super) async fn without_own_allocations_on(
 }
 
 struct DraftRow {
-    patient_id: Uuid,
+    invoice_scope: String,
+    patient_id: Option<Uuid>,
     status: String,
     released: bool,
     invoice_number: Option<String>,
     invoice_type: String,
+    currency: String,
+    recipient_language: Option<String>,
     quote_id: Option<Uuid>,
     order_id: Option<Uuid>,
     total_net: Decimal,
@@ -278,9 +281,10 @@ impl DraftRow {
     }
 }
 
-const DRAFT_SELECT: &str = r#"SELECT invoice.patient_id, invoice.status::text AS status,
+const DRAFT_SELECT: &str = r#"SELECT invoice.invoice_scope, invoice.patient_id, invoice.status::text AS status,
               invoice.released_at IS NOT NULL AS released, invoice.invoice_number,
-              invoice.invoice_type, invoice.quote_id, invoice.order_id, invoice.total_net, invoice.total_vat,
+              invoice.invoice_type, invoice.currency, invoice.recipient_language,
+              invoice.quote_id, invoice.order_id, invoice.total_net, invoice.total_vat,
               invoice.total_gross, invoice.line_items, invoice.due_date, invoice.notes,
               EXISTS (
                   SELECT 1 FROM order_termination_settlements settlement
@@ -291,11 +295,18 @@ const DRAFT_SELECT: &str = r#"SELECT invoice.patient_id, invoice.status::text AS
 
 fn draft_row(row: &sqlx::postgres::PgRow) -> DraftRow {
     DraftRow {
+        invoice_scope: row
+            .try_get::<String, _>("invoice_scope")
+            .unwrap_or_else(|_| "patient".to_string()),
         patient_id: row.try_get("patient_id").unwrap_or_default(),
         status: row.try_get("status").unwrap_or_default(),
         released: row.try_get("released").unwrap_or(false),
         invoice_number: row.try_get("invoice_number").unwrap_or_default(),
         invoice_type: row.try_get("invoice_type").unwrap_or_default(),
+        currency: row
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "EUR".to_string()),
+        recipient_language: row.try_get("recipient_language").unwrap_or_default(),
         quote_id: row.try_get("quote_id").unwrap_or_default(),
         order_id: row.try_get("order_id").unwrap_or_default(),
         total_net: row.try_get("total_net").unwrap_or(Decimal::ZERO),
@@ -347,6 +358,8 @@ enum LinesMode {
     QuotePositions,
     /// A prepayment advance: its amount is split over the quote's VAT groups.
     AdvanceSplit,
+    /// Free-form lines on a counterparty draft (`invoice_scope = 'counterparty'`).
+    FreeForm,
     /// Fixed; the reason code says why.
     Locked(&'static str),
 }
@@ -356,6 +369,7 @@ impl LinesMode {
         match self {
             Self::QuotePositions => "quote_positions",
             Self::AdvanceSplit => "advance_split",
+            Self::FreeForm => "free_form",
             Self::Locked(_) => "locked",
         }
     }
@@ -373,11 +387,14 @@ fn line_source(line: &Value) -> Option<&str> {
 }
 
 /// A draft made from quote positions (with the package overages that came
-/// along) is rebuilt from the quote; a prepayment advance is re-split. Lines
-/// of other sources (supplier invoices, concierge services, a termination
-/// settlement) come from their own dialogs: such a draft is deleted and made
-/// again.
+/// along) is rebuilt from the quote; a prepayment advance is re-split. A
+/// counterparty draft edits its free-form lines directly. Lines of other
+/// sources (supplier invoices, concierge services, a termination settlement)
+/// come from their own dialogs: such a draft is deleted and made again.
 fn lines_mode(draft: &DraftRow) -> LinesMode {
+    if draft.invoice_scope == "counterparty" {
+        return LinesMode::FreeForm;
+    }
     if draft.quote_id.is_none() {
         return LinesMode::Locked("no_quote");
     }
@@ -474,7 +491,7 @@ pub(super) async fn get_invoice_draft_editor(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, draft.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id).await {
         return response;
     }
     if !draft.is_draft() {
@@ -689,7 +706,10 @@ pub(super) async fn get_invoice_draft_editor(
         };
     Json(json!({
         "invoice_id": invoice_id,
+        "invoice_scope": draft.invoice_scope,
         "invoice_type": draft.invoice_type,
+        "currency": draft.currency,
+        "recipient_language": draft.recipient_language,
         "due_date": draft.due_date.map(|value| value.to_string()),
         "notes": draft.notes,
         "payment_received": terms
@@ -706,6 +726,7 @@ pub(super) async fn get_invoice_draft_editor(
         "lines_locked_reason": mode.reason(),
         "quote_lines": quote_lines,
         "order_service_lines": order_service_lines,
+        "free_form_lines": if mode == LinesMode::FreeForm { draft.line_items } else { json!([]) },
         "advance": advance,
     }))
     .into_response()
@@ -719,15 +740,17 @@ pub(super) struct AdvanceSplitInput {
 }
 
 /// The whole header is sent: `due_date` and `notes` replace the stored
-/// values (null clears them). `line_items` (quote positions) or
-/// `advance_split` (prepayment advance) rebuild the lines; without either
-/// the lines stay.
+/// values (null clears them). `line_items` (quote positions),
+/// `advance_split` (prepayment advance), or `free_form_lines` (counterparty
+/// draft) rebuild the lines; without any of them the lines stay.
 #[derive(Deserialize)]
 pub(super) struct UpdateInvoiceDraftRequest {
     due_date: Option<String>,
     notes: Option<String>,
+    recipient_language: Option<String>,
     line_items: Option<Vec<CreateInvoiceLineSelection>>,
     advance_split: Option<Vec<AdvanceSplitInput>>,
+    free_form_lines: Option<Vec<super::counterparty::CounterpartyLineItemInput>>,
     /// Money received before the invoice (Billing/CEO); absent keeps it,
     /// null removes it.
     #[serde(default, deserialize_with = "document_terms::explicit_nullable")]
@@ -810,7 +833,7 @@ pub(super) async fn update_invoice_draft(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, draft.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id).await {
         return response;
     }
     if !draft.is_draft() {
@@ -829,10 +852,19 @@ pub(super) async fn update_invoice_draft(
         );
     }
     let notes = normalize_optional(body.notes.as_deref());
-    if body.line_items.is_some() && body.advance_split.is_some() {
+    let recipient_language =
+        match super::counterparty::normalize_recipient_language(body.recipient_language.as_deref())
+        {
+            Ok(value) => value,
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        };
+    let line_payloads = usize::from(body.line_items.is_some())
+        + usize::from(body.advance_split.is_some())
+        + usize::from(body.free_form_lines.is_some());
+    if line_payloads > 1 {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Send either quote lines or an advance split",
+            "Send at most one of quote lines, advance split, or free-form lines",
         );
     }
     let requested_period = match body.service_period.as_ref() {
@@ -856,7 +888,24 @@ pub(super) async fn update_invoice_draft(
     // The quote lines the rebuilt allocations are checked against.
     let mut rebuilt_quote_lines = Value::Null;
     let mut extra_service_ids = Vec::new();
-    if let Some(items) = body.line_items.as_deref() {
+    if let Some(items) = body.free_form_lines.as_deref() {
+        if mode != LinesMode::FreeForm {
+            return lines_locked(mode.reason().unwrap_or("other_sources"));
+        }
+        let mut conn = match state.db.acquire().await {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::error!(%error, %invoice_id, "acquire connection for free-form draft lines");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+            }
+        };
+        let snapshot =
+            match super::counterparty::build_counterparty_line_items(&mut conn, items).await {
+                Ok(snapshot) => snapshot,
+                Err(response) => return response,
+            };
+        rebuilt = Some((snapshot, "free_form"));
+    } else if let Some(items) = body.line_items.as_deref() {
         let (LinesMode::QuotePositions, Some(quote_id)) = (mode, draft.quote_id) else {
             return lines_locked(mode.reason().unwrap_or("other_sources"));
         };
@@ -1145,11 +1194,17 @@ pub(super) async fn update_invoice_draft(
     }
 
     if let Err(error) = sqlx::query(
-        "UPDATE invoices SET due_date = $2, notes = $3, updated_at = now() WHERE id = $1",
+        r#"UPDATE invoices
+           SET due_date = $2,
+               notes = $3,
+               recipient_language = COALESCE($4, recipient_language),
+               updated_at = now()
+           WHERE id = $1"#,
     )
     .bind(invoice_id)
     .bind(due_date)
     .bind(&notes)
+    .bind(&recipient_language)
     .execute(&mut *transaction)
     .await
     {
@@ -1271,7 +1326,7 @@ pub(super) async fn discard_invoice_draft(
         Ok(value) => value,
         Err(response) => return response,
     };
-    if let Err(response) = ensure_patient_access(&state, &auth, draft.patient_id).await {
+    if let Err(response) = ensure_invoice_access(&state, &auth, draft.patient_id).await {
         return response;
     }
     if !draft.is_draft() {
