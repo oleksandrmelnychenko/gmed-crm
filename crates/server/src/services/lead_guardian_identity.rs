@@ -98,7 +98,7 @@ const CONTACT_KEYS: [&str; 12] = [
     "date_of_birth",
 ];
 
-const EXTRA_KEYS: [&str; 21] = [
+const EXTRA_KEYS: [&str; 22] = [
     "lead_id",
     "contact_id",
     "role",
@@ -108,6 +108,7 @@ const EXTRA_KEYS: [&str; 21] = [
     "birth_place",
     "birth_country",
     "citizenships",
+    "address_supplement",
     "street",
     "zip",
     "city",
@@ -290,6 +291,7 @@ pub(crate) const PATIENT_IDENTITY_JSON: &str = r#"jsonb_build_object(
      'birth_date', p.birth_date, 'email', p.email, 'phone', p.phone_primary,
      'citizenships', CASE WHEN cardinality(p.citizenships) > 0
          THEN to_jsonb(p.citizenships) ELSE to_jsonb(p.nationality) END,
+     'address_supplement', p.address_supplement,
      'street', p.address_street, 'zip', p.address_zip, 'city', p.address_city,
      'country', COALESCE(NULLIF(btrim(p.address_country), ''), NULLIF(btrim(p.residence_country), '')),
      'residence_country', p.residence_country,
@@ -314,7 +316,8 @@ pub(crate) const PATIENT_IDENTITY_JSON: &str = r#"jsonb_build_object(
          OR btrim(p.passport_number) = btrim(g.id_document_number) THEN g.id_valid_until END))"#;
 
 /// The person-level keys the guardian picker offers with a candidate.
-pub(crate) const PERSON_DETAIL_KEYS: [&str; 13] = [
+pub(crate) const PERSON_DETAIL_KEYS: [&str; 14] = [
+    "address_supplement",
     "street",
     "zip",
     "city",

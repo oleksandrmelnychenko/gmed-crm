@@ -24,7 +24,7 @@ pub(super) const RECIPIENT_COLUMNS: &str = r#"
         i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
         i.payer_contact_name, i.payer_contact_email,
         i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-        i.payer_address_country,
+        i.payer_address_country, i.payer_address_supplement,
         i.recipient_provider_id, i.recipient_provider_doctor_id,
         i.recipient_entity_type, i.recipient_entity_id,
         i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference
@@ -36,6 +36,7 @@ pub(super) const RECIPIENT_COLUMNS: &str = r#"
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InvoiceRecipient {
     pub name: String,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -111,6 +112,7 @@ impl InvoiceRecipient {
         let country = text("country");
         Self {
             name: text("name").unwrap_or_default(),
+            address_supplement: text("address_supplement"),
             street: text("street"),
             zip: text("zip"),
             city: text("city"),
@@ -134,9 +136,12 @@ impl InvoiceRecipient {
         }
     }
 
-    /// Address lines under the name: street, postcode and city, country.
+    /// Address lines under the name: optional address supplement, street, postcode and city, country.
     pub fn address_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
+        if let Some(supplement) = clean(self.address_supplement.as_deref()) {
+            lines.push(supplement);
+        }
         if let Some(street) = &self.street {
             lines.push(street.clone());
         }
@@ -176,6 +181,7 @@ impl InvoiceRecipient {
     pub fn to_json(&self) -> Value {
         json!({
             "name": self.name,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -254,7 +260,7 @@ pub(super) async fn resolve_live_recipient(
                i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
                i.payer_contact_name, i.payer_contact_email,
                i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-               i.payer_address_country,
+               i.payer_address_country, i.payer_address_supplement,
                i.recipient_provider_id, i.recipient_provider_doctor_id,
                i.recipient_entity_type, i.recipient_entity_id,
                i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference) AS recipient
@@ -1300,5 +1306,54 @@ mod tests {
         assert_eq!(supplier_invoice_days(&lines), vec![day(10)]);
         assert_eq!(day_span(&[day(12), day(10)]), Some((day(10), day(12))));
         assert_eq!(day_span(&[]), None);
+    }
+
+    #[test]
+    fn invoice_recipient_places_optional_address_supplement_before_street() {
+        let with_supplement = InvoiceRecipient::from_json(
+            &json!({
+                "name": "Tim Muster",
+                "address_supplement": "Institut auf dem Rosenberg",
+                "street": "Höhenweg 60",
+                "zip": "9000",
+                "city": "St. Gallen",
+                "country": "CH",
+                "is_payer": false,
+                "kind": "patient"
+            }),
+            false,
+        );
+        assert_eq!(
+            with_supplement.address_lines(),
+            vec![
+                "Institut auf dem Rosenberg".to_string(),
+                "Höhenweg 60".to_string(),
+                "9000 St. Gallen".to_string(),
+                "Schweiz".to_string(),
+            ]
+        );
+        assert!(missing_address_parts(&with_supplement).is_empty());
+
+        let without_supplement = InvoiceRecipient::from_json(
+            &json!({
+                "name": "Tim Muster",
+                "street": "Höhenweg 60",
+                "zip": "9000",
+                "city": "St. Gallen",
+                "country": "CH",
+                "is_payer": false,
+                "kind": "patient"
+            }),
+            false,
+        );
+        assert_eq!(
+            without_supplement.address_lines(),
+            vec![
+                "Höhenweg 60".to_string(),
+                "9000 St. Gallen".to_string(),
+                "Schweiz".to_string(),
+            ]
+        );
+        assert!(missing_address_parts(&without_supplement).is_empty());
     }
 }

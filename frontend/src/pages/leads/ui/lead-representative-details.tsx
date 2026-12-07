@@ -31,6 +31,7 @@ import {
  * a change made in the cabinet meanwhile stays.
  */
 export type ChildAddressPreset = {
+  address_supplement?: string;
   street: string;
   zip: string;
   city: string;
@@ -121,7 +122,7 @@ export function LeadRepresentativeDetailsForm({
   };
   const hasChildAddress = Boolean(
     childAddress
-    && (childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
+    && (childAddress.address_supplement?.trim() || childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
   );
   return (
     <div className="space-y-3" data-testid={`lead-representative-details-${person.id}`}>
@@ -137,6 +138,7 @@ export function LeadRepresentativeDetailsForm({
             data-testid="copy-child-address-button"
             onClick={() => setDraft({
               ...draftRef.current,
+              address_supplement: childAddress.address_supplement?.trim() || draftRef.current.address_supplement || "",
               street: childAddress.street.trim() || draftRef.current.street,
               zip: childAddress.zip.trim() || draftRef.current.zip,
               city: childAddress.city.trim() || draftRef.current.city,
@@ -199,7 +201,7 @@ export function PendingRepresentativeDetailsForm({
   const errors = representativeDetailsErrors(value, EMPTY_REPRESENTATIVE_DETAILS);
   const hasChildAddress = Boolean(
     childAddress
-    && (childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
+    && (childAddress.address_supplement?.trim() || childAddress.street.trim() || childAddress.zip.trim() || childAddress.city.trim() || childAddress.country.trim()),
   );
   return (
     <div className="space-y-3" data-testid="lead-representative-details-pending">
@@ -215,6 +217,7 @@ export function PendingRepresentativeDetailsForm({
             data-testid="copy-child-address-button"
             onClick={() => onChange({
               ...value,
+              address_supplement: childAddress.address_supplement?.trim() || value.address_supplement || "",
               street: childAddress.street.trim() || value.street,
               zip: childAddress.zip.trim() || value.zip,
               city: childAddress.city.trim() || value.city,
@@ -263,7 +266,13 @@ export function RepresentativeDetailsFields({
   const id = useId();
   const tooLong = tx("Слишком длинное значение", "Zu lang");
   const field = (key: keyof RepresentativeDetails) => `${id}-${key}`;
-  const text = (key: "street" | "zip" | "city" | "birth_place", label: string, maxLength: number, className?: string) => (
+  const text = (
+    key: "address_supplement" | "street" | "zip" | "city" | "birth_place",
+    label: string,
+    maxLength: number,
+    className?: string,
+    placeholder?: string,
+  ) => (
     <label className={className} htmlFor={field(key)}>
       <span className="mb-1 block font-mono text-xs font-medium text-muted-foreground">{label}</span>
       <Input
@@ -271,7 +280,8 @@ export function RepresentativeDetailsFields({
         name={key}
         className={inputClass}
         maxLength={maxLength}
-        value={draft[key]}
+        placeholder={placeholder}
+        value={draft[key] ?? ""}
         disabled={disabled}
         aria-invalid={errors[key] ? true : undefined}
         onChange={(event) => onChange(key, event.target.value)}
@@ -288,6 +298,13 @@ export function RepresentativeDetailsFields({
   );
   return (
     <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+      {text(
+        "address_supplement",
+        tx("Доп. строка адреса", "Adresszusatz"),
+        200,
+        "sm:col-span-2",
+        tx("напр. название школы, клиника и отделение, c/o", "z. B. Internat, Klinik & Abteilung, c/o"),
+      )}
       {text("street", tx("Улица и дом", "Straße und Hausnummer"), 200, "sm:col-span-2")}
       {text("zip", tx("Индекс", "PLZ"), 20)}
       {text("city", tx("Город", "Ort"), PERSON_CITY_MAX)}

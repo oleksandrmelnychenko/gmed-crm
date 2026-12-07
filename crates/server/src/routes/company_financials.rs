@@ -393,7 +393,7 @@ fn counterparty_positions_sql() -> &'static str {
                       invoice.patient_id, invoice.payer_patient_id, invoice.payer_patient_relation_id,
                       invoice.payer_contact_name, invoice.payer_contact_email,
                       invoice.payer_address_street, invoice.payer_address_zip, invoice.payer_address_city,
-                      invoice.payer_address_country,
+                      invoice.payer_address_country, invoice.payer_address_supplement,
                       invoice.recipient_provider_id, invoice.recipient_provider_doctor_id,
                       invoice.recipient_entity_type, invoice.recipient_entity_id,
                       invoice.payer_vat_id, invoice.payer_tax_number, invoice.payer_buyer_reference

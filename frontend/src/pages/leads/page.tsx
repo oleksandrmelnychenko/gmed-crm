@@ -2076,10 +2076,13 @@ function useLeadsPageContent() {
 
                 {detailLeadType === "questionnaire" ? (
                   <>
-                    {(detail.street_address || detail.city || omitZeroPlaceholder(detail.state) || omitZeroPlaceholder(detail.zip_code)) ? (
+                    {(detail.address_supplement || detail.street_address || detail.city || omitZeroPlaceholder(detail.state) || omitZeroPlaceholder(detail.zip_code)) ? (
                       <section className={cardClass("p-4")}>
                         <SectionTitle>{t.lead_section_address}</SectionTitle>
                         <div className="mt-4 grid gap-x-8 gap-y-1 md:grid-cols-2">
+                          {detail.address_supplement?.trim() ? (
+                            <DetailCard label={t.providers_address_supplement} value={detail.address_supplement} />
+                          ) : null}
                           <DetailCard label={t.providers_street} value={dashOrValue(detail.street_address, t)} />
                           <DetailCard label={t.providers_city} value={dashOrValue(detail.city, t)} />
                           <DetailCard label={t.lead_state_region} value={dashOrValue(omitZeroPlaceholder(detail.state), t)} />
@@ -2348,6 +2351,9 @@ function useLeadsPageContent() {
                     <DetailCard label={t.providers_city} value={dashOrValue(detail.city, t)} />
                     <DetailCard label={t.lead_state_region} value={dashOrValue(omitZeroPlaceholder(detail.state), t)} />
                     <DetailCard label={t.lead_zip_code} value={dashOrValue(omitZeroPlaceholder(detail.zip_code), t)} />
+                    {detail.address_supplement?.trim() ? (
+                      <DetailCard label={t.providers_address_supplement} value={detail.address_supplement} />
+                    ) : null}
                     <DetailCard label={t.providers_street} value={dashOrValue(detail.street_address, t)} />
                   </div>
                 </section>

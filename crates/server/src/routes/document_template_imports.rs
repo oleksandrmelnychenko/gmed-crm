@@ -814,7 +814,7 @@ pub(crate) async fn render_for_generation(
     let patient = match subject {
         TemplateSubject::Patient(patient_id) => sqlx::query(
             r#"SELECT patient_id, title, first_name, last_name, birth_date,
-                      address_street, address_zip, address_city, address_country,
+                      address_supplement, address_street, address_zip, address_city, address_country,
                       email, phone_primary
                FROM patients
                WHERE id = $1"#,
@@ -828,7 +828,7 @@ pub(crate) async fn render_for_generation(
             r#"SELECT 'LEAD-' || upper(left(replace(id::text, '-', ''), 8)) AS patient_id,
                       NULL::text AS title, first_name, last_name,
                       date_of_birth AS birth_date,
-                      street_address AS address_street, zip_code AS address_zip,
+                      address_supplement, street_address AS address_street, zip_code AS address_zip,
                       city AS address_city, country AS address_country,
                       email, phone AS phone_primary
                FROM leads
@@ -859,6 +859,10 @@ pub(crate) async fn render_for_generation(
                 .ok()
                 .flatten(),
         ),
+    );
+    values.insert(
+        "patient_address_supplement",
+        text_column(&patient, "address_supplement"),
     );
     values.insert("patient_street", text_column(&patient, "address_street"));
     values.insert("patient_zip", text_column(&patient, "address_zip"));

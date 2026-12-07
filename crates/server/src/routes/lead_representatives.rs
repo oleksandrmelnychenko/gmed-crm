@@ -106,13 +106,14 @@ pub(crate) const REPRESENTATION_MARKER: &str = "representation";
 /// What the cabinet edits for one person (API keys), in form order. Date of
 /// birth, e-mail and phone are stored in the trusted contact entry, the rest
 /// in `lead_representatives`.
-const PERSON_FIELDS: [&str; 18] = [
+const PERSON_FIELDS: [&str; 19] = [
     "first_name",
     "last_name",
     "date_of_birth",
     "birth_place",
     "birth_country",
     "citizenships",
+    "address_supplement",
     "street",
     "zip",
     "city",
@@ -193,6 +194,7 @@ pub(crate) struct Extras {
     pub birth_place: Option<String>,
     pub birth_country: Option<String>,
     pub citizenships: Vec<String>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -239,6 +241,7 @@ impl Extras {
             citizenships: row
                 .try_get::<Vec<String>, _>("citizenships")
                 .unwrap_or_default(),
+            address_supplement: text("address_supplement"),
             street: text("street"),
             zip: text("zip"),
             city: text("city"),
@@ -1897,6 +1900,7 @@ fn person_json(person: &Representative) -> Map<String, Value> {
         "birth_place": extras.birth_place,
         "birth_country": extras.birth_country,
         "citizenships": extras.citizenships,
+        "address_supplement": extras.address_supplement,
         "street": extras.street,
         "zip": extras.zip,
         "city": extras.city,
@@ -2167,6 +2171,7 @@ pub(crate) fn mask_patient_linked(loaded: &Loaded, payload: &mut Value) {
             "birth_place",
             "birth_country",
             "citizenships",
+            "address_supplement",
             "street",
             "zip",
             "city",
@@ -2237,6 +2242,7 @@ struct Person {
     birth_place: Option<String>,
     birth_country: Option<String>,
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -2262,6 +2268,7 @@ impl Person {
             birth_place: extras.birth_place.clone(),
             birth_country: extras.birth_country.clone(),
             citizenships: extras.citizenships.clone(),
+            address_supplement: extras.address_supplement.clone(),
             street: extras.street.clone(),
             zip: extras.zip.clone(),
             city: extras.city.clone(),
@@ -2285,6 +2292,7 @@ impl Person {
             "birth_place": self.birth_place,
             "birth_country": self.birth_country,
             "citizenships": self.citizenships,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -2309,7 +2317,7 @@ impl Person {
     }
 
     /// The address in one line for the readers of the entry's `address`:
-    /// "street, zip city, country" with the German name of the country.
+    /// "[address_supplement, ]street, zip city, country" with the German name of the country.
     fn address_line(&self) -> Option<String> {
         let locality = [self.zip.as_deref(), self.city.as_deref()]
             .into_iter()
@@ -2317,6 +2325,7 @@ impl Person {
             .collect::<Vec<_>>()
             .join(" ");
         let line = [
+            self.address_supplement.clone(),
             self.street.clone(),
             Some(locality),
             self.country
@@ -2360,7 +2369,7 @@ impl PersonPatch {
     }
 
     fn sends_address(&self) -> bool {
-        ["street", "zip", "city", "country"]
+        ["address_supplement", "street", "zip", "city", "country"]
             .iter()
             .any(|field| self.texts.contains_key(field))
     }
@@ -2473,6 +2482,9 @@ fn apply_person_patch(
     if let Some(values) = &patch.citizenships {
         next.citizenships = normalize_citizenships(values)
             .map_err(|message| field_error("citizenships", message))?;
+    }
+    if let Some(value) = patch.text("address_supplement") {
+        next.address_supplement = intake::clean_text(value, "address_supplement", 200)?;
     }
     if let Some(value) = patch.text("street") {
         next.street = intake::clean_text(value, "street", 200)?;
@@ -2623,10 +2635,10 @@ async fn store_row(
     sqlx::query(
         r#"INSERT INTO lead_representatives (
                lead_id, contact_id, role, contact_origin, first_name, last_name, birth_place,
-               birth_country, citizenships, street, zip, city, country, id_document_type,
+               birth_country, citizenships, address_supplement, street, zip, city, country, id_document_type,
                id_document_number, id_issuing_authority, id_issuing_country, id_issued_on,
                id_valid_until, updated_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $21, $10, $11, $12, $13, $14, $15, $16,
                    $17, $18, $19, $20)
            ON CONFLICT (lead_id, contact_id) DO UPDATE SET
                role = EXCLUDED.role,
@@ -2635,6 +2647,7 @@ async fn store_row(
                birth_place = EXCLUDED.birth_place,
                birth_country = EXCLUDED.birth_country,
                citizenships = EXCLUDED.citizenships,
+               address_supplement = EXCLUDED.address_supplement,
                street = EXCLUDED.street,
                zip = EXCLUDED.zip,
                city = EXCLUDED.city,
@@ -2662,6 +2675,7 @@ async fn store_row(
     .bind(person.id_issued_on)
     .bind(person.id_valid_until)
     .bind(actor)
+    .bind(&person.address_supplement)
     .execute(conn)
     .await
     .map(|_| ())
@@ -2689,6 +2703,7 @@ async fn store_staff_person(
     if let Some(mut payer) = parent_payer {
         payer.place_of_birth = next.birth_place.clone();
         payer.citizenships = next.citizenships.clone();
+        payer.address_supplement = next.address_supplement.clone();
         payer.street = next.street.clone();
         payer.zip = next.zip.clone();
         payer.city = next.city.clone();
@@ -3962,6 +3977,7 @@ pub(crate) async fn upsert_my_representative(
             payer.date_of_birth = next.date_of_birth;
             payer.place_of_birth = next.birth_place.clone();
             payer.citizenships = next.citizenships.clone();
+            payer.address_supplement = next.address_supplement.clone();
             payer.street = next.street.clone();
             payer.zip = next.zip.clone();
             payer.city = next.city.clone();
@@ -5297,12 +5313,13 @@ pub(crate) async fn notify_custody_access_ended(state: &AppState, lead_id: Uuid)
 /// surname of several words stays whole). The date of birth, e-mail and
 /// phone are the trusted contact's (saved with the contact list); the
 /// identity document has its own route.
-const STAFF_DETAIL_FIELDS: [&str; 9] = [
+const STAFF_DETAIL_FIELDS: [&str; 10] = [
     "first_name",
     "last_name",
     "birth_place",
     "birth_country",
     "citizenships",
+    "address_supplement",
     "street",
     "zip",
     "city",

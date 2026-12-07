@@ -497,6 +497,7 @@ function PatientDetailSheet({
         residence_country: toOptional(form.residenceCountry),
         languages: parseLanguages(form.languages),
         functional_labels: parseFunctionalLabels(form.functionalLabels),
+        address_supplement: toOptional(form.addressSupplement),
         address_street: toOptional(form.addressStreet),
         address_city: toOptional(form.addressCity),
         address_zip: toOptional(form.addressZip),

@@ -429,6 +429,7 @@ export function BillingSections({
           {draft.invoice_to === "other" ? (
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="lead-request-invoice-address">
               <LabeledField {...labeled("invoice_name", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_name", 200)}</LabeledField>
+              <LabeledField {...labeled("invoice_address_supplement", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_address_supplement", 200)}</LabeledField>
               <LabeledField {...labeled("invoice_street", "sm:col-span-2 lg:col-span-3")}>{textInput("invoice_street", 200)}</LabeledField>
               <LabeledField {...labeled("invoice_zip")}>{textInput("invoice_zip", 20)}</LabeledField>
               <LabeledField {...labeled("invoice_city")}>{textInput("invoice_city", 200)}</LabeledField>

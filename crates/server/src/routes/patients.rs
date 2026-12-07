@@ -371,6 +371,7 @@ struct CreatePatientRequest {
     phone_secondary: Option<String>,
     email: Option<String>,
     contacts: Option<Vec<PatientContactRequest>>,
+    address_supplement: Option<String>,
     address_street: Option<String>,
     address_city: Option<String>,
     address_zip: Option<String>,
@@ -431,6 +432,7 @@ struct UpdatePatientRequest {
     residence_country: Option<Value>,
     languages: Option<Vec<String>>,
     functional_labels: Option<Vec<String>>,
+    address_supplement: Option<Value>,
     address_street: Option<Value>,
     address_city: Option<Value>,
     address_zip: Option<Value>,
@@ -1333,6 +1335,7 @@ struct UpsertRelationRequest {
     notes: Option<String>,
     /// Where invoices to this relative go (Rechnungsempfänger).
     email: Option<String>,
+    address_supplement: Option<String>,
     address_street: Option<String>,
     address_zip: Option<String>,
     address_city: Option<String>,
@@ -2228,6 +2231,7 @@ fn validate_relation_payload_fields(body: &UpsertRelationRequest) -> Result<(), 
         return Err("Invalid relation e-mail address");
     }
     if [
+        &body.address_supplement,
         &body.address_street,
         &body.address_zip,
         &body.address_city,
@@ -3041,7 +3045,7 @@ async fn get_patient(
         r#"SELECT id, patient_id, title, first_name, last_name,
                   birth_date, gender, nationality, citizenships, residence_country,
                   languages, functional_labels, phone_primary, phone_secondary, email,
-                  address_street, address_city, address_zip, address_country,
+                  address_supplement, address_street, address_city, address_zip, address_country,
                   insurance_provider, insurance_number, insurance_type,
                   emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
                   passport_number, passport_expiry,
@@ -3153,6 +3157,12 @@ async fn get_patient(
                         )
                     })?,
                     contacts,
+                    address_supplement: r.try_get("address_supplement").map_err(|_| {
+                        err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to decode patient",
+                        )
+                    })?,
                     address_street: r.try_get("address_street").map_err(|_| {
                         err(
                             StatusCode::INTERNAL_SERVER_ERROR,
@@ -3419,6 +3429,7 @@ async fn create_patient(
         phone_secondary,
         email,
         contacts,
+        address_supplement,
         address_street,
         address_city,
         address_zip,
@@ -3521,46 +3532,52 @@ async fn create_patient(
         }
     }
 
-    let row = sqlx::query!(
+    let address_supplement = address_supplement
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let inserted = sqlx::query(
         r#"INSERT INTO patients (
             patient_id, title, first_name, last_name, birth_date, gender,
             nationality, residence_country, languages, functional_labels,
             phone_primary, phone_secondary, email,
-            address_street, address_city, address_zip, address_country,
+            address_supplement, address_street, address_city, address_zip, address_country,
             insurance_provider, insurance_number, insurance_type,
             emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
             notes, created_by
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9,
-            $10, $11, $12, $13, $14, $15, $16,
-            $17, $18, $19, $20, $21, $22, $23, $24, $25
+            $10, $11, $12, $13, $14, $15, $16, $17,
+            $18, $19, $20, $21, $22, $23, $24, $25, $26
         ) RETURNING id, patient_id, created_at"#,
-        pid,
-        title,
-        first_name,
-        last_name,
-        birth_date,
-        gender,
-        nationality,
-        residence_country,
-        &langs,
-        &functional_labels,
-        derived_phone_primary,
-        derived_phone_secondary,
-        derived_email,
-        address_street,
-        address_city,
-        address_zip,
-        address_country,
-        insurance_provider,
-        insurance_number,
-        insurance_type,
-        emergency_contact_name,
-        emergency_contact_phone,
-        emergency_contact_relation,
-        notes,
-        auth.user_id
     )
+    .bind(pid)
+    .bind(title)
+    .bind(first_name)
+    .bind(last_name)
+    .bind(birth_date)
+    .bind(gender)
+    .bind(nationality)
+    .bind(residence_country)
+    .bind(&langs)
+    .bind(&functional_labels)
+    .bind(derived_phone_primary)
+    .bind(derived_phone_secondary)
+    .bind(derived_email)
+    .bind(address_supplement)
+    .bind(address_street)
+    .bind(address_city)
+    .bind(address_zip)
+    .bind(address_country)
+    .bind(insurance_provider)
+    .bind(insurance_number)
+    .bind(insurance_type)
+    .bind(emergency_contact_name)
+    .bind(emergency_contact_phone)
+    .bind(emergency_contact_relation)
+    .bind(notes)
+    .bind(auth.user_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| {
@@ -3570,6 +3587,35 @@ async fn create_patient(
             "Failed to create patient",
         )
     })?;
+    let row_id: Uuid = inserted.try_get("id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create patient",
+        )
+    })?;
+    let row_patient_id: String = inserted.try_get("patient_id").map_err(|_| {
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create patient",
+        )
+    })?;
+    let row_created_at: chrono::DateTime<chrono::Utc> =
+        inserted.try_get("created_at").map_err(|_| {
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create patient",
+            )
+        })?;
+    struct CreatedPatientRow {
+        id: Uuid,
+        patient_id: String,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    let row = CreatedPatientRow {
+        id: row_id,
+        patient_id: row_patient_id,
+        created_at: row_created_at,
+    };
 
     if !citizenships.is_empty() {
         sqlx::query("UPDATE patients SET citizenships = $2 WHERE id = $1")
@@ -3614,11 +3660,14 @@ async fn create_patient(
             // Validated with the request (`validate_relation_payload_fields`).
             let identity = RelationIdentityFields::from_request(&relation)
                 .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))?;
+            let billing = RelationBillingFields::from_request(&relation);
             sqlx::query(
                 r#"INSERT INTO patient_relations (
                         patient_id, related_patient_id, related_name, relation_type,
-                        is_emergency_contact, phone, notes, email, birth_date, citizenships
-                   ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
+                        is_emergency_contact, phone, notes, email, address_supplement,
+                        address_street, address_zip, address_city, address_country,
+                        birth_date, citizenships
+                   ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"#,
             )
             .bind(row.id)
             .bind(relation.related_patient_id)
@@ -3628,6 +3677,11 @@ async fn create_patient(
             .bind(relation.phone.as_deref())
             .bind(relation.notes.as_deref())
             .bind(relation.email.as_deref())
+            .bind(billing.address_supplement.1)
+            .bind(billing.street.1)
+            .bind(billing.zip.1)
+            .bind(billing.city.1)
+            .bind(billing.country.1)
             .bind(identity.birth_date.flatten())
             .bind(identity.citizenships.unwrap_or_default())
             .execute(&state.db)
@@ -3766,7 +3820,7 @@ async fn update_patient(
         r#"SELECT title, first_name, last_name, phone_primary, phone_secondary, email,
                   birth_date, gender,
                   nationality, residence_country, languages, functional_labels,
-                  address_street, address_city, address_zip, address_country,
+                  address_supplement, address_street, address_city, address_zip, address_country,
                   insurance_provider, insurance_number, insurance_type,
                   emergency_contact_name, emergency_contact_phone, emergency_contact_relation,
                   passport_number, passport_expiry,
@@ -3810,6 +3864,7 @@ async fn update_patient(
         "functional_labels": current
             .try_get::<Vec<String>, _>("functional_labels")
             .unwrap_or_default(),
+        "address_supplement": stored_text("address_supplement"),
         "address_street": stored_text("address_street"),
         "address_city": stored_text("address_city"),
         "address_zip": stored_text("address_zip"),
@@ -4030,6 +4085,14 @@ async fn update_patient(
     {
         return err(StatusCode::UNPROCESSABLE_ENTITY, message);
     }
+    let address_supplement = match normalize_patient_text_patch(
+        body.address_supplement,
+        current.try_get("address_supplement").unwrap_or_default(),
+        "address_supplement",
+    ) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
     let address_street = match normalize_patient_text_patch(
         body.address_street,
         current.try_get("address_street").unwrap_or_default(),
@@ -4411,6 +4474,7 @@ async fn update_patient(
         "residence_country": &residence_country,
         "languages": &languages,
         "functional_labels": &functional_labels,
+        "address_supplement": &address_supplement,
         "address_street": &address_street,
         "address_city": &address_city,
         "address_zip": &address_zip,
@@ -4528,6 +4592,7 @@ async fn update_patient(
                 | "citizenships"
                 | "residence_country"
                 | "address_country"
+                | "address_supplement"
                 | "address_street"
                 | "address_city"
                 | "address_zip"
@@ -4568,6 +4633,7 @@ async fn update_patient(
             residence_country = $11,
             languages = $12,
             functional_labels = $13,
+            address_supplement = $34,
             address_street = $14,
             address_city = $15,
             address_zip = $16,
@@ -4632,6 +4698,7 @@ async fn update_patient(
     .bind(id_issuing_authority)
     .bind(id_issuing_country)
     .bind(id_issued_on)
+    .bind(address_supplement)
     .execute(&mut *tx)
     .await;
 
@@ -10899,7 +10966,7 @@ async fn list_relations(
     let rows = sqlx::query(
         r#"SELECT pr.id, pr.patient_id, pr.related_patient_id, pr.related_name, pr.relation_type,
                   pr.is_emergency_contact, pr.phone, pr.notes, pr.created_at,
-                  pr.email, pr.address_street, pr.address_zip, pr.address_city,
+                  pr.email, pr.address_supplement, pr.address_street, pr.address_zip, pr.address_city,
                   pr.address_country, pr.is_default_payer, pr.is_organisation,
                   pr.birth_date, pr.citizenships,
                   rp.patient_id AS related_patient_pid,
@@ -10978,6 +11045,7 @@ fn relation_opt_text(value: Option<&str>) -> Option<String> {
 /// update (older clients do not send them), an empty string clears it.
 struct RelationBillingFields {
     email: (bool, Option<String>),
+    address_supplement: (bool, Option<String>),
     street: (bool, Option<String>),
     zip: (bool, Option<String>),
     city: (bool, Option<String>),
@@ -10992,6 +11060,7 @@ impl RelationBillingFields {
                 body.email.is_some(),
                 relation_opt_text(body.email.as_deref()).map(|email| email.to_lowercase()),
             ),
+            address_supplement: field(&body.address_supplement),
             street: field(&body.address_street),
             zip: field(&body.address_zip),
             city: field(&body.address_city),
@@ -11002,12 +11071,12 @@ impl RelationBillingFields {
 
 const RELATION_RETURNING: &str = r#"id, patient_id, related_patient_id, related_name, relation_type,
                           is_emergency_contact, phone, notes, created_at, email,
-                          address_street, address_zip, address_city, address_country,
-                          is_default_payer, is_organisation, birth_date, citizenships"#;
+                          address_supplement, address_street, address_zip, address_city,
+                          address_country, is_default_payer, is_organisation, birth_date, citizenships"#;
 
 const RELATION_SELECT_FROM_UPSERTED: &str = r#"SELECT u.id, u.patient_id, u.related_patient_id, u.related_name, u.relation_type,
                   u.is_emergency_contact, u.phone, u.notes, u.created_at,
-                  u.email, u.address_street, u.address_zip, u.address_city,
+                  u.email, u.address_supplement, u.address_street, u.address_zip, u.address_city,
                   u.address_country, u.is_default_payer, u.is_organisation,
                   u.birth_date, u.citizenships,
                   rp.patient_id AS related_patient_pid,
@@ -11109,10 +11178,10 @@ async fn create_relation(
         r#"WITH upserted AS (
                 INSERT INTO patient_relations (
                     patient_id, related_patient_id, related_name, relation_type,
-                    is_emergency_contact, phone, notes, email, address_street,
-                    address_zip, address_city, address_country, is_default_payer,
+                    is_emergency_contact, phone, notes, email, address_supplement,
+                    address_street, address_zip, address_city, address_country, is_default_payer,
                     is_organisation, birth_date, citizenships
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                 RETURNING {RELATION_RETURNING}
            )
            {RELATION_SELECT_FROM_UPSERTED}"#
@@ -11125,6 +11194,7 @@ async fn create_relation(
     .bind(phone)
     .bind(notes)
     .bind(billing.email.1)
+    .bind(billing.address_supplement.1)
     .bind(billing.street.1)
     .bind(billing.zip.1)
     .bind(billing.city.1)
@@ -11194,7 +11264,7 @@ async fn update_relation(
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
     let current = sqlx::query(
-        r#"SELECT related_patient_id, email, address_street, address_zip, address_city,
+        r#"SELECT related_patient_id, email, address_supplement, address_street, address_zip, address_city,
                   address_country, is_default_payer, is_organisation, birth_date, citizenships
            FROM patient_relations WHERE patient_id = $1 AND id = $2 FOR UPDATE"#,
     )
@@ -11242,6 +11312,7 @@ async fn update_relation(
         }
     };
     let email = keep(billing.email, "email");
+    let address_supplement = keep(billing.address_supplement, "address_supplement");
     let street = keep(billing.street, "address_street");
     let zip = keep(billing.zip, "address_zip");
     let city = keep(billing.city, "address_city");
@@ -11284,6 +11355,7 @@ async fn update_relation(
                     phone = $7,
                     notes = $8,
                     email = $9,
+                    address_supplement = $18,
                     address_street = $10,
                     address_zip = $11,
                     address_city = $12,
@@ -11315,6 +11387,7 @@ async fn update_relation(
     .bind(is_organisation)
     .bind(birth_date)
     .bind(&citizenships)
+    .bind(address_supplement)
     .fetch_one(&mut *transaction)
     .await
     .map_err(|error| relation_write_failed(error, FAILED))?;
@@ -13221,6 +13294,7 @@ fn build_relation_json(row: sqlx::postgres::PgRow, linked_patient_visible: bool)
         "phone": row.try_get::<Option<String>, _>("phone").unwrap_or_default(),
         "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
         "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
+        "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
         "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
         "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
         "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -13679,6 +13753,7 @@ struct PatientDetailInput {
     phone_secondary: Option<String>,
     email: Option<String>,
     contacts: Vec<PatientContactInput>,
+    address_supplement: Option<String>,
     address_street: Option<String>,
     address_city: Option<String>,
     address_zip: Option<String>,
@@ -13889,6 +13964,7 @@ fn build_patient_detail_json(
                 Role::PatientManager | Role::Concierge | Role::CeoAssistant
             )
         {
+            insert_optional_string(map, "address_supplement", patient.address_supplement);
             insert_optional_string(map, "address_street", patient.address_street);
             insert_optional_string(map, "address_city", patient.address_city);
             insert_optional_string(map, "address_zip", patient.address_zip);

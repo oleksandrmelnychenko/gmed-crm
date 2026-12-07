@@ -41,6 +41,7 @@ pub(super) struct LegalEntitySheet {
     pub register_number: Option<String>,
     pub vat_id: Option<String>,
     /// The seat.
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -233,6 +234,7 @@ impl LegalEntitySheet {
 
     fn seat(&self) -> String {
         gwg_address_line(
+            self.address_supplement.as_deref(),
             self.street.as_deref(),
             self.zip.as_deref(),
             self.city.as_deref(),
@@ -450,6 +452,7 @@ pub(super) fn content(sheet: &LegalEntitySheet, today: NaiveDate) -> Vec<SheetIt
             .map(|day| format!("geb. {}", day.format("%d.%m.%Y")));
         let place = owner_text(owner, "birth_place").map(|place| format!("in {place}"));
         let residence = gwg_address_line(
+            owner_text(owner, "address_supplement").as_deref(),
             owner_text(owner, "street").as_deref(),
             owner_text(owner, "zip").as_deref(),
             owner_text(owner, "city").as_deref(),
@@ -734,7 +737,7 @@ pub(super) async fn load(
     };
     let statement = sqlx::query(
         r#"SELECT submitted_at, organisation_name, legal_form, vat_id, register_court,
-                  register_number, street, zip, city, country,
+                  register_number, address_supplement, street, zip, city, country,
                   representative_first_name, representative_last_name, representative_role,
                   representative_citizenships, date_of_birth,
                   id_document_type, id_document_number, id_issuing_authority,
@@ -783,6 +786,7 @@ pub(super) async fn load(
         organisation_name: trimmed(declaration.organisation_name.as_deref()),
         legal_form: lead_text("organisation_legal_form"),
         register_number: lead_text("organisation_register_number"),
+        address_supplement: trimmed(declaration.address_supplement.as_deref()),
         street: trimmed(declaration.street.as_deref()),
         zip: trimmed(declaration.zip.as_deref()),
         city: trimmed(declaration.city.as_deref()),
@@ -836,7 +840,11 @@ pub(super) async fn load(
         sheet.register_court = text("register_court");
         sheet.register_number = text("register_number").or(sheet.register_number);
         sheet.vat_id = text("vat_id");
-        if text("street").is_some() || text("city").is_some() {
+        if text("address_supplement").is_some()
+            || text("street").is_some()
+            || text("city").is_some()
+        {
+            sheet.address_supplement = text("address_supplement");
             sheet.street = text("street");
             sheet.zip = text("zip");
             sheet.city = text("city");

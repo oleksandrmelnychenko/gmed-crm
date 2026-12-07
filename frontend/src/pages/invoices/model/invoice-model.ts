@@ -1045,6 +1045,7 @@ export function invoiceToPayerForm(invoice: InvoiceItem): PayerForm {
     contactEmail: invoice.payer?.contact_email ?? "",
     contactPhone: invoice.payer?.contact_phone ?? "",
     contactRelationship: invoice.payer?.contact_relationship ?? "",
+    addressSupplement: invoice.payer?.address_supplement ?? "",
     addressStreet: invoice.payer?.address_street ?? "",
     addressZip: invoice.payer?.address_zip ?? "",
     addressCity: invoice.payer?.address_city ?? "",
@@ -1086,6 +1087,7 @@ export function payerFormToPayload(
     payer_contact_email: text(form.contactEmail),
     payer_contact_phone: text(form.contactPhone),
     payer_contact_relationship: text(form.contactRelationship),
+    payer_address_supplement: text(form.addressSupplement),
     payer_address_street: text(form.addressStreet),
     payer_address_zip: text(form.addressZip),
     payer_address_city: text(form.addressCity),
@@ -1133,7 +1135,7 @@ export function invoiceRecipientAddressLines(recipient: InvoiceRecipient) {
     .map((value) => value?.trim())
     .filter(Boolean)
     .join(" ");
-  return [recipient.street?.trim(), locality, recipient.country?.trim()].filter(
+  return [recipient.address_supplement?.trim(), recipient.street?.trim(), locality, recipient.country?.trim()].filter(
     (value): value is string => Boolean(value),
   );
 }

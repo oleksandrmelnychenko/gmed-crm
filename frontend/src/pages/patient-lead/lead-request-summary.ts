@@ -257,6 +257,7 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
   ]);
 
   group("address", childSectionTitle(text, "address", request.minor), [
+    [text.fields.address_supplement, data.address_supplement],
     [text.fields.street_address, data.street_address],
     [text.fields.zip_code, data.zip_code],
     [text.fields.city, data.city],
@@ -393,6 +394,7 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
       [text.recipient.legalForm, organisation ? party?.legal_form : ""],
       [text.recipient.contactName, organisation ? party?.contact_name : ""],
       [recipientFieldLabel(text, "relationship_kind", guardian), organisation ? "" : relationship],
+      [text.fields.address_supplement, party?.address_supplement],
       [text.fields.street_address, party?.street],
       [text.fields.zip_code, party?.zip],
       [text.fields.city, party?.city],
@@ -453,6 +455,7 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
         [payerLabel("payer_messenger"), party.messenger],
         [payerLabel("payer_country"), country(party.country)],
         [payerLabel("payer_city"), party.city],
+        [payerLabel("payer_address_supplement"), party.address_supplement],
         [payerLabel("payer_street"), party.street],
         [payerLabel("payer_zip"), party.zip],
         [
@@ -507,6 +510,7 @@ export function requestSummary(request: LeadRequest, text: LeadRequestText, lang
             billing.invoice_to ? invoiceToLabel(text, billing.invoice_to, guardian, billing.payment_route_by) : "",
           ],
           [label("invoice_name"), other ? billing.invoice_name : ""],
+          [label("invoice_address_supplement"), other ? billing.invoice_address_supplement : ""],
           [label("invoice_street"), other ? billing.invoice_street : ""],
           [label("invoice_zip"), other ? billing.invoice_zip : ""],
           [label("invoice_city"), other ? billing.invoice_city : ""],

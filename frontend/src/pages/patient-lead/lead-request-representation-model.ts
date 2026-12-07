@@ -193,6 +193,7 @@ export type RepresentativeDraft = {
   birth_place: string;
   birth_country: string;
   citizenships: string[];
+  address_supplement: string;
   street: string;
   zip: string;
   city: string;
@@ -211,6 +212,7 @@ export const REPRESENTATIVE_FIELDS: RepresentativeField[] = [
   "birth_place",
   "birth_country",
   "citizenships",
+  "address_supplement",
   "street",
   "zip",
   "city",
@@ -223,7 +225,7 @@ export const REPRESENTATIVE_FIELDS: RepresentativeField[] = [
  * The short intake form also exposes the address, so a parent can enter it
  * or copy the child's address before the document stage.
  */
-export const BASE_REPRESENTATIVE_FIELDS: readonly RepresentativeField[] = ["first_name", "last_name", "email", "phone", "country", "citizenships", "street", "zip", "city"];
+export const BASE_REPRESENTATIVE_FIELDS: readonly RepresentativeField[] = ["first_name", "last_name", "email", "phone", "country", "citizenships", "address_supplement", "street", "zip", "city"];
 
 export function draftFromRepresentative(person: LeadRequestRepresentative | null | undefined): RepresentativeDraft {
   return {
@@ -233,6 +235,7 @@ export function draftFromRepresentative(person: LeadRequestRepresentative | null
     birth_place: person?.birth_place ?? "",
     birth_country: person?.birth_country ?? "",
     citizenships: [...(person?.citizenships ?? [])],
+    address_supplement: person?.address_supplement ?? "",
     street: person?.street ?? "",
     zip: person?.zip ?? "",
     city: person?.city ?? "",
@@ -353,10 +356,11 @@ export function stillRejectedRepresentative(
 /** The person's address replaced by the child's, for a parent who lives with the child. */
 export function withChildAddress(
   draft: RepresentativeDraft,
-  child: Pick<LeadRequestPersonalData, "street_address" | "zip_code" | "city" | "country">,
+  child: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">,
 ): RepresentativeDraft {
   return {
     ...draft,
+    address_supplement: child.address_supplement?.trim() || draft.address_supplement,
     street: child.street_address?.trim() || draft.street,
     zip: child.zip_code?.trim() || draft.zip,
     city: child.city?.trim() || draft.city,
@@ -366,9 +370,9 @@ export function withChildAddress(
 
 /** Whether the child's address is known, so that it can be taken over. */
 export function hasChildAddress(
-  child: Pick<LeadRequestPersonalData, "street_address" | "zip_code" | "city" | "country">,
+  child: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">,
 ): boolean {
-  return [child.street_address, child.zip_code, child.city, child.country].some((value) => Boolean(value?.trim()));
+  return [child.address_supplement, child.street_address, child.zip_code, child.city, child.country].some((value) => Boolean(value?.trim()));
 }
 
 /** What proves that a person may act for the lead. */

@@ -310,7 +310,8 @@ pub(super) async fn planned_draft_deductions(
                                   draft.payer_patient_relation_id,
                                   draft.payer_contact_name, draft.payer_contact_email,
                                   draft.payer_address_street, draft.payer_address_zip,
-                                  draft.payer_address_city, draft.payer_address_country
+                                  draft.payer_address_city, draft.payer_address_country,
+                                  draft.payer_address_supplement
                               )
                           )
                       )
@@ -324,7 +325,8 @@ pub(super) async fn planned_draft_deductions(
                           draft.payer_patient_relation_id,
                           draft.payer_contact_name, draft.payer_contact_email,
                           draft.payer_address_street, draft.payer_address_zip,
-                          draft.payer_address_city, draft.payer_address_country
+                          draft.payer_address_city, draft.payer_address_country,
+                          draft.payer_address_supplement
                       )
                   ) ->> 'name' AS draft_recipient_name,
                   draft.payer_role AS draft_payer_role,

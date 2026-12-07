@@ -118,7 +118,7 @@ const STATEMENT_TEXT_MAX: usize = 2000;
 
 /// What the payer answers (API keys = columns of `lead_payer_statements`), in
 /// column order.
-const ANSWER_KEYS: [&str; 47] = [
+const ANSWER_KEYS: [&str; 48] = [
     "salutation",
     "first_name",
     "last_name",
@@ -127,6 +127,7 @@ const ANSWER_KEYS: [&str; 47] = [
     "birth_place",
     "birth_country",
     "citizenships",
+    "address_supplement",
     "street",
     "city",
     "zip",
@@ -172,11 +173,12 @@ const ANSWER_KEYS: [&str; 47] = [
 /// the declaration (or the organisation's mask). Once the writer empties one,
 /// its default is not offered again (`Answers::cleared`; recheck 2026-11-11
 /// N2: an emptied street came back a second later and «Weiter» went on).
-const DEFAULTED_KEYS: [&str; 16] = [
+const DEFAULTED_KEYS: [&str; 17] = [
     "first_name",
     "last_name",
     "date_of_birth",
     "citizenships",
+    "address_supplement",
     "street",
     "city",
     "zip",
@@ -255,12 +257,13 @@ const PAYMENT_ROUTE_KEYS: [&str; 7] = [
 ];
 
 /// The fields of one beneficial owner.
-const OWNER_KEYS: [&str; 10] = [
+const OWNER_KEYS: [&str; 11] = [
     "first_name",
     "last_name",
     "date_of_birth",
     "birth_place",
     "citizenships",
+    "address_supplement",
     "street",
     "zip",
     "city",
@@ -547,6 +550,7 @@ struct Owner {
     /// ISO 3166-1 alpha-2 codes (client decision 2026-11-02: several may be
     /// entered); screened with the owner.
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -563,6 +567,7 @@ impl Owner {
             "date_of_birth": date_text(self.date_of_birth),
             "birth_place": self.birth_place,
             "citizenships": self.citizenships,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -599,6 +604,7 @@ impl Owner {
                 })
                 .and_then(|codes| normalize_citizenships(&codes).ok())
                 .unwrap_or_default(),
+            address_supplement: text("address_supplement"),
             street: text("street"),
             zip: text("zip"),
             city: text("city"),
@@ -623,6 +629,7 @@ struct Answers {
     birth_place: Option<String>,
     birth_country: Option<String>,
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     city: Option<String>,
     zip: Option<String>,
@@ -688,6 +695,7 @@ impl Answers {
             "birth_place" => json!(self.birth_place),
             "birth_country" => json!(self.birth_country),
             "citizenships" => json!(self.citizenships),
+            "address_supplement" => json!(self.address_supplement),
             "street" => json!(self.street),
             "city" => json!(self.city),
             "zip" => json!(self.zip),
@@ -799,7 +807,7 @@ struct Statement {
 
 const STATEMENT_COLUMNS: &str = "source, link_id, privacy_ack_at, privacy_text_version, privacy_ip, \
      contact_channels, confirmed_email, email_confirmed_at, salutation, first_name, last_name, \
-     former_names, date_of_birth, birth_place, birth_country, citizenships, street, city, zip, \
+     former_names, date_of_birth, birth_place, birth_country, citizenships, address_supplement, street, city, zip, \
      country, habitual_residence_country, phone, language, id_document_type, id_document_number, \
      id_issuing_authority, id_issuing_country, id_issued_on, id_valid_until, organisation_name, \
      register_court, register_number, representative_first_name, representative_last_name, \
@@ -862,6 +870,7 @@ impl Statement {
                 birth_place: text("birth_place"),
                 birth_country: text("birth_country"),
                 citizenships: list("citizenships"),
+                address_supplement: text("address_supplement"),
                 street: text("street"),
                 city: text("city"),
                 zip: text("zip"),
@@ -943,7 +952,7 @@ async fn store_answers(
         r#"UPDATE lead_payer_statements SET
                salutation = $2, first_name = $3, last_name = $4, former_names = $5,
                date_of_birth = $6, birth_place = $7, birth_country = $8, citizenships = $9,
-               street = $10, city = $11, zip = $12, country = $13,
+               address_supplement = $51, street = $10, city = $11, zip = $12, country = $13,
                habitual_residence_country = $14, phone = $15, language = $16,
                id_document_type = $17, id_document_number = $18, id_issuing_authority = $19,
                id_issuing_country = $20, id_issued_on = $21, id_valid_until = $22,
@@ -1010,6 +1019,7 @@ async fn store_answers(
     .bind(answered_by)
     .bind(&answers.representative_citizenships)
     .bind(&answers.cleared)
+    .bind(&answers.address_supplement)
     .execute(&mut *conn)
     .await
     .map(|_| ())
@@ -1119,6 +1129,7 @@ fn effective_answers(
         } else {
             extras.citizenships.clone()
         };
+        answers.address_supplement = extras.address_supplement.clone();
         answers.street = extras.street.clone();
         answers.zip = extras.zip.clone();
         answers.city = extras.city.clone();
@@ -1140,6 +1151,11 @@ fn effective_answers(
             (
                 &mut answers.birth_place,
                 declaration.place_of_birth.as_ref(),
+                200,
+            ),
+            (
+                &mut answers.address_supplement,
+                declaration.address_supplement.as_ref(),
                 200,
             ),
             (&mut answers.street, declaration.street.as_ref(), 200),
@@ -1216,6 +1232,12 @@ fn effective_answers(
     }
     if declaration.identity_adopted_at.is_none() {
         for (key, target, fallback, max) in [
+            (
+                "address_supplement",
+                &mut answers.address_supplement,
+                declaration.address_supplement.as_ref(),
+                200,
+            ),
             (
                 "street",
                 &mut answers.street,
@@ -1695,6 +1717,7 @@ fn owners_of(value: &Value, today: NaiveDate) -> Result<Vec<Owner>, FieldError> 
             date_of_birth,
             birth_place: text("birth_place", 200)?,
             citizenships,
+            address_supplement: text("address_supplement", 200)?,
             street: text("street", 200)?,
             zip: text("zip", 20)?,
             city: text("city", 200)?,
@@ -1774,6 +1797,9 @@ fn apply_answers_patch_with(
             "citizenships" => {
                 next.citizenships = normalize_citizenships(&list_of(value, key)?)
                     .map_err(|_| field_error(key, "Use ISO 3166-1 alpha-2 country codes"))?;
+            }
+            "address_supplement" => {
+                next.address_supplement = intake::clean_text(text_of(value, key)?, key, 200)?
             }
             "street" => next.street = intake::clean_text(text_of(value, key)?, key, 200)?,
             // The shared city rule for a new or changed city; a stored one stays.
@@ -3496,6 +3522,7 @@ fn adopt_identity(next: &mut Declaration, answers: &Answers) {
             next.citizenships.clone_from(&answers.citizenships);
         }
     }
+    set(&mut next.address_supplement, &answers.address_supplement);
     set(&mut next.street, &answers.street);
     set(&mut next.zip, &answers.zip);
     set(&mut next.city, &answers.city);
@@ -6994,7 +7021,7 @@ async fn reset_statement(
                    email_confirmed_at = NULL, salutation = NULL, first_name = NULL,
                    last_name = NULL, former_names = NULL, date_of_birth = NULL,
                    birth_place = NULL, birth_country = NULL, citizenships = '{}',
-                   street = NULL, city = NULL, zip = NULL, country = NULL,
+                   address_supplement = NULL, street = NULL, city = NULL, zip = NULL, country = NULL,
                    habitual_residence_country = NULL, phone = NULL, language = NULL,
                    id_document_type = NULL, id_document_number = NULL,
                    id_issuing_authority = NULL, id_issuing_country = NULL,
@@ -7440,6 +7467,7 @@ pub(crate) struct PayerOwnerLine {
     pub birth_place: Option<String>,
     /// ISO codes (client decision 2026-11-02).
     pub citizenships: Vec<String>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -7470,6 +7498,7 @@ pub(crate) struct PayerSelfDisclosure {
     pub birth_place: Option<String>,
     pub birth_country: Option<String>,
     pub citizenships: Vec<String>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -7583,6 +7612,7 @@ fn disclosure_of(
         date_of_birth: owner.date_of_birth,
         birth_place: owner.birth_place.clone(),
         citizenships: owner.citizenships.clone(),
+        address_supplement: owner.address_supplement.clone(),
         street: owner.street.clone(),
         zip: owner.zip.clone(),
         city: owner.city.clone(),
@@ -7626,6 +7656,7 @@ fn disclosure_of(
         birth_place: answers.birth_place,
         birth_country: answers.birth_country,
         citizenships: answers.citizenships,
+        address_supplement: answers.address_supplement,
         street: answers.street,
         zip: answers.zip,
         city: answers.city,

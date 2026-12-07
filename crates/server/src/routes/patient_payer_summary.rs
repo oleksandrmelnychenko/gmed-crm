@@ -159,7 +159,7 @@ async fn load_recipient(
     let inherited = inherited_invoice_payer(conn, None, patient_id).await?;
     let record = &inherited.record;
     let mut resolved = sqlx::query_scalar::<_, Option<Value>>(
-        "SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(patient_id)
     .bind(record.payer_patient_id)
@@ -170,6 +170,7 @@ async fn load_recipient(
     .bind(&record.address_zip)
     .bind(&record.address_city)
     .bind(&record.address_country)
+    .bind(&record.address_supplement)
     .fetch_one(&mut *conn)
     .await?
     .unwrap_or(Value::Null);

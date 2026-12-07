@@ -80,6 +80,8 @@ pub(super) struct CreateCounterpartyInvoiceRequest {
     pub contact_phone: Option<String>,
     #[serde(alias = "payer_contact_is_organisation")]
     pub contact_is_organisation: Option<bool>,
+    #[serde(alias = "payer_address_supplement")]
+    pub address_supplement: Option<String>,
     #[serde(alias = "payer_address_street")]
     pub address_street: Option<String>,
     #[serde(alias = "payer_address_zip")]
@@ -655,6 +657,7 @@ pub(super) async fn create_counterparty_invoice(
     let mut contact_email = normalize_optional(body.contact_email.as_deref());
     let mut contact_phone = normalize_optional(body.contact_phone.as_deref());
     let mut contact_is_organisation = body.contact_is_organisation;
+    let address_supplement = normalize_optional(body.address_supplement.as_deref());
     let mut address_street = normalize_optional(body.address_street.as_deref());
     let mut address_zip = normalize_optional(body.address_zip.as_deref());
     let mut address_city = normalize_optional(body.address_city.as_deref());
@@ -855,7 +858,7 @@ pub(super) async fn create_counterparty_invoice(
                recipient_entity_type, recipient_entity_id,
                payer_contact_name, payer_contact_email, payer_contact_phone,
                payer_contact_is_organisation,
-               payer_address_street, payer_address_zip, payer_address_city, payer_address_country,
+               payer_address_supplement, payer_address_street, payer_address_zip, payer_address_city, payer_address_country,
                payer_vat_id, payer_tax_number, payer_buyer_reference,
                recipient_language, request_id, created_by
            )
@@ -870,7 +873,7 @@ pub(super) async fn create_counterparty_invoice(
                $14, $15,
                $16, $17, $18,
                $19,
-               $20, $21, $22, $23,
+               $30, $20, $21, $22, $23,
                $24, $25, $26,
                $27, $28, $29
            )
@@ -905,6 +908,7 @@ pub(super) async fn create_counterparty_invoice(
     .bind(&recipient_language)
     .bind(body.request_id)
     .bind(auth.user_id)
+    .bind(&address_supplement)
     .fetch_one(&mut *transaction)
     .await
     {

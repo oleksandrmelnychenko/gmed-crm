@@ -173,6 +173,7 @@ export function enhancedFundsProofOutstanding(details: LeadPortalEnhancedDetails
 const BILLING_ANSWER_KEYS = [
   "invoice_to",
   "invoice_name",
+  "invoice_address_supplement",
   "invoice_street",
   "invoice_zip",
   "invoice_city",
@@ -512,12 +513,13 @@ export function representativeRoleLabel(person: Pick<LeadRepresentative, "role" 
   return tx("Законный представитель", "Gesetzliche/r Vertreter/in");
 }
 
-/** "Musterweg 1, 10115 Berlin, Германия": the parts that are known. */
+/** "Internat St. Gallen, Musterweg 1, 10115 Berlin, Германия": the parts that are known. */
 export function representativeAddress(
-  person: Pick<LeadRepresentative, "street" | "zip" | "city" | "country">,
+  person: Pick<LeadRepresentative, "address_supplement" | "street" | "zip" | "city" | "country">,
   lang: string,
 ): string {
   return [
+    person.address_supplement,
     person.street,
     [person.zip, person.city].map((part) => part?.trim()).filter(Boolean).join(" "),
     countryNameForDisplay(person.country, lang),
@@ -844,7 +846,7 @@ export function billingStatements(
         "invoice_address",
         tx("Адрес для счёта", "Rechnungsanschrift"),
         party ? recipientAddress : representativeAddress(
-          { street: billing.invoice_street, zip: billing.invoice_zip, city: billing.invoice_city, country: billing.invoice_country },
+          { address_supplement: billing.invoice_address_supplement, street: billing.invoice_street, zip: billing.invoice_zip, city: billing.invoice_city, country: billing.invoice_country },
           lang,
         ),
       ),

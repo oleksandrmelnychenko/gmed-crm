@@ -146,6 +146,7 @@ pub(crate) struct SourcePersonData {
     pub date_of_birth: Option<NaiveDate>,
     pub phone: Option<String>,
     pub email: Option<String>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -181,6 +182,7 @@ impl SourcePersonData {
             date_of_birth: None,
             phone: None,
             email: None,
+            address_supplement: None,
             street: None,
             zip: None,
             city: None,
@@ -492,7 +494,7 @@ async fn load_patient_relation(
     }
     let Some(relation) = sqlx::query(
         r#"SELECT r.related_patient_id, r.related_name, r.phone, r.email,
-                  r.address_street, r.address_zip, r.address_city, r.address_country,
+                  r.address_supplement, r.address_street, r.address_zip, r.address_city, r.address_country,
                   r.birth_date, r.citizenships, r.source_contact_id
            FROM patient_relations r
            JOIN patients child ON child.id = r.patient_id
@@ -573,6 +575,8 @@ async fn load_patient_relation(
         .or_else(|| date(&contact, "birth_date"));
     data.phone = read("phone").or_else(|| text(&contact, "phone"));
     data.email = read("email").or_else(|| text(&contact, "email"));
+    data.address_supplement =
+        read("address_supplement").or_else(|| text(&extras, "address_supplement"));
     data.street = read("address_street").or_else(|| text(&extras, "street"));
     data.zip = read("address_zip").or_else(|| text(&extras, "zip"));
     data.city = read("address_city").or_else(|| text(&extras, "city"));
@@ -682,6 +686,7 @@ async fn load_lead_contact(
     data.date_of_birth = date(&contact, "birth_date").or_else(|| date(&contact, "date_of_birth"));
     data.phone = text(&contact, "phone");
     data.email = text(&contact, "email");
+    data.address_supplement = text(&extras, "address_supplement");
     data.street = text(&extras, "street");
     data.zip = text(&extras, "zip");
     data.city = text(&extras, "city");
@@ -924,16 +929,18 @@ pub(crate) async fn apply_in_tx(
             contact_id,
         } => (None, Some(lead_id), Some(contact_id)),
     };
-    let (street, zip, city): (bool, bool, bool) = sqlx::query_as(
+    let (address_supplement, street, zip, city): (bool, bool, bool, bool) = sqlx::query_as(
         r#"UPDATE leads
-           SET street_address = COALESCE(NULLIF(btrim(street_address), ''), $2),
+           SET address_supplement = COALESCE(NULLIF(btrim(address_supplement), ''), $8),
+               street_address = COALESCE(NULLIF(btrim(street_address), ''), $2),
                zip_code = COALESCE(NULLIF(btrim(zip_code), ''), $3),
                city = COALESCE(NULLIF(btrim(city), ''), $4),
                source_relation_id = $5,
                source_contact_lead_id = $6,
                source_contact_id = $7
            WHERE id = $1
-           RETURNING street_address IS NOT DISTINCT FROM $2 AND $2 IS NOT NULL,
+           RETURNING address_supplement IS NOT DISTINCT FROM $8 AND $8 IS NOT NULL,
+                     street_address IS NOT DISTINCT FROM $2 AND $2 IS NOT NULL,
                      zip_code IS NOT DISTINCT FROM $3 AND $3 IS NOT NULL,
                      city IS NOT DISTINCT FROM $4 AND $4 IS NOT NULL"#,
     )
@@ -944,8 +951,12 @@ pub(crate) async fn apply_in_tx(
     .bind(relation_id)
     .bind(contact_lead_id)
     .bind(contact_id)
+    .bind(data.address_supplement.as_deref())
     .fetch_one(&mut **tx)
     .await?;
+    if address_supplement {
+        fields.push("address_supplement");
+    }
     if street {
         fields.push("street_address");
     }

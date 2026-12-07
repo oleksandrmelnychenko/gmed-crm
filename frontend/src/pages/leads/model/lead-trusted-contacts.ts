@@ -152,6 +152,7 @@ export function emailChangedOnSave(next: string, stored: string | null | undefin
 
 /** The address parts a representative stated in the cabinet (`lead_representatives`). */
 export type RepresentativeAddressParts = {
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -169,10 +170,10 @@ export function representativeCabinetAddress(
   countryName: (code: string) => string,
 ): string | null {
   if (!person) return null;
-  const clean = (value: string | null) => (value ?? "").trim();
+  const clean = (value: string | null | undefined) => (value ?? "").trim();
   const locality = [clean(person.zip), clean(person.city)].filter(Boolean).join(" ");
   const country = clean(person.country);
-  const line = [clean(person.street), locality, country ? countryName(country) : ""].filter(Boolean).join(", ");
+  const line = [clean(person.address_supplement), clean(person.street), locality, country ? countryName(country) : ""].filter(Boolean).join(", ");
   return line || null;
 }
 
@@ -389,6 +390,7 @@ export type PatientRelationForContact = {
   relation_type: string;
   phone?: string | null;
   email?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
@@ -419,7 +421,7 @@ export function repeatIntakeParentContacts(relations: readonly PatientRelationFo
       email: text(relation.email),
       relation: text(relation.relation_type),
       birthDate: text(relation.birth_date),
-      address: [text(relation.address_street), locality, text(relation.address_country)].filter(Boolean).join(", "),
+      address: [text(relation.address_supplement), text(relation.address_street), locality, text(relation.address_country)].filter(Boolean).join(", "),
     }];
   });
 }

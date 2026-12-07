@@ -235,6 +235,7 @@ struct UpsertProviderRequest {
     provider_type: String,
     legal_name: Option<String>,
     tax_id: Option<String>,
+    address_supplement: Option<String>,
     address_street: Option<String>,
     address_city: Option<String>,
     address_zip: Option<String>,
@@ -284,6 +285,7 @@ struct UpsertDoctorRequest {
     license_number: Option<String>,
     licensing_country: Option<String>,
     licensing_valid_until: Option<String>,
+    address_supplement: Option<String>,
     notes: Option<String>,
 }
 
@@ -960,7 +962,7 @@ async fn list_providers(
 
     let rows = match sqlx::query(
         r#"SELECT p.id, p.name, p.provider_type, p.legal_name, p.tax_id,
-                  p.address_street, p.address_city, p.address_country, p.fachbereich,
+                  p.address_supplement, p.address_street, p.address_city, p.address_country, p.fachbereich,
                   p.phone, p.email, p.opening_hours, p.is_active, p.created_at,
                   p.parent_provider_id, parent.name AS parent_provider_name,
                   parent.provider_type AS parent_provider_type,
@@ -1055,7 +1057,7 @@ async fn list_providers(
                 $3::text = '%%'
                 OR de_normalize(concat_ws(' ',
                      p.name, p.legal_name, p.tax_id,
-                     p.address_city, p.address_street, p.address_zip, p.address_country,
+                     p.address_supplement, p.address_city, p.address_street, p.address_zip, p.address_country,
                      p.fachbereich, p.phone, p.email, p.website,
                      p.opening_hours, p.notes, parent.name,
                      p.taxonomy_attributes::text
@@ -1898,6 +1900,7 @@ fn provider_row_json(
             "provider_type": provider_type,
             "legal_name": row.try_get::<Option<String>, _>("legal_name").unwrap_or_default(),
             "tax_id": row.try_get::<Option<String>, _>("tax_id").unwrap_or_default(),
+            "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
             "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
             "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
             "address_country": row.try_get::<Option<String>, _>("address_country").unwrap_or_default(),
@@ -3176,13 +3179,13 @@ async fn create_provider(
     let row = match sqlx::query(
         r#"INSERT INTO providers (
                 name, provider_type, legal_name, tax_id,
-                address_street, address_city, address_zip, address_country,
+                address_supplement, address_street, address_city, address_zip, address_country,
                 phone, email, website, fachbereich, parent_provider_id, organization_level,
                 opening_hours, taxonomy_attributes, internal_rating, internal_rating_note,
                 kooperationsvertrag, notes
            ) VALUES (
                 $1, $2, $3, $4,
-                $5, $6, $7, $8,
+                $21, $5, $6, $7, $8,
                 $9, $10, $11, $12, $13, $14,
                 $15, $16, $17, $18,
                 $19, $20
@@ -3209,6 +3212,7 @@ async fn create_provider(
     .bind(provider.internal_rating_note)
     .bind(provider.kooperationsvertrag)
     .bind(provider.notes)
+    .bind(provider.address_supplement)
     .fetch_one(&mut *tx)
     .await
     {
@@ -3309,7 +3313,7 @@ async fn get_provider(
 
     let provider = match sqlx::query(
         r#"SELECT id, name, provider_type, legal_name, tax_id,
-                  address_street, address_city, address_zip,
+                  address_supplement, address_street, address_city, address_zip,
                   address_country, phone, email, website, opening_hours, fachbereich, kooperationsvertrag, notes,
                   parent_provider_id,
                   (SELECT name FROM providers parent WHERE parent.id = providers.parent_provider_id) AS parent_provider_name,
@@ -3495,6 +3499,7 @@ async fn get_provider(
         "provider_type": provider_type,
         "legal_name": provider.try_get::<Option<String>, _>("legal_name").unwrap_or_default(),
         "tax_id": provider.try_get::<Option<String>, _>("tax_id").unwrap_or_default(),
+        "address_supplement": provider.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
         "address_street": provider.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
         "address_city": provider.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
         "address_zip": provider.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
@@ -3645,6 +3650,7 @@ async fn update_provider(
                provider_type = $3,
                legal_name = $4,
                tax_id = $5,
+               address_supplement = $22,
                address_street = $6,
                address_city = $7,
                address_zip = $8,
@@ -3686,6 +3692,7 @@ async fn update_provider(
     .bind(provider.taxonomy_attributes)
     .bind(provider.internal_rating)
     .bind(provider.internal_rating_note)
+    .bind(provider.address_supplement)
     .fetch_optional(&mut *tx)
     .await
     {
@@ -4667,7 +4674,7 @@ async fn get_doctor(
                   d.title, d.role_code, d.role_label, d.subrole, d.website, d.schwerpunkt, d.gender, d.opening_hours,
                   d.fachbereich, d.languages,
                   d.phone, d.email, d.license_number, d.licensing_country,
-                  d.licensing_valid_until, d.notes, d.created_at,
+                  d.licensing_valid_until, d.address_supplement, d.notes, d.created_at,
                   (
                     SELECT COUNT(DISTINCT a.patient_id)
                     FROM appointments a
@@ -4809,6 +4816,7 @@ async fn get_doctor(
                 "license_number": row.try_get::<Option<String>, _>("license_number").unwrap_or_default(),
                 "licensing_country": row.try_get::<Option<String>, _>("licensing_country").unwrap_or_default(),
                 "licensing_valid_until": row.try_get::<Option<chrono::NaiveDate>, _>("licensing_valid_until").unwrap_or_default().map(|v| v.to_string()),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
                 "patient_count": linked_patients.len() as i64,
                 "appointment_count": if patient_metrics_restricted {
@@ -5124,11 +5132,11 @@ async fn create_doctor(
         r#"INSERT INTO provider_doctors (
                 provider_id, shared_identity_id, name, first_name, last_name, display_name,
                 title, role_code, role_label, subrole, website, schwerpunkt, gender, opening_hours, fachbereich, languages,
-                phone, email, license_number, licensing_country, licensing_valid_until, notes
+                phone, email, license_number, licensing_country, licensing_valid_until, address_supplement, notes
            ) VALUES (
                 $1, $2, $3, $4, $5, $6,
                 $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                $17, $18, $19, $20, $21, $22
+                $17, $18, $19, $20, $21, $23, $22
            )
            RETURNING id, created_at"#,
     )
@@ -5154,6 +5162,7 @@ async fn create_doctor(
     .bind(doctor.licensing_country)
     .bind(doctor.licensing_valid_until)
     .bind(doctor.notes)
+    .bind(doctor.address_supplement)
     .fetch_one(&mut *tx)
     .await
     {
@@ -5326,6 +5335,7 @@ async fn update_doctor(
                license_number = $19,
                licensing_country = $20,
                licensing_valid_until = $21,
+               address_supplement = $23,
                notes = $22
            WHERE id = $2
              AND EXISTS (
@@ -5357,6 +5367,7 @@ async fn update_doctor(
     .bind(doctor.licensing_country)
     .bind(doctor.licensing_valid_until)
     .bind(doctor.notes)
+    .bind(doctor.address_supplement)
     .execute(&mut *tx)
     .await
     {
@@ -6232,6 +6243,7 @@ struct ProviderPayload {
     provider_type: String,
     legal_name: Option<String>,
     tax_id: Option<String>,
+    address_supplement: Option<String>,
     address_street: Option<String>,
     address_city: Option<String>,
     address_zip: Option<String>,
@@ -6279,6 +6291,7 @@ struct DoctorPayload {
     license_number: Option<String>,
     licensing_country: Option<String>,
     licensing_valid_until: Option<chrono::NaiveDate>,
+    address_supplement: Option<String>,
     notes: Option<String>,
 }
 
@@ -6503,6 +6516,7 @@ fn normalize_provider_payload(
         provider_type,
         legal_name: normalize_optional(body.legal_name),
         tax_id: normalize_optional(body.tax_id),
+        address_supplement: normalize_optional(body.address_supplement),
         address_street: normalize_optional(body.address_street),
         address_city: normalize_optional(body.address_city),
         address_zip: normalize_optional(body.address_zip),
@@ -6641,6 +6655,7 @@ fn normalize_doctor_payload(body: UpsertDoctorRequest) -> Result<DoctorPayload, 
         license_number: normalize_optional(body.license_number),
         licensing_country: normalize_optional(body.licensing_country),
         licensing_valid_until,
+        address_supplement: normalize_optional(body.address_supplement),
         notes: normalize_optional(body.notes),
     })
 }
@@ -9995,7 +10010,7 @@ async fn load_doctors_json(
                   d.title, d.role_code, d.role_label, d.subrole, d.website, d.schwerpunkt, d.gender, d.opening_hours,
                   d.fachbereich, d.languages,
                   d.phone, d.email, d.license_number, d.licensing_country,
-                  d.licensing_valid_until, d.notes, d.created_at,
+                  d.licensing_valid_until, d.address_supplement, d.notes, d.created_at,
                   (
                     SELECT COUNT(DISTINCT a.patient_id)
                     FROM appointments a
@@ -10089,6 +10104,7 @@ async fn load_doctors_json(
             "license_number": row.try_get::<Option<String>, _>("license_number").unwrap_or_default(),
             "licensing_country": row.try_get::<Option<String>, _>("licensing_country").unwrap_or_default(),
             "licensing_valid_until": row.try_get::<Option<chrono::NaiveDate>, _>("licensing_valid_until").unwrap_or_default().map(|v| v.to_string()),
+            "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
             "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
             "patient_count": linked_patient_count,
             "appointment_count": if linked_patients.restricted {
@@ -10352,7 +10368,7 @@ async fn load_provider_patients_json(
             ),
             scoped AS (
                 SELECT p.id, p.patient_id, p.first_name, p.last_name,
-                       p.address_street, p.address_city, p.address_zip, p.address_country,
+                       p.address_supplement, p.address_street, p.address_city, p.address_zip, p.address_country,
                        l.appointment_count, l.leistung_count, l.concierge_count,
                        l.last_interaction_at,
                        (
@@ -10377,7 +10393,7 @@ async fn load_provider_patients_json(
             ) summary
             LEFT JOIN LATERAL (
                 SELECT s.id, s.patient_id, s.first_name, s.last_name,
-                       s.address_street, s.address_city, s.address_zip, s.address_country,
+                       s.address_supplement, s.address_street, s.address_city, s.address_zip, s.address_country,
                        s.appointment_count, s.leistung_count, s.concierge_count,
                        s.last_interaction_at
                 FROM scoped s
@@ -10432,6 +10448,7 @@ async fn load_provider_patients_json(
             "patient_id": row.try_get::<String, _>("patient_id").unwrap_or_default(),
             "first_name": row.try_get::<String, _>("first_name").unwrap_or_default(),
             "last_name": row.try_get::<String, _>("last_name").unwrap_or_default(),
+            "address_supplement": address("address_supplement"),
             "address_street": address("address_street"),
             "address_city": address("address_city"),
             "address_zip": address("address_zip"),

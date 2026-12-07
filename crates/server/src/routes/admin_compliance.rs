@@ -4345,6 +4345,7 @@ pub(crate) async fn anonymize_patient_identity(
                phone_primary = NULL,
                phone_secondary = NULL,
                email = NULL,
+               address_supplement = NULL,
                address_street = NULL,
                address_city = NULL,
                address_zip = NULL,
@@ -4576,7 +4577,7 @@ async fn load_identity_terms_in_tx(
 ) -> Result<IdentityTerms, sqlx::Error> {
     let Some(row) = sqlx::query(
         r#"SELECT patient_id, first_name, last_name, email, phone_primary, phone_secondary,
-                  passport_number, insurance_number, address_street,
+                  passport_number, insurance_number, address_supplement, address_street,
                   emergency_contact_name, emergency_contact_phone
            FROM patients WHERE id = $1"#,
     )
@@ -4631,6 +4632,7 @@ async fn load_identity_terms_in_tx(
     let strong = tidy(terms.clone());
     // The street, and either name alone, only where the text belongs to
     // the patient (a shared note may name the same street or first name).
+    terms.extend(text("address_supplement"));
     terms.extend(text("address_street"));
     terms.extend(first);
     terms.extend(last);

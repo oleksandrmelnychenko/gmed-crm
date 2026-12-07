@@ -273,6 +273,7 @@ pub(crate) struct Declaration {
     pub date_of_birth: Option<NaiveDate>,
     pub place_of_birth: Option<String>,
     /// Address of the person, or the seat of the organisation.
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -314,6 +315,7 @@ pub(crate) struct Declaration {
     pub invoice_to: Option<String>,
     /// The other address (`invoice_to = other` only).
     pub invoice_name: Option<String>,
+    pub invoice_address_supplement: Option<String>,
     pub invoice_street: Option<String>,
     pub invoice_zip: Option<String>,
     pub invoice_city: Option<String>,
@@ -368,7 +370,7 @@ const DECLARATION_COLUMNS: &str = "payer_kind, payer_representative_id, acts_on_
      own_account_answered, \
      beneficial_owner_name, beneficial_owner_note, source_of_funds, source_of_funds_description, \
      source_of_funds_document_id, payer_type, organisation_name, first_name, last_name, \
-     date_of_birth, place_of_birth, street, zip, city, country, citizenships, \
+     date_of_birth, place_of_birth, address_supplement, street, zip, city, country, citizenships, \
      relationship_kind, relationship, email, phone, messenger, payer_informed_at, \
      payer_informed_by, payer_informed_via, contact_consent_at, invoice_vat_id, \
      invoice_tax_number, payment_method, payment_method_details, account_country, \
@@ -385,10 +387,11 @@ const MESSENGER_MAX: usize = 60;
 /// names), in form order; the two tax fields of section 7 are staff's. The
 /// first [`SECTION_SEVEN_FIELDS`] are section 7, derived from the invoice
 /// recipient and never patched; the cabinet patches the rest (section 8).
-const SECTION_SEVEN_FIELDS: usize = 7;
-const BILLING_PORTAL_FIELDS: [&str; 14] = [
+const SECTION_SEVEN_FIELDS: usize = 8;
+const BILLING_PORTAL_FIELDS: [&str; 15] = [
     "invoice_to",
     "invoice_name",
+    "invoice_address_supplement",
     "invoice_street",
     "invoice_zip",
     "invoice_city",
@@ -440,6 +443,7 @@ impl Declaration {
             last_name: present(&person.last_name),
             date_of_birth: person.date_of_birth,
             place_of_birth: person.extras.birth_place.clone(),
+            address_supplement: person.extras.address_supplement.clone(),
             street: person.extras.street.clone(),
             zip: person.extras.zip.clone(),
             city: person.extras.city.clone(),
@@ -490,6 +494,7 @@ impl Declaration {
             last_name: row.try_get("last_name").unwrap_or_default(),
             date_of_birth: row.try_get("date_of_birth").unwrap_or_default(),
             place_of_birth: row.try_get("place_of_birth").unwrap_or_default(),
+            address_supplement: row.try_get("address_supplement").unwrap_or_default(),
             street: row.try_get("street").unwrap_or_default(),
             zip: row.try_get("zip").unwrap_or_default(),
             city: row.try_get("city").unwrap_or_default(),
@@ -510,6 +515,7 @@ impl Declaration {
             // its columns on the row are history.
             invoice_to: None,
             invoice_name: None,
+            invoice_address_supplement: None,
             invoice_street: None,
             invoice_zip: None,
             invoice_city: None,
@@ -612,6 +618,7 @@ impl Declaration {
             contact_phone: self.phone.clone(),
             contact_relationship: self.relationship_label(),
             notes,
+            address_supplement: self.address_supplement.clone(),
             address_street: self.street.clone(),
             address_zip: self.zip.clone(),
             address_city: self.city.clone(),
@@ -653,6 +660,7 @@ impl Declaration {
             contact_phone: person.phone.clone(),
             contact_relationship: Some(relationship.to_string()),
             notes,
+            address_supplement: person.extras.address_supplement.clone(),
             address_street: person.extras.street.clone(),
             address_zip: person.extras.zip.clone(),
             address_city: person.extras.city.clone(),
@@ -679,6 +687,7 @@ impl Declaration {
             "last_name": self.last_name,
             "relationship_kind": self.relationship_kind,
             "relationship": self.relationship,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -690,6 +699,7 @@ impl Declaration {
             "payer_informed_via": self.payer_informed_via,
             "invoice_to": self.invoice_to,
             "invoice_name": self.invoice_name,
+            "invoice_address_supplement": self.invoice_address_supplement,
             "invoice_street": self.invoice_street,
             "invoice_zip": self.invoice_zip,
             "invoice_city": self.invoice_city,
@@ -711,6 +721,7 @@ impl Declaration {
             self.first_name,
             self.last_name,
             self.date_of_birth,
+            self.address_supplement,
             self.street,
             self.zip,
             self.city,
@@ -736,6 +747,7 @@ impl Declaration {
             "last_name": self.last_name,
             "date_of_birth": self.date_of_birth.map(|date| date.format("%Y-%m-%d").to_string()),
             "place_of_birth": self.place_of_birth,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -754,6 +766,7 @@ impl Declaration {
             "cost_estimate_consent_at": self.cost_estimate_consent_at.map(|at| at.to_rfc3339()),
             "invoice_to": self.invoice_to,
             "invoice_name": self.invoice_name,
+            "invoice_address_supplement": self.invoice_address_supplement,
             "invoice_street": self.invoice_street,
             "invoice_zip": self.invoice_zip,
             "invoice_city": self.invoice_city,
@@ -875,6 +888,7 @@ struct DeclarationInput {
     last_name: Option<String>,
     date_of_birth: Option<String>,
     place_of_birth: Option<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -1113,6 +1127,7 @@ fn declaration_from_input(
             }
         }
         declaration.payer_type = Some(payer_type);
+        declaration.address_supplement = text(&input.address_supplement, SHORT_TEXT_MAX)?;
         declaration.street = text(&input.street, SHORT_TEXT_MAX)?;
         declaration.zip = text(&input.zip, SHORT_TEXT_MAX)?;
         declaration.city = person_text(
@@ -1316,6 +1331,7 @@ impl Declaration {
         self.last_name = None;
         self.date_of_birth = None;
         self.place_of_birth = None;
+        self.address_supplement = None;
         self.street = None;
         self.zip = None;
         self.city = None;
@@ -2435,6 +2451,7 @@ pub(crate) struct CostAssumptionPayer {
     pub name: String,
     /// A person's date of birth; an organisation has none.
     pub date_of_birth: Option<NaiveDate>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -2542,6 +2559,7 @@ pub(crate) async fn cost_assumption_payer(
             .payer_full_name(legal_form.as_deref())
             .unwrap_or_default(),
         date_of_birth: declaration.date_of_birth,
+        address_supplement: declaration.address_supplement.clone(),
         street: declaration.street.clone(),
         zip: declaration.zip.clone(),
         city: declaration.city.clone(),
@@ -2880,6 +2898,7 @@ fn representative_json(
         "first_name": person.first_name,
         "last_name": person.last_name,
         "date_of_birth": person.date_of_birth.map(|date| date.format("%Y-%m-%d").to_string()),
+        "address_supplement": person.extras.address_supplement,
         "street": person.extras.street,
         "zip": person.extras.zip,
         "city": person.extras.city,
@@ -3509,7 +3528,7 @@ async fn store_declaration(
                lead_id, payer_kind, acts_on_own_account, beneficial_owner_name,
                beneficial_owner_note, source_of_funds, source_of_funds_description,
                source_of_funds_document_id, first_name, last_name, date_of_birth,
-               place_of_birth, street, zip, city, country, citizenships, relationship,
+               place_of_birth, address_supplement, street, zip, city, country, citizenships, relationship,
                email, phone, payer_informed_at, payer_informed_by,
                identity_changed_at, created_by, updated_by, own_account_answered,
                payer_type, organisation_name, relationship_kind, contact_consent_at,
@@ -3520,7 +3539,7 @@ async fn store_declaration(
                self_funds_description, payer_funds_source_stated,
                payer_funds_description_stated, messenger, payer_representative_id,
                self_funds_entered_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $49, $13, $14, $15,
                    $16, $17, $18, $19, $20, $23, $24, clock_timestamp(), $21, $21, $25,
                    $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39,
                    $40, $41, $42, $43, $44, $45, $46, $47, $48)
@@ -3552,6 +3571,7 @@ async fn store_declaration(
                last_name = EXCLUDED.last_name,
                date_of_birth = EXCLUDED.date_of_birth,
                place_of_birth = EXCLUDED.place_of_birth,
+               address_supplement = EXCLUDED.address_supplement,
                street = EXCLUDED.street,
                zip = EXCLUDED.zip,
                city = EXCLUDED.city,
@@ -3657,6 +3677,7 @@ async fn store_declaration(
     .bind(&declaration.messenger)
     .bind(declaration.payer_representative_id)
     .bind(&declaration.self_funds_entered_by)
+    .bind(&declaration.address_supplement)
     .execute(conn)
     .await
     .map(|_| ())
@@ -3693,6 +3714,7 @@ pub(crate) struct PortalPayerInput {
     first_name: Option<String>,
     last_name: Option<String>,
     date_of_birth: Option<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -3929,6 +3951,7 @@ impl Declaration {
             "first_name": self.first_name,
             "last_name": self.last_name,
             "date_of_birth": self.date_of_birth.map(|date| date.format("%Y-%m-%d").to_string()),
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -4047,8 +4070,9 @@ pub(crate) async fn patient_declaration(
 
 /// The payer's identity, address and contact keys of [`portal_payload`] the
 /// lead no longer sees once the payer answered through its own link.
-const PAYER_ANSWERED_HIDDEN_KEYS: [&str; 9] = [
+const PAYER_ANSWERED_HIDDEN_KEYS: [&str; 10] = [
     "date_of_birth",
+    "address_supplement",
     "street",
     "zip",
     "city",
@@ -4232,6 +4256,7 @@ fn declaration_from_portal(
         last_name: input.last_name.clone(),
         date_of_birth: input.date_of_birth.clone(),
         place_of_birth: None,
+        address_supplement: input.address_supplement.clone(),
         street: input.street.clone(),
         zip: input.zip.clone(),
         city: input.city.clone(),
@@ -4769,6 +4794,7 @@ async fn write_order_payer(
             payer_contact_phone = $6,
             payer_contact_relationship = $7,
             payer_notes = $8,
+            payer_address_supplement = $16,
             payer_address_street = $9,
             payer_address_zip = $10,
             payer_address_city = $11,
@@ -4795,6 +4821,7 @@ async fn write_order_payer(
     .bind(&next.payer_role)
     .bind(actor)
     .bind(next.contact_is_organisation)
+    .bind(&next.address_supplement)
     .execute(&mut *tx)
     .await?;
     let mut context = context;
@@ -5222,6 +5249,7 @@ impl Declaration {
         };
         self.invoice_to = previous.invoice_to.clone();
         self.invoice_name = previous.invoice_name.clone();
+        self.invoice_address_supplement = previous.invoice_address_supplement.clone();
         self.invoice_street = previous.invoice_street.clone();
         self.invoice_zip = previous.invoice_zip.clone();
         self.invoice_city = previous.invoice_city.clone();
@@ -5376,6 +5404,7 @@ impl Declaration {
     fn clear_dependent_billing(&mut self) {
         if self.invoice_to.as_deref() != Some(INVOICE_TO_OTHER) {
             self.invoice_name = None;
+            self.invoice_address_supplement = None;
             self.invoice_street = None;
             self.invoice_zip = None;
             self.invoice_city = None;
@@ -5434,6 +5463,7 @@ impl Declaration {
         json!({
             "invoice_to": self.invoice_to,
             "invoice_name": self.invoice_name,
+            "invoice_address_supplement": self.invoice_address_supplement,
             "invoice_street": self.invoice_street,
             "invoice_zip": self.invoice_zip,
             "invoice_city": self.invoice_city,
@@ -5461,6 +5491,7 @@ impl Declaration {
         json!({
             "invoice_to": self.invoice_to,
             "invoice_name": self.invoice_name,
+            "invoice_address_supplement": self.invoice_address_supplement,
             "invoice_street": self.invoice_street,
             "invoice_zip": self.invoice_zip,
             "invoice_city": self.invoice_city,
@@ -5853,6 +5884,7 @@ mod tests {
             last_name: Some("Muster".into()),
             date_of_birth: Some("1970-05-01".into()),
             place_of_birth: None,
+            address_supplement: None,
             street: Some("Hauptstr. 1".into()),
             zip: Some("10115".into()),
             city: Some("Berlin".into()),

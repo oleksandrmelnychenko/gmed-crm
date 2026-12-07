@@ -25,6 +25,7 @@ export const PORTAL_FIELD_BY_DRAFT_KEY: Record<string, string> = {
   legalSex: "legal_sex",
   citizenships: "citizenships",
   registrationCountry: "citizenships",
+  addressSupplement: "address_supplement",
   street: "street_address",
   zip: "zip_code",
   city: "city",

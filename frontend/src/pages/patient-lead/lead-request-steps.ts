@@ -70,6 +70,7 @@ const PERSON_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 const CONTACT_KEYS: ReadonlySet<string> = new Set([
+  "address_supplement",
   "street_address",
   "zip_code",
   "city",

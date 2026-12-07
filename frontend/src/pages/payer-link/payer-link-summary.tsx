@@ -69,6 +69,7 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
 
   const address = (prefix: (value: string) => string) =>
     rows(
+      row("address_supplement", draft.address_supplement, prefix(label("address_supplement"))),
       row("street", draft.street, prefix(label("street"))),
       row("zip", draft.zip, prefix(label("zip"))),
       row("city", draft.city, prefix(label("city"))),
@@ -131,7 +132,7 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
             formatAppDate(owner.date_of_birth),
             owner.birth_place,
             ownerCitizenships(owner.citizenships).map(country).join(", "),
-            [owner.street, [owner.zip, owner.city].filter(Boolean).join(" "), owner.country ? country(owner.country) : ""]
+            [owner.address_supplement, owner.street, [owner.zip, owner.city].filter(Boolean).join(" "), owner.country ? country(owner.country) : ""]
               .filter(Boolean)
               .join(", "),
             owner.share_percent ? `${owner.share_percent.replace(".", lang === "en" ? "." : ",")} %` : "",

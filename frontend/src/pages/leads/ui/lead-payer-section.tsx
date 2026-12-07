@@ -212,6 +212,7 @@ export function PayerRepresentativeCard({ person, lang, tx }: { person: PayerRep
   const rows: Array<[string, string, string]> = [
     ["name", tx("Имя и фамилия", "Vor- und Nachname"), person.name],
     ["date_of_birth", tx("Дата рождения", "Geburtsdatum"), person.date_of_birth ? formatAppDate(person.date_of_birth) : ""],
+    ...(person.address_supplement?.trim() ? [["address_supplement", tx("Доп. строка адреса", "Adresszusatz"), person.address_supplement] as [string, string, string]] : []),
     ["street", tx("Улица и дом", "Straße und Hausnummer"), person.street ?? ""],
     ["zip", tx("Почтовый индекс", "Postleitzahl"), person.zip ?? ""],
     ["city", tx("Город", "Ort"), person.city ?? ""],
@@ -683,6 +684,15 @@ export function LeadPayerDeclarationSection({
   // differently in the form.
   const addressFields = (
     <>
+      <PayerField label={tx("Доп. строка адреса", "Adresszusatz")}>
+        <Input
+          className={inputClass}
+          value={form.addressSupplement}
+          placeholder={tx("напр. название школы, клиника и отделение, c/o", "z. B. Internat, Klinik & Abteilung, c/o")}
+          disabled={readOnly}
+          onChange={(event) => patch("addressSupplement", event.target.value)}
+        />
+      </PayerField>
       <PayerField label={tx("Улица и дом", "Straße und Hausnummer")} required>
         <Input className={inputClass} value={form.street} disabled={readOnly} onChange={(event) => patch("street", event.target.value)} />
       </PayerField>

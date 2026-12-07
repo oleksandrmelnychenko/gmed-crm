@@ -71,6 +71,7 @@ export type PatientDetail = PatientSummary & {
   updated_at?: string;
   phone_secondary?: string | null;
   contacts?: PatientContact[];
+  address_supplement?: string | null;
   address_street?: string | null;
   address_city?: string | null;
   address_zip?: string | null;
@@ -225,6 +226,7 @@ export type PatientFormState = {
   phoneSecondary: string;
   email: string;
   contacts: PatientContactFormState[];
+  addressSupplement: string;
   addressStreet: string;
   addressCity: string;
   addressZip: string;
@@ -342,6 +344,7 @@ export function blankPatientForm(): PatientFormState {
         notes: "",
       },
     ],
+    addressSupplement: "",
     addressStreet: "",
     addressCity: "",
     addressZip: "",
@@ -600,6 +603,7 @@ export function patientToForm(detail: PatientDetail): PatientFormState {
     phoneSecondary: detail.phone_secondary ?? "",
     email: detail.email ?? "",
     contacts: patientContactsToForm(detail),
+    addressSupplement: detail.address_supplement ?? "",
     addressStreet: detail.address_street ?? "",
     addressCity: detail.address_city ?? "",
     addressZip: detail.address_zip ?? "",

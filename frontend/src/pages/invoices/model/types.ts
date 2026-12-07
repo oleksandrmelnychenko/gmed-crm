@@ -379,6 +379,7 @@ type InvoicePayer = {
   relation_type?: string | null;
   relation_patient_name?: string | null;
   relation_patient_pid?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
@@ -393,6 +394,7 @@ type InvoicePayer = {
 /** Rechnungsempfänger printed on the invoice: the payer when set, else the patient. */
 export type InvoiceRecipient = {
   name: string;
+  address_supplement?: string | null;
   street?: string | null;
   zip?: string | null;
   city?: string | null;
@@ -853,6 +855,7 @@ export type PayerForm = {
   contactEmail: string;
   contactPhone: string;
   contactRelationship: string;
+  addressSupplement: string;
   addressStreet: string;
   addressZip: string;
   addressCity: string;

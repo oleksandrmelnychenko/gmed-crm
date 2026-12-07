@@ -33,6 +33,7 @@ export type PersonalDraft = {
   date_of_birth: string;
   legal_sex: string;
   citizenships: string[];
+  address_supplement: string;
   street_address: string;
   zip_code: string;
   city: string;
@@ -56,6 +57,7 @@ export const PERSONAL_FIELDS: PersonalField[] = [
   "date_of_birth",
   "legal_sex",
   "citizenships",
+  "address_supplement",
   "street_address",
   "zip_code",
   "city",
@@ -77,6 +79,7 @@ export function draftFromPersonalData(data: LeadRequestPersonalData): PersonalDr
     date_of_birth: data.date_of_birth ?? "",
     legal_sex: data.legal_sex ?? "",
     citizenships: [...(data.citizenships ?? [])],
+    address_supplement: data.address_supplement ?? "",
     street_address: data.street_address ?? "",
     zip_code: data.zip_code ?? "",
     city: data.city ?? "",
@@ -252,6 +255,7 @@ export type PayerDraft = {
   relationship_kind: string;
   /** The relationship in words; asked with the kind "other". */
   relationship: string;
+  address_supplement: string;
   street: string;
   zip: string;
   city: string;
@@ -285,6 +289,7 @@ export type PayerField =
   | "payer_relationship"
   /** Step 3 (2026-10-11): why an organisation pays, stored as `payment_background`. */
   | "payer_payment_reason"
+  | "payer_address_supplement"
   | "payer_street"
   | "payer_zip"
   | "payer_city"
@@ -312,6 +317,7 @@ export const PAYER_FIELDS: PayerField[] = [
   "payer_relationship_kind",
   "payer_relationship",
   "payer_payment_reason",
+  "payer_address_supplement",
   "payer_street",
   "payer_zip",
   "payer_city",
@@ -500,6 +506,7 @@ export function draftFromPayer(
     citizenships: [...(payer?.citizenships ?? [])],
     relationship_kind: payer?.relationship_kind ?? "",
     relationship: payer?.relationship ?? "",
+    address_supplement: payer?.address_supplement ?? "",
     street: payer?.street ?? "",
     zip: payer?.zip ?? "",
     city: payer?.city ?? "",
@@ -530,6 +537,7 @@ function withoutPayerParty(draft: PayerDraft): PayerDraft {
     citizenships: [],
     relationship_kind: "",
     relationship: "",
+    address_supplement: "",
     street: "",
     zip: "",
     city: "",
@@ -569,6 +577,7 @@ export function withPayerAnswer(
       date_of_birth: template.date_of_birth ?? "",
       citizenships: [...(template.citizenships ?? [])],
       relationship_kind: "parent",
+      address_supplement: template.address_supplement ?? "",
       street: template.street ?? "",
       zip: template.zip ?? "",
       city: template.city ?? "",
@@ -708,6 +717,7 @@ export function payerDraftFromRecipient(
     citizenships: organisation ? [] : [...extras.citizenships],
     relationship_kind: organisation ? "" : recipient.relationship_kind,
     relationship: organisation ? "" : recipient.relationship,
+    address_supplement: recipient.address_supplement,
     street: recipient.street,
     zip: recipient.zip,
     city: recipient.city,
@@ -722,7 +732,7 @@ export function payerDraftFromRecipient(
 /** The other parent of a minor as the answer "the other parent pays" names it. */
 export type OtherParentPayer = Pick<
   LeadRequestRepresentative,
-  "id" | "first_name" | "last_name" | "date_of_birth" | "citizenships" | "street" | "zip" | "city" | "country" | "phone" | "email"
+  "id" | "first_name" | "last_name" | "date_of_birth" | "citizenships" | "address_supplement" | "street" | "zip" | "city" | "country" | "phone" | "email"
 >;
 
 /**
@@ -784,6 +794,7 @@ export function withPayerChoice(
       date_of_birth: otherParent.date_of_birth ?? "",
       citizenships: [...(otherParent.citizenships ?? [])],
       relationship_kind: "parent",
+      address_supplement: otherParent.address_supplement ?? "",
       street: otherParent.street ?? "",
       zip: otherParent.zip ?? "",
       city: otherParent.city ?? "",
@@ -842,6 +853,7 @@ export function payerInput(draft: PayerDraft, typed = true, withConsent = true):
         | "last_name"
         | "date_of_birth"
         | "relationship"
+        | "address_supplement"
         | "street"
         | "zip"
         | "city"
@@ -869,6 +881,7 @@ export function payerInput(draft: PayerDraft, typed = true, withConsent = true):
     if (typed && draft.relationship_kind) input.relationship_kind = draft.relationship_kind;
     // In words for "other"; a text stored before the list existed stays until a kind is chosen.
     if (!typed || !draft.relationship_kind || draft.relationship_kind === "other") put("relationship");
+    put("address_supplement");
     put("street");
     put("zip");
     put("city");

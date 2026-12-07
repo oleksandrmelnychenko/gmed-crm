@@ -59,6 +59,7 @@ struct Facts {
     insurance_number: String,
     phone_primary: String,
     email: String,
+    address_supplement: String,
     address_street: String,
     address_city: String,
     address_zip: String,
@@ -76,12 +77,13 @@ struct Facts {
 /// clears on the record (`anonymize_patient_identity`): insurance, phone,
 /// e-mail and address. The GwG answers (PEP, representative) stay with the
 /// record's `legal_status` and so with its copies (§ 8 Abs. 4 GwG).
-const ERASED_FACT_FIELDS: [&str; 9] = [
+const ERASED_FACT_FIELDS: [&str; 10] = [
     "insurance_type",
     "insurance_provider",
     "insurance_number",
     "phone_primary",
     "email",
+    "address_supplement",
     "address_street",
     "address_city",
     "address_zip",
@@ -293,7 +295,7 @@ pub(crate) async fn can_discard_draft(
 async fn facts(conn: &mut PgConnection, patient: Uuid) -> Result<Facts, Response> {
     let row = sqlx::query(
         "SELECT insurance_type, insurance_provider, insurance_number,
-        phone_primary,email,address_street,address_city,address_zip,address_country,legal_status
+        phone_primary,email,address_supplement,address_street,address_city,address_zip,address_country,legal_status
         FROM patients WHERE id=$1 FOR UPDATE",
     )
     .bind(patient)
@@ -319,6 +321,7 @@ async fn facts(conn: &mut PgConnection, patient: Uuid) -> Result<Facts, Response
         insurance_number: text("insurance_number"),
         phone_primary: text("phone_primary"),
         email: text("email"),
+        address_supplement: text("address_supplement"),
         address_street: text("address_street"),
         address_city: text("address_city"),
         address_zip: text("address_zip"),
@@ -645,7 +648,7 @@ async fn save(
             "pepOfficeFunction":f.pep_office,"pepAssetOrigin":f.pep_asset_origin});
         let representative = json!({"name":f.representative_name,"phone":f.representative_phone,"authority":f.representative_authority});
         sqlx::query("UPDATE patients SET insurance_type=NULLIF($2,''),insurance_provider=NULLIF($3,''),insurance_number=NULLIF($4,''),
-            phone_primary=NULLIF($5,''),email=NULLIF($6,''),address_street=NULLIF($7,''),address_city=NULLIF($8,''),
+            phone_primary=NULLIF($5,''),email=NULLIF($6,''),address_supplement=NULLIF($13,''),address_street=NULLIF($7,''),address_city=NULLIF($8,''),
             address_zip=NULLIF($9,''),address_country=NULLIF($10,''),
             legal_status=COALESCE(legal_status,'{}'::jsonb) || jsonb_build_object(
                 'aml_enhanced_due_diligence',COALESCE(legal_status->'aml_enhanced_due_diligence','{}'::jsonb) || $11::jsonb,
@@ -653,7 +656,7 @@ async fn save(
             WHERE id=$1")
             .bind(patient).bind(&f.insurance_type).bind(&f.insurance_provider).bind(&f.insurance_number)
             .bind(&f.phone_primary).bind(&f.email).bind(&f.address_street).bind(&f.address_city)
-            .bind(&f.address_zip).bind(&f.address_country).bind(aml).bind(representative)
+            .bind(&f.address_zip).bind(&f.address_country).bind(aml).bind(representative).bind(&f.address_supplement)
             .execute(&mut *tx).await.map_err(db_error)?;
         sqlx::query("INSERT INTO order_intake_fact_reviews(order_id,before_facts,after_facts,confirmed_by) VALUES($1,$2,$3,$4)")
             .bind(id).bind(json!(current)).bind(json!(f)).bind(auth.user_id).execute(&mut *tx).await.map_err(db_error)?;
@@ -1358,6 +1361,7 @@ mod erasure_tests {
             insurance_number: "A123456789".into(),
             phone_primary: "+49 30 1234567".into(),
             email: "anna.muster@example.com".into(),
+            address_supplement: String::new(),
             address_street: "Musterweg 1".into(),
             address_city: "Berlin".into(),
             address_zip: "10115".into(),

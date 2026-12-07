@@ -51,6 +51,7 @@ export type PayerBeneficialOwner = {
   birth_place: string | null;
   /** ISO codes (client decision 2026-11-02: several may be entered); absent on an older server. */
   citizenships?: string[] | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -69,6 +70,7 @@ export type PayerAnswers = {
   birth_place: string | null;
   birth_country: string | null;
   citizenships: string[] | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;

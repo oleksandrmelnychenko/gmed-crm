@@ -934,6 +934,12 @@ function usePatientProfileTabContent({
           title={t.patient_profile_address}
         >
           <ProfileSummaryLine
+            label={t.patients_address_supplement}
+            value={hiddenOr("address", fieldValue(detail.address_supplement, t.common_not_set))}
+            onEdit={editAction}
+            editLabel={editPatientFieldLabel(t.patients_address_supplement, t.patient_profile_edit_field_aria)}
+          />
+          <ProfileSummaryLine
             label={t.patients_address_street}
             value={hiddenOr("address", fieldValue(detail.address_street, t.common_not_set))}
             onEdit={editAction}

@@ -35,6 +35,7 @@ export type BillingDraft = {
   /** "self", "payer", "other" or "" (not answered yet). */
   invoice_to: string;
   invoice_name: string;
+  invoice_address_supplement: string;
   invoice_street: string;
   invoice_zip: string;
   invoice_city: string;
@@ -57,6 +58,7 @@ export type BillingField = keyof BillingDraft;
 export const BILLING_FIELDS: BillingField[] = [
   "invoice_to",
   "invoice_name",
+  "invoice_address_supplement",
   "invoice_street",
   "invoice_zip",
   "invoice_city",
@@ -72,13 +74,13 @@ export const BILLING_FIELDS: BillingField[] = [
 ];
 
 /** The fields of section 7, the invoice recipient. */
-export const INVOICE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(0, 7);
+export const INVOICE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(0, 8);
 
 /** The fields of section 8, the payment route: the payer's answer, not asked of anybody else. */
-export const PAYMENT_ROUTE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(7);
+export const PAYMENT_ROUTE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(8);
 
 /** The address of another recipient, asked with the answer `other`. */
-const INVOICE_ADDRESS_FIELDS: readonly BillingField[] = ["invoice_name", "invoice_street", "invoice_zip", "invoice_city", "invoice_country"];
+const INVOICE_ADDRESS_FIELDS: readonly BillingField[] = ["invoice_name", "invoice_address_supplement", "invoice_street", "invoice_zip", "invoice_city", "invoice_country"];
 
 /** The account the payment comes from, asked with a bank transfer or a card. */
 const ACCOUNT_FIELDS: readonly BillingField[] = ["account_country", "account_holder", "bank_name"];
@@ -100,6 +102,7 @@ export function draftFromBilling(billing: LeadRequestBilling | null | undefined)
   return {
     invoice_to: billing?.invoice_to ?? "",
     invoice_name: billing?.invoice_name ?? "",
+    invoice_address_supplement: billing?.invoice_address_supplement ?? "",
     invoice_street: billing?.invoice_street ?? "",
     invoice_zip: billing?.invoice_zip ?? "",
     invoice_city: billing?.invoice_city ?? "",
@@ -146,7 +149,7 @@ export function asksBillingField(field: BillingField, draft: BillingDraft, conte
  */
 export function requiresBillingField(field: BillingField, draft: BillingDraft, context: BillingContext): boolean {
   if (!asksBillingField(field, draft, context)) return false;
-  if (field === "invoice_email") return false;
+  if (field === "invoice_email" || field === "invoice_address_supplement") return false;
   if (field === "bank_name") return draft.payment_method === "bank_transfer";
   return true;
 }
@@ -292,8 +295,8 @@ export function ownRouteToRestore(
   return kept.route;
 }
 
-/** Keys of the two sections in `progress.missing_for_submit`: the e-mail for invoices is never missing. */
-export type BillingSubmitField = Exclude<BillingField, "invoice_email">;
+/** Keys of the two sections in `progress.missing_for_submit`: the e-mail and address supplement for invoices are never missing. */
+export type BillingSubmitField = Exclude<BillingField, "invoice_email" | "invoice_address_supplement">;
 
 /** Everything the server can name as missing about invoice and payment, in the order of the form (contract 3.3). */
 export const BILLING_SUBMIT_FIELDS: BillingSubmitField[] = [

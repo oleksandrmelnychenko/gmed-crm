@@ -45,6 +45,7 @@ export type RecipientDraft = {
   organisation_name: string;
   legal_form: string;
   contact_name: string;
+  address_supplement: string;
   street: string;
   zip: string;
   city: string;
@@ -69,6 +70,7 @@ export const RECIPIENT_FIELDS: readonly RecipientField[] = [
   "contact_name",
   "relationship_kind",
   "relationship",
+  "address_supplement",
   "street",
   "zip",
   "city",
@@ -95,6 +97,7 @@ export function draftFromRecipient(billing: LeadRequestBilling | null | undefine
     organisation_name: party?.organisation_name ?? "",
     legal_form: party?.legal_form ?? "",
     contact_name: party?.contact_name ?? "",
+    address_supplement: party?.address_supplement ?? "",
     street: party?.street ?? "",
     zip: party?.zip ?? "",
     city: party?.city ?? "",
@@ -171,6 +174,7 @@ function withoutParty(draft: RecipientDraft): RecipientDraft {
     organisation_name: "",
     legal_form: "",
     contact_name: "",
+    address_supplement: "",
     street: "",
     zip: "",
     city: "",

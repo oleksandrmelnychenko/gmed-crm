@@ -228,6 +228,7 @@ const PROFILE_FIELD_KEYS: Record<string, string> = {
   residence_country: "timeline_profile_field_residence_country",
   languages: "timeline_profile_field_languages",
   functional_labels: "timeline_profile_field_functional_labels",
+  address_supplement: "timeline_profile_field_address_supplement",
   address_street: "timeline_profile_field_address_street",
   address_city: "timeline_profile_field_address_city",
   address_zip: "timeline_profile_field_address_zip",

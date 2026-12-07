@@ -491,6 +491,15 @@ export function OrderGroupPanel({
                 className="h-9"
               />
               <Input
+                value={payer.addressSupplement}
+                onChange={(event) => updatePayer({ addressSupplement: event.target.value })}
+                placeholder={tx(
+                  "Доп. строка адреса (напр. школа, клиника/отделение, c/o)",
+                  "Adresszusatz (z. B. Schule, Klinik/Abteilung, c/o)",
+                )}
+                className="h-9 sm:col-span-2"
+              />
+              <Input
                 value={payer.street}
                 onChange={(event) => updatePayer({ street: event.target.value })}
                 placeholder={tx("Улица и дом", "Straße und Hausnummer")}

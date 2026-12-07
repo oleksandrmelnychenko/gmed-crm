@@ -217,16 +217,23 @@ pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
     let (street, postcode, city) =
         zugferd::split_german_address(context.agency.address.as_deref().unwrap_or_default());
     let buyer = match &context.recipient {
-        Some(recipient) => EInvoiceParty {
-            name: recipient.name.clone(),
-            address_line: recipient.street.clone(),
-            postcode: recipient.zip.clone(),
-            city: recipient.city.clone(),
-            country_code: recipient.country_code.clone(),
-            email: recipient.email.clone(),
-            vat_id: zugferd::buyer_vat_identifier(recipient.vat_id.as_deref()),
-            tax_number: None,
-        },
+        Some(recipient) => {
+            let (address_line, address_line_two) = zugferd::party_address_lines(
+                recipient.street.clone(),
+                recipient.address_supplement.clone(),
+            );
+            EInvoiceParty {
+                name: recipient.name.clone(),
+                address_line,
+                address_line_two,
+                postcode: recipient.zip.clone(),
+                city: recipient.city.clone(),
+                country_code: recipient.country_code.clone(),
+                email: recipient.email.clone(),
+                vat_id: zugferd::buyer_vat_identifier(recipient.vat_id.as_deref()),
+                tax_number: None,
+            }
+        }
         None => EInvoiceParty {
             name: context.patient_name.clone(),
             ..EInvoiceParty::default()
@@ -291,6 +298,7 @@ pub(super) fn correction_einvoice(context: &CreditNotePdfContext) -> EInvoice {
         seller: EInvoiceParty {
             name: context.agency.name.clone(),
             address_line: street,
+            address_line_two: None,
             postcode,
             city,
             country_code: context.agency_country_code.clone(),

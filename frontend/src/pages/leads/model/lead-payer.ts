@@ -46,6 +46,7 @@ export type PayerRepresentative = {
   first_name: string;
   last_name: string;
   date_of_birth: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -122,6 +123,7 @@ export type PayerDeclaration = {
   last_name: string | null;
   date_of_birth: string | null;
   place_of_birth: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -163,6 +165,7 @@ export type PayerDeclaration = {
    */
   invoice_to?: InvoiceTo | null;
   invoice_name?: string | null;
+  invoice_address_supplement?: string | null;
   invoice_street?: string | null;
   invoice_zip?: string | null;
   invoice_city?: string | null;
@@ -335,6 +338,7 @@ export function normalizePayerRepresentative(value: unknown): PayerRepresentativ
     first_name: typeof record.first_name === "string" ? record.first_name : "",
     last_name: typeof record.last_name === "string" ? record.last_name : "",
     date_of_birth: textOrNull(record.date_of_birth),
+    address_supplement: textOrNull(record.address_supplement),
     street: textOrNull(record.street),
     zip: textOrNull(record.zip),
     city: textOrNull(record.city),
@@ -487,6 +491,7 @@ export type PayerDeclarationForm = {
   lastName: string;
   birthDate: string;
   placeOfBirth: string;
+  addressSupplement: string;
   street: string;
   zip: string;
   city: string;
@@ -548,6 +553,7 @@ export const EMPTY_PAYER_DECLARATION_FORM: PayerDeclarationForm = {
   lastName: "",
   birthDate: "",
   placeOfBirth: "",
+  addressSupplement: "",
   street: "",
   zip: "",
   city: "",
@@ -721,6 +727,7 @@ export function payerDeclarationToForm(
     lastName: declaration.last_name ?? "",
     birthDate: declaration.date_of_birth ?? "",
     placeOfBirth: declaration.place_of_birth ?? "",
+    addressSupplement: declaration.address_supplement ?? "",
     street: declaration.street ?? "",
     zip: declaration.zip ?? "",
     city: declaration.city ?? "",
@@ -963,6 +970,7 @@ export function payerDeclarationPayload(form: PayerDeclarationForm) {
     last_name: person ? text(form.lastName) : null,
     date_of_birth: person ? form.birthDate || null : null,
     place_of_birth: person ? text(form.placeOfBirth) : null,
+    address_supplement: thirdParty ? text(form.addressSupplement) : null,
     street: thirdParty ? text(form.street) : null,
     zip: thirdParty ? text(form.zip) : null,
     city: thirdParty ? text(form.city) : null,

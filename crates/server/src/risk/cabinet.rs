@@ -171,8 +171,8 @@ pub fn reshape_missing(missing: Vec<String>, extra: &BaseExtra) -> Vec<String> {
 /// Rechnung": the invoice recipient comes first and absorbs the payer.
 pub fn step_of(key: &str) -> &'static str {
     match key {
-        "street_address" | "zip_code" | "city" | "country" | "phone" | "primary_language"
-        | "email" | "contact_channels" => "contact",
+        "address_supplement" | "street_address" | "zip_code" | "city" | "country" | "phone"
+        | "primary_language" | "email" | "contact_channels" => "contact",
         // A minor's parents upload their identity copies on step "Document"
         // (QA 2026-10-22): the badge and the list of that step count them.
         "id_document_upload" | "rep1_id_upload" | "rep2_id_upload" => "identity",

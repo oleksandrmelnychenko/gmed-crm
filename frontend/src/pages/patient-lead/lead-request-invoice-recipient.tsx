@@ -562,6 +562,7 @@ export function InvoiceRecipientSection({
                       ) : null}
                     </>
                   )}
+                  <LabeledField {...labeled("address_supplement", false, "sm:col-span-2 lg:col-span-3")}>{textInput("address_supplement", 200)}</LabeledField>
                   <LabeledField {...labeled("street", true, "sm:col-span-2 lg:col-span-3")}>{textInput("street", 200)}</LabeledField>
                   <LabeledField {...labeled("zip", true)}>{textInput("zip", 20)}</LabeledField>
                   <LabeledField {...labeled("city", true)}>{textInput("city", PERSON_CITY_MAX)}</LabeledField>

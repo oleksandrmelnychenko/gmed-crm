@@ -744,6 +744,7 @@ struct DocPartyBlock {
     first_name: Option<String>,
     last_name: Option<String>,
     birth_date: Option<NaiveDate>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -1064,14 +1065,15 @@ impl DocPartyBlock {
     fn payer_fingerprint(&self) -> String {
         use sha2::Digest;
         let snapshot = json!({
-            "name": self.name, "birth_date": self.birth_date, "street": self.street,
+            "name": self.name, "birth_date": self.birth_date,
+            "address_supplement": self.address_supplement, "street": self.street,
             "zip": self.zip, "city": self.city, "country": self.country,
             "email": self.email, "phone": self.phone,
         });
         hex::encode(sha2::Sha256::digest(snapshot.to_string().as_bytes()))
     }
 
-    /// The address as separate lines: street, "PLZ Ort", country (owner
+    /// The address as separate lines: optional address supplement, street, "PLZ Ort", country (owner
     /// 2026-10-19: a parent who contracts is printed like a person block).
     fn address_lines(&self) -> Vec<String> {
         let text = |value: &Option<String>| {
@@ -1087,6 +1089,7 @@ impl DocPartyBlock {
             .collect::<Vec<_>>()
             .join(" ");
         [
+            text(&self.address_supplement),
             text(&self.street),
             (!locality.is_empty()).then_some(locality),
             text(&self.country).map(|country| german_document_country(&country)),
@@ -1097,6 +1100,11 @@ impl DocPartyBlock {
     }
 
     fn address_line(&self) -> Option<String> {
+        let supplement = self
+            .address_supplement
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
         let street = self
             .street
             .as_deref()
@@ -1122,10 +1130,15 @@ impl DocPartyBlock {
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(german_document_country);
-        let parts: Vec<String> = [street.map(ToOwned::to_owned), city, country]
-            .into_iter()
-            .flatten()
-            .collect();
+        let parts: Vec<String> = [
+            supplement.map(ToOwned::to_owned),
+            street.map(ToOwned::to_owned),
+            city,
+            country,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if parts.is_empty() {
             None
         } else {
@@ -1439,6 +1452,7 @@ async fn lead_consent_guardians(
             name: Some(person.name()).filter(|name| !name.is_empty()),
             birth_date: person.date_of_birth,
             address: DocPartyBlock {
+                address_supplement: person.extras.address_supplement.clone(),
                 street: person.extras.street.clone(),
                 zip: person.extras.zip.clone(),
                 city: person.extras.city.clone(),
@@ -3478,6 +3492,7 @@ struct GenerateDocumentRequest {
 #[derive(Deserialize, Serialize, Default, Clone)]
 struct DocumentBindingOverrides {
     // Patient / Auftraggeber party block (auto-bound from patient when omitted)
+    party_address_supplement: Option<String>,
     party_street: Option<String>,
     party_zip: Option<String>,
     party_city: Option<String>,
@@ -3488,6 +3503,7 @@ struct DocumentBindingOverrides {
     payer_name: Option<String>,
     payer_salutation: Option<String>,
     payer_birth_date: Option<NaiveDate>,
+    payer_address_supplement: Option<String>,
     payer_street: Option<String>,
     payer_zip: Option<String>,
     payer_city: Option<String>,
@@ -3827,6 +3843,7 @@ struct GwgIdentificationSheet {
     birth_country: Option<String>,
     /// ISO codes.
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -4027,15 +4044,17 @@ async fn load_gwg_payer_statement_answers(
     }))
 }
 
-/// "Musterweg 1, 10115 Berlin, Deutschland": the address in one line, with
-/// the German name of the country; only what is known.
+/// "Internat St. Gallen, Musterweg 1, 10115 Berlin, Deutschland": the address in one line, with
+/// the optional address supplement right before street and the German name of the country; only what is known.
 fn gwg_address_line(
+    address_supplement: Option<&str>,
     street: Option<&str>,
     zip: Option<&str>,
     city: Option<&str>,
     country: Option<&str>,
 ) -> String {
     [
+        address_supplement.map(str::to_string),
         street.map(str::to_string),
         Some(
             [zip, city]
@@ -4220,7 +4239,7 @@ async fn load_gwg_identification_sheet(
     };
     let row = sqlx::query(
         r#"SELECT l.first_name, l.last_name, l.date_of_birth, l.citizenships,
-                  l.street_address, l.zip_code, l.city, l.country,
+                  l.address_supplement, l.street_address, l.zip_code, l.city, l.country,
                   l.wizard_state,
                   -- The lead's own identity document. A scan of a
                   -- representative's document has a type of its own
@@ -4403,6 +4422,7 @@ async fn load_gwg_identification_sheet(
         sheet.birth_date = payer.date_of_birth;
         sheet.birth_place = payer.place_of_birth.clone();
         sheet.citizenships = payer.citizenships.clone();
+        sheet.address_supplement = payer.address_supplement.clone();
         sheet.street = payer.street.clone();
         sheet.zip = payer.zip.clone();
         sheet.city = payer.city.clone();
@@ -4573,6 +4593,7 @@ async fn load_gwg_identification_sheet(
             sheet.birth_place = extras.birth_place.clone();
             sheet.birth_country = extras.birth_country.clone();
             sheet.citizenships = extras.citizenships.clone();
+            sheet.address_supplement = extras.address_supplement.clone();
             sheet.street = extras.street.clone();
             sheet.zip = extras.zip.clone();
             sheet.city = extras.city.clone();
@@ -4607,6 +4628,7 @@ async fn load_gwg_identification_sheet(
             sheet.last_name = text("last_name").unwrap_or_default();
             sheet.birth_date = lead_birth_date;
             sheet.citizenships = lead_citizenships.clone();
+            sheet.address_supplement = text("address_supplement");
             sheet.street = text("street_address");
             sheet.zip = text("zip_code");
             sheet.city = text("city");
@@ -4636,6 +4658,7 @@ async fn load_gwg_identification_sheet(
             {
                 let extras = &person.extras;
                 let address = gwg_address_line(
+                    extras.address_supplement.as_deref(),
                     extras.street.as_deref(),
                     extras.zip.as_deref(),
                     extras.city.as_deref(),
@@ -4714,6 +4737,7 @@ async fn load_gwg_identification_sheet(
                 sheet.beneficial_owner_measures = Some(GWG_PAYING_PARENT_MEASURES.to_string());
             } else {
                 let address = gwg_address_line(
+                    text("address_supplement").as_deref(),
                     text("street_address").as_deref(),
                     text("zip_code").as_deref(),
                     text("city").as_deref(),
@@ -4950,6 +4974,7 @@ fn gwg_payer_beneficial_owner(
                     .filter(|line| !line.is_empty())
                     .map(|line| format!("Staatsangehörigkeit(en): {line}"));
                 let address = gwg_address_line(
+                    text(owner, "address_supplement").as_deref(),
                     text(owner, "street").as_deref(),
                     text(owner, "zip").as_deref(),
                     text(owner, "city").as_deref(),
@@ -19092,7 +19117,7 @@ async fn generate_document(
         match sqlx::query(
             r#"SELECT patient_id, title, first_name, last_name, birth_date, gender,
                       languages, nationality, residence_country, insurance_provider,
-                      email, phone_primary, address_street, address_city, address_zip, address_country
+                      email, phone_primary, address_supplement, address_street, address_city, address_zip, address_country
                FROM patients
                WHERE id = $1"#,
         )
@@ -19133,6 +19158,7 @@ async fn generate_document(
                       insurance_provider,
                       email,
                       phone AS phone_primary,
+                      address_supplement,
                       street_address AS address_street,
                       city AS address_city,
                       zip_code AS address_zip,
@@ -19908,6 +19934,12 @@ async fn generate_document(
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()),
         birth_date,
+        address_supplement: bindings.party_address_supplement.clone().or_else(|| {
+            patient_row
+                .try_get::<Option<String>, _>("address_supplement")
+                .ok()
+                .flatten()
+        }),
         street: bindings.party_street.clone().or_else(|| {
             patient_row
                 .try_get::<Option<String>, _>("address_street")
@@ -20643,11 +20675,14 @@ async fn generate_document(
                 introduction,
                 closing_note,
                 agency,
-                party_sign_place: bindings
-                    .party_sign_place
-                    .clone()
-                    .or_else(|| bindings.sign_place.clone())
-                    .or_else(|| patient_party.city.clone()),
+                party_sign_place: resolve_contract_party_sign_place(
+                    &contracting,
+                    bindings
+                        .party_sign_place
+                        .as_deref()
+                        .or(bindings.sign_place.as_deref()),
+                    patient_party.city.as_deref(),
+                ),
                 party_sign_date: bindings.party_sign_date.or(bindings.sign_date),
                 agency_sign_place,
                 agency_sign_date: bindings.agency_sign_date.or(bindings.sign_date),
@@ -20981,6 +21016,7 @@ async fn generate_document(
                         payer = DocPartyBlock {
                             name: declared.name,
                             birth_date: declared.date_of_birth,
+                            address_supplement: declared.address_supplement,
                             street: declared.street,
                             zip: declared.zip,
                             city: declared.city,
@@ -21138,11 +21174,14 @@ async fn generate_document(
                 } else {
                     manual_totals.as_ref().map(|totals| totals.2.clone())
                 },
-                party_sign_place: bindings
-                    .party_sign_place
-                    .clone()
-                    .or_else(|| bindings.sign_place.clone())
-                    .or_else(|| patient_party.city.clone()),
+                party_sign_place: resolve_contract_party_sign_place(
+                    &contracting,
+                    bindings
+                        .party_sign_place
+                        .as_deref()
+                        .or(bindings.sign_place.as_deref()),
+                    patient_party.city.as_deref(),
+                ),
                 party_sign_date: bindings.party_sign_date.or(bindings.sign_date),
                 agency_sign_place,
                 agency_sign_date: bindings.agency_sign_date.or(bindings.sign_date),
@@ -21258,6 +21297,7 @@ async fn generate_document(
                 Ok(Some(declared)) => {
                     if payer.name.trim().is_empty() {
                         payer.name = declared.name;
+                        payer.address_supplement = declared.address_supplement;
                         payer.street = declared.street;
                         payer.zip = declared.zip;
                         payer.city = declared.city;
@@ -22056,6 +22096,7 @@ async fn generate_document(
                             name: Some(representative.name.clone()).filter(|name| !name.is_empty()),
                             birth_date: representative.birth_date,
                             address: DocPartyBlock {
+                                address_supplement: representative.address_supplement.clone(),
                                 street: representative.street.clone(),
                                 zip: representative.zip.clone(),
                                 city: representative.city.clone(),
@@ -23558,6 +23599,47 @@ struct ContractSigner {
     name: String,
     role: &'static str,
     anchor: String,
+    place: Option<String>,
+}
+
+/// Ignores an explicit `party_sign_place` when a representative signs and the
+/// value merely repeats the patient's own city (e.g. a legacy wizard default).
+/// Staff overrides to a different city are still honored.
+fn explicit_representative_sign_place<'a>(
+    explicit: Option<&'a str>,
+    patient_city: Option<&str>,
+) -> Option<&'a str> {
+    let explicit = explicit.map(str::trim).filter(|value| !value.is_empty())?;
+    if patient_city
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_some_and(|city| explicit.to_lowercase() == city.to_lowercase())
+    {
+        return None;
+    }
+    Some(explicit)
+}
+
+fn resolve_contract_party_sign_place(
+    contracting: &ContractingDoc,
+    explicit_party_sign_place: Option<&str>,
+    patient_city: Option<&str>,
+) -> Option<String> {
+    if contracting.parents_contract() || contracting.represented() {
+        explicit_representative_sign_place(explicit_party_sign_place, patient_city)
+            .map(str::to_string)
+    } else {
+        explicit_party_sign_place
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                patient_city
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+    }
 }
 
 impl ContractingDoc {
@@ -23566,11 +23648,17 @@ impl ContractingDoc {
         let mut snapshot = json!({
             "version":1,
             "kind":self.kind.as_str(),
-            "representatives":self.representatives.iter().map(|person| json!({
-                "name":person.name,"first_name":person.first_name,"last_name":person.last_name,
-                "birth_date":person.birth_date,"street":person.street,"zip":person.zip,
-                "city":person.city,"country":person.country,"email":person.email,"phone":person.phone
-            })).collect::<Vec<_>>()
+            "representatives":self.representatives.iter().map(|person| {
+                let mut item = json!({
+                    "name":person.name,"first_name":person.first_name,"last_name":person.last_name,
+                    "birth_date":person.birth_date,"street":person.street,"zip":person.zip,
+                    "city":person.city,"country":person.country,"email":person.email,"phone":person.phone
+                });
+                if let Some(supplement) = person.address_supplement.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                    item["address_supplement"] = json!(supplement);
+                }
+                item
+            }).collect::<Vec<_>>()
         });
         // Only a court-appointed guardian adds a key: every other party keeps
         // the fingerprint of its documents generated before 2026-10-25.
@@ -23760,6 +23848,12 @@ impl ContractingDoc {
                     name: representative.name_with_salutation(),
                     role,
                     anchor: format!("guardian_{}", index + 1),
+                    place: representative
+                        .city
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|city| !city.is_empty())
+                        .map(str::to_string),
                 })
                 .collect();
         }
@@ -23767,6 +23861,7 @@ impl ContractingDoc {
             name: patient_name.to_string(),
             role: "Auftraggeber",
             anchor: "client".to_string(),
+            place: None,
         }]
     }
 }
@@ -23780,10 +23875,11 @@ fn contract_signature_rows(
     party_date: Option<NaiveDate>,
     agency: AdminSignatureParty<'_>,
 ) {
+    let party_place = party_place.map(str::trim).filter(|value| !value.is_empty());
     let mut parties = signers
         .iter()
         .map(|signer| AdminSignatureParty {
-            place: party_place,
+            place: party_place.or(signer.place.as_deref()),
             date: party_date,
             name: &signer.name,
             role: signer.role,
@@ -23888,6 +23984,7 @@ async fn load_contracting_doc(
                     first_name: Some(person.first_name.clone()),
                     last_name: Some(person.last_name.clone()),
                     birth_date: person.date_of_birth,
+                    address_supplement: person.extras.address_supplement.clone(),
                     street: person.extras.street.clone(),
                     zip: person.extras.zip.clone(),
                     city: person.extras.city.clone(),
@@ -23982,6 +24079,7 @@ fn lead_betreuer(
                 birth_date: person.date_of_birth,
                 email: person.email.clone(),
                 phone: person.phone.clone(),
+                address_supplement: person.extras.address_supplement.clone(),
                 street: person.extras.street.clone(),
                 zip: person.extras.zip.clone(),
                 city: person.extras.city.clone(),
@@ -24087,6 +24185,7 @@ fn contracting_representative_block(
         first_name: representative.first_name.clone(),
         last_name: representative.last_name.clone(),
         birth_date: representative.birth_date,
+        address_supplement: representative.address_supplement.clone(),
         street: representative.street.clone(),
         zip: representative.zip.clone(),
         city: representative.city.clone(),
@@ -25022,6 +25121,9 @@ fn cost_estimate_contracting_cells(
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
+        if let Some(supplement) = text(&person.address_supplement) {
+            cells.push(("Adresszusatz:", supplement));
+        }
         cells.push(("Straße:", text(&person.street).unwrap_or_default()));
         cells.push(("PLZ, Ort:", locality));
         cells.push((
@@ -27065,19 +27167,28 @@ fn adult_legal_signature_lines(
         adult_legal_signature_line(layout, party, bindings);
         return;
     };
-    let place = bindings
-        .party_sign_place
-        .as_deref()
-        .or(bindings.sign_place.as_deref())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("____________________");
+    let explicit_override = explicit_representative_sign_place(
+        bindings
+            .party_sign_place
+            .as_deref()
+            .or(bindings.sign_place.as_deref()),
+        party.city.as_deref(),
+    );
     let date = bindings
         .party_sign_date
         .or(bindings.sign_date)
         .map(|value| value.format("%d.%m.%Y").to_string())
         .unwrap_or_else(|| "______________".to_string());
     for (index, person) in representative.representatives.iter().enumerate() {
+        let place = explicit_override
+            .or_else(|| {
+                person
+                    .city
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or("____________________");
         // "Name\nRolle": the role under the line, where the frame detection
         // of a PDF reads "ges. Vertreter".
         legal_signature_line(
@@ -28255,6 +28366,7 @@ fn build_gwg_identification_pdf(
         Some(citizenships.as_str()).filter(|value| !value.is_empty()),
     );
     let address = gwg_address_line(
+        sheet.address_supplement.as_deref(),
         sheet.street.as_deref(),
         sheet.zip.as_deref(),
         sheet.city.as_deref(),
@@ -29259,6 +29371,7 @@ fn build_payer_cost_estimate_pdf_with_terms(
         .filter(|name| !name.is_empty());
     if let Some(payer) = &context.payer {
         let address = gwg_address_line(
+            payer.address_supplement.as_deref(),
             payer.street.as_deref(),
             payer.zip.as_deref(),
             payer.city.as_deref(),
@@ -29906,6 +30019,7 @@ fn build_payer_self_disclosure_pdf(
 
     let mut section = PayerSectionCounter(0);
     let address = gwg_address_line(
+        data.address_supplement.as_deref(),
         data.street.as_deref(),
         data.zip.as_deref(),
         data.city.as_deref(),
@@ -30092,6 +30206,7 @@ fn build_payer_self_disclosure_pdf(
         }
         for (index, owner) in data.beneficial_owners.iter().enumerate() {
             let address = gwg_address_line(
+                owner.address_supplement.as_deref(),
                 owner.street.as_deref(),
                 owner.zip.as_deref(),
                 owner.city.as_deref(),
@@ -30456,6 +30571,8 @@ struct LeadDisclosurePerson {
     name: String,
     /// Who signs in this person's frame (`guardian_N`); not printed.
     email: Option<String>,
+    /// The signer's own city for the signature line (when signing as parent/guardian/Betreuer).
+    city: Option<String>,
     /// The person's own data collected in the cabinet or by staff (DEV QA
     /// 2026-10-30: section 3 named the Betreuerin only): the birth date, the
     /// address in one line and the identity document in one line.
@@ -30547,6 +30664,7 @@ struct LeadSelfDisclosure {
     birth_place: Option<String>,
     birth_country: Option<String>,
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street: Option<String>,
     zip: Option<String>,
     city: Option<String>,
@@ -30812,7 +30930,7 @@ async fn load_lead_self_disclosure(
         .map_err(|error| failed(error, "snapshot"))?;
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT first_name, middle_name, last_name, date_of_birth, citizenships,
-                  street_address, zip_code, city, country, email, phone, portal_submitted_at,
+                  address_supplement, street_address, zip_code, city, country, email, phone, portal_submitted_at,
                   legal_sex,
                   ({}) AS changed_since_submit,
                   wizard_state->>'step1_fill_mode' AS fill_mode,
@@ -30978,8 +31096,16 @@ async fn load_lead_self_disclosure(
             },
             name: person.name(),
             email: person.email.clone(),
+            city: person
+                .extras
+                .city
+                .as_deref()
+                .map(str::trim)
+                .filter(|city| !city.is_empty())
+                .map(str::to_string),
             birth_date: person.date_of_birth,
             address: Some(gwg_address_line(
+                person.extras.address_supplement.as_deref(),
                 person.extras.street.as_deref(),
                 person.extras.zip.as_deref(),
                 person.extras.city.as_deref(),
@@ -31061,6 +31187,7 @@ async fn load_lead_self_disclosure(
                 .filter(|_| recipient.is_third_party() && !paying)
         };
         let address = gwg_address_line(
+            recipient.address_supplement.as_deref(),
             recipient.street.as_deref(),
             recipient.zip.as_deref(),
             recipient.city.as_deref(),
@@ -31140,6 +31267,7 @@ async fn load_lead_self_disclosure(
         citizenships: row
             .try_get::<Vec<String>, _>("citizenships")
             .unwrap_or_default(),
+        address_supplement: text("address_supplement"),
         street: text("street_address"),
         zip: text("zip_code"),
         city: text("city"),
@@ -31428,15 +31556,15 @@ fn build_lead_self_disclosure_pdf(
     // An adult under rechtliche Betreuung (owner decision 2026-10-25, DEV QA
     // F-G1, re-check V-A3): the Betreuer declares and signs for the adult, so
     // the form names the representation under the patient like Anlage 1/2.
-    let betreuer = (!minor)
+    let betreuer_person = (!minor)
         .then(|| {
             data.acting_persons
                 .iter()
                 .find(|person| person.role == "Rechtliche/r Betreuer/in")
-                .map(|person| person.name.trim().to_string())
-                .filter(|name| !name.is_empty())
+                .filter(|person| !person.name.trim().is_empty())
         })
         .flatten();
+    let betreuer = betreuer_person.map(|person| person.name.trim().to_string());
     if let Some(betreuer) = betreuer.as_deref() {
         layout.text_block(
             &format!("gesetzlich vertreten durch die/den rechtliche(n) Betreuer/in {betreuer}"),
@@ -31470,6 +31598,7 @@ fn build_lead_self_disclosure_pdf(
         .collect::<Vec<_>>()
         .join(" ");
     let address = Some(gwg_address_line(
+        data.address_supplement.as_deref(),
         data.street.as_deref(),
         data.zip.as_deref(),
         data.city.as_deref(),
@@ -32032,20 +32161,25 @@ fn build_lead_self_disclosure_pdf(
     let representatives = data
         .acting_persons
         .iter()
-        .map(|person| person.name.clone())
+        .map(|person| (person.name.clone(), person.city.clone()))
         .collect::<Vec<_>>();
     // An adult under rechtliche Betreuung: the Betreuer signs for the adult
     // (owner decision 2026-10-25, DEV QA F-G1), the adult stays the person
     // the form is about (`betreuer`, read above).
-    let signers: Vec<String> = if let Some(betreuer) = betreuer.clone() {
-        vec![betreuer]
+    let signers: Vec<(String, Option<String>)> = if let Some(betreuer_person) = betreuer_person {
+        vec![(
+            betreuer_person.name.trim().to_string(),
+            betreuer_person.city.clone(),
+        )]
     } else if minor && data.one_parent_signs() {
-        vec![
-            data.signing_parent()
+        let signing_parent = data.signing_parent();
+        vec![(
+            signing_parent
                 .map(|person| person.name.clone())
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| "____________________".to_string()),
-        ]
+            signing_parent.and_then(|person| person.city.clone()),
+        )]
     } else if minor {
         if representatives.is_empty() {
             let count = if data
@@ -32057,7 +32191,7 @@ fn build_lead_self_disclosure_pdf(
             } else {
                 1
             };
-            vec!["____________________".to_string(); count]
+            vec![("____________________".to_string(), None); count]
         } else {
             // Joint custody with only one parent recorded: the other legal
             // representative signs on an empty line (on paper; no electronic
@@ -32069,16 +32203,21 @@ fn build_lead_self_disclosure_pdf(
                 .is_none_or(|custody| custody == "joint")
                 && signers.len() < 2
             {
-                signers.push("____________________".to_string());
+                signers.push(("____________________".to_string(), None));
             }
             signers
         }
     } else {
-        vec![
+        vec![(
             Some(patient_name.clone())
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "____________________".to_string()),
-        ]
+            data.city
+                .as_deref()
+                .map(str::trim)
+                .filter(|city| !city.is_empty())
+                .map(str::to_string),
+        )]
     };
     // The last sentence is the owner's text of 2026-10-26. The funds sentence
     // is the one the client confirms in the cabinet (QA 2026-11-30, C-2).
@@ -32100,14 +32239,27 @@ fn build_lead_self_disclosure_pdf(
     let anchors = (0..signers.len())
         .map(|index| format!("guardian_{}", index + 1))
         .collect::<Vec<_>>();
+    let represented_signer = minor || betreuer.is_some();
+    let explicit_sign_place = if represented_signer {
+        explicit_representative_sign_place(data.sign_place.as_deref(), data.city.as_deref())
+    } else {
+        data.sign_place
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
     let parties = signers
         .iter()
         .enumerate()
-        .map(|(index, name)| AdminSignatureParty {
-            // The signer's place like the consent forms (the lead's city
-            // the wizard sends), else a blank; the day is written by hand
-            // (DEV QA 2026-10-25, F-G7).
-            place: data.sign_place.as_deref(),
+        .map(|(index, (name, signer_city))| AdminSignatureParty {
+            // The signer's own place (or explicit staff override), else a blank;
+            // the day is written by hand (DEV QA 2026-10-25, F-G7).
+            place: explicit_sign_place.or_else(|| {
+                signer_city
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            }),
             date: None,
             name: name.as_str(),
             role: if betreuer.is_some() {
@@ -32117,7 +32269,7 @@ fn build_lead_self_disclosure_pdf(
             } else {
                 "Patient/in"
             },
-            anchor: Some(if minor || betreuer.is_some() {
+            anchor: Some(if represented_signer {
                 anchors[index].as_str()
             } else {
                 "client"
@@ -33288,6 +33440,7 @@ fn payer_block_from_bindings(bindings: &DocumentBindingOverrides) -> DocPartyBlo
         first_name: None,
         last_name: None,
         birth_date: bindings.payer_birth_date,
+        address_supplement: bindings.payer_address_supplement.clone(),
         street: bindings.payer_street.clone(),
         zip: bindings.payer_zip.clone(),
         city: bindings.payer_city.clone(),
@@ -33902,6 +34055,7 @@ async fn load_generated_appointment_scope(
         r#"SELECT a.date, a.title, a.location,
                   (a.appointment_type = 'medical') AS is_medical,
                   p.name AS provider_name,
+                  COALESCE(NULLIF(trim(pd.address_supplement), ''), NULLIF(trim(p.address_supplement), '')) AS address_supplement,
                   p.address_street, p.address_zip, p.address_city, p.address_country,
                   COALESCE(NULLIF(trim(pd.fachbereich), ''),
                            NULLIF(trim(p.fachbereich), ''),
@@ -33963,6 +34117,12 @@ async fn load_generated_appointment_scope(
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
         if let Some(provider_name) = provider_name {
+            let supplement = row
+                .try_get::<Option<String>, _>("address_supplement")
+                .ok()
+                .flatten()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
             let street = row
                 .try_get::<Option<String>, _>("address_street")
                 .ok()
@@ -33993,7 +34153,7 @@ async fn load_generated_appointment_scope(
                 (None, Some(city)) => Some(city),
                 (None, None) => None,
             };
-            let address_parts = [street, zip_city, country]
+            let address_parts = [supplement, street, zip_city, country]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>();
@@ -34138,7 +34298,7 @@ async fn load_invoice_payer(
         || (with_default_payer && inherited.source == "default_payer")
     {
         sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(patient_id)
         .bind(record.payer_patient_id)
@@ -34149,6 +34309,7 @@ async fn load_invoice_payer(
         .bind(&record.address_zip)
         .bind(&record.address_city)
         .bind(&record.address_country)
+        .bind(&record.address_supplement)
         .fetch_one(&mut *conn)
         .await
         .map_err(failed)?
@@ -34164,7 +34325,7 @@ async fn load_invoice_payer(
                        invoice.payer_patient_relation_id, invoice.payer_contact_name,
                        invoice.payer_contact_email, invoice.payer_address_street,
                        invoice.payer_address_zip, invoice.payer_address_city,
-                       invoice.payer_address_country)) AS recipient,
+                       invoice.payer_address_country, invoice.payer_address_supplement)) AS recipient,
                       invoice.payer_contact_phone
                FROM invoices invoice
                WHERE invoice.order_id = $1
@@ -34223,6 +34384,7 @@ async fn load_invoice_payer(
         name,
         email: text("email"),
         phone: phone.filter(|value| !value.trim().is_empty()),
+        address_supplement: text("address_supplement"),
         street: text("street"),
         zip: text("zip"),
         city: text("city"),
@@ -34240,7 +34402,8 @@ fn merge_payer(manual: DocPartyBlock, invoice: Option<DocPartyBlock>) -> DocPart
         return manual;
     };
     let manual_named = !manual.name.trim().is_empty();
-    let manual_address = manual.street.is_some()
+    let manual_address = manual.address_supplement.is_some()
+        || manual.street.is_some()
         || manual.zip.is_some()
         || manual.city.is_some()
         || manual.country.is_some();
@@ -34249,10 +34412,22 @@ fn merge_payer(manual: DocPartyBlock, invoice: Option<DocPartyBlock>) -> DocPart
     if manual_named && manual.name.trim() != invoice.name.trim() {
         return manual;
     }
-    let (street, zip, city, country) = if manual_address {
-        (manual.street, manual.zip, manual.city, manual.country)
+    let (address_supplement, street, zip, city, country) = if manual_address {
+        (
+            manual.address_supplement,
+            manual.street,
+            manual.zip,
+            manual.city,
+            manual.country,
+        )
     } else {
-        (invoice.street, invoice.zip, invoice.city, invoice.country)
+        (
+            invoice.address_supplement,
+            invoice.street,
+            invoice.zip,
+            invoice.city,
+            invoice.country,
+        )
     };
     DocPartyBlock {
         name: if manual_named {
@@ -34265,6 +34440,7 @@ fn merge_payer(manual: DocPartyBlock, invoice: Option<DocPartyBlock>) -> DocPart
         first_name: manual.first_name.or(invoice.first_name),
         last_name: manual.last_name.or(invoice.last_name),
         birth_date: manual.birth_date,
+        address_supplement,
         street,
         zip,
         city,
@@ -36977,14 +37153,14 @@ async fn document_translation_protected_terms(state: &AppState, document_id: Uui
         r#"WITH d AS (SELECT patient_id, lead_id FROM documents WHERE id = $1)
            SELECT unnest(ARRAY[
                       p.first_name, p.last_name, concat_ws(' ', p.first_name, p.last_name),
-                      p.address_street, p.address_city, concat_ws(' ', p.address_zip, p.address_city),
+                      p.address_supplement, p.address_street, p.address_city, concat_ws(' ', p.address_zip, p.address_city),
                       p.email
                   ])
            FROM d JOIN patients p ON p.id = d.patient_id
            UNION ALL
            SELECT unnest(ARRAY[
                       l.first_name, l.last_name, concat_ws(' ', l.first_name, l.last_name),
-                      l.street_address, l.city, concat_ws(' ', l.zip_code, l.city), l.email
+                      l.address_supplement, l.street_address, l.city, concat_ws(' ', l.zip_code, l.city), l.email
                   ])
            FROM d JOIN leads l ON l.id = d.lead_id
            UNION ALL
@@ -46458,6 +46634,7 @@ mod tests {
                 role: "Rechtliche/r Betreuer/in",
                 name: "Ute Betreuerin".to_string(),
                 email: Some("ute.betreuerin@example.org".to_string()),
+                city: Some("Berlin".to_string()),
                 birth_date: NaiveDate::from_ymd_opt(1970, 2, 1),
                 address: Some("Lindenweg 2, 10115 Berlin, Deutschland".to_string()),
                 identity_document: Some(
@@ -50489,5 +50666,282 @@ mod tests {
         let estimate_bytes = build_order_cost_estimate_pdf(&context, "DOC-QUOTE-SAMPLE").unwrap();
         let estimate_target = std::path::Path::new(&dir).join("gmed-sample-kostenvoranschlag.pdf");
         std::fs::write(&estimate_target, estimate_bytes).unwrap();
+    }
+
+    #[test]
+    fn representative_contracts_and_disclosure_print_each_signers_own_city() {
+        let child = DocPartyBlock {
+            salutation: Some("Herr".to_string()),
+            name: "Tim Muster".to_string(),
+            first_name: Some("Tim".to_string()),
+            last_name: Some("Muster".to_string()),
+            birth_date: NaiveDate::from_ymd_opt(2014, 5, 10),
+            street: Some("Rosenbergstrasse 60".to_string()),
+            zip: Some("9000".to_string()),
+            city: Some("St. Gallen".to_string()),
+            country: Some("CH".to_string()),
+            ..DocPartyBlock::default()
+        };
+        let father = DocPartyBlock {
+            salutation: Some("Herr".to_string()),
+            name: "Rustam Muster".to_string(),
+            first_name: Some("Rustam".to_string()),
+            last_name: Some("Muster".to_string()),
+            street: Some("Amir Temur 10".to_string()),
+            zip: Some("100000".to_string()),
+            city: Some("Tashkent".to_string()),
+            country: Some("UZ".to_string()),
+            ..DocPartyBlock::default()
+        };
+        let contracting = super::ContractingDoc {
+            kind: super::PartyKind::LegalRepresentatives,
+            representatives: vec![father.clone()],
+            guardian: None,
+        };
+
+        // Even when a legacy caller passed the child's city as party_sign_place,
+        // the resolved party_sign_place is None so the father's own city is used.
+        let resolved = super::resolve_contract_party_sign_place(
+            &contracting,
+            Some("St. Gallen"),
+            child.city.as_deref(),
+        );
+        assert_eq!(resolved, None);
+
+        // Explicit staff override to a different city is still honored.
+        let override_resolved = super::resolve_contract_party_sign_place(
+            &contracting,
+            Some("Zürich"),
+            child.city.as_deref(),
+        );
+        assert_eq!(override_resolved.as_deref(), Some("Zürich"));
+
+        // 1. Einzelauftrag prints Tashkent, den under father's signature.
+        let mut order_ctx = GeneratedSingleOrderContext {
+            has_flat_fee: false,
+            language: "de".to_string(),
+            auto_name: "Einzelauftrag".to_string(),
+            title_override: None,
+            patient_pid: "PT-SIGNER-1".to_string(),
+            party: child.clone(),
+            agency: legal_test_agency(),
+            order_number: "EA-2026-0099".to_string(),
+            contract_number: Some("RV-2026-0099".to_string()),
+            order_sequence: 1,
+            order_date: NaiveDate::from_ymd_opt(2026, 12, 7),
+            document_date: None,
+            contract_date: NaiveDate::from_ymd_opt(2026, 12, 1),
+            specialties: Some("Kardiologie".to_string()),
+            examination_purpose: None,
+            treatment_purpose: None,
+            order_components: None,
+            period_from: None,
+            period_to: None,
+            payer: None,
+            quote_number: Some("KV-2026-0099".to_string()),
+            line_items: Vec::new(),
+            total_net: None,
+            total_vat: None,
+            total_gross: None,
+            party_sign_place: resolved.clone(),
+            party_sign_date: None,
+            agency_sign_place: Some("Köln".to_string()),
+            agency_sign_date: None,
+            generated_at: Utc.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap(),
+            contracting: contracting.clone(),
+        };
+        let order_pdf = build_single_order_pdf(&order_ctx, "DOC-SIGNER-EA").unwrap();
+        let order_text = normalized_pdf_text(&order_pdf);
+        assert!(order_text.contains("Tashkent, den"), "{order_text}");
+        assert!(!order_text.contains("St. Gallen, den"), "{order_text}");
+
+        // Explicit override to Zürich is printed on Einzelauftrag.
+        order_ctx.party_sign_place = override_resolved.clone();
+        let override_pdf = build_single_order_pdf(&order_ctx, "DOC-SIGNER-EA-OVR").unwrap();
+        let override_text = normalized_pdf_text(&override_pdf);
+        assert!(override_text.contains("Zürich, den"), "{override_text}");
+        assert!(!override_text.contains("Tashkent, den"), "{override_text}");
+
+        // 2. Rahmenvertrag prints Tashkent, den under father's signature.
+        let framework_ctx = GeneratedFrameworkContractContext {
+            patient_pid: "PT-SIGNER-1".to_string(),
+            patient_name: child.name.clone(),
+            patient_title: None,
+            birth_date: child.birth_date,
+            patient_address: child.address_line(),
+            patient_email: None,
+            patient_phone: None,
+            patient_salutation: child.salutation.clone(),
+            language: "de".to_string(),
+            auto_name: "Rahmenvertrag".to_string(),
+            title_override: None,
+            introduction: None,
+            closing_note: None,
+            agency: legal_test_agency(),
+            party_sign_place: resolved,
+            party_sign_date: None,
+            agency_sign_place: Some("Köln".to_string()),
+            agency_sign_date: None,
+            effective_date: NaiveDate::from_ymd_opt(2026, 12, 7),
+            cost_threshold: None,
+            order_sequence: 1,
+            extra_release_recipients: None,
+            contract_number: "RV-2026-0099".to_string(),
+            contract_status: "active".to_string(),
+            valid_from: NaiveDate::from_ymd_opt(2026, 12, 7),
+            signed_at: None,
+            order_number: Some("EA-2026-0099".to_string()),
+            quote_number: None,
+            quote_valid_until: None,
+            quote_total_net: None,
+            quote_total_vat: None,
+            quote_total_gross: None,
+            quote_notes: None,
+            conditions: Vec::new(),
+            line_items: Vec::new(),
+            text_blocks: Vec::new(),
+            generated_at: Utc.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap(),
+            contracting: contracting.clone(),
+        };
+        let framework_pdf = build_framework_contract_pdf(&framework_ctx, "DOC-SIGNER-RV").unwrap();
+        let framework_text = normalized_pdf_text(&framework_pdf);
+        assert!(framework_text.contains("Tashkent, den"), "{framework_text}");
+        assert!(
+            !framework_text.contains("St. Gallen, den"),
+            "{framework_text}"
+        );
+
+        // 3. Two parents in different cities (Berlin & München) each get their own city.
+        let two_parents = super::ContractingDoc {
+            kind: super::PartyKind::LegalRepresentatives,
+            representatives: vec![
+                DocPartyBlock {
+                    name: "Erika Muster".to_string(),
+                    city: Some("Berlin".to_string()),
+                    ..DocPartyBlock::default()
+                },
+                DocPartyBlock {
+                    name: "Max Muster".to_string(),
+                    city: Some("München".to_string()),
+                    ..DocPartyBlock::default()
+                },
+            ],
+            guardian: None,
+        };
+        let two_parents_ctx = GeneratedSingleOrderContext {
+            party_sign_place: None,
+            contracting: two_parents,
+            ..order_ctx
+        };
+        let two_parents_pdf =
+            build_single_order_pdf(&two_parents_ctx, "DOC-SIGNER-TWO-PARENTS").unwrap();
+        let two_parents_text = normalized_pdf_text(&two_parents_pdf);
+        assert!(
+            two_parents_text.contains("Berlin, den"),
+            "{two_parents_text}"
+        );
+        assert!(
+            two_parents_text.contains("München, den"),
+            "{two_parents_text}"
+        );
+
+        // 4. Selbstauskunft for child in St. Gallen signed by parent in Tashkent prints Tashkent, den.
+        let disclosure = super::LeadSelfDisclosure {
+            first_name: "Tim".to_string(),
+            middle_name: None,
+            last_name: "Muster".to_string(),
+            date_of_birth: NaiveDate::from_ymd_opt(2014, 5, 10),
+            city: Some("St. Gallen".to_string()),
+            sign_place: Some("St. Gallen".to_string()),
+            minor: true,
+            custody: Some("sole_parent".to_string()),
+            acting_persons: vec![super::LeadDisclosurePerson {
+                role: "Elternteil",
+                name: "Rustam Muster".to_string(),
+                city: Some("Tashkent".to_string()),
+                ..Default::default()
+            }],
+            ..anna_lead_disclosure()
+        };
+        let disclosure_pdf = super::build_lead_self_disclosure_pdf(
+            &disclosure,
+            &legal_test_agency(),
+            None,
+            "DOC-SIGNER-SD",
+        )
+        .unwrap();
+        let disclosure_text = normalized_pdf_text(&disclosure_pdf.bytes);
+        assert!(
+            disclosure_text.contains("Tashkent, den"),
+            "{disclosure_text}"
+        );
+        assert!(
+            !disclosure_text.contains("St. Gallen, den"),
+            "{disclosure_text}"
+        );
+
+        // Explicit override on Selbstauskunft to Zürich is still honored.
+        let disclosure_override = super::LeadSelfDisclosure {
+            sign_place: Some("Zürich".to_string()),
+            ..disclosure
+        };
+        let disclosure_override_pdf = super::build_lead_self_disclosure_pdf(
+            &disclosure_override,
+            &legal_test_agency(),
+            None,
+            "DOC-SIGNER-SD-OVR",
+        )
+        .unwrap();
+        let disclosure_override_text = normalized_pdf_text(&disclosure_override_pdf.bytes);
+        assert!(
+            disclosure_override_text.contains("Zürich, den"),
+            "{disclosure_override_text}"
+        );
+    }
+
+    #[test]
+    fn address_supplement_renders_before_street_and_omits_when_empty() {
+        let block = DocPartyBlock {
+            name: "Tim Muster".to_string(),
+            address_supplement: Some("Institut auf dem Rosenberg".to_string()),
+            street: Some("Höhenweg 60".to_string()),
+            zip: Some("9000".to_string()),
+            city: Some("St. Gallen".to_string()),
+            country: Some("CH".to_string()),
+            ..DocPartyBlock::default()
+        };
+        assert_eq!(
+            block.address_lines(),
+            vec![
+                "Institut auf dem Rosenberg".to_string(),
+                "Höhenweg 60".to_string(),
+                "9000 St. Gallen".to_string(),
+                "Schweiz".to_string(),
+            ]
+        );
+        assert_eq!(
+            block.address_line().as_deref(),
+            Some("Institut auf dem Rosenberg | Höhenweg 60 | 9000 St. Gallen | Schweiz")
+        );
+        assert_eq!(
+            super::gwg_address_line(
+                Some("Institut auf dem Rosenberg"),
+                Some("Höhenweg 60"),
+                Some("9000"),
+                Some("St. Gallen"),
+                Some("CH"),
+            ),
+            "Institut auf dem Rosenberg, Höhenweg 60, 9000 St. Gallen, Schweiz"
+        );
+        assert_eq!(
+            super::gwg_address_line(
+                None,
+                Some("Höhenweg 60"),
+                Some("9000"),
+                Some("St. Gallen"),
+                Some("CH"),
+            ),
+            "Höhenweg 60, 9000 St. Gallen, Schweiz"
+        );
     }
 }

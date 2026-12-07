@@ -197,6 +197,7 @@ export interface LeadDetail extends Lead {
   whatsapp_consent: boolean | null;
   whatsapp_number: string | null;
 
+  address_supplement?: string | null;
   street_address: string | null;
   city: string | null;
   state: string | null;

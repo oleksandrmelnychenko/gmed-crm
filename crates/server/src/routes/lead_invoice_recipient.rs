@@ -160,6 +160,7 @@ pub(crate) struct Recipient {
     pub(crate) organisation_name: Option<String>,
     pub(crate) legal_form: Option<String>,
     pub(crate) contact_name: Option<String>,
+    pub(crate) address_supplement: Option<String>,
     pub(crate) street: Option<String>,
     pub(crate) zip: Option<String>,
     pub(crate) city: Option<String>,
@@ -194,6 +195,7 @@ impl Recipient {
             organisation_name: text("organisation_name"),
             legal_form: text("legal_form"),
             contact_name: text("contact_name"),
+            address_supplement: text("address_supplement"),
             street: text("street"),
             zip: text("zip"),
             city: text("city"),
@@ -252,6 +254,7 @@ impl Recipient {
             "organisation_name": self.organisation_name,
             "legal_form": self.legal_form,
             "contact_name": self.contact_name,
+            "address_supplement": self.address_supplement,
             "street": self.street,
             "zip": self.zip,
             "city": self.city,
@@ -503,6 +506,13 @@ pub(crate) fn apply(
                     200,
                 )?;
             }
+            "recipient_address_supplement" => {
+                next.address_supplement = clean_text(
+                    &text_value(value, "recipient_address_supplement")?,
+                    "recipient_address_supplement",
+                    200,
+                )?;
+            }
             "recipient_street" => {
                 next.street = clean_text(
                     &text_value(value, "recipient_street")?,
@@ -651,6 +661,7 @@ pub(crate) fn changed_keys(before: &Recipient, after: &Recipient) -> Vec<&'stati
         ("recipient_organisation_name", "organisation_name"),
         ("recipient_legal_form", "legal_form"),
         ("recipient_contact_name", "contact_name"),
+        ("recipient_address_supplement", "address_supplement"),
         ("recipient_street", "street"),
         ("recipient_zip", "zip"),
         ("recipient_city", "city"),
@@ -678,10 +689,10 @@ pub(crate) async fn store(
     sqlx::query(
         r#"INSERT INTO lead_invoice_recipients (
                lead_id, recipient, recipient_is_payer, recipient_type, first_name, last_name,
-               organisation_name, legal_form, contact_name, street, zip, city, country, email,
+               organisation_name, legal_form, contact_name, address_supplement, street, zip, city, country, email,
                phone, relationship_kind, relationship, payment_reason, updated_by, representative_contact_id,
                legacy_name, from_section_seven)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $23, $10, $11, $12, $13, $14, $15, $16,
                    $17, $18, $19, $20, $21, $22)
            ON CONFLICT (lead_id) DO UPDATE SET
                recipient = EXCLUDED.recipient,
@@ -692,6 +703,7 @@ pub(crate) async fn store(
                organisation_name = EXCLUDED.organisation_name,
                legal_form = EXCLUDED.legal_form,
                contact_name = EXCLUDED.contact_name,
+               address_supplement = EXCLUDED.address_supplement,
                street = EXCLUDED.street,
                zip = EXCLUDED.zip,
                city = EXCLUDED.city,
@@ -729,6 +741,7 @@ pub(crate) async fn store(
     .bind(recipient.representative_contact_id)
     .bind(&recipient.legacy_name)
     .bind(recipient.from_section_seven)
+    .bind(&recipient.address_supplement)
     .execute(conn)
     .await
     .map(|_| ())
@@ -742,6 +755,7 @@ pub(crate) async fn store(
 pub(crate) struct SectionSeven {
     pub(crate) invoice_to: Option<String>,
     pub(crate) invoice_name: Option<String>,
+    pub(crate) invoice_address_supplement: Option<String>,
     pub(crate) invoice_street: Option<String>,
     pub(crate) invoice_zip: Option<String>,
     pub(crate) invoice_city: Option<String>,
@@ -755,6 +769,7 @@ impl SectionSeven {
         Self {
             invoice_to: declaration.invoice_to.clone(),
             invoice_name: declaration.invoice_name.clone(),
+            invoice_address_supplement: declaration.invoice_address_supplement.clone(),
             invoice_street: declaration.invoice_street.clone(),
             invoice_zip: declaration.invoice_zip.clone(),
             invoice_city: declaration.invoice_city.clone(),
@@ -768,6 +783,7 @@ impl SectionSeven {
             (Some(RECIPIENT_SELF), _) if recipient.representative_contact_id.is_some() => Self {
                 invoice_to: Some(INVOICE_TO_OTHER.into()),
                 invoice_name: recipient.name(),
+                invoice_address_supplement: recipient.address_supplement.clone(),
                 invoice_street: recipient.street.clone(),
                 invoice_zip: recipient.zip.clone(),
                 invoice_city: recipient.city.clone(),
@@ -793,6 +809,7 @@ impl SectionSeven {
             (Some(RECIPIENT_THIRD_PARTY), Some(false)) => Self {
                 invoice_to: Some(INVOICE_TO_OTHER.into()),
                 invoice_name: recipient.name(),
+                invoice_address_supplement: recipient.address_supplement.clone(),
                 invoice_street: recipient.street.clone(),
                 invoice_zip: recipient.zip.clone(),
                 invoice_city: recipient.city.clone(),
@@ -807,6 +824,7 @@ impl SectionSeven {
     pub(crate) fn write_to(self, declaration: &mut Declaration) {
         declaration.invoice_to = self.invoice_to;
         declaration.invoice_name = self.invoice_name;
+        declaration.invoice_address_supplement = self.invoice_address_supplement;
         declaration.invoice_street = self.invoice_street;
         declaration.invoice_zip = self.invoice_zip;
         declaration.invoice_city = self.invoice_city;
@@ -819,6 +837,10 @@ impl SectionSeven {
         [
             ("invoice_to", self.invoice_to != other.invoice_to),
             ("invoice_name", self.invoice_name != other.invoice_name),
+            (
+                "invoice_address_supplement",
+                self.invoice_address_supplement != other.invoice_address_supplement,
+            ),
             (
                 "invoice_street",
                 self.invoice_street != other.invoice_street,
@@ -971,6 +993,7 @@ pub(crate) fn following_payer(
                 .filter(|_| organisation);
             next.first_name = declaration.first_name.clone().filter(|_| !organisation);
             next.last_name = declaration.last_name.clone().filter(|_| !organisation);
+            next.address_supplement = declaration.address_supplement.clone();
             next.street = declaration.street.clone();
             next.zip = declaration.zip.clone();
             next.city = declaration.city.clone();
@@ -1132,6 +1155,7 @@ pub(crate) fn resolve_parent(
     recipient.recipient_type = Some(RECIPIENT_TYPE_PERSON.into());
     recipient.first_name = Some(person.first_name.clone());
     recipient.last_name = Some(person.last_name.clone());
+    recipient.address_supplement = person.extras.address_supplement.clone();
     recipient.street = person.extras.street.clone();
     recipient.zip = person.extras.zip.clone();
     recipient.city = person.extras.city.clone();
@@ -1377,6 +1401,7 @@ pub(crate) fn payer_input_for_recipient(
             let organisation = recipient.recipient_type.as_deref()? == RECIPIENT_TYPE_ORGANISATION;
             let mut input = json!({
                 "payer_kind": lead_payer::PAYER_KIND_THIRD_PARTY,
+                "address_supplement": filled(&recipient.address_supplement),
                 "street": filled(&recipient.street),
                 "zip": filled(&recipient.zip),
                 "city": filled(&recipient.city),
@@ -1914,6 +1939,7 @@ mod tests {
             SectionSeven {
                 invoice_to: Some("other".into()),
                 invoice_name: Some("Mia Muster".into()),
+                invoice_address_supplement: None,
                 invoice_street: Some("Nebenweg 2".into()),
                 invoice_zip: Some("10115".into()),
                 invoice_city: Some("Berlin".into()),

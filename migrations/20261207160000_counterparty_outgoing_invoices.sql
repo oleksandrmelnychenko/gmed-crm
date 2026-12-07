@@ -120,10 +120,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_request_id
     ON invoices(request_id)
     WHERE request_id IS NOT NULL;
 
--- Replace the 9-argument function with a 16-argument function whose trailing
--- arguments default to NULL so existing 9-argument callers remain unambiguous
--- and backward-compatible.
+-- Replace the 9- and 10-argument functions with a 17-argument function whose
+-- trailing arguments default to NULL so existing 9- and 10-argument callers
+-- remain unambiguous and backward-compatible.
 DROP FUNCTION IF EXISTS invoice_recipient_resolve(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS invoice_recipient_resolve(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION invoice_recipient_resolve(
     p_patient_id UUID,
@@ -135,6 +136,7 @@ CREATE OR REPLACE FUNCTION invoice_recipient_resolve(
     p_zip TEXT,
     p_city TEXT,
     p_country TEXT,
+    p_address_supplement TEXT DEFAULT NULL,
     p_recipient_provider_id UUID DEFAULT NULL,
     p_recipient_provider_doctor_id UUID DEFAULT NULL,
     p_recipient_entity_type TEXT DEFAULT NULL,
@@ -150,6 +152,7 @@ AS $$
 DECLARE
     contact_name TEXT := NULLIF(btrim(p_contact_name), '');
     contact_email TEXT := NULLIF(btrim(p_contact_email), '');
+    explicit_address_supplement TEXT := NULLIF(btrim(p_address_supplement), '');
     explicit_street TEXT := NULLIF(btrim(p_street), '');
     explicit_zip TEXT := NULLIF(btrim(p_zip), '');
     explicit_city TEXT := NULLIF(btrim(p_city), '');
@@ -160,6 +163,7 @@ DECLARE
     entity_type TEXT := NULLIF(btrim(p_recipient_entity_type), '');
     patient_name TEXT;
     patient_email TEXT;
+    patient_address_supplement TEXT;
     patient_street TEXT;
     patient_zip TEXT;
     patient_city TEXT;
@@ -167,6 +171,7 @@ DECLARE
     patient_residence TEXT;
     provider_name TEXT;
     provider_email TEXT;
+    provider_address_supplement TEXT;
     provider_street TEXT;
     provider_zip TEXT;
     provider_city TEXT;
@@ -176,10 +181,12 @@ DECLARE
     doctor_name TEXT;
     doctor_title TEXT;
     doctor_email TEXT;
+    doctor_address_supplement TEXT;
     relation_found BOOLEAN := false;
     relation_name TEXT;
     relation_patient_id UUID;
     relation_email TEXT;
+    relation_address_supplement TEXT;
     relation_street TEXT;
     relation_zip TEXT;
     relation_city TEXT;
@@ -188,6 +195,7 @@ DECLARE
     person_found BOOLEAN := false;
     person_name TEXT;
     person_email TEXT;
+    person_address_supplement TEXT;
     person_street TEXT;
     person_zip TEXT;
     person_city TEXT;
@@ -195,6 +203,7 @@ DECLARE
     person_residence TEXT;
     recipient_kind TEXT;
     result_name TEXT;
+    result_address_supplement TEXT;
     result_street TEXT;
     result_zip TEXT;
     result_city TEXT;
@@ -212,11 +221,12 @@ BEGIN
     IF p_patient_id IS NOT NULL THEN
         SELECT gmed_person_display_name(title, first_name, last_name),
                NULLIF(btrim(email), ''),
+               NULLIF(btrim(address_supplement), ''),
                NULLIF(btrim(address_street), ''), NULLIF(btrim(address_zip), ''),
                NULLIF(btrim(address_city), ''), NULLIF(btrim(address_country), ''),
                NULLIF(btrim(residence_country), '')
-          INTO patient_name, patient_email, patient_street, patient_zip, patient_city,
-               patient_country, patient_residence
+          INTO patient_name, patient_email, patient_address_supplement, patient_street,
+               patient_zip, patient_city, patient_country, patient_residence
           FROM patients
          WHERE id = p_patient_id;
     END IF;
@@ -225,20 +235,23 @@ BEGIN
     IF p_recipient_provider_id IS NOT NULL THEN
         SELECT COALESCE(NULLIF(btrim(legal_name), ''), NULLIF(btrim(name), '')),
                NULLIF(btrim(email), ''),
+               NULLIF(btrim(address_supplement), ''),
                NULLIF(btrim(address_street), ''), NULLIF(btrim(address_zip), ''),
                NULLIF(btrim(address_city), ''), NULLIF(btrim(address_country), ''),
                NULLIF(btrim(tax_id), '')
-          INTO provider_name, provider_email, provider_street, provider_zip,
-               provider_city, provider_country, provider_tax_id
+          INTO provider_name, provider_email, provider_address_supplement, provider_street,
+               provider_zip, provider_city, provider_country, provider_tax_id
           FROM providers
          WHERE id = p_recipient_provider_id;
 
-        IF COALESCE(explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+        IF COALESCE(explicit_address_supplement, explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+            result_address_supplement := explicit_address_supplement;
             result_street := explicit_street;
             result_zip := explicit_zip;
             result_city := explicit_city;
             result_country := explicit_country;
         ELSE
+            result_address_supplement := provider_address_supplement;
             result_street := provider_street;
             result_zip := provider_zip;
             result_city := provider_city;
@@ -258,6 +271,7 @@ BEGIN
             'kind', 'provider',
             'is_payer', is_third_party,
             'name', COALESCE(contact_name, provider_name, ''),
+            'address_supplement', result_address_supplement,
             'street', result_street,
             'zip', result_zip,
             'city', result_city,
@@ -283,11 +297,14 @@ BEGIN
                COALESCE(NULLIF(btrim(pd.display_name), ''), NULLIF(btrim(pd.name), '')),
                NULLIF(btrim(pd.title), ''),
                NULLIF(btrim(pd.email), ''),
+               NULLIF(btrim(pd.address_supplement), ''),
                NULLIF(btrim(pr.email), ''),
+               NULLIF(btrim(pr.address_supplement), ''),
                NULLIF(btrim(pr.address_street), ''), NULLIF(btrim(pr.address_zip), ''),
                NULLIF(btrim(pr.address_city), ''), NULLIF(btrim(pr.address_country), '')
-          INTO doctor_provider_id, doctor_name, doctor_title, doctor_email,
-               provider_email, provider_street, provider_zip, provider_city, provider_country
+          INTO doctor_provider_id, doctor_name, doctor_title, doctor_email, doctor_address_supplement,
+               provider_email, provider_address_supplement, provider_street, provider_zip,
+               provider_city, provider_country
           FROM provider_doctors pd
           LEFT JOIN providers pr ON pr.id = pd.provider_id
          WHERE pd.id = p_recipient_provider_doctor_id;
@@ -297,12 +314,14 @@ BEGIN
             doctor_name := doctor_title || ' ' || doctor_name;
         END IF;
 
-        IF COALESCE(explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+        IF COALESCE(explicit_address_supplement, explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+            result_address_supplement := explicit_address_supplement;
             result_street := explicit_street;
             result_zip := explicit_zip;
             result_city := explicit_city;
             result_country := explicit_country;
         ELSE
+            result_address_supplement := COALESCE(doctor_address_supplement, provider_address_supplement);
             result_street := provider_street;
             result_zip := provider_zip;
             result_city := provider_city;
@@ -314,6 +333,7 @@ BEGIN
             'kind', 'provider_doctor',
             'is_payer', is_third_party,
             'name', COALESCE(contact_name, doctor_name, ''),
+            'address_supplement', result_address_supplement,
             'street', result_street,
             'zip', result_zip,
             'city', result_city,
@@ -343,6 +363,7 @@ BEGIN
             'kind', 'patient',
             'is_payer', false,
             'name', COALESCE(patient_name, ''),
+            'address_supplement', patient_address_supplement,
             'street', patient_street,
             'zip', patient_zip,
             'city', patient_city,
@@ -367,10 +388,11 @@ BEGIN
     IF p_payer_relation_id IS NOT NULL THEN
         SELECT NULLIF(btrim(related_name), ''), related_patient_id,
                NULLIF(btrim(email), ''),
+               NULLIF(btrim(address_supplement), ''),
                NULLIF(btrim(address_street), ''), NULLIF(btrim(address_zip), ''),
                NULLIF(btrim(address_city), ''), NULLIF(btrim(address_country), '')
-          INTO relation_name, relation_patient_id, relation_email, relation_street,
-               relation_zip, relation_city, relation_country
+          INTO relation_name, relation_patient_id, relation_email, relation_address_supplement,
+               relation_street, relation_zip, relation_city, relation_country
           FROM patient_relations
          WHERE id = p_payer_relation_id;
         relation_found := FOUND;
@@ -392,27 +414,31 @@ BEGIN
     IF person_id IS NOT NULL THEN
         SELECT gmed_person_display_name(title, first_name, last_name),
                NULLIF(btrim(email), ''),
+               NULLIF(btrim(address_supplement), ''),
                NULLIF(btrim(address_street), ''), NULLIF(btrim(address_zip), ''),
                NULLIF(btrim(address_city), ''), NULLIF(btrim(address_country), ''),
                NULLIF(btrim(residence_country), '')
-          INTO person_name, person_email, person_street, person_zip, person_city,
-               person_country, person_residence
+          INTO person_name, person_email, person_address_supplement, person_street,
+               person_zip, person_city, person_country, person_residence
           FROM patients
          WHERE id = person_id;
         person_found := FOUND;
     END IF;
 
-    IF COALESCE(explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+    IF COALESCE(explicit_address_supplement, explicit_street, explicit_zip, explicit_city, explicit_country) IS NOT NULL THEN
+        result_address_supplement := explicit_address_supplement;
         result_street := explicit_street;
         result_zip := explicit_zip;
         result_city := explicit_city;
         result_country := explicit_country;
-    ELSIF COALESCE(relation_street, relation_zip, relation_city, relation_country) IS NOT NULL THEN
+    ELSIF COALESCE(relation_address_supplement, relation_street, relation_zip, relation_city, relation_country) IS NOT NULL THEN
+        result_address_supplement := relation_address_supplement;
         result_street := relation_street;
         result_zip := relation_zip;
         result_city := relation_city;
         result_country := relation_country;
     ELSIF person_found THEN
+        result_address_supplement := person_address_supplement;
         result_street := person_street;
         result_zip := person_zip;
         result_city := person_city;
@@ -428,6 +454,7 @@ BEGIN
         'kind', recipient_kind,
         'is_payer', is_third_party,
         'name', result_name,
+        'address_supplement', result_address_supplement,
         'street', result_street,
         'zip', result_zip,
         'city', result_city,
@@ -492,6 +519,7 @@ BEGIN
            OR NEW.recipient_entity_id IS DISTINCT FROM OLD.recipient_entity_id
            OR NEW.payer_contact_name IS DISTINCT FROM OLD.payer_contact_name
            OR NEW.payer_contact_email IS DISTINCT FROM OLD.payer_contact_email
+           OR NEW.payer_address_supplement IS DISTINCT FROM OLD.payer_address_supplement
            OR NEW.payer_address_street IS DISTINCT FROM OLD.payer_address_street
            OR NEW.payer_address_zip IS DISTINCT FROM OLD.payer_address_zip
            OR NEW.payer_address_city IS DISTINCT FROM OLD.payer_address_city
@@ -516,6 +544,7 @@ BEGIN
             NEW.payer_contact_name, NEW.payer_contact_email,
             NEW.payer_address_street, NEW.payer_address_zip,
             NEW.payer_address_city, NEW.payer_address_country,
+            NEW.payer_address_supplement,
             NEW.recipient_provider_id, NEW.recipient_provider_doctor_id,
             NEW.recipient_entity_type, NEW.recipient_entity_id,
             NEW.payer_vat_id, NEW.payer_tax_number, NEW.payer_buyer_reference

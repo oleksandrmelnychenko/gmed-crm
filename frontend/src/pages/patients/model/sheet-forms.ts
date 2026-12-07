@@ -20,6 +20,7 @@ export type RelationFormState = {
   notes: string;
   /** Where invoices to this relative go (Rechnungsanschrift). */
   email: string;
+  addressSupplement: string;
   addressStreet: string;
   addressZip: string;
   addressCity: string;
@@ -72,6 +73,7 @@ export type PatientEditFormState = {
   residenceCountry: string;
   languages: string;
   functionalLabels: string;
+  addressSupplement: string;
   addressStreet: string;
   addressCity: string;
   addressZip: string;
@@ -102,6 +104,7 @@ export function blankRelationForm(): RelationFormState {
     phone: "",
     notes: "",
     email: "",
+    addressSupplement: "",
     addressStreet: "",
     addressZip: "",
     addressCity: "",
@@ -160,6 +163,7 @@ export function relationToForm(relation: RelationItem): RelationFormState {
     phone: relation.phone ?? "",
     notes: relation.notes ?? "",
     email: relation.email ?? "",
+    addressSupplement: relation.address_supplement ?? "",
     addressStreet: relation.address_street ?? "",
     addressZip: relation.address_zip ?? "",
     addressCity: relation.address_city ?? "",
@@ -194,6 +198,7 @@ export function relationFormToPayload(
     phone: optional(form.phone),
     notes: optional(form.notes),
     email: form.email.trim(),
+    address_supplement: form.addressSupplement.trim(),
     address_street: form.addressStreet.trim(),
     address_zip: form.addressZip.trim(),
     address_city: form.addressCity.trim(),
@@ -343,6 +348,7 @@ export function patientToEditForm(detail: PatientDetail): PatientEditFormState {
     residenceCountry: detail.residence_country ?? "",
     languages: detail.languages?.join(", ") ?? "",
     functionalLabels: detail.functional_labels?.join(", ") ?? "",
+    addressSupplement: detail.address_supplement ?? "",
     addressStreet: detail.address_street ?? "",
     addressCity: detail.address_city ?? "",
     addressZip: detail.address_zip ?? "",

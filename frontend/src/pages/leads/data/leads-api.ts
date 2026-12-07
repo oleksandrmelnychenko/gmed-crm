@@ -83,6 +83,7 @@ export type LeadGuardianCandidate = {
    * 3166-1 alpha-2 codes; null / empty when unknown or hidden. Absent on an
    * older server.
    */
+  address_supplement?: string | null;
   street?: string | null;
   zip?: string | null;
   city?: string | null;

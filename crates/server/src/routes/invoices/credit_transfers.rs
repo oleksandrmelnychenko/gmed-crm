@@ -191,7 +191,7 @@ fn recipient_value(alias: &str) -> String {
             {alias}.patient_id, {alias}.payer_patient_id, {alias}.payer_patient_relation_id,
             {alias}.payer_contact_name, {alias}.payer_contact_email,
             {alias}.payer_address_street, {alias}.payer_address_zip, {alias}.payer_address_city,
-            {alias}.payer_address_country,
+            {alias}.payer_address_country, {alias}.payer_address_supplement,
             {alias}.recipient_provider_id, {alias}.recipient_provider_doctor_id,
             {alias}.recipient_entity_type, {alias}.recipient_entity_id,
             {alias}.payer_vat_id, {alias}.payer_tax_number, {alias}.payer_buyer_reference))"

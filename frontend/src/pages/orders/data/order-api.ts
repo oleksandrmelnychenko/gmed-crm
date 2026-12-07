@@ -588,6 +588,7 @@ export type OrderGroupHead = {
   payer_patient_id: string | null;
   payer_patient_name: string | null;
   payer_patient_pid: string | null;
+  payer_address_supplement?: string | null;
   payer_address_street: string | null;
   payer_address_zip: string | null;
   payer_address_city: string | null;
@@ -655,6 +656,7 @@ export function normalizeOrderGroup(value: unknown): OrderGroup {
       payer_patient_id: nullableStringValue(head.payer_patient_id),
       payer_patient_name: nullableStringValue(head.payer_patient_name),
       payer_patient_pid: nullableStringValue(head.payer_patient_pid),
+      payer_address_supplement: nullableStringValue(head.payer_address_supplement),
       payer_address_street: nullableStringValue(head.payer_address_street),
       payer_address_zip: nullableStringValue(head.payer_address_zip),
       payer_address_city: nullableStringValue(head.payer_address_city),

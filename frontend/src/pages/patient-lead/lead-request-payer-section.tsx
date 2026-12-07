@@ -790,6 +790,16 @@ export function PayerSection({
                   onChange={(event) => set("city", event.target.value)}
                 />
               </LabeledField>
+              <LabeledField {...field("payer_address_supplement")}>
+                <Input
+                  {...fieldProps("payer_address_supplement")}
+                  className={inputClass}
+                  autoComplete="off"
+                  maxLength={200}
+                  value={draft.address_supplement}
+                  onChange={(event) => set("address_supplement", event.target.value)}
+                />
+              </LabeledField>
               <LabeledField {...field("payer_street")}>
                 <Input
                   {...fieldProps("payer_street")}

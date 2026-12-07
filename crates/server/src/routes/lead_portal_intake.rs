@@ -1045,20 +1045,21 @@ pub(crate) async fn after_send_refusal(
 // ----------------------------------------------------------------------------
 
 const PERSONAL_DATA_COLUMNS: &str = "l.first_name, l.middle_name, l.last_name, l.date_of_birth, \
-     l.legal_sex, l.citizenships, l.street_address, l.zip_code, l.city, l.country, l.phone, \
+     l.legal_sex, l.citizenships, l.address_supplement, l.street_address, l.zip_code, l.city, l.country, l.phone, \
      l.primary_language, l.has_insurance, l.insurance_type, l.insurance_provider, \
      l.insurance_number, l.insurance_covers_germany";
 
 /// Fields the patient may edit (API keys = column names). The e-mail is the
 /// login and stays with staff. The insurance block is the one of wizard step 1
 /// (owner request 2026-10-05).
-const EDITABLE_FIELDS: [&str; 17] = [
+const EDITABLE_FIELDS: [&str; 18] = [
     "first_name",
     "middle_name",
     "last_name",
     "date_of_birth",
     "legal_sex",
     "citizenships",
+    "address_supplement",
     "street_address",
     "zip_code",
     "city",
@@ -1144,6 +1145,7 @@ pub(crate) struct PersonalData {
     date_of_birth: Option<NaiveDate>,
     legal_sex: Option<String>,
     citizenships: Vec<String>,
+    address_supplement: Option<String>,
     street_address: Option<String>,
     zip_code: Option<String>,
     city: Option<String>,
@@ -1203,6 +1205,7 @@ impl PersonalData {
             citizenships: row
                 .try_get::<Vec<String>, _>("citizenships")
                 .unwrap_or_default(),
+            address_supplement: text("address_supplement"),
             street_address: text("street_address"),
             zip_code: text("zip_code"),
             city: text("city"),
@@ -1231,6 +1234,7 @@ impl PersonalData {
                 .map(|value| value.format("%Y-%m-%d").to_string()),
             "legal_sex" => self.legal_sex.clone(),
             "citizenships" => Some(self.citizenships.join(",")),
+            "address_supplement" => self.address_supplement.clone(),
             "street_address" => self.street_address.clone(),
             "zip_code" => self.zip_code.clone(),
             "city" => self.city.clone(),
@@ -1293,6 +1297,7 @@ impl PersonalData {
             "date_of_birth": self.date_of_birth.map(|value| value.format("%Y-%m-%d").to_string()),
             "legal_sex": self.legal_sex,
             "citizenships": self.citizenships,
+            "address_supplement": self.address_supplement,
             "street_address": self.street_address,
             "zip_code": self.zip_code,
             "city": self.city,
@@ -1320,6 +1325,7 @@ pub(crate) struct PersonalDataPatch {
     date_of_birth: Option<String>,
     legal_sex: Option<String>,
     citizenships: Option<Vec<String>>,
+    address_supplement: Option<String>,
     street_address: Option<String>,
     zip_code: Option<String>,
     city: Option<String>,
@@ -1494,6 +1500,9 @@ pub(crate) fn apply_personal_data_patch(
             return Err(field_error("citizenships", "At most five citizenships"));
         }
         next.citizenships = codes;
+    }
+    if let Some(value) = &patch.address_supplement {
+        next.address_supplement = clean_text(value, "address_supplement", 200)?;
     }
     if let Some(value) = &patch.street_address {
         next.street_address = clean_text(value, "street_address", 200)?;
@@ -2670,9 +2679,10 @@ pub(crate) fn with_invoice_recipient(
     paying_parent: bool,
     payment_background_given: bool,
 ) -> Vec<String> {
-    const SECTION_SEVEN: [&str; 6] = [
+    const SECTION_SEVEN: [&str; 7] = [
         "invoice_to",
         "invoice_name",
+        "invoice_address_supplement",
         "invoice_street",
         "invoice_zip",
         "invoice_city",
@@ -3190,6 +3200,7 @@ fn payer_template_from_contact(
         "email": text("email"),
         "phone": text("phone"),
         "citizenships": row.map(|row| row.citizenships.clone()).unwrap_or_default(),
+        "address_supplement": row.and_then(|row| row.address_supplement.clone()),
         "street": row.and_then(|row| row.street.clone()),
         "zip": row.and_then(|row| row.zip.clone()),
         "city": row.and_then(|row| row.city.clone()),
@@ -4017,6 +4028,7 @@ async fn update_my_personal_data(
                date_of_birth = $5,
                legal_sex = $6,
                citizenships = $7,
+               address_supplement = $21,
                street_address = $8,
                zip_code = $9,
                city = $10,
@@ -4058,6 +4070,7 @@ async fn update_my_personal_data(
     .bind(&next.insurance_provider)
     .bind(&next.insurance_number)
     .bind(&next.insurance_covers_germany)
+    .bind(&next.address_supplement)
     .execute(&mut *tx)
     .await
     {

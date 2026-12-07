@@ -164,6 +164,7 @@ pub struct PayerRecord {
     pub contact_phone: Option<String>,
     pub contact_relationship: Option<String>,
     pub notes: Option<String>,
+    pub address_supplement: Option<String>,
     pub address_street: Option<String>,
     pub address_zip: Option<String>,
     pub address_city: Option<String>,
@@ -188,6 +189,7 @@ pub(crate) fn payer_columns(alias: &str, prefix: &str) -> String {
         "payer_contact_phone",
         "payer_contact_relationship",
         "payer_notes",
+        "payer_address_supplement",
         "payer_address_street",
         "payer_address_zip",
         "payer_address_city",
@@ -210,7 +212,8 @@ impl PayerRecord {
     }
 
     fn has_own_address(&self) -> bool {
-        self.address_street.is_some()
+        self.address_supplement.is_some()
+            || self.address_street.is_some()
             || self.address_zip.is_some()
             || self.address_city.is_some()
             || self.address_country.is_some()
@@ -237,6 +240,7 @@ impl PayerRecord {
             contact_phone: text("payer_contact_phone"),
             contact_relationship: text("payer_contact_relationship"),
             notes: text("payer_notes"),
+            address_supplement: text("payer_address_supplement"),
             address_street: text("payer_address_street"),
             address_zip: text("payer_address_zip"),
             address_city: text("payer_address_city"),
@@ -259,6 +263,7 @@ impl PayerRecord {
             "payer_contact_email": self.contact_email,
             "payer_contact_phone": self.contact_phone,
             "payer_contact_relationship": self.contact_relationship,
+            "payer_address_supplement": self.address_supplement,
             "payer_address_street": self.address_street,
             "payer_address_zip": self.address_zip,
             "payer_address_city": self.address_city,
@@ -324,6 +329,7 @@ pub(crate) struct PayerInput {
     pub payer_contact_phone: Option<String>,
     pub payer_contact_relationship: Option<String>,
     pub payer_notes: Option<String>,
+    pub payer_address_supplement: Option<String>,
     pub payer_address_street: Option<String>,
     pub payer_address_zip: Option<String>,
     pub payer_address_city: Option<String>,
@@ -407,6 +413,7 @@ pub(crate) fn payer_from_input(
         contact_phone: text(&input.payer_contact_phone),
         contact_relationship: text(&input.payer_contact_relationship),
         notes: text(&input.payer_notes),
+        address_supplement: text(&input.payer_address_supplement),
         address_street: text(&input.payer_address_street),
         address_zip: text(&input.payer_address_zip),
         address_city: text(&input.payer_address_city),
@@ -436,6 +443,7 @@ pub(crate) fn payer_from_input(
         &record.contact_name,
         &record.contact_relationship,
         &record.contact_phone,
+        &record.address_supplement,
         &record.address_street,
         &record.address_zip,
         &record.address_city,
@@ -512,7 +520,7 @@ pub(crate) async fn adapt_payer_to_patient(
     if let Some(relation_id) = record.payer_patient_relation_id {
         let relation = sqlx::query(
             r#"SELECT patient_id, related_patient_id, related_name, relation_type, email, phone,
-                      address_street, address_zip, address_city, address_country,
+                      address_supplement, address_street, address_zip, address_city, address_country,
                       is_organisation
                FROM patient_relations WHERE id = $1"#,
         )
@@ -531,6 +539,7 @@ pub(crate) async fn adapt_payer_to_patient(
                     )
                 };
                 if !record.has_own_address() {
+                    record.address_supplement = text("address_supplement");
                     record.address_street = text("address_street");
                     record.address_zip = text("address_zip");
                     record.address_city = text("address_city");
@@ -860,6 +869,7 @@ fn invoice_address_record(declaration: &lead_payer::Declaration) -> Option<Payer
     Some(PayerRecord {
         contact_name: Some(name.to_string()),
         contact_email: declaration.invoice_email.clone(),
+        address_supplement: declaration.invoice_address_supplement.clone(),
         address_street: declaration.invoice_street.clone(),
         address_zip: declaration.invoice_zip.clone(),
         address_city: declaration.invoice_city.clone(),
@@ -1024,7 +1034,8 @@ pub(crate) async fn store_invoice_payer(
                payer_role = $13,
                payer_updated_by = COALESCE($14, payer_updated_by),
                payer_updated_at = CASE WHEN $14::uuid IS NULL THEN payer_updated_at ELSE now() END,
-               payer_contact_is_organisation = $15
+               payer_contact_is_organisation = $15,
+               payer_address_supplement = $16
            WHERE id = $1"#,
     )
     .bind(invoice_id)
@@ -1042,6 +1053,7 @@ pub(crate) async fn store_invoice_payer(
     .bind(&record.payer_role)
     .bind(actor_id)
     .bind(record.contact_is_organisation)
+    .bind(&record.address_supplement)
     .execute(&mut *conn)
     .await?
     .rows_affected();
@@ -2147,6 +2159,7 @@ async fn update_counterparty_invoice_recipient(
     let contact_email = normalize_optional(body.payer_contact_email.as_deref());
     let contact_phone = normalize_optional(body.payer_contact_phone.as_deref());
     let notes = normalize_optional(body.payer_notes.as_deref());
+    let address_supplement = normalize_optional(body.payer_address_supplement.as_deref());
     let address_street = normalize_optional(body.payer_address_street.as_deref());
     let address_zip = normalize_optional(body.payer_address_zip.as_deref());
     let address_city = normalize_optional(body.payer_address_city.as_deref());
@@ -2291,6 +2304,7 @@ async fn update_counterparty_invoice_recipient(
                payer_contact_email = $8,
                payer_contact_phone = $9,
                payer_notes = $10,
+               payer_address_supplement = $20,
                payer_address_street = $11,
                payer_address_zip = $12,
                payer_address_city = $13,
@@ -2323,6 +2337,7 @@ async fn update_counterparty_invoice_recipient(
     .bind(&payer_tax_number)
     .bind(&payer_buyer_reference)
     .bind(auth.user_id)
+    .bind(&address_supplement)
     .execute(&mut *transaction)
     .await
     {

@@ -1473,6 +1473,7 @@ function providerPeopleDoctorToForm(row: ProviderPeopleRow): DoctorFormState {
     roleLabel: roleCode === "other" ? row.role_label ?? row.role_code ?? "" : row.role_label ?? "",
     subrole: row.subrole ?? "",
     website: row.website ?? "",
+    addressSupplement: row.address_supplement ?? "",
     schwerpunkt: row.schwerpunkt ?? "",
     gender: row.gender,
     openingHours: row.opening_hours ?? "",
@@ -5044,11 +5045,12 @@ function patientProfileHref(patientId: string) {
 }
 
 function linkedPatientAddress(
-  patient: Pick<LinkedPatient, "address_street" | "address_city" | "address_zip" | "address_country">,
+  patient: Pick<LinkedPatient, "address_supplement" | "address_street" | "address_city" | "address_zip" | "address_country">,
   lang: "de" | "ru",
 ) {
   const cityLine = [patient.address_zip, patient.address_city].filter(Boolean).join(" ");
   return [
+    patient.address_supplement,
     patient.address_street,
     cityLine,
     countryNameForDisplay(patient.address_country, lang),
@@ -6691,7 +6693,7 @@ function providerFullAddressLine(detail: ProviderDetail, lang: "de" | "ru") {
   const cityLine = [detail.address_zip, detail.address_city]
     .filter(Boolean)
     .join(" ");
-  return [detail.address_street, cityLine, countryNameForDisplay(detail.address_country, lang)]
+  return [detail.address_supplement, detail.address_street, cityLine, countryNameForDisplay(detail.address_country, lang)]
     .filter(Boolean)
     .join(", ");
 }
@@ -8863,6 +8865,16 @@ function ProviderAddressFields({
 
   return (
     <>
+      <Field label={t.providers_address_supplement}>
+        <Input
+          value={form.addressSupplement}
+          onChange={(event) => onChange("addressSupplement", event.target.value)}
+          placeholder={t.providers_address_supplement_placeholder}
+          className={shellInputClassName}
+          disabled={disabled}
+        />
+      </Field>
+
       <Field label={t.providers_street}>
         <Input
           value={form.addressStreet}
@@ -9411,6 +9423,14 @@ function DoctorProfileFields({
             onChange={(event) => onChange("schwerpunkt", event.target.value)}
             className={shellInputClassName}
             placeholder={l("providers_doctor_schwerpunkt_placeholder")}
+          />
+        </Field>
+        <Field label={t.providers_address_supplement}>
+          <Input
+            value={form.addressSupplement}
+            onChange={(event) => onChange("addressSupplement", event.target.value)}
+            className={shellInputClassName}
+            placeholder={t.providers_address_supplement_placeholder}
           />
         </Field>
         <Field label={t.patients_insurance_type}>

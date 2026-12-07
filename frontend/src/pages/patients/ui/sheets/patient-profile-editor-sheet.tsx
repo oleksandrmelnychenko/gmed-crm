@@ -743,6 +743,14 @@ function PatientProfileEditorFormSections({
                 </div>
               </FormSection>
               <FormSection icon={MapPin} title={dictionary.patient_profile_editor_address}>
+                <FormField label={dictionary.patient_profile_editor_address_supplement}>
+                  <Input
+                    value={form.addressSupplement}
+                    onChange={(event) => updateField("addressSupplement", event.target.value)}
+                    placeholder={lang === "de" ? "z. B. Internat, Klinik & Abteilung, c/o" : "напр. название школы, клиника и отделение, c/o"}
+                    className={formInputClassName}
+                  />
+                </FormField>
                 <FormField label={dictionary.patient_profile_editor_street}>
                   <Input
                     value={form.addressStreet}
@@ -1502,6 +1510,7 @@ function PatientProfileEditorSheetContent({
           // The same picker and normalisation as "New patient".
           languages: parseLanguages(form.languages),
           functional_labels: parseFunctionalLabels(form.functionalLabels),
+          address_supplement: form.addressSupplement,
           address_street: form.addressStreet,
           address_city: form.addressCity,
           address_zip: form.addressZip,

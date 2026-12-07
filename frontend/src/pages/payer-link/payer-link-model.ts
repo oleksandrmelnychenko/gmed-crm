@@ -107,6 +107,7 @@ export const PAYER_TEXT_FIELDS = [
   "date_of_birth",
   "birth_place",
   "birth_country",
+  "address_supplement",
   "street",
   "zip",
   "city",
@@ -147,7 +148,7 @@ export type PayerChoiceField = (typeof PAYER_CHOICE_FIELDS)[number];
 export type PayerListField = "citizenships" | "representative_citizenships" | "funds_sources";
 
 /** Section 8 of phase 2, asked here when the payer answers it. */
-export type PaymentRouteField = Exclude<BillingField, "invoice_to" | "invoice_name" | "invoice_street" | "invoice_zip" | "invoice_city" | "invoice_country" | "invoice_email">;
+export type PaymentRouteField = Exclude<BillingField, "invoice_to" | "invoice_name" | "invoice_address_supplement" | "invoice_street" | "invoice_zip" | "invoice_city" | "invoice_country" | "invoice_email">;
 export const PAYMENT_ROUTE_KEYS = PAYMENT_ROUTE_FIELDS as readonly PaymentRouteField[];
 
 export type PayerField = PayerTextField | PayerChoiceField | PayerListField | "beneficial_owners" | PaymentRouteField;
@@ -162,6 +163,7 @@ export const PAYER_FIELDS: readonly PayerField[] = [
   "birth_place",
   "birth_country",
   "citizenships",
+  "address_supplement",
   "street",
   "zip",
   "city",
@@ -263,6 +265,7 @@ export const OWNER_FIELDS = [
   "birth_place",
   // ISO codes joined by ","; several possible (client decision 2026-11-02).
   "citizenships",
+  "address_supplement",
   "street",
   "zip",
   "city",
@@ -308,6 +311,7 @@ export function emptyOwner(): OwnerDraft {
     date_of_birth: "",
     birth_place: "",
     citizenships: "",
+    address_supplement: "",
     street: "",
     zip: "",
     city: "",
@@ -323,6 +327,7 @@ function ownerDraft(owner: PayerBeneficialOwner): OwnerDraft {
     date_of_birth: text(owner.date_of_birth),
     birth_place: text(owner.birth_place),
     citizenships: normalizeCitizenships(owner.citizenships ?? []).join(","),
+    address_supplement: text(owner.address_supplement),
     street: text(owner.street),
     zip: text(owner.zip),
     city: text(owner.city),
@@ -358,6 +363,7 @@ export function routeDraft(draft: PayerDraft): BillingDraft {
   return {
     invoice_to: "",
     invoice_name: "",
+    invoice_address_supplement: "",
     invoice_street: "",
     invoice_zip: "",
     invoice_city: "",
@@ -498,6 +504,7 @@ export function ownersPayload(owners: readonly OwnerDraft[]): PayerBeneficialOwn
       date_of_birth: value("date_of_birth"),
       birth_place: value("birth_place"),
       ...(citizenships.length ? { citizenships } : {}),
+      address_supplement: value("address_supplement"),
       street: value("street"),
       zip: value("zip"),
       city: value("city"),
