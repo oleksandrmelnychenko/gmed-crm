@@ -24,7 +24,11 @@ import {
   applyDirectoryRecordToForm,
   blankCounterpartyInvoiceForm,
   buildCounterpartyInvoicePayload,
+  clearCounterpartyRecipient,
   counterpartyInvoiceFormProblem,
+  counterpartyLineHasExtras,
+  counterpartyRecipientAddressIncomplete,
+  counterpartyRecipientSummary,
 } from "../ui/create-counterparty-invoice-dialog";
 
 describe("counterparty outgoing invoices model", () => {
@@ -235,5 +239,106 @@ describe("counterparty outgoing invoices model", () => {
         }),
       ],
     });
+  });
+
+  const clinicRecord: RecipientDirectoryItem = {
+    entity_type: "provider",
+    entity_id: "prov-9",
+    provider_id: "prov-9",
+    display_name: "Synth Klinik Nord GmbH",
+    is_organisation: true,
+    email: "billing@synth-nord.example",
+    phone: "+49 40 000000",
+    address_supplement: "Haus 2",
+    address_street: "Hafenweg 4",
+    address_zip: "20095",
+    address_city: "Hamburg",
+    address_country: "DE",
+    vat_id: "DE999888777",
+    tax_number: "22/333/44444",
+  };
+
+  it("sends the internal order of the invoice, or none", () => {
+    const form = applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), clinicRecord);
+    expect(buildCounterpartyInvoicePayload(form, "req-1")).toMatchObject({ related_order_id: null });
+    const linked = {
+      ...form,
+      relatedOrder: {
+        id: "order-7",
+        order_number: "ORD-7",
+        patient_id: "patient-7",
+        patient_name: "Synth Patient",
+        patient_pid: "P-7",
+      },
+    };
+    expect(buildCounterpartyInvoicePayload(linked, "req-1")).toMatchObject({ related_order_id: "order-7" });
+  });
+
+  it("leaves nothing of a dropped record for the next recipient", () => {
+    const picked = {
+      ...applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), clinicRecord),
+      buyerReference: "PO-2026-001",
+      notes: "Kooperation",
+    };
+    const cleared = clearCounterpartyRecipient(picked, "Neuer Partner GmbH");
+    expect(cleared).toMatchObject({
+      selectedRecord: null,
+      contactName: "Neuer Partner GmbH",
+      isOrganisation: true,
+      email: "",
+      phone: "",
+      addressSupplement: "",
+      street: "",
+      zip: "",
+      city: "",
+      country: "DE",
+      vatId: "",
+      taxNumber: "",
+      // What was typed for the invoice itself stays.
+      buyerReference: "PO-2026-001",
+      notes: "Kooperation",
+    });
+    expect(buildCounterpartyInvoicePayload(cleared, "req-2")).toMatchObject({
+      provider_id: null,
+      entity_type: "custom",
+      entity_id: null,
+      payer_contact_name: "Neuer Partner GmbH",
+      payer_address_street: null,
+      payer_vat_id: null,
+      payer_contact_email: null,
+    });
+    expect(clearCounterpartyRecipient(picked).contactName).toBe("");
+  });
+
+  it("summarises the recipient from the form, so an edited address is the one shown", () => {
+    const form = { ...applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), clinicRecord), street: "Neuer Wall 1" };
+    expect(counterpartyRecipientSummary(form)).toEqual({
+      address: "Haus 2 · Neuer Wall 1 · 20095 Hamburg · DE",
+      contact: "USt-IdNr. DE999888777 · St.-Nr. 22/333/44444 · billing@synth-nord.example · +49 40 000000",
+    });
+    expect(counterpartyRecipientSummary(blankCounterpartyInvoiceForm())).toEqual({ address: "DE", contact: "" });
+  });
+
+  it("opens the fields of a recipient whose postal address is not complete", () => {
+    const complete = applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), clinicRecord);
+    expect(counterpartyRecipientAddressIncomplete(complete)).toBe(false);
+    const noStreet = applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), {
+      ...clinicRecord,
+      address_street: null,
+    });
+    expect(counterpartyRecipientAddressIncomplete(noStreet)).toBe(true);
+    // A record without a country leaves it empty instead of assuming one.
+    const noCountry = applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), {
+      ...clinicRecord,
+      address_country: null,
+    });
+    expect(counterpartyRecipientAddressIncomplete(noCountry)).toBe(true);
+  });
+
+  it("keeps the extra row of a position open while it holds data", () => {
+    const line = blankFreeFormLine("l0");
+    expect(counterpartyLineHasExtras(line)).toBe(false);
+    expect(counterpartyLineHasExtras({ ...line, discountPercent: "10" })).toBe(true);
+    expect(counterpartyLineHasExtras({ ...line, comment: " " })).toBe(false);
   });
 });

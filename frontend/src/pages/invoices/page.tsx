@@ -6171,6 +6171,7 @@ function useStaffInvoicesPageContent() {
         open={counterpartyCreateOpen}
         onOpenChange={setCounterpartyCreateOpen}
         lang={lang}
+        canLinkOrder={hasCapability(user, "orders.view")}
         onCreated={(created) => {
           clearApiCache();
           setReloadToken((current) => current + 1);

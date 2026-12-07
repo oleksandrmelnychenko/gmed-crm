@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, Check, LoaderCircle, Plus, Search, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, Building2, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, Search, SlidersHorizontal, Trash2, UserRound, UsersRound, X } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { SectionHeading } from "@/components/ui/section-heading";
+import { StatusChip } from "@/components/ui/status-chip";
 import { Banner as ShellBanner, Field, inputClass, selectClass, textareaClass } from "@/components/ui-shell";
 import { formatMoneyAmount, normalizeMoneyInput, parseMoneyInput } from "@/lib/money";
 
@@ -26,14 +26,13 @@ import { recipientEntityTypeLabel } from "../model/invoice-model";
 import type {
   InvoiceDocumentLanguage,
   InvoiceItem,
+  OrderOption,
   RecipientDirectoryItem,
   TaxProfileOption,
 } from "../model/types";
-
-export type RecipientCategoryTab = "provider" | "provider_doctor" | "patient" | "other";
+import { RelatedOrderPicker } from "./related-order-picker";
 
 export type CounterpartyInvoiceFormState = {
-  category: RecipientCategoryTab;
   selectedRecord: RecipientDirectoryItem | null;
   contactName: string;
   isOrganisation: boolean;
@@ -54,14 +53,20 @@ export type CounterpartyInvoiceFormState = {
   serviceDateTo: string;
   notes: string;
   internalNote: string;
+  /** The order the invoice was earned on: internal, never printed. */
+  relatedOrder: OrderOption | null;
   lines: DraftFreeFormLineForm[];
 };
 
 const CURRENCIES = ["EUR", "USD", "CHF", "GBP"] as const;
 
+/** Clinics shown before anything is typed: the provider catalogue. */
+const CATALOGUE_LIMIT = 50;
+/** Matches per recipient type once the search has text. */
+const SEARCH_LIMIT_PER_TYPE = 8;
+
 export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
   return {
-    category: "provider",
     selectedRecord: null,
     contactName: "",
     isOrganisation: true,
@@ -82,6 +87,7 @@ export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
     serviceDateTo: "",
     notes: "",
     internalNote: "",
+    relatedOrder: null,
     lines: [blankFreeFormLine("line-0")],
   };
 }
@@ -105,6 +111,61 @@ export function applyDirectoryRecordToForm(
     vatId: item.vat_id ?? "",
     taxNumber: item.tax_number ?? "",
   };
+}
+
+/**
+ * Drops the chosen record with everything copied from it (the fields may be
+ * hidden behind the card, so nothing of the previous recipient may stay);
+ * `contactName` starts the manual entry, e.g. with the text just searched.
+ */
+export function clearCounterpartyRecipient(
+  current: CounterpartyInvoiceFormState,
+  contactName = "",
+): CounterpartyInvoiceFormState {
+  const blank = blankCounterpartyInvoiceForm();
+  return {
+    ...current,
+    selectedRecord: null,
+    contactName,
+    isOrganisation: blank.isOrganisation,
+    email: blank.email,
+    phone: blank.phone,
+    addressSupplement: blank.addressSupplement,
+    street: blank.street,
+    zip: blank.zip,
+    city: blank.city,
+    country: blank.country,
+    vatId: blank.vatId,
+    taxNumber: blank.taxNumber,
+  };
+}
+
+/** A release needs the whole postal address: a recipient without it shows its fields. */
+export function counterpartyRecipientAddressIncomplete(form: CounterpartyInvoiceFormState): boolean {
+  return [form.street, form.zip, form.city, form.country].some((part) => !part.trim());
+}
+
+/** The two lines under the recipient's name: what goes on the invoice. */
+export function counterpartyRecipientSummary(form: CounterpartyInvoiceFormState): {
+  address: string;
+  contact: string;
+} {
+  const join = (parts: string[]) => parts.map((part) => part.trim()).filter(Boolean).join(" · ");
+  const place = [form.zip.trim(), form.city.trim()].filter(Boolean).join(" ");
+  return {
+    address: join([form.addressSupplement, form.street, place, form.country]),
+    contact: join([
+      form.vatId.trim() ? `USt-IdNr. ${form.vatId.trim()}` : "",
+      form.taxNumber.trim() ? `St.-Nr. ${form.taxNumber.trim()}` : "",
+      form.email,
+      form.phone,
+    ]),
+  };
+}
+
+/** A position's date, unit, discount or remark is filled: its extra row stays open. */
+export function counterpartyLineHasExtras(line: DraftFreeFormLineForm): boolean {
+  return [line.serviceDate, line.unit, line.discountPercent, line.comment].some((value) => value.trim() !== "");
 }
 
 export function counterpartyInvoiceFormProblem(
@@ -208,6 +269,7 @@ export function buildCounterpartyInvoicePayload(
     service_date_to: form.serviceDateTo || null,
     notes: text(form.notes),
     internal_note: text(form.internalNote),
+    related_order_id: form.relatedOrder?.id ?? null,
     line_items: form.lines.map((line) => ({
       description: line.description.trim(),
       service_date: line.serviceDate || null,
@@ -232,26 +294,60 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lang: string;
+  /** The caller may look orders up: the internal «Заказ» field is offered. */
+  canLinkOrder?: boolean;
   onCreated: (invoice: InvoiceItem) => void;
 };
+
+/** How the recipient is being named while no directory record is chosen. */
+type RecipientEntry = "search" | "manual";
+
+/** A refusal that names the recipient's data: its hidden fields are opened. */
+const RECIPIENT_REFUSAL = /payer|recipient|address|street|zip|city|country|vat|tax number|e-?mail|phone/i;
+
+function RecipientChip({ entityType, lang }: { entityType: string; lang: "de" | "ru" }) {
+  const label = recipientEntityTypeLabel(entityType, lang);
+  if (!label) return null;
+  return <StatusChip tone={entityType === "provider" ? "info" : "neutral"} className="shrink-0 text-[11px] leading-4">{label}</StatusChip>;
+}
+
+function recipientDetails(item: RecipientDirectoryItem) {
+  return [...new Set([item.subtitle, item.address_city, item.email].filter(Boolean))].join(" · ");
+}
 
 export function CreateCounterpartyInvoiceDialog({
   open,
   onOpenChange,
   lang,
+  canLinkOrder = false,
   onCreated,
 }: Props) {
   const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const de = uiLang === "de";
 
   const [form, setForm] = useState<CounterpartyInvoiceFormState>(blankCounterpartyInvoiceForm);
+  const [recipientEntry, setRecipientEntry] = useState<RecipientEntry>("search");
+  /** The chosen record's fields are shown for editing under its card. */
+  const [recipientFieldsOpen, setRecipientFieldsOpen] = useState(false);
+  const [openLineExtras, setOpenLineExtras] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
-  const [directoryItems, setDirectoryItems] = useState<RecipientDirectoryItem[]>([]);
-  const [directoryBusy, setDirectoryBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [directory, setDirectory] = useState<{
+    query: string;
+    items: RecipientDirectoryItem[];
+    failed: boolean;
+  } | null>(null);
   const [taxProfiles, setTaxProfiles] = useState<TaxProfileOption[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef<string>("");
+
+  const { selectedRecord } = form;
+  const directoryQuery = searchQuery.trim();
+  const searching = !selectedRecord && recipientEntry === "search";
+  const directoryBusy = !directory || directory.query !== directoryQuery;
+  const showRecipientFields = selectedRecord ? recipientFieldsOpen : recipientEntry === "manual";
+  const summary = counterpartyRecipientSummary(form);
 
   useEffect(() => {
     if (!open) return;
@@ -260,7 +356,11 @@ export function CreateCounterpartyInvoiceDialog({
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     setForm(blankCounterpartyInvoiceForm());
+    setRecipientEntry("search");
+    setRecipientFieldsOpen(false);
+    setOpenLineExtras(new Set());
     setSearchQuery("");
+    setDirectory(null);
     setError(null);
     let cancelled = false;
     fetchInvoiceTaxProfiles()
@@ -290,45 +390,36 @@ export function CreateCounterpartyInvoiceDialog({
     };
   }, [open]);
 
+  // Nothing typed: the clinic catalogue. With text: every kind of recipient,
+  // clinics first (the server lists them in that order).
   useEffect(() => {
-    if (!open) return;
+    if (!open || !searching) return;
     let cancelled = false;
-    const entityType =
-      form.category === "other" ? undefined : form.category;
     const timer = window.setTimeout(() => {
-      setDirectoryBusy(true);
-      searchInvoiceRecipientDirectory({
-        search: searchQuery,
-        entityType,
-        limit: 25,
-      })
+      searchInvoiceRecipientDirectory(
+        directoryQuery
+          ? { search: directoryQuery, limit: SEARCH_LIMIT_PER_TYPE }
+          : { entityType: "provider", limit: CATALOGUE_LIMIT },
+      )
         .then((items) => {
-          if (cancelled) return;
-          const filtered =
-            form.category === "other"
-              ? items.filter(
-                  (item) =>
-                    !["provider", "provider_doctor", "patient"].includes(item.entity_type),
-                )
-              : items;
-          setDirectoryItems(filtered);
+          if (!cancelled) setDirectory({ query: directoryQuery, items, failed: false });
         })
         .catch(() => {
-          if (!cancelled) setDirectoryItems([]);
-        })
-        .finally(() => {
-          if (!cancelled) setDirectoryBusy(false);
+          if (!cancelled) setDirectory({ query: directoryQuery, items: [], failed: true });
         });
     }, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, form.category, searchQuery]);
+  }, [open, searching, directoryQuery]);
 
   const totals = useMemo(() => draftFreeFormTotals(form.lines), [form.lines]);
   const problem = useMemo(() => counterpartyInvoiceFormProblem(form, uiLang), [form, uiLang]);
   const money = (value: unknown) => formatMoneyAmount(value, form.currency || "EUR");
+
+  const setField = (patch: Partial<CounterpartyInvoiceFormState>) =>
+    setForm((current) => ({ ...current, ...patch }));
 
   const setLine = (index: number, patch: Partial<DraftFreeFormLineForm>) =>
     setForm((current) => ({
@@ -347,6 +438,35 @@ export function CreateCounterpartyInvoiceDialog({
     setForm((current) => ({ ...current, lines: [...current.lines, next] }));
   };
 
+  const toggleLineExtras = (key: string, show: boolean) =>
+    setOpenLineExtras((current) => {
+      const next = new Set(current);
+      if (show) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+
+  function pickRecord(item: RecipientDirectoryItem) {
+    const next = applyDirectoryRecordToForm(form, item);
+    setForm(next);
+    setRecipientFieldsOpen(counterpartyRecipientAddressIncomplete(next));
+    setSearchQuery("");
+  }
+
+  function backToSearch() {
+    setForm((current) => clearCounterpartyRecipient(current));
+    setRecipientEntry("search");
+    setRecipientFieldsOpen(false);
+    setSearchQuery("");
+    window.setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 0);
+  }
+
+  function enterManually() {
+    setForm((current) => clearCounterpartyRecipient(current, searchQuery.trim()));
+    setRecipientEntry("manual");
+    setRecipientFieldsOpen(false);
+  }
+
   async function handleSubmit() {
     if (busy || problem) return;
     setBusy(true);
@@ -357,6 +477,9 @@ export function CreateCounterpartyInvoiceDialog({
       onOpenChange(false);
       onCreated(created);
     } catch (err) {
+      if (selectedRecord && RECIPIENT_REFUSAL.test(err instanceof Error ? err.message : "")) {
+        setRecipientFieldsOpen(true);
+      }
       setError(
         localizeInvoiceError(
           err,
@@ -371,306 +494,482 @@ export function CreateCounterpartyInvoiceDialog({
     }
   }
 
-  const tabs: { id: RecipientCategoryTab; label: string }[] = [
-    { id: "provider", label: de ? "Klinik / Anbieter" : "Клиника / провайдер" },
-    { id: "provider_doctor", label: de ? "Arzt" : "Врач" },
-    { id: "patient", label: de ? "Patient" : "Пациент" },
-    { id: "other", label: de ? "Kontakt / Manuell" : "Другой контакт / вручную" },
-  ];
+  const recipientFields = (
+    <div className="grid min-w-0 gap-3 sm:grid-cols-2" data-testid="counterparty-recipient-fields">
+      <Field htmlFor="counterparty-contactName" label={de ? "Name / Organisation *" : "Имя / организация *"}>
+        <Input id="counterparty-contactName"
+          className={inputClass}
+          value={form.contactName}
+          data-testid="counterparty-contact-name"
+          onChange={(event) => setField({ contactName: event.target.value })}
+        />
+      </Field>
+      <div className="flex items-end">
+        <label className="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg border border-input bg-card px-3 py-1.5 text-[13px] font-medium text-foreground hover:bg-muted has-checked:border-primary has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring sm:min-h-9">
+          <input
+            type="checkbox"
+            className="peer sr-only forced-colors:not-sr-only"
+            checked={form.isOrganisation}
+            data-testid="counterparty-is-organisation"
+            onChange={(event) => setField({ isOrganisation: event.target.checked })}
+          />
+          <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center rounded-sm border border-current peer-checked:[&>svg]:visible forced-colors:hidden">
+            <Check className="invisible size-3" strokeWidth={3} />
+          </span>
+          {de ? "Organisation / Unternehmen" : "Организация / компания"}
+        </label>
+      </div>
+      <Field htmlFor="counterparty-addressSupplement" label={de ? "Adresszusatz" : "Доп. строка адреса"}>
+        <Input id="counterparty-addressSupplement"
+          className={inputClass}
+          value={form.addressSupplement}
+          data-testid="counterparty-address-supplement"
+          onChange={(event) => setField({ addressSupplement: event.target.value })}
+        />
+      </Field>
+      <Field htmlFor="counterparty-street" label={de ? "Straße & Hausnr." : "Улица и дом"}>
+        <Input id="counterparty-street"
+          className={inputClass}
+          value={form.street}
+          data-testid="counterparty-address-street"
+          onChange={(event) => setField({ street: event.target.value })}
+        />
+      </Field>
+      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
+        <Field htmlFor="counterparty-zip" label={de ? "PLZ" : "Индекс"}>
+          <Input id="counterparty-zip"
+            className={inputClass}
+            value={form.zip}
+            data-testid="counterparty-address-zip"
+            onChange={(event) => setField({ zip: event.target.value })}
+          />
+        </Field>
+        <Field htmlFor="counterparty-city" label={de ? "Stadt" : "Город"}>
+          <Input id="counterparty-city"
+            className={inputClass}
+            value={form.city}
+            data-testid="counterparty-address-city"
+            onChange={(event) => setField({ city: event.target.value })}
+          />
+        </Field>
+        <Field htmlFor="counterparty-country" label={de ? "Land (ISO, z. B. DE)" : "Страна (ISO, напр. DE)"}>
+          <Input id="counterparty-country"
+            className={inputClass}
+            value={form.country}
+            data-testid="counterparty-address-country"
+            onChange={(event) => setField({ country: event.target.value })}
+          />
+        </Field>
+      </div>
+      <Field htmlFor="counterparty-email" label="Email">
+        <Input id="counterparty-email"
+          className={inputClass}
+          value={form.email}
+          data-testid="counterparty-email"
+          onChange={(event) => setField({ email: event.target.value })}
+        />
+      </Field>
+      <Field htmlFor="counterparty-phone" label={de ? "Telefon" : "Телефон"}>
+        <Input id="counterparty-phone"
+          className={inputClass}
+          value={form.phone}
+          onChange={(event) => setField({ phone: event.target.value })}
+        />
+      </Field>
+      <Field htmlFor="counterparty-vatId" label="USt-IdNr.">
+        <Input id="counterparty-vatId"
+          className={inputClass}
+          placeholder="DE123456789"
+          value={form.vatId}
+          data-testid="counterparty-vat-id"
+          onChange={(event) => setField({ vatId: event.target.value })}
+        />
+      </Field>
+      <Field htmlFor="counterparty-taxNumber" label={de ? "Steuernummer" : "Налоговый номер"}>
+        <Input id="counterparty-taxNumber"
+          className={inputClass}
+          value={form.taxNumber}
+          onChange={(event) => setField({ taxNumber: event.target.value })}
+        />
+      </Field>
+    </div>
+  );
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
-        <div className="space-y-5" data-testid="create-counterparty-invoice-dialog">
-          <DialogHeader>
-            <DialogTitle>
-              <SectionHeading icon={Building2}>
-                {de ? "Rechnung an Klinik / Empfänger" : "Счёт контрагенту / клинике"}
-              </SectionHeading>
-            </DialogTitle>
-          </DialogHeader>
+      <DialogContent
+        data-testid="create-counterparty-invoice-dialog"
+        showCloseButton={!busy}
+        overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+        className="flex h-[calc(100dvh-1rem)] max-h-[56rem] min-w-0 flex-col gap-0 overflow-hidden p-0 pb-0 sm:h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-3xl sm:pb-0"
+      >
+        <DialogHeader className="shrink-0 border-b border-border/60 bg-card px-4 py-3 pr-12">
+          <DialogTitle>
+            <SectionHeading icon={Building2}>
+              {de ? "Rechnung an Klinik / Empfänger" : "Счёт контрагенту / клинике"}
+            </SectionHeading>
+          </DialogTitle>
+        </DialogHeader>
 
-          {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
-
-          <section className="space-y-3 rounded-lg border border-border/70 bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">
-                {de ? "1. Rechnungsempfänger" : "1. Получатель счёта"}
-              </h3>
-              <div className="flex flex-wrap gap-1" role="tablist">
-                {tabs.map((tab) => (
-                  <Button
-                    key={tab.id}
-                    type="button"
-                    size="sm"
-                    variant={form.category === tab.id ? "default" : "outline"}
-                    className="h-7 px-2.5 text-xs"
-                    data-testid={`counterparty-tab-${tab.id}`}
-                    onClick={() => {
-                      setForm((current) => ({
-                        ...current,
-                        category: tab.id,
-                        isOrganisation: tab.id === "provider",
-                      }));
-                      setSearchQuery("");
-                    }}
-                  >
-                    {tab.label}
-                  </Button>
-                ))}
-              </div>
+        <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted p-3 [scrollbar-gutter:stable] sm:p-4" data-testid="counterparty-scroll-body">
+          <section className="min-w-0 space-y-3 rounded-xl border border-border/60 bg-card p-3.5" data-testid="counterparty-recipient">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <h3><SectionHeading icon={UsersRound}>{de ? "Empfänger" : "Кому"}</SectionHeading></h3>
+              {!selectedRecord && recipientEntry === "manual" ? (
+                <Button type="button" variant="ghost" size="sm" onClick={backToSearch} data-testid="counterparty-back-to-search">
+                  <ArrowLeft aria-hidden="true" />
+                  {de ? "Aus dem System wählen" : "Выбрать из системы"}
+                </Button>
+              ) : null}
             </div>
 
-            <div className="space-y-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  className={`${inputClass} pl-8`}
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  data-testid="counterparty-directory-search"
-                  placeholder={
-                    de
-                      ? "Im Verzeichnis suchen (Name, Stadt, E-Mail, Patienten-ID)…"
-                      : "Поиск в системе (название, имя, город, email, ID пациента)…"
-                  }
-                />
-              </div>
+            {searching ? (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    className={`${inputClass} pl-8`}
+                    value={searchQuery}
+                    ref={searchRef}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    data-testid="counterparty-directory-search"
+                    aria-label={de ? "Empfänger suchen" : "Поиск получателя"}
+                    placeholder={de ? "Klinik, Arzt, Patient oder Kontakt" : "Клиника, врач, пациент или контакт"}
+                  />
+                </div>
 
-              {form.selectedRecord ? (
                 <div
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-50/50 px-3 py-2 text-xs dark:bg-emerald-950/20"
-                  data-testid="counterparty-selected-record"
+                  className="max-h-64 divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-lg border border-border/70"
+                  aria-busy={directoryBusy}
+                  data-testid="counterparty-directory-list"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Check className="size-3.5 shrink-0 text-emerald-600" />
-                    <span className="truncate font-medium text-foreground">
-                      {form.selectedRecord.display_name}
+                  {directoryBusy ? (
+                    <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground">
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                      {de ? "Suche…" : "Поиск…"}
+                    </div>
+                  ) : directory.failed ? (
+                    <p role="alert" className="px-3 py-3 text-xs text-destructive">
+                      {de ? "Verzeichnis nicht verfügbar." : "Справочник недоступен."}
+                    </p>
+                  ) : directory.items.length === 0 ? (
+                    <p className="px-3 py-3 text-xs text-muted-foreground">
+                      {de ? "Nichts gefunden." : "Ничего не найдено."}
+                    </p>
+                  ) : (
+                    directory.items.map((item) => {
+                      const Icon = item.entity_type === "provider" ? Building2 : UserRound;
+                      const details = recipientDetails(item);
+                      return (
+                        <button
+                          key={`${item.entity_type}:${item.entity_id}`}
+                          type="button"
+                          data-testid={`counterparty-option-${item.entity_type}-${item.entity_id}`}
+                          className="grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 px-2.5 py-2 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                          onClick={() => pickRecord(item)}
+                        >
+                          <Icon aria-hidden="true" className="mt-0.5 size-4 text-muted-foreground" />
+                          <span className="min-w-0 break-words text-[13px] font-medium leading-5 text-foreground">{item.display_name}</span>
+                          <RecipientChip entityType={item.entity_type} lang={uiLang} />
+                          {details ? (
+                            <span className="col-span-2 col-start-2 break-words text-xs leading-4 text-muted-foreground">
+                              {details}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <Button type="button" size="sm" onClick={enterManually} data-testid="counterparty-enter-manually">
+                  <Pencil aria-hidden="true" />
+                  {de ? "Manuell eingeben" : "Ввести вручную"}
+                </Button>
+              </>
+            ) : null}
+
+            {selectedRecord ? (
+              <div
+                className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/45 px-3 py-2.5"
+                data-testid="counterparty-selected-record"
+              >
+                <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="break-words text-[13px] font-semibold leading-5 text-foreground">
+                      {form.contactName.trim() || selectedRecord.display_name}
                     </span>
-                    {recipientEntityTypeLabel(form.selectedRecord.entity_type, uiLang) ? (
-                      <Badge variant="secondary" className="text-[11px]">
-                        {recipientEntityTypeLabel(form.selectedRecord.entity_type, uiLang)}
-                      </Badge>
-                    ) : null}
-                    {form.selectedRecord.subtitle ? (
-                      <span className="truncate text-muted-foreground">
-                        {form.selectedRecord.subtitle}
-                      </span>
-                    ) : null}
+                    <RecipientChip entityType={selectedRecord.entity_type} lang={uiLang} />
                   </div>
+                  {summary.address ? (
+                    <p className="break-words text-xs leading-4 text-muted-foreground" data-testid="counterparty-selected-address">{summary.address}</p>
+                  ) : null}
+                  {summary.contact ? (
+                    <p className="break-words text-xs leading-4 text-muted-foreground">{summary.contact}</p>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-2 text-xs"
-                    onClick={() =>
-                      setForm((current) => ({ ...current, selectedRecord: null }))
-                    }
+                    aria-expanded={recipientFieldsOpen}
+                    data-testid="counterparty-edit-recipient"
+                    onClick={() => setRecipientFieldsOpen((current) => !current)}
                   >
-                    <X className="mr-1 size-3" />
-                    {de ? "Auswahl lösen" : "Сбросить"}
+                    <Pencil aria-hidden="true" />
+                    {de ? "Ändern" : "Изменить"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    title={de ? "Anderen Empfänger wählen" : "Выбрать другого получателя"}
+                    aria-label={de ? "Anderen Empfänger wählen" : "Выбрать другого получателя"}
+                    data-testid="counterparty-reset-recipient"
+                    onClick={backToSearch}
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
                   </Button>
                 </div>
-              ) : null}
-
-              <div className="max-h-40 overflow-y-auto rounded-md border border-border/70 divide-y divide-border/60">
-                {directoryBusy ? (
-                  <div className="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground">
-                    <LoaderCircle className="size-3.5 animate-spin" />
-                    {de ? "Suche…" : "Поиск…"}
-                  </div>
-                ) : directoryItems.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-muted-foreground">
-                    {de
-                      ? "Keine Einträge gefunden — Empfängerdaten können unten frei eingegeben werden."
-                      : "Записей не найдено — вы можете ввести данные получателя вручную ниже."}
-                  </div>
-                ) : (
-                  directoryItems.map((item) => {
-                    const selected =
-                      form.selectedRecord?.entity_id === item.entity_id &&
-                      form.selectedRecord?.entity_type === item.entity_type;
-                    const badge = recipientEntityTypeLabel(item.entity_type, uiLang);
-                    return (
-                      <button
-                        key={`${item.entity_type}:${item.entity_id}`}
-                        type="button"
-                        data-testid={`counterparty-option-${item.entity_type}-${item.entity_id}`}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/40 ${
-                          selected ? "bg-muted/60 font-medium" : ""
-                        }`}
-                        onClick={() => setForm((current) => applyDirectoryRecordToForm(current, item))}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <UserRound className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="truncate text-foreground">{item.display_name}</span>
-                            {badge ? (
-                              <Badge variant="outline" className="text-[10px]">
-                                {badge}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          {(item.subtitle || item.address_city || item.email) ? (
-                            <p className="mt-0.5 truncate pl-5 text-[11px] text-muted-foreground">
-                              {[item.subtitle, item.address_city, item.email]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </p>
-                          ) : null}
-                        </div>
-                        {selected ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : null}
-                      </button>
-                    );
-                  })
-                )}
               </div>
+            ) : null}
+
+            {showRecipientFields ? recipientFields : null}
+          </section>
+
+          <section className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5">
+            <h3><SectionHeading icon={ListOrdered}>{de ? "Positionen" : "Позиции"}</SectionHeading></h3>
+
+            <div className="space-y-2.5">
+              {form.lines.map((line, index) => {
+                const extrasOpen = openLineExtras.has(line.key) || counterpartyLineHasExtras(line);
+                const lineTotals = draftFreeFormTotals([line]);
+                return (
+                  <div
+                    key={line.key}
+                    className="space-y-2 rounded-lg border border-border/70 p-3"
+                    data-testid={`counterparty-line-${index}`}
+                  >
+                    <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_7.5rem_minmax(7rem,10rem)]">
+                      <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-description`} label={de ? "Leistung *" : "Услуга / позиция *"}>
+                        <Input
+                          id={`counterparty-${line.key}-description`}
+                          className={inputClass}
+                          value={line.description}
+                          data-testid={`counterparty-line-description-${index}`}
+                          onChange={(event) => setLine(index, { description: event.target.value })}
+                        />
+                      </Field>
+                      <Field className="min-w-0" htmlFor={`counterparty-${line.key}-quantity`} label={de ? "Menge" : "Кол-во"}>
+                        <Input
+                          id={`counterparty-${line.key}-quantity`}
+                          className={inputClass}
+                          inputMode="decimal"
+                          value={line.quantity}
+                          data-testid={`counterparty-line-qty-${index}`}
+                          onChange={(event) => setLine(index, { quantity: event.target.value })}
+                        />
+                      </Field>
+                      <Field className="min-w-0" htmlFor={`counterparty-${line.key}-unitPriceNet`} label={de ? "Nettopreis *" : "Цена нетто *"}>
+                        <MoneyInput
+                          id={`counterparty-${line.key}-unitPriceNet`}
+                          className={`${inputClass} text-right`}
+                          value={line.unitPriceNet}
+                          data-testid={`counterparty-line-price-${index}`}
+                          onChange={(event) => setLine(index, { unitPriceNet: event.target.value })}
+                        />
+                      </Field>
+                      {taxProfiles.length > 0 ? (
+                        <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-taxProfileId`} label={de ? "USt." : "НДС"}>
+                          <NativeComboboxSelect
+                            id={`counterparty-${line.key}-taxProfileId`}
+                            className={selectClass}
+                            aria-label={de ? "Steuerprofil" : "Налоговый профиль"}
+                            value={line.taxProfileId}
+                            onChange={(event) => {
+                              const profile = taxProfiles.find((p) => p.id === event.target.value);
+                              if (profile) {
+                                setLine(index, {
+                                  taxProfileId: profile.id,
+                                  vatRate: String(profile.vat_rate).replace(".", ","),
+                                  vatCategory: profile.vat_category,
+                                });
+                              } else {
+                                setLine(index, { taxProfileId: "" });
+                              }
+                            }}
+                          >
+                            <option value="">{`${line.vatRate || "0"} %`}</option>
+                            {taxProfiles.map((profile) => (
+                              <option key={profile.id} value={profile.id}>
+                                {`${profile.name} (${profile.vat_rate}%)`}
+                              </option>
+                            ))}
+                          </NativeComboboxSelect>
+                        </Field>
+                      ) : (
+                        <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-vatRate`} label={de ? "USt. %" : "НДС %"}>
+                          <Input
+                            id={`counterparty-${line.key}-vatRate`}
+                            className={inputClass}
+                            inputMode="decimal"
+                            value={line.vatRate}
+                            onChange={(event) => setLine(index, { vatRate: event.target.value, taxProfileId: "" })}
+                          />
+                        </Field>
+                      )}
+                    </div>
+
+                    {extrasOpen ? (
+                      <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[9.5rem_6rem_6rem_minmax(0,1fr)]" data-testid={`counterparty-line-extras-${index}`}>
+                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-serviceDate`} label={de ? "Leistungsdatum" : "Дата услуги"}>
+                          <Input
+                            id={`counterparty-${line.key}-serviceDate`}
+                            type="date"
+                            className={inputClass}
+                            value={line.serviceDate}
+                            onChange={(event) => setLine(index, { serviceDate: event.target.value })}
+                          />
+                        </Field>
+                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-unit`} label={de ? "Einheit" : "Единица"}>
+                          <Input
+                            id={`counterparty-${line.key}-unit`}
+                            className={inputClass}
+                            value={line.unit}
+                            onChange={(event) => setLine(index, { unit: event.target.value })}
+                          />
+                        </Field>
+                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-discountPercent`} label={de ? "Rabatt %" : "Скидка %"}>
+                          <Input
+                            id={`counterparty-${line.key}-discountPercent`}
+                            className={inputClass}
+                            inputMode="decimal"
+                            value={line.discountPercent}
+                            onChange={(event) => setLine(index, { discountPercent: event.target.value })}
+                          />
+                        </Field>
+                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-comment`} label={de ? "Anmerkung zur Position" : "Примечание к позиции"}>
+                          <Input
+                            id={`counterparty-${line.key}-comment`}
+                            className={inputClass}
+                            maxLength={300}
+                            value={line.comment}
+                            onChange={(event) => setLine(index, { comment: event.target.value })}
+                          />
+                        </Field>
+                      </div>
+                    ) : null}
+
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          aria-expanded={extrasOpen}
+                          disabled={counterpartyLineHasExtras(line)}
+                          data-testid={`counterparty-line-more-${index}`}
+                          onClick={() => toggleLineExtras(line.key, !extrasOpen)}
+                        >
+                          <SlidersHorizontal aria-hidden="true" />
+                          {de ? "Datum, Einheit, Rabatt" : "Дата, единица, скидка"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-muted-foreground hover:text-destructive"
+                          disabled={form.lines.length <= 1}
+                          onClick={() =>
+                            setForm((current) => ({
+                              ...current,
+                              lines: current.lines.filter((_, i) => i !== index),
+                            }))
+                          }
+                          title={de ? "Position entfernen" : "Удалить позицию"}
+                          aria-label={de ? "Position entfernen" : "Удалить позицию"}
+                        >
+                          <Trash2 aria-hidden="true" className="size-4" />
+                        </Button>
+                      </div>
+                      <span className="text-sm font-medium tabular-nums text-foreground" data-testid={`counterparty-line-total-${index}`}>
+                        {lineTotals ? money(lineTotals.gross) : "—"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="grid gap-3 pt-1 sm:grid-cols-2">
-              <Field label={de ? "Name / Organisation *" : "Имя / организация *"}>
-                <Input
-                  className={inputClass}
-                  value={form.contactName}
-                  data-testid="counterparty-contact-name"
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, contactName: event.target.value }))
-                  }
-                />
-              </Field>
-              <div className="flex items-end pb-1">
-                <label className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-input bg-card px-3 py-1.5 text-xs text-foreground">
-                  <input
-                    type="checkbox"
-                    className="size-4"
-                    checked={form.isOrganisation}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, isOrganisation: event.target.checked }))
-                    }
-                  />
-                  {de
-                    ? "Organisation / Unternehmen (B2B)"
-                    : "Организация / компания (B2B)"}
-                </label>
-              </div>
-              <Field label="Email">
-                <Input
-                  className={inputClass}
-                  value={form.email}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, email: event.target.value }))
-                  }
-                />
-              </Field>
-              <Field label={de ? "Telefon" : "Телефон"}>
-                <Input
-                  className={inputClass}
-                  value={form.phone}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, phone: event.target.value }))
-                  }
-                />
-              </Field>
-              <Field label={de ? "Adresszusatz" : "Доп. строка адреса"} className="sm:col-span-2">
-                <Input
-                  className={inputClass}
-                  value={form.addressSupplement}
-                  data-testid="counterparty-address-supplement"
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, addressSupplement: event.target.value }))
-                  }
-                />
-              </Field>
-              <Field label={de ? "Straße & Hausnr." : "Улица и дом"} className="sm:col-span-2">
-                <Input
-                  className={inputClass}
-                  value={form.street}
-                  data-testid="counterparty-address-street"
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, street: event.target.value }))
-                  }
-                />
-              </Field>
-              <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
-                <Field label={de ? "PLZ" : "Индекс"}>
-                  <Input
-                    className={inputClass}
-                    value={form.zip}
-                    data-testid="counterparty-address-zip"
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, zip: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field label={de ? "Stadt" : "Город"}>
-                  <Input
-                    className={inputClass}
-                    value={form.city}
-                    data-testid="counterparty-address-city"
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, city: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field label={de ? "Land (ISO, z. B. DE)" : "Страна (ISO, напр. DE)"}>
-                  <Input
-                    className={inputClass}
-                    value={form.country}
-                    data-testid="counterparty-address-country"
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, country: event.target.value }))
-                    }
-                  />
-                </Field>
-              </div>
-              <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
-                <Field label="USt-IdNr. (BT-48)">
-                  <Input
-                    className={inputClass}
-                    placeholder="DE123456789"
-                    value={form.vatId}
-                    data-testid="counterparty-vat-id"
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, vatId: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field label="Steuernummer">
-                  <Input
-                    className={inputClass}
-                    value={form.taxNumber}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, taxNumber: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field label={de ? "Leitweg-ID / Bestellref. (BT-10)" : "Leitweg-ID / референс (BT-10)"}>
-                  <Input
-                    className={inputClass}
-                    placeholder="PO-2026-001"
-                    value={form.buyerReference}
-                    data-testid="counterparty-buyer-reference"
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, buyerReference: event.target.value }))
-                    }
-                  />
-                </Field>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-border pt-2.5">
+              <Button type="button" size="sm" onClick={addLine} data-testid="counterparty-add-line">
+                <Plus aria-hidden="true" />
+                {de ? "Position hinzufügen" : "Добавить позицию"}
+              </Button>
+              {totals ? (
+                <div
+                  className="flex flex-wrap justify-end gap-x-5 gap-y-1 text-sm tabular-nums"
+                  data-testid="counterparty-totals"
+                >
+                  <span className="text-muted-foreground">
+                    {de ? "Netto" : "Нетто"}: {money(totals.net)}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {de ? "USt." : "НДС"}: {money(totals.vat)}
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {de ? "Brutto" : "Итого брутто"}: {money(totals.gross)}
+                  </span>
+                </div>
+              ) : null}
             </div>
           </section>
 
-          <section className="space-y-3 rounded-lg border border-border/70 bg-card p-4">
-            <h3 className="text-sm font-semibold text-foreground">
-              {de ? "2. Rechnungsdaten" : "2. Параметры счёта"}
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-5">
-              <Field label={de ? "Währung" : "Валюта"}>
-                <NativeComboboxSelect
+          <section className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5">
+            <h3><SectionHeading icon={FileText}>{de ? "Details" : "Детали"}</SectionHeading></h3>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field htmlFor="counterparty-dueDate" label={de ? "Zahlbar bis" : "Оплатить до"}>
+                <Input id="counterparty-dueDate"
+                  type="date"
+                  className={inputClass}
+                  value={form.dueDate}
+                  onChange={(event) => setField({ dueDate: event.target.value })}
+                />
+              </Field>
+              <Field htmlFor="counterparty-serviceDateFrom" label={de ? "Leistung von" : "Услуги с"}>
+                <Input id="counterparty-serviceDateFrom"
+                  type="date"
+                  className={inputClass}
+                  value={form.serviceDateFrom}
+                  onChange={(event) => setField({ serviceDateFrom: event.target.value })}
+                />
+              </Field>
+              <Field htmlFor="counterparty-serviceDateTo" label={de ? "Leistung bis" : "Услуги по"}>
+                <Input id="counterparty-serviceDateTo"
+                  type="date"
+                  className={inputClass}
+                  value={form.serviceDateTo}
+                  onChange={(event) => setField({ serviceDateTo: event.target.value })}
+                />
+              </Field>
+              <Field htmlFor="counterparty-recipientLanguage" label={de ? "Sprache" : "Язык документа"}>
+                <NativeComboboxSelect id="counterparty-recipientLanguage"
+                  className={selectClass}
+                  value={form.recipientLanguage}
+                  onChange={(event) => setField({ recipientLanguage: event.target.value as InvoiceDocumentLanguage })}
+                >
+                  <option value="de">Deutsch (DE)</option>
+                  <option value="en">English (EN)</option>
+                  <option value="ru">Русский (RU)</option>
+                  <option value="uk">Українська (UK)</option>
+                </NativeComboboxSelect>
+              </Field>
+              <Field htmlFor="counterparty-currency" label={de ? "Währung" : "Валюта"}>
+                <NativeComboboxSelect id="counterparty-currency"
                   className={selectClass}
                   value={form.currency}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, currency: event.target.value }))
-                  }
+                  onChange={(event) => setField({ currency: event.target.value })}
                 >
                   {CURRENCIES.map((code) => (
                     <option key={code} value={code}>
@@ -679,237 +978,72 @@ export function CreateCounterpartyInvoiceDialog({
                   ))}
                 </NativeComboboxSelect>
               </Field>
-              <Field label={de ? "Sprache" : "Язык документа"}>
-                <NativeComboboxSelect
+              <Field htmlFor="counterparty-buyerReference" label={de ? "Bestellreferenz / Leitweg-ID" : "Референс покупателя / Leitweg-ID"}>
+                <Input id="counterparty-buyerReference"
+                  className={inputClass}
+                  placeholder="PO-2026-001"
+                  value={form.buyerReference}
+                  data-testid="counterparty-buyer-reference"
+                  onChange={(event) => setField({ buyerReference: event.target.value })}
+                />
+              </Field>
+            </div>
+            {canLinkOrder ? (
+              <Field htmlFor="counterparty-relatedOrder" label={de ? "Auftrag (wird nicht gedruckt)" : "Заказ (не печатается)"}>
+                <RelatedOrderPicker
+                  id="counterparty-relatedOrder"
                   className={selectClass}
-                  value={form.recipientLanguage}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      recipientLanguage: event.target.value as InvoiceDocumentLanguage,
-                    }))
-                  }
-                >
-                  <option value="de">Deutsch (DE)</option>
-                  <option value="en">English (EN)</option>
-                  <option value="ru">Русский (RU)</option>
-                  <option value="uk">Українська (UK)</option>
-                </NativeComboboxSelect>
-              </Field>
-              <Field label={de ? "Zahlbar bis" : "Оплатить до"}>
-                <Input
-                  type="date"
-                  className={inputClass}
-                  value={form.dueDate}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, dueDate: event.target.value }))
-                  }
+                  data-testid="counterparty-related-order"
+                  value={form.relatedOrder}
+                  onChange={(relatedOrder) => setField({ relatedOrder })}
                 />
               </Field>
-              <Field label={de ? "Leistung von" : "Услуги с"}>
-                <Input
-                  type="date"
-                  className={inputClass}
-                  value={form.serviceDateFrom}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, serviceDateFrom: event.target.value }))
-                  }
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field htmlFor="counterparty-notes" label={de ? "Hinweise auf der Rechnung" : "Примечание в счёте (печатается)"}>
+                <textarea id="counterparty-notes"
+                  rows={2}
+                  className={textareaClass}
+                  value={form.notes}
+                  onChange={(event) => setField({ notes: event.target.value })}
                 />
               </Field>
-              <Field label={de ? "Leistung bis" : "Услуги по"}>
-                <Input
-                  type="date"
-                  className={inputClass}
-                  value={form.serviceDateTo}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, serviceDateTo: event.target.value }))
-                  }
+              <Field htmlFor="counterparty-internalNote" label={de ? "Interne Notiz (nur Mitarbeiter)" : "Внутренняя заметка (не печатается)"}>
+                <textarea id="counterparty-internalNote"
+                  rows={2}
+                  className={textareaClass}
+                  value={form.internalNote}
+                  onChange={(event) => setField({ internalNote: event.target.value })}
                 />
               </Field>
             </div>
           </section>
+        </div>
+        <footer className="shrink-0 space-y-2 border-t border-border/60 bg-card px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
+          {error ? <ShellBanner tone="error">{error}</ShellBanner> : null}
+          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+            {problem ? (
+              <p role="status" className="mr-auto min-w-0 basis-full text-xs text-muted-foreground sm:flex-1 sm:basis-0">
+                {problem}
+              </p>
+            ) : null}
 
-          <section className="space-y-3 rounded-lg border border-border/70 bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">
-                {de ? "3. Positionen" : "3. Позиции"}
-              </h3>
-              <Button type="button" variant="outline" size="sm" onClick={addLine} data-testid="counterparty-add-line">
-                <Plus className="mr-1.5 size-3.5" />
-                {de ? "Position hinzufügen" : "Добавить позицию"}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+                {de ? "Abbrechen" : "Отмена"}
+              </Button>
+              <Button
+                type="button"
+                disabled={busy || Boolean(problem)}
+                data-testid="counterparty-invoice-submit"
+                onClick={() => void handleSubmit()}
+              >
+                {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
+                {de ? "Entwurf erstellen" : "Создать черновик счёта"}
               </Button>
             </div>
-
-            <div className="space-y-2.5">
-              {form.lines.map((line, index) => (
-                <div
-                  key={line.key}
-                  className="space-y-2 rounded-lg border border-border/70 p-3"
-                  data-testid={`counterparty-line-${index}`}
-                >
-                  <div className="flex items-start gap-2">
-                    <Input
-                      className={`${inputClass} flex-1`}
-                      placeholder={de ? "Leistungsbeschreibung *" : "Описание услуги / позиции *"}
-                      value={line.description}
-                      data-testid={`counterparty-line-description-${index}`}
-                      onChange={(event) => setLine(index, { description: event.target.value })}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-9 shrink-0 text-muted-foreground hover:text-destructive"
-                      disabled={form.lines.length <= 1}
-                      onClick={() =>
-                        setForm((current) => ({
-                          ...current,
-                          lines: current.lines.filter((_, i) => i !== index),
-                        }))
-                      }
-                      aria-label={de ? "Position entfernen" : "Удалить позицию"}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-6">
-                    <Input
-                      type="date"
-                      className={inputClass}
-                      aria-label={de ? "Leistungsdatum" : "Дата услуги"}
-                      value={line.serviceDate}
-                      onChange={(event) => setLine(index, { serviceDate: event.target.value })}
-                    />
-                    <Input
-                      className={inputClass}
-                      inputMode="decimal"
-                      placeholder={de ? "Menge" : "Кол-во"}
-                      value={line.quantity}
-                      data-testid={`counterparty-line-qty-${index}`}
-                      onChange={(event) => setLine(index, { quantity: event.target.value })}
-                    />
-                    <Input
-                      className={inputClass}
-                      placeholder={de ? "Einheit" : "Ед."}
-                      value={line.unit}
-                      onChange={(event) => setLine(index, { unit: event.target.value })}
-                    />
-                    <MoneyInput
-                      className={`${inputClass} text-right`}
-                      placeholder={de ? "Netto-Preis *" : "Цена нетто *"}
-                      value={line.unitPriceNet}
-                      data-testid={`counterparty-line-price-${index}`}
-                      onChange={(event) => setLine(index, { unitPriceNet: event.target.value })}
-                    />
-                    {taxProfiles.length > 0 ? (
-                      <NativeComboboxSelect
-                        className={selectClass}
-                        aria-label={de ? "Steuerprofil" : "Налоговый профиль"}
-                        value={line.taxProfileId}
-                        onChange={(event) => {
-                          const profile = taxProfiles.find((p) => p.id === event.target.value);
-                          if (profile) {
-                            setLine(index, {
-                              taxProfileId: profile.id,
-                              vatRate: String(profile.vat_rate).replace(".", ","),
-                              vatCategory: profile.vat_category,
-                            });
-                          } else {
-                            setLine(index, { taxProfileId: "" });
-                          }
-                        }}
-                      >
-                        <option value="">{`${line.vatRate || "0"} %`}</option>
-                        {taxProfiles.map((profile) => (
-                          <option key={profile.id} value={profile.id}>
-                            {`${profile.name} (${profile.vat_rate}%)`}
-                          </option>
-                        ))}
-                      </NativeComboboxSelect>
-                    ) : (
-                      <Input
-                        className={inputClass}
-                        inputMode="decimal"
-                        placeholder={de ? "USt. %" : "НДС %"}
-                        value={line.vatRate}
-                        onChange={(event) => setLine(index, { vatRate: event.target.value, taxProfileId: "" })}
-                      />
-                    )}
-                    <Input
-                      className={inputClass}
-                      inputMode="decimal"
-                      placeholder={de ? "Rabatt %" : "Скидка %"}
-                      value={line.discountPercent}
-                      onChange={(event) => setLine(index, { discountPercent: event.target.value })}
-                    />
-                  </div>
-                  <Input
-                    className={inputClass}
-                    maxLength={300}
-                    placeholder={de ? "Anmerkung zur Position (optional)" : "Примечание к позиции (необязательно)"}
-                    value={line.comment}
-                    onChange={(event) => setLine(index, { comment: event.target.value })}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {totals ? (
-              <div
-                className="flex flex-wrap justify-end gap-x-5 gap-y-1 border-t border-border pt-2.5 text-sm tabular-nums"
-                data-testid="counterparty-totals"
-              >
-                <span className="text-muted-foreground">
-                  {de ? "Netto" : "Нетто"}: {money(totals.net)}
-                </span>
-                <span className="text-muted-foreground">
-                  {de ? "USt." : "НДС"}: {money(totals.vat)}
-                </span>
-                <span className="font-semibold text-foreground">
-                  {de ? "Brutto" : "Итого брутто"}: {money(totals.gross)}
-                </span>
-              </div>
-            ) : null}
-          </section>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={de ? "Hinweise auf der Rechnung" : "Примечание в счёте (печатается)"}>
-              <textarea
-                className={textareaClass}
-                value={form.notes}
-                onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))}
-              />
-            </Field>
-            <Field label={de ? "Interne Notiz (nur Mitarbeiter)" : "Внутренняя заметка (не печатается)"}>
-              <textarea
-                className={textareaClass}
-                value={form.internalNote}
-                onChange={(event) => setForm((current) => ({ ...current, internalNote: event.target.value }))}
-              />
-            </Field>
           </div>
-
-          {problem ? (
-            <p role="alert" className="text-xs text-destructive">
-              {problem}
-            </p>
-          ) : null}
-
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
-              {de ? "Abbrechen" : "Отмена"}
-            </Button>
-            <Button
-              type="button"
-              disabled={busy || Boolean(problem)}
-              data-testid="counterparty-invoice-submit"
-              onClick={() => void handleSubmit()}
-            >
-              {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
-              {de ? "Entwurf erstellen" : "Создать черновик счёта"}
-            </Button>
-          </div>
-        </div>
+        </footer>
       </DialogContent>
     </Dialog>
   );
