@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Ban,
+  CheckCircle2,
   FileText,
   LoaderCircle,
   Pencil,
@@ -24,6 +25,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
 import { Field } from "@/components/ui-shell";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
@@ -33,7 +35,11 @@ import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
 import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
+import { updateInvoiceStatus } from "@/pages/invoices/data/invoice-api";
+import { invoiceConfirmationField, localizeInvoiceError } from "@/pages/invoices/model/invoice-errors";
+import type { InvoiceItem } from "@/pages/invoices/model/types";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
+import { OrderInvoiceReleaseDialog } from "./order-patient-invoice-modals";
 
 import {
   addOrderBasketItem,
@@ -230,6 +236,7 @@ export function OrderBasketPanel({
           patientId={patientId}
           canEdit={canEdit}
           canBill={canBill}
+          lang={lang}
           tx={tx}
           de={de}
           money={money}
@@ -517,13 +524,14 @@ function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; 
   );
 }
 
-/** Billing's two columns: «Выполнено» (open) → «В счёт», then «Создать счёт». */
+/** Billing's two columns: «Выполнено» (open) → «В счёт», then draft or immediate release. */
 function BasketInvoiceColumns({
   basket,
   orderId,
   patientId,
   canEdit,
   canBill,
+  lang,
   tx,
   de,
   money,
@@ -535,6 +543,7 @@ function BasketInvoiceColumns({
   patientId: string | null;
   canEdit: boolean;
   canBill: boolean;
+  lang: Lang;
   tx: Tx;
   de: boolean;
   money: (value: unknown) => string;
@@ -548,6 +557,7 @@ function BasketInvoiceColumns({
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   // The order has no estimate an invoice is made from: Billing creates it here.
   const [estimateMissing, setEstimateMissing] = useState(false);
+  const [pendingRelease, setPendingRelease] = useState<InvoiceItem | null>(null);
   const byId = useMemo(() => new Map(basket.items.map((item) => [item.id, item])), [basket.items]);
 
   // Items that left the basket (invoiced elsewhere, removed) leave the column.
@@ -592,7 +602,7 @@ function BasketInvoiceColumns({
     setLines((current) => current.map((line) => (line.id === id ? { ...line, ...patch } : line)));
   }
 
-  async function createInvoice(withEstimate = false) {
+  async function createInvoice(withEstimate = false, issueImmediately = false) {
     if (!patientId || lines.length === 0 || busy || hasProblem) return;
     setBusy(true);
     setError(null);
@@ -638,11 +648,42 @@ function BasketInvoiceColumns({
         invoiceType,
         lines,
       });
-      const number = invoice.invoice_number ? ` ${invoice.invoice_number}` : "";
-      toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       setLines([]);
       setRequestId(crypto.randomUUID());
       setEstimateMissing(false);
+      clearApiCache("/invoices");
+      clearApiCache("/orders");
+
+      if (issueImmediately) {
+        try {
+          const released = await updateInvoiceStatus(invoice.id, { status: "sent" });
+          const issuedNum = released.invoice_number ? ` ${released.invoice_number}` : "";
+          toast.success(de ? `Rechnung${issuedNum} ausgestellt` : `Счёт${issuedNum} выставлен`, 6000);
+          onChanged();
+          return;
+        } catch (releaseReason: unknown) {
+          onChanged();
+          if (invoiceConfirmationField(releaseReason)) {
+            const draft = await apiFetch<InvoiceItem>(`/invoices/${encodeURIComponent(invoice.id)}`, { forceFresh: true }).catch(() => null);
+            if (draft) {
+              setPendingRelease(draft);
+              return;
+            }
+          }
+          setError(
+            localizeInvoiceError(
+              releaseReason,
+              lang,
+              tx("Черновик создан, но выставить счёт сразу не удалось — проверьте в «Счета пациенту».", "Entwurf erstellt, sofortiges Ausstellen fehlgeschlagen — bitte unter «Patientenrechnungen» prüfen."),
+              basket.currency,
+            ),
+          );
+          return;
+        }
+      }
+
+      const number = invoice.invoice_number ? ` ${invoice.invoice_number}` : "";
+      toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       onChanged();
     } catch (reason) {
       setError(errorText(reason, tx("Счёт не создан", "Rechnung nicht erstellt")));
@@ -791,29 +832,62 @@ function BasketInvoiceColumns({
             <NativeComboboxSelect
               aria-label={tx("Тип счёта", "Rechnungsart")}
               value={invoiceType}
-              className="h-8 w-48"
+              className="h-8 w-44"
               onChange={(event) => setInvoiceType(event.target.value === "final" ? "final" : "interim")}
             >
               <option value="interim">{tx("Промежуточный", "Zwischenrechnung")}</option>
               <option value="final">{tx("Итоговый", "Schlussrechnung")}</option>
             </NativeComboboxSelect>
-            <Button type="button" disabled={busy || lines.length === 0 || !patientId || hasProblem} onClick={() => void createInvoice()} data-testid="basket-create-invoice">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || lines.length === 0 || !patientId || hasProblem}
+              onClick={() => void createInvoice(false, false)}
+              data-testid="basket-create-invoice"
+            >
               {busy ? <LoaderCircle className="size-4 animate-spin" /> : <ReceiptText className="size-4" />}
-              {tx("Создать счёт", "Rechnung erstellen")}
+              {tx("Черновик", "Als Entwurf")}
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              disabled={busy || lines.length === 0 || !patientId || hasProblem}
+              onClick={() => void createInvoice(false, true)}
+              data-testid="basket-create-and-issue-invoice"
+            >
+              {busy ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+              {tx("Выставить счёт", "Rechnung ausstellen")}
             </Button>
           </div>
         ) : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {estimateMissing && canBill ? (
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy || lines.length === 0 || !patientId || hasProblem}
-              onClick={() => void createInvoice(true)} data-testid="basket-create-estimate-and-invoice">
+              onClick={() => void createInvoice(true, false)} data-testid="basket-create-estimate-and-invoice">
               <ReceiptText className="size-4" />
-              {tx("Создать смету и счёт", "Kostenvoranschlag und Rechnung erstellen")}
+              {tx("Создать смету и черновик", "KV & Entwurf erstellen")}
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              disabled={busy || lines.length === 0 || !patientId || hasProblem}
+              onClick={() => void createInvoice(true, true)}
+              data-testid="basket-create-estimate-and-issue"
+            >
+              <CheckCircle2 className="size-4" />
+              {tx("Создать смету и выставить", "KV erstellen & ausstellen")}
             </Button>
           </div>
         ) : null}
       </div>
+      <OrderInvoiceReleaseDialog
+        invoice={pendingRelease}
+        currency={basket.currency}
+        lang={lang}
+        onClose={() => setPendingRelease(null)}
+        onReleased={() => onChanged()}
+      />
     </div>
   );
 }

@@ -1,30 +1,131 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  Banknote,
   Building2,
+  CheckCircle2,
+  ChevronDown,
   ClipboardList,
+  FileSearch,
   FileSpreadsheet,
   LoaderCircle,
+  PencilLine,
   Plus,
   ReceiptText,
+  Send,
   ShoppingBasket,
+  Trash2,
   Wallet,
 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Banner, StatusBadge, type StatusTone } from "@/components/ui-shell";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { apiFetch } from "@/lib/api";
+import { StatusChip } from "@/components/ui/status-chip";
+import { toast } from "@/components/ui/toast";
+import { apiFetch, clearApiCache } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
+import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { createQuote, deleteQuote, updateQuoteStatus } from "@/pages/contracts/data/contracts-api";
 import type { QuoteItem } from "@/pages/contracts/model/types";
-import type { InvoiceItem, InvoiceListResponse } from "@/pages/invoices/model/types";
+import { pdfPreviewBlob } from "@/pages/documents/data/document-api";
+import {
+  createInvoice,
+  fetchInvoicePdfBlob,
+  mergeQuoteOptions,
+} from "@/pages/invoices/data/invoice-api";
+import { invoiceCreationErrorMessage } from "@/pages/invoices/model/billing-release";
+import { createDocumentTermsPayload } from "@/pages/invoices/model/document-terms";
+import { finalOrderServicesPayload } from "@/pages/invoices/model/final-invoice";
+import {
+  blankCreateForm,
+  effectiveAdvanceBasis,
+  interimServiceSplits,
+  invoiceLineSelectionPayload,
+  invoicesPermissions,
+  isClosingFinalPossible,
+  isInvoiceReleased,
+  isInvoiceSelectionValid,
+  isOverageOnlyInvoice,
+  isQuoteAvailableForInvoice,
+} from "@/pages/invoices/model/invoice-model";
+import type {
+  CreateForm,
+  InvoiceItem,
+  InvoiceListResponse,
+  InvoiceType,
+  QuoteOption,
+} from "@/pages/invoices/model/types";
+import { CreateInvoiceDialog } from "@/pages/invoices/ui/create-invoice-dialog";
+import { DraftInvoiceEditorDialog } from "@/pages/invoices/ui/draft-invoice-editor";
 
+import { splitOrderBasketItem } from "../data/order-basket-api";
 import type { OrderCommercialSubTab } from "../sections";
+import {
+  OrderInvoiceDeleteDraftDialog,
+  OrderInvoicePaymentDialog,
+  OrderInvoicePdfPreviewDialog,
+  OrderInvoiceReleaseDialog,
+} from "./order-patient-invoice-modals";
+
+const PRIMARY_ACTION_CLASS =
+  "h-7 rounded-md bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500";
+
+function SummaryFigure({
+  label,
+  value,
+  tone = "default",
+}: {
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning" | "error";
+}) {
+  return (
+    <dl className="shrink-0">
+      <dt className="text-[11px] font-medium leading-4 text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          "font-mono text-sm font-semibold leading-snug tabular-nums",
+          tone === "success" && "text-emerald-700 dark:text-emerald-300",
+          tone === "warning" && "text-amber-700 dark:text-amber-300",
+          tone === "error" && "text-destructive",
+          tone === "default" && "text-foreground",
+        )}
+      >
+        {value}
+      </dd>
+    </dl>
+  );
+}
+
+function DetailFact({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: ReactNode;
+  mono?: boolean;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="break-words text-[11px] leading-4 text-muted-foreground">{label}</div>
+      <div
+        className={cn(
+          "mt-0.5 min-w-0 break-words text-xs font-medium leading-snug text-foreground",
+          mono && "font-mono tabular-nums",
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
 
 export function OrderCommercialSubNav({
   activeSubTab,
@@ -178,6 +279,7 @@ export function OrderQuotesEmbeddedPanel({
   reloadNonce,
   contractsHref,
   canCreateQuote,
+  onChanged,
 }: {
   orderId: string;
   patientId: string | null;
@@ -186,19 +288,26 @@ export function OrderQuotesEmbeddedPanel({
   reloadNonce: number;
   contractsHref: string;
   canCreateQuote: boolean;
+  onChanged?: () => void;
 }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [quotes, setQuotes] = useState<QuoteItem[] | null>(null);
+  const [localReload, setLocalReload] = useState(0);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [busyQuoteId, setBusyQuoteId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [quoteDetails, setQuoteDetails] = useState<Record<string, QuoteItem>>({});
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setError(null);
     setForbidden(false);
     apiFetch<QuoteItem[]>(`/quotes?order_id=${encodeURIComponent(orderId)}`, {
-      forceFresh: reloadNonce > 0,
+      forceFresh: reloadNonce > 0 || localReload > 0,
     })
       .then((rows) => {
         if (!cancelled) {
@@ -222,81 +331,210 @@ export function OrderQuotesEmbeddedPanel({
     return () => {
       cancelled = true;
     };
-  }, [orderId, reloadNonce]);
+  }, [orderId, reloadNonce, localReload]);
+
+  const notifyChanged = () => {
+    clearApiCache("/quotes");
+    clearApiCache("/orders");
+    setLocalReload((n) => n + 1);
+    onChanged?.();
+  };
+
+  async function handleCreateQuote() {
+    if (creating || !canCreateQuote) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await createQuote(orderId, {});
+      toast.success(
+        de
+          ? `Kostenvoranschlag ${created.quote_number} erstellt.`
+          : `Смета ${created.quote_number} создана.`,
+        5000,
+      );
+      notifyChanged();
+    } catch (cause: unknown) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : tx("Не удалось создать смету.", "Kostenvoranschlag konnte nicht erstellt werden."),
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleQuoteStatus(quoteId: string, nextStatus: "sent" | "accepted") {
+    if (busyQuoteId) return;
+    setBusyQuoteId(quoteId);
+    setError(null);
+    try {
+      await updateQuoteStatus(quoteId, { status: nextStatus });
+      toast.success(
+        nextStatus === "sent"
+          ? tx("Смета отмечена как отправленная.", "KV als gesendet markiert.")
+          : tx("Смета принята.", "KV angenommen."),
+        4000,
+      );
+      setQuoteDetails((current) => {
+        const next = { ...current };
+        delete next[quoteId];
+        return next;
+      });
+      notifyChanged();
+    } catch (cause: unknown) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : tx("Не удалось обновить статус сметы.", "KV-Status konnte nicht geändert werden."),
+      );
+    } finally {
+      setBusyQuoteId(null);
+    }
+  }
+
+  async function handleDeleteQuote(quoteId: string) {
+    if (busyQuoteId) return;
+    setBusyQuoteId(quoteId);
+    setError(null);
+    try {
+      await deleteQuote(quoteId);
+      toast.success(tx("Черновик сметы удалён.", "KV-Entwurf gelöscht."), 4000);
+      notifyChanged();
+    } catch (cause: unknown) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : tx("Не удалось удалить смету.", "KV konnte nicht gelöscht werden."),
+      );
+    } finally {
+      setBusyQuoteId(null);
+    }
+  }
+
+  function toggleQuote(quote: QuoteItem) {
+    const nextOpen = !expandedIds[quote.id];
+    setExpandedIds((current) => ({ ...current, [quote.id]: nextOpen }));
+    if (nextOpen && !quoteDetails[quote.id] && loadingDetailId !== quote.id) {
+      setLoadingDetailId(quote.id);
+      apiFetch<QuoteItem>(`/quotes/${encodeURIComponent(quote.id)}`, { forceFresh: true })
+        .then((full) => {
+          setQuoteDetails((current) => ({ ...current, [quote.id]: full }));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setLoadingDetailId((current) => (current === quote.id ? null : current));
+        });
+    }
+  }
 
   if (forbidden) return null;
 
   return (
     <section
       data-testid="order-embedded-quotes"
-      className="rounded-xl border border-border/70 bg-card p-4"
+      className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-semibold text-foreground">
             <SectionHeading icon={FileSpreadsheet}>
               {tx("Сметы по заказу", "Kostenvoranschläge (KV)")}
             </SectionHeading>
           </h3>
-          {quotes ? (
-            <Badge variant="outline" className="rounded-full text-[11px]">
+          {quotes && quotes.length > 0 ? (
+            <StatusChip tone="neutral" className="py-0 text-[11px] leading-5 tabular-nums">
               {quotes.length}
-            </Badge>
+            </StatusChip>
           ) : null}
         </div>
-        {contractsHref ? (
-          <StaffLink
-            to={contractsHref}
-            data-slot="button"
-            data-variant={canCreateQuote ? "default" : "outline"}
-            data-size="sm"
-            className={buttonVariants({
-              variant: canCreateQuote ? "default" : "outline",
-              size: "sm",
-            })}
-          >
-            {canCreateQuote ? <Plus className="size-3.5" /> : <ArrowUpRight className="size-3.5" />}
-            {canCreateQuote
-              ? tx("Создать / открыть смету", "KV erstellen / öffnen")
-              : tx("Открыть смету", "KV öffnen")}
-          </StaffLink>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canCreateQuote ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 rounded-lg px-3"
+              disabled={creating}
+              onClick={() => void handleCreateQuote()}
+              data-testid="order-create-quote-inline"
+            >
+              {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+              {tx("Создать смету", "KV erstellen")}
+            </Button>
+          ) : null}
+          {contractsHref ? (
+            <StaffLink
+              to={contractsHref}
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
+              {tx("Раздел «Договоры»", "Verträge")}
+              <ArrowUpRight className="size-3.5" />
+            </StaffLink>
+          ) : null}
+        </div>
       </div>
 
-      <div className="mt-3">
-        {error ? <Banner tone="error">{error}</Banner> : null}
-        {quotes === null ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <LoaderCircle className="size-3.5 animate-spin" />
-            {tx("Загружаем сметы…", "Kostenvoranschläge werden geladen…")}
-          </div>
-        ) : quotes.length === 0 ? (
+      {error ? (
+        <div className="px-4 pt-3">
+          <Banner tone="error">{error}</Banner>
+        </div>
+      ) : null}
+
+      {quotes === null ? (
+        <div className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+          <LoaderCircle className="size-3.5 animate-spin" />
+          {tx("Загружаем сметы…", "Kostenvoranschläge werden geladen…")}
+        </div>
+      ) : quotes.length === 0 ? (
+        <div className="p-4">
           <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
             {tx(
-              "По этому заказу ещё не сформировано ни одной сметы (КВ). Добавьте услуги ниже и создайте КВ.",
-              "Für diesen Auftrag wurde noch kein Kostenvoranschlag (KV) erstellt. Leistungen unten anlegen und KV erstellen.",
+              "По этому заказу ещё не сформировано ни одной сметы (КВ). Добавьте услуги ниже и нажмите «Создать смету».",
+              "Für diesen Auftrag wurde noch kein Kostenvoranschlag (KV) erstellt. Leistungen unten anlegen und «KV erstellen» klicken.",
             )}
           </div>
-        ) : (
-          <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
-            {quotes.map((quote) => {
-              const status = quoteStatusMeta(quote.status, de);
-              const quoteHref = `/contracts?order=${encodeURIComponent(orderId)}${
-                patientId ? `&patient=${encodeURIComponent(patientId)}` : ""
-              }&tab=quotes&quote=${encodeURIComponent(quote.id)}`;
-              return (
-                <li
-                  key={quote.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs transition-colors hover:bg-muted/25"
-                >
-                  <div className="min-w-0 space-y-0.5">
+        </div>
+      ) : (
+        <div className="divide-y divide-border/60">
+          {quotes.map((quote) => {
+            const status = quoteStatusMeta(quote.status, de);
+            const expanded = Boolean(expandedIds[quote.id]);
+            const fullQuote = quoteDetails[quote.id] ?? quote;
+            const rowBusy = busyQuoteId === quote.id;
+            const quoteCurrency = quote.currency || currency;
+            const quoteHref = `/contracts?order=${encodeURIComponent(orderId)}${
+              patientId ? `&patient=${encodeURIComponent(patientId)}` : ""
+            }&tab=quotes&quote=${encodeURIComponent(quote.id)}`;
+            const canSend = canCreateQuote && quote.status === "draft";
+            const canAccept = canCreateQuote && quote.status === "sent";
+            const canDelete = canCreateQuote && quote.status === "draft";
+            const showActions = canSend || canAccept || canDelete;
+
+            return (
+              <div
+                key={quote.id}
+                data-open={String(expanded)}
+                className="t-acc px-4 py-3 transition-colors hover:bg-muted/15"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <StaffLink
-                        to={quoteHref}
-                        className="font-mono text-[13px] font-semibold text-foreground hover:text-primary hover:underline"
-                      >
-                        {quote.quote_number}
-                      </StaffLink>
+                      <h4 className="m-0 -ml-[2.625rem] min-w-0">
+                        <button
+                          type="button"
+                          className="t-acc-head inline-flex min-w-0 items-center gap-1.5 rounded-md text-left text-sm font-semibold text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-expanded={expanded}
+                          onClick={() => toggleQuote(quote)}
+                        >
+                          <span className="t-acc-chevron flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+                            <ChevronDown aria-hidden="true" className="size-3.5" />
+                          </span>
+                          <FileSpreadsheet aria-hidden="true" className="size-4 shrink-0 text-foreground/80" />
+                          <span className="font-mono text-[13.5px] font-semibold">
+                            {quote.quote_number}
+                          </span>
+                        </button>
+                      </h4>
                       <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                       {quote.current_version_number && quote.current_version_number > 1 ? (
                         <Badge variant="outline" className="rounded-full text-[10px]">
@@ -304,54 +542,148 @@ export function OrderQuotesEmbeddedPanel({
                         </Badge>
                       ) : null}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
-                      <span>
-                        {tx("Создана", "Erstellt")}: {formatAppDate(quote.created_at) || "—"}
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        {tx("От", "Vom")} {formatAppDate(quote.created_at) || "—"}
                       </span>
                       {quote.valid_until ? (
                         <>
-                          <span>·</span>
-                          <span>
-                            {tx("Действует до", "Gültig bis")}{" "}
-                            {formatAppDate(quote.valid_until)}
+                          <span aria-hidden="true" className="text-border">·</span>
+                          <span className="tabular-nums">
+                            {tx("Действует до", "Gültig bis")} {formatAppDate(quote.valid_until)}
                           </span>
                         </>
                       ) : null}
                       {quote.superseded_by_quote_number ? (
                         <>
-                          <span>·</span>
+                          <span aria-hidden="true" className="text-border">·</span>
                           <span>
-                            {tx("Заменена на", "Ersetzt durch")}{" "}
-                            {quote.superseded_by_quote_number}
+                            {tx("Заменена на", "Ersetzt durch")} {quote.superseded_by_quote_number}
                           </span>
                         </>
                       ) : null}
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
-                        {formatMoneyAmount(quote.total_gross, quote.currency || currency)}
+                  <div className="shrink-0 text-right tabular-nums">
+                    <div className="font-mono text-sm font-semibold text-foreground">
+                      {formatMoneyAmount(quote.total_gross, quoteCurrency)}
+                    </div>
+                    {Number(quote.total_vat ?? 0) > 0 ? (
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">
+                        {tx("нетто", "netto")} {formatMoneyAmount(quote.total_net, quoteCurrency)}
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {tx("нетто", "netto")}{" "}
-                        {formatMoneyAmount(quote.total_net, quote.currency || currency)}
+                    ) : null}
+                  </div>
+                </div>
+
+                {showActions ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-[2.625rem]">
+                    {canSend ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className={PRIMARY_ACTION_CLASS}
+                        disabled={rowBusy}
+                        onClick={() => void handleQuoteStatus(quote.id, "sent")}
+                      >
+                        {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+                        {tx("Отправить", "Senden")}
+                      </Button>
+                    ) : null}
+                    {canAccept ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className={PRIMARY_ACTION_CLASS}
+                        disabled={rowBusy}
+                        onClick={() => void handleQuoteStatus(quote.id, "accepted")}
+                      >
+                        {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                        {tx("Принять смету", "KV annehmen")}
+                      </Button>
+                    ) : null}
+                    {canDelete ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="ml-auto h-7 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={rowBusy}
+                        onClick={() => void handleDeleteQuote(quote.id)}
+                      >
+                        <Trash2 className="size-3.5" />
+                        {tx("Удалить", "Löschen")}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="t-acc-panel" aria-hidden={!expanded} inert={!expanded}>
+                  <div className="t-acc-panel-inner">
+                    <div className="mt-2.5 ml-[2.625rem] space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
+                      <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3">
+                        <DetailFact
+                          label={tx("Нетто", "Netto")}
+                          value={formatMoneyAmount(fullQuote.total_net, quoteCurrency)}
+                          mono
+                        />
+                        <DetailFact
+                          label={tx("НДС", "MwSt")}
+                          value={formatMoneyAmount(fullQuote.total_vat, quoteCurrency)}
+                          mono
+                        />
+                        <DetailFact
+                          label={tx("Брутто", "Brutto")}
+                          value={formatMoneyAmount(fullQuote.total_gross, quoteCurrency)}
+                          mono
+                        />
+                      </div>
+
+                      {loadingDetailId === quote.id ? (
+                        <div className="flex items-center gap-1.5 text-muted-foreground">
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                          {tx("Загружаем позиции…", "Positionen werden geladen…")}
+                        </div>
+                      ) : fullQuote.line_items && fullQuote.line_items.length > 0 ? (
+                        <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
+                          {fullQuote.line_items.map((line, idx) => (
+                            <li key={idx} className="flex items-baseline justify-between gap-3 px-2.5 py-1.5">
+                              <span className="min-w-0 break-words text-foreground">{line.description}</span>
+                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                                {line.quantity} × {formatMoneyAmount(line.unit_price, quoteCurrency)} ={" "}
+                                <strong className="text-foreground">
+                                  {formatMoneyAmount(line.line_gross, quoteCurrency)}
+                                </strong>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+
+                      {fullQuote.notes?.trim() ? (
+                        <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                          <span className="font-medium text-foreground/80">{tx("Примечание", "Notiz")}: </span>
+                          {fullQuote.notes.trim()}
+                        </p>
+                      ) : null}
+
+                      <div className="flex justify-end border-t border-border/50 pt-2">
+                        <StaffLink
+                          to={quoteHref}
+                          className={buttonVariants({ variant: "ghost", size: "sm" })}
+                        >
+                          {tx("Открыть в «Договоры»", "In «Verträge» öffnen")}
+                          <ArrowUpRight className="size-3.5" />
+                        </StaffLink>
                       </div>
                     </div>
-                    <StaffLink
-                      to={quoteHref}
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                    >
-                      {tx("Открыть", "Öffnen")}
-                      <ArrowUpRight className="size-3.5" />
-                    </StaffLink>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -365,6 +697,7 @@ export function OrderPatientInvoicesPanel({
   invoicesHref,
   canCreateInvoice,
   orderStepsLocked,
+  onChanged,
 }: {
   orderId: string;
   patientId: string | null;
@@ -374,12 +707,46 @@ export function OrderPatientInvoicesPanel({
   invoicesHref: string;
   canCreateInvoice: boolean;
   orderStepsLocked: boolean;
+  onChanged?: () => void;
 }) {
+  const { user } = useAuth();
+  const access = invoicesPermissions(user);
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
+
   const [invoices, setInvoices] = useState<InvoiceItem[] | null>(null);
+  const [localReload, setLocalReload] = useState(0);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [invoiceDetails, setInvoiceDetails] = useState<Record<string, InvoiceItem>>({});
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
+
+  // In-place workflow modals (zero redirect to /invoices)
+  const [releaseTarget, setReleaseTarget] = useState<InvoiceItem | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<InvoiceItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<InvoiceItem | null>(null);
+  const [editDraftTarget, setEditDraftTarget] = useState<InvoiceItem | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    invoiceId: string;
+    invoiceNumber?: string | null;
+    title: string;
+    data: ArrayBuffer;
+  } | null>(null);
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+
+  // In-place CreateInvoiceDialog state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createForm, setCreateForm] = useState<CreateForm>(() => blankCreateForm(""));
+  const [createQuotes, setCreateQuotes] = useState<QuoteOption[]>([]);
+  const [createOptionsBusy, setCreateOptionsBusy] = useState(false);
+  const [createOptionsError, setCreateOptionsError] = useState<string | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const canCreate = Boolean((access.canCreate || canCreateInvoice) && patientId && !orderStepsLocked);
+  const canManage = Boolean(access.canManage || canCreateInvoice);
 
   useEffect(() => {
     let cancelled = false;
@@ -387,7 +754,7 @@ export function OrderPatientInvoicesPanel({
     setForbidden(false);
     apiFetch<InvoiceListResponse | InvoiceItem[]>(
       `/invoices?order_id=${encodeURIComponent(orderId)}&per_page=100`,
-      { forceFresh: reloadNonce > 0 },
+      { forceFresh: reloadNonce > 0 || localReload > 0 },
     )
       .then((res) => {
         if (cancelled) return;
@@ -415,60 +782,293 @@ export function OrderPatientInvoicesPanel({
     return () => {
       cancelled = true;
     };
-  }, [orderId, reloadNonce]);
+  }, [orderId, reloadNonce, localReload]);
+
+  const loadOrderCreateQuotes = useCallback(
+    async (preferredType?: InvoiceType) => {
+      setCreateOptionsBusy(true);
+      setCreateOptionsError(null);
+      try {
+        const [orderQuotes, invoiceable] = await Promise.all([
+          apiFetch<QuoteOption[]>(`/quotes?order_id=${encodeURIComponent(orderId)}`, {
+            forceFresh: true,
+          }),
+          apiFetch<QuoteOption[]>("/quotes?invoiceable=true", { forceFresh: true }),
+        ]);
+        const merged = mergeQuoteOptions(
+          Array.isArray(invoiceable) ? invoiceable.filter((q) => q.order_id === orderId) : [],
+          Array.isArray(orderQuotes) ? orderQuotes : [],
+        );
+        setCreateQuotes(merged);
+        if (preferredType) {
+          const matchingQuote =
+            merged.find((q) => isQuoteAvailableForInvoice(q, preferredType)) ?? merged[0] ?? null;
+          setCreateForm({
+            ...blankCreateForm(matchingQuote?.id ?? ""),
+            invoiceType: preferredType,
+          });
+        }
+      } catch (cause: unknown) {
+        setCreateOptionsError(
+          cause instanceof Error
+            ? cause.message
+            : tx("Не удалось загрузить сметы заказа.", "Kostenvoranschläge konnten nicht geladen werden."),
+        );
+      } finally {
+        setCreateOptionsBusy(false);
+      }
+    },
+    [orderId, de],
+  );
+
+  function openCreateDialog(invoiceType: InvoiceType) {
+    setCreateError(null);
+    setCreateForm({ ...blankCreateForm(""), invoiceType });
+    setCreateOpen(true);
+    void loadOrderCreateQuotes(invoiceType);
+  }
+
+  const selectedCreateQuote = useMemo(
+    () => createQuotes.find((q) => q.id === createForm.quoteId) ?? null,
+    [createQuotes, createForm.quoteId],
+  );
+
+  const notifyChanged = useCallback(() => {
+    clearApiCache("/invoices");
+    clearApiCache("/orders");
+    setInvoiceDetails({});
+    setLocalReload((n) => n + 1);
+    onChanged?.();
+  }, [onChanged]);
+
+  async function handleCreateSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (createBusy || createOptionsBusy || createOptionsError) return;
+    if (!selectedCreateQuote) {
+      setCreateError(tx("Выберите смету заказа.", "Bitte wählen Sie einen Kostenvoranschlag."));
+      return;
+    }
+    const prepaymentAdvance =
+      effectiveAdvanceBasis(createForm, selectedCreateQuote) === "prepayment";
+    const overageOnly = isOverageOnlyInvoice(selectedCreateQuote, createForm);
+    const closingFinal = isClosingFinalPossible(selectedCreateQuote, createForm);
+    const deliveredServices = selectedCreateQuote.delivered_services_outside_quote ?? [];
+    if (
+      !prepaymentAdvance &&
+      !overageOnly &&
+      !closingFinal &&
+      !isInvoiceSelectionValid(selectedCreateQuote.line_items, createForm, deliveredServices)
+    ) {
+      setCreateError(
+        tx(
+          "Проверьте выбранные позиции и количество.",
+          "Prüfen Sie die ausgewählten Positionen und Mengen.",
+        ),
+      );
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError(null);
+    let basketSplit = false;
+    try {
+      const selectedLines = invoiceLineSelectionPayload(createForm);
+      const documentTerms = createDocumentTermsPayload(createForm);
+      for (const split of interimServiceSplits(createForm, deliveredServices)) {
+        await splitOrderBasketItem(
+          selectedCreateQuote.order_id,
+          split.orderLeistungId,
+          split.quantity,
+          split.remainder,
+        );
+        basketSplit = true;
+      }
+      const created = await createInvoice(
+        createForm.quoteId,
+        prepaymentAdvance
+          ? {
+              invoice_type: "advance",
+              advance_basis: "prepayment",
+              due_date: createForm.dueDate || null,
+              notes: createForm.notes.trim() || null,
+              internal_note: createForm.internalNote.trim() || null,
+              ...documentTerms,
+            }
+          : {
+              invoice_type: createForm.invoiceType,
+              ...(createForm.invoiceType === "advance" ? { advance_basis: "positions" } : {}),
+              due_date: createForm.dueDate || null,
+              notes: createForm.notes.trim() || null,
+              internal_note: createForm.internalNote.trim() || null,
+              ...(overageOnly || closingFinal ? {} : { line_items: selectedLines }),
+              ...documentTerms,
+              ...(createForm.invoiceType === "final" || createForm.invoiceType === "interim"
+                ? { order_services: finalOrderServicesPayload(createForm, deliveredServices) }
+                : {}),
+            },
+      );
+      setCreateOpen(false);
+      setCreateForm(blankCreateForm(""));
+      setCreateError(null);
+      notifyChanged();
+      toast.success(
+        de
+          ? "Rechnungsentwurf erstellt — Sie können ihn direkt hier ausstellen."
+          : "Черновик счёта создан — нажмите «Выставить счёт» прямо здесь.",
+        5000,
+      );
+      if (canManage && created.status === "draft") {
+        setReleaseTarget(created);
+      }
+    } catch (cause: unknown) {
+      setCreateError(
+        invoiceCreationErrorMessage(
+          cause,
+          lang,
+          tx("Не удалось создать счёт.", "Rechnung konnte nicht erstellt werden."),
+        ),
+      );
+      if (basketSplit) notifyChanged();
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
+  async function handlePreviewPdf(invoice: InvoiceItem) {
+    if (pdfBusyId) return;
+    setPdfBusyId(invoice.id);
+    setError(null);
+    try {
+      const blob = await pdfPreviewBlob(await fetchInvoicePdfBlob(invoice.id));
+      if (!blob) {
+        throw new Error(
+          tx("Не удалось загрузить PDF счёта.", "Rechnungs-PDF konnte nicht geladen werden."),
+        );
+      }
+      const data = await blob.arrayBuffer();
+      setPdfPreview({
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoice_number,
+        title: invoice.invoice_number
+          ? `${invoice.invoice_number}.pdf`
+          : tx("Черновик счёта.pdf", "Rechnungsentwurf.pdf"),
+        data,
+      });
+    } catch (cause: unknown) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
+      );
+    } finally {
+      setPdfBusyId(null);
+    }
+  }
+
+  function toggleExpanded(invoice: InvoiceItem) {
+    const nextOpen = !expandedIds[invoice.id];
+    setExpandedIds((current) => ({ ...current, [invoice.id]: nextOpen }));
+    if (nextOpen && !invoiceDetails[invoice.id] && loadingDetailId !== invoice.id) {
+      setLoadingDetailId(invoice.id);
+      apiFetch<InvoiceItem>(`/invoices/${encodeURIComponent(invoice.id)}`, { forceFresh: true })
+        .then((full) => {
+          setInvoiceDetails((current) => ({ ...current, [invoice.id]: full }));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setLoadingDetailId((current) => (current === invoice.id ? null : current));
+        });
+    }
+  }
+
+  const summary = useMemo(() => {
+    const list = invoices ?? [];
+    let draftCount = 0;
+    let draftGross = 0;
+    let issuedGross = 0;
+    let openDue = 0;
+    let paidGross = 0;
+    for (const inv of list) {
+      const gross = Number(inv.total_gross ?? 0) || 0;
+      const due = Number(inv.balance_due ?? 0) || 0;
+      const paid = Number(inv.paid_amount ?? 0) || 0;
+      const isDraft = inv.status === "draft" && !isInvoiceReleased(inv);
+      if (isDraft) {
+        draftCount += 1;
+        draftGross += gross;
+      } else if (inv.status !== "cancelled" && inv.status !== "credited") {
+        issuedGross += gross;
+        if (due > 0) openDue += due;
+        if (paid > 0) paidGross += paid;
+      }
+    }
+    return { total: list.length, draftCount, draftGross, issuedGross, openDue, paidGross };
+  }, [invoices]);
 
   if (forbidden) return null;
 
-  const createHref = (invoiceType: "advance" | "interim" | "final") =>
-    `/invoices?order=${encodeURIComponent(orderId)}&patient=${encodeURIComponent(patientId ?? "")}&create=1&invoice_type=${invoiceType}`;
-
-  const showCreateActions = Boolean(canCreateInvoice && patientId && !orderStepsLocked);
+  const createDirty =
+    createForm.notes.trim() !== "" ||
+    createForm.internalNote.trim() !== "" ||
+    createForm.dueDate !== "";
 
   return (
     <section
       data-testid="order-embedded-patient-invoices"
-      className="rounded-xl border border-border/70 bg-card p-4"
+      className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-foreground">
             <SectionHeading icon={ReceiptText}>
               {tx("Счета пациенту по заказу", "Patientenrechnungen des Auftrags")}
             </SectionHeading>
           </h3>
-          {invoices ? (
-            <Badge variant="outline" className="rounded-full text-[11px]">
+          {invoices && invoices.length > 0 ? (
+            <StatusChip tone="neutral" className="py-0 text-[11px] leading-5 tabular-nums">
               {invoices.length}
-            </Badge>
+            </StatusChip>
+          ) : null}
+          {summary.draftCount > 0 ? (
+            <StatusChip tone="warning" className="py-0 text-[11px] leading-5 tabular-nums">
+              {de ? `Entwürfe: ${summary.draftCount}` : `Черновиков: ${summary.draftCount}`}
+            </StatusChip>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {showCreateActions ? (
+          {canCreate ? (
             <>
-              <StaffLink
-                to={createHref("advance")}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-advance-invoice"
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                onClick={() => openCreateDialog("advance")}
               >
                 <Plus className="size-3.5" />
                 {tx("Аванс", "Anzahlung")}
-              </StaffLink>
-              <StaffLink
-                to={createHref("interim")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-interim-invoice"
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                onClick={() => openCreateDialog("interim")}
               >
                 <Plus className="size-3.5" />
                 {tx("Промежуточный", "Zwischenrechnung")}
-              </StaffLink>
-              <StaffLink
-                to={createHref("final")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-final-invoice"
-                className={buttonVariants({ variant: "default", size: "sm" })}
+                onClick={() => openCreateDialog("final")}
               >
                 <Plus className="size-3.5" />
                 {tx("Итоговый счёт", "Schlussrechnung")}
-              </StaffLink>
+              </Button>
             </>
           ) : null}
           {invoicesHref ? (
@@ -483,66 +1083,141 @@ export function OrderPatientInvoicesPanel({
         </div>
       </div>
 
-      <div className="mt-3">
-        {error ? <Banner tone="error">{error}</Banner> : null}
-        {invoices === null ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <LoaderCircle className="size-3.5 animate-spin" />
-            {tx("Загружаем счета…", "Rechnungen werden geladen…")}
-          </div>
-        ) : invoices.length === 0 ? (
+      {invoices && invoices.length > 0 ? (
+        <div
+          data-testid="order-patient-invoices-summary"
+          className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border/60 bg-muted/20 px-4 py-2.5"
+        >
+          {summary.issuedGross > 0 ? (
+            <SummaryFigure
+              label={tx("Выставлено", "Ausgestellt")}
+              value={formatMoneyAmount(summary.issuedGross, currency)}
+            />
+          ) : null}
+          {summary.openDue > 0 ? (
+            <SummaryFigure
+              label={tx("К оплате", "Offen")}
+              value={formatMoneyAmount(summary.openDue, currency)}
+              tone="warning"
+            />
+          ) : null}
+          {summary.paidGross > 0 ? (
+            <SummaryFigure
+              label={tx("Оплачено", "Bezahlt")}
+              value={formatMoneyAmount(summary.paidGross, currency)}
+              tone="success"
+            />
+          ) : null}
+          {summary.draftCount > 0 ? (
+            <SummaryFigure
+              label={tx("Черновики", "Entwürfe")}
+              value={`${summary.draftCount} · ${formatMoneyAmount(summary.draftGross, currency)}`}
+              tone="warning"
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="px-4 pt-3">
+          <Banner tone="error">{error}</Banner>
+        </div>
+      ) : null}
+
+      {invoices === null ? (
+        <div className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+          <LoaderCircle className="size-3.5 animate-spin" />
+          {tx("Загружаем счета…", "Rechnungen werden geladen…")}
+        </div>
+      ) : invoices.length === 0 ? (
+        <div className="p-4">
           <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
             {patientId
               ? tx(
-                  "По этому заказу ещё нет счетов пациенту. Вы можете выставить авансовый, промежуточный или итоговый счёт кнопками выше.",
-                  "Für diesen Auftrag gibt es noch keine Patientenrechnungen. Nutzen Sie die Schaltflächen oben für Anzahlung, Zwischen- oder Schlussrechnung.",
+                  "По этому заказу ещё нет счетов пациенту. Создайте и выставьте авансовый, промежуточный или итоговый счёт кнопками выше.",
+                  "Für diesen Auftrag gibt es noch keine Patientenrechnungen. Erstellen und stellen Sie eine Anzahlung, Zwischen- oder Schlussrechnung direkt oben aus.",
                 )
               : tx(
                   "Счета пациенту станут доступны после конвертации лида в пациента.",
                   "Patientenrechnungen sind nach der Konvertierung des Leads verfügbar.",
                 )}
           </div>
-        ) : (
-          <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
-            {invoices.map((invoice) => {
-              const displayStatus = invoice.display_status ?? invoice.status;
-              const status = invoiceStatusMeta(displayStatus, de);
-              const invCurrency = invoice.currency || currency;
-              const balanceDue = Number(invoice.balance_due ?? 0);
-              return (
-                <li
-                  key={invoice.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs transition-colors hover:bg-muted/25"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StaffLink
-                        to={`/invoices?invoice=${encodeURIComponent(invoice.id)}`}
-                        className="font-mono text-[13px] font-semibold text-foreground hover:text-primary hover:underline"
-                      >
-                        {invoice.invoice_number || tx("Черновик счёта", "Rechnungsentwurf")}
-                      </StaffLink>
-                      <Badge variant="outline" className="rounded-full text-[10px]">
+        </div>
+      ) : (
+        <div className="divide-y divide-border/60">
+          {invoices.map((invoice) => {
+            const displayStatus = invoice.display_status ?? invoice.status;
+            const status = invoiceStatusMeta(displayStatus, de);
+            const invCurrency = invoice.currency || currency;
+            const balanceDue = Number(invoice.balance_due ?? 0) || 0;
+            const isDraft = invoice.status === "draft" && !isInvoiceReleased(invoice);
+            const isOpenIssued =
+              !isDraft &&
+              balanceDue > 0 &&
+              invoice.status !== "cancelled" &&
+              invoice.status !== "credited" &&
+              invoice.status !== "paid";
+            const expanded = Boolean(expandedIds[invoice.id]);
+            const fullInvoice = invoiceDetails[invoice.id] ?? invoice;
+            const pdfBusy = pdfBusyId === invoice.id;
+            const showActionRow = isDraft || isOpenIssued;
+
+            return (
+              <div
+                key={invoice.id}
+                data-testid="order-patient-invoice-row"
+                data-open={String(expanded)}
+                className={cn(
+                  "t-acc px-4 py-3 transition-colors hover:bg-muted/15",
+                  (invoice.status === "cancelled" || invoice.status === "credited") && "opacity-75",
+                )}
+              >
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <h4 className="m-0 -ml-[2.625rem] min-w-0">
+                        <button
+                          type="button"
+                          className="t-acc-head inline-flex min-w-0 items-center gap-1.5 rounded-md text-left text-sm font-semibold text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-expanded={expanded}
+                          onClick={() => toggleExpanded(invoice)}
+                        >
+                          <span className="t-acc-chevron flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+                            <ChevronDown aria-hidden="true" className="size-3.5" />
+                          </span>
+                          <ReceiptText aria-hidden="true" className="size-4 shrink-0 text-foreground/80" />
+                          <span className="min-w-0 break-words font-mono text-[13.5px] font-semibold">
+                            {invoice.invoice_number || tx("Черновик счёта", "Rechnungsentwurf")}
+                          </span>
+                        </button>
+                      </h4>
+                      <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                      <Badge variant="outline" className="rounded-full px-2 py-0 text-[10.5px] leading-5">
                         {invoiceTypeLabel(invoice.invoice_type, de)}
                       </Badge>
-                      <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
-                      <span>
-                        {tx("От", "Datum")}: {formatAppDate(invoice.released_at ?? invoice.issued_at) || "—"}
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        {tx("От", "Vom")}{" "}
+                        {formatAppDate(invoice.released_at ?? invoice.issued_at ?? invoice.created_at) || "—"}
                       </span>
                       {invoice.due_date ? (
                         <>
-                          <span>·</span>
-                          <span>
-                            {tx("Оплатить до", "Fällig")}: {formatAppDate(invoice.due_date)}
+                          <span aria-hidden="true" className="text-border">·</span>
+                          <span
+                            className={cn(
+                              "tabular-nums",
+                              displayStatus === "overdue" && "font-medium text-destructive",
+                            )}
+                          >
+                            {tx("Оплатить до", "Fällig")} {formatAppDate(invoice.due_date)}
                           </span>
                         </>
                       ) : null}
                       {invoice.quote_number ? (
                         <>
-                          <span>·</span>
-                          <span>
+                          <span aria-hidden="true" className="text-border">·</span>
+                          <span className="font-mono text-[11px]">
                             {tx("КВ", "KV")}: {invoice.quote_number}
                           </span>
                         </>
@@ -550,31 +1225,277 @@ export function OrderPatientInvoicesPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                  <div className="flex shrink-0 items-start justify-between gap-3 pl-[2.625rem] sm:justify-end sm:pl-4">
+                    {!showActionRow ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                        disabled={pdfBusy}
+                        onClick={() => void handlePreviewPdf(invoice)}
+                      >
+                        {pdfBusy ? (
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                        ) : (
+                          <FileSearch className="size-3.5" />
+                        )}
+                        PDF
+                      </Button>
+                    ) : null}
+                    <div className="text-right tabular-nums">
+                      <div
+                        className={cn(
+                          "font-mono text-sm font-semibold leading-5 text-foreground",
+                          invoice.status === "cancelled" && "line-through text-muted-foreground",
+                        )}
+                      >
                         {formatMoneyAmount(invoice.total_gross, invCurrency)}
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
+                      <div
+                        className={cn(
+                          "mt-0.5 text-[11px] leading-4",
+                          isOpenIssued
+                            ? "font-medium text-amber-700 dark:text-amber-300"
+                            : "text-muted-foreground",
+                        )}
+                      >
                         {balanceDue > 0
                           ? `${tx("К оплате", "Offen")}: ${formatMoneyAmount(balanceDue, invCurrency)}`
                           : `${tx("Оплачено", "Bezahlt")}: ${formatMoneyAmount(invoice.paid_amount, invCurrency)}`}
                       </div>
                     </div>
-                    <StaffLink
-                      to={`/invoices?invoice=${encodeURIComponent(invoice.id)}`}
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                    >
-                      {tx("Открыть", "Öffnen")}
-                      <ArrowUpRight className="size-3.5" />
-                    </StaffLink>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+                </div>
+
+                {showActionRow ? (
+                  <div
+                    data-testid="order-patient-invoice-actions"
+                    className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-[2.625rem]"
+                  >
+                    {isDraft && canManage ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className={PRIMARY_ACTION_CLASS}
+                        data-testid="order-invoice-release"
+                        onClick={() => setReleaseTarget(invoice)}
+                      >
+                        <CheckCircle2 className="size-3.5" />
+                        {tx("Выставить счёт", "Rechnung ausstellen")}
+                      </Button>
+                    ) : null}
+                    {isDraft && (access.canCreate || canManage) ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 rounded-md px-2.5 text-xs"
+                        data-testid="order-invoice-edit-draft"
+                        onClick={() => setEditDraftTarget(invoice)}
+                      >
+                        <PencilLine className="size-3.5" />
+                        {tx("Редактировать", "Bearbeiten")}
+                      </Button>
+                    ) : null}
+                    {isOpenIssued && canManage ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className={PRIMARY_ACTION_CLASS}
+                        data-testid="order-invoice-record-payment"
+                        onClick={() => setPaymentTarget(invoice)}
+                      >
+                        <Banknote className="size-3.5" />
+                        {tx("Записать оплату", "Zahlung erfassen")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 rounded-md px-2.5 text-xs"
+                      disabled={pdfBusy}
+                      onClick={() => void handlePreviewPdf(invoice)}
+                    >
+                      {pdfBusy ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <FileSearch className="size-3.5" />
+                      )}
+                      PDF
+                    </Button>
+                    {isDraft && (access.canCreate || canManage) ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="ml-auto h-7 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        data-testid="order-invoice-delete-draft"
+                        onClick={() => setDeleteTarget(invoice)}
+                      >
+                        <Trash2 className="size-3.5" />
+                        {tx("Удалить", "Löschen")}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="t-acc-panel" aria-hidden={!expanded} inert={!expanded}>
+                  <div className="t-acc-panel-inner">
+                    <div className="mt-2.5 ml-[2.625rem] space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
+                      <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
+                        <DetailFact
+                          label={tx("Нетто", "Netto")}
+                          value={formatMoneyAmount(fullInvoice.total_net, invCurrency)}
+                          mono
+                        />
+                        <DetailFact
+                          label={tx("НДС", "MwSt")}
+                          value={formatMoneyAmount(fullInvoice.total_vat, invCurrency)}
+                          mono
+                        />
+                        <DetailFact
+                          label={tx("Оплачено", "Bezahlt")}
+                          value={formatMoneyAmount(fullInvoice.paid_amount, invCurrency)}
+                          mono
+                        />
+                        <DetailFact
+                          label={tx("К оплате", "Offen")}
+                          value={formatMoneyAmount(fullInvoice.balance_due, invCurrency)}
+                          mono
+                        />
+                        {fullInvoice.payer?.contact_name ? (
+                          <DetailFact
+                            label={tx("Получатель", "Empfänger")}
+                            value={fullInvoice.payer.contact_name}
+                          />
+                        ) : null}
+                      </div>
+
+                      {loadingDetailId === invoice.id ? (
+                        <div className="flex items-center gap-1.5 text-muted-foreground">
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                          {tx("Загружаем позиции счёта…", "Rechnungspositionen werden geladen…")}
+                        </div>
+                      ) : fullInvoice.line_items && fullInvoice.line_items.length > 0 ? (
+                        <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
+                          {fullInvoice.line_items.map((line, idx) => (
+                            <li key={idx} className="flex items-baseline justify-between gap-3 px-2.5 py-1.5">
+                              <span className="min-w-0 break-words text-foreground">
+                                {line.description}
+                              </span>
+                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                                {line.quantity} × {formatMoneyAmount(line.unit_price, invCurrency)} ={" "}
+                                <strong className="text-foreground">
+                                  {formatMoneyAmount(line.line_gross, invCurrency)}
+                                </strong>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+
+                      {fullInvoice.notes?.trim() ? (
+                        <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                          <span className="font-medium text-foreground/80">
+                            {tx("Примечание", "Notiz")}:{" "}
+                          </span>
+                          {fullInvoice.notes.trim()}
+                        </p>
+                      ) : null}
+
+                      <div className="flex justify-end border-t border-border/50 pt-2">
+                        <StaffLink
+                          to={`/invoices?invoice=${encodeURIComponent(invoice.id)}`}
+                          className={buttonVariants({ variant: "ghost", size: "sm" })}
+                        >
+                          {tx("Полная карточка в «Счета»", "Vollansicht in «Rechnungen»")}
+                          <ArrowUpRight className="size-3.5" />
+                        </StaffLink>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <CreateInvoiceDialog
+        open={createOpen}
+        busy={createBusy}
+        dirty={createDirty}
+        optionsBusy={createOptionsBusy}
+        error={createError}
+        optionsError={createOptionsError}
+        form={createForm}
+        quotes={createQuotes}
+        selectedQuote={selectedCreateQuote}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setCreateError(null);
+        }}
+        onFormChange={setCreateForm}
+        onSubmit={handleCreateSubmit}
+        onRetry={() => void loadOrderCreateQuotes()}
+        onOpenInvoice={(draftId) => {
+          setCreateOpen(false);
+          const found = (invoices ?? []).find((item) => item.id === draftId);
+          if (found) setEditDraftTarget(found);
+        }}
+      />
+
+      {editDraftTarget ? (
+        <DraftInvoiceEditorDialog
+          open={Boolean(editDraftTarget)}
+          onOpenChange={(open) => {
+            if (!open) setEditDraftTarget(null);
+          }}
+          invoiceId={editDraftTarget.id}
+          currency={editDraftTarget.currency || currency}
+          lang={lang}
+          receivedDefaultGross={Number(editDraftTarget.balance_due ?? editDraftTarget.total_gross ?? 0)}
+          orderId={orderId}
+          canEditRecipient={false}
+          onEditRecipient={() => undefined}
+          onSaved={() => {
+            setEditDraftTarget(null);
+            notifyChanged();
+          }}
+        />
+      ) : null}
+
+      <OrderInvoiceReleaseDialog
+        invoice={releaseTarget}
+        currency={currency}
+        lang={lang}
+        onClose={() => setReleaseTarget(null)}
+        onReleased={() => notifyChanged()}
+      />
+
+      <OrderInvoicePaymentDialog
+        invoice={paymentTarget}
+        currency={currency}
+        lang={lang}
+        onClose={() => setPaymentTarget(null)}
+        onPaid={() => notifyChanged()}
+      />
+
+      <OrderInvoiceDeleteDraftDialog
+        invoice={deleteTarget}
+        currency={currency}
+        lang={lang}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={() => notifyChanged()}
+      />
+
+      <OrderInvoicePdfPreviewDialog
+        preview={pdfPreview}
+        lang={lang}
+        onClose={() => setPdfPreview(null)}
+      />
     </section>
   );
 }
