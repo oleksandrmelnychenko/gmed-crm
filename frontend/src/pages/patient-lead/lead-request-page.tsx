@@ -18,7 +18,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { CabinetStaffModeContext, cabinetStaffText, useCabinetStaffMode } from "./lead-request-staff-mode";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import { Banner } from "@/components/ui-shell";
 import { ComboboxTextContext, comboboxTextFor } from "@/components/ui/combobox-text";
@@ -131,6 +131,8 @@ export function LeadRequestPage({
 } = {}) {
   const staffMode = Boolean(staffLeadId);
   const [, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const linkedChild = location.state?.childQuestionnaireId;
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
   const { user, refreshUser, logout } = useAuth();
@@ -287,7 +289,9 @@ export function LeadRequestPage({
       setGuardianAccessEndedNeutral(endedReason !== null && endedReason !== "came_of_age");
       setRequests(loaded);
       setSelected((current) =>
-        current && loaded.some((request) => request.lead_id === current) ? current : loaded[0]?.lead_id ?? null,
+        current && loaded.some((request) => request.lead_id === current)
+          ? current
+          : (loaded.find((item) => item.access_kind === "guardian" && item.minor && !item.submitted_at) ?? loaded[0])?.lead_id ?? null,
       );
       // No request (left): staff may just have taken it over as a patient
       // record. The account then reaches the patient portal, which `/me`
@@ -382,6 +386,11 @@ export function LeadRequestPage({
         </div>
       </LeadCabinetFrame>
     );
+  }
+  if (!staffMode && linkedChild && requests.length > 0 && !requests.some((item) =>
+    item.lead_id === linkedChild && item.access_kind === "guardian" && item.minor
+  )) {
+    return <LeadCabinetFrame lang={lang} onLang={chooseLang}><Banner tone="warning">{text.guardianAccessEndedNeutral}</Banner></LeadCabinetFrame>;
   }
   const request = requests.find((item) => item.lead_id === selected) ?? null;
   if (!request) {
@@ -578,6 +587,7 @@ function LeadRequestView({
   /** Whether the step is kept in the address (`?lead=` / `?step=`); not inside the wizard's dialog. */
   syncAddress?: boolean;
 }) {
+  const onHome = useLocation().pathname === "/";
   const guardian = request.access_kind === "guardian";
   const patientName = [request.personal_data.first_name, request.personal_data.last_name].filter(Boolean).join(" ");
   const latestRequest = useRef(request);
@@ -988,6 +998,11 @@ function LeadRequestView({
                 <p className="font-medium">{request.submitted_at ? text.deadlineSent(deadline) : text.deadline(deadline)}</p>
               </div>
             ) : null}
+            {onHome && !staffMode && guardian && request.minor && !request.submitted_at && (
+              <Button type="button" size="lg" onClick={() => go("person", false, { field: "first_name" })}>
+                {text.fillChildForm}
+              </Button>
+            )}
             {languageSwitch ? <CabinetLanguageSwitch lang={languageSwitch.lang} onLang={languageSwitch.onLang} /> : null}
           </div>
         </header>

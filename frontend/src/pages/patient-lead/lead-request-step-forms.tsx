@@ -618,7 +618,7 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
               onChange={(event) => set("date_of_birth", event.target.value)}
             />)}
             {dobLocked ? (
-              <StatusChip id="lead-request-date_of_birth-locked" data-testid="lead-request-date_of_birth-locked" role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
+              <StatusChip id="lead-request-date_of_birth-locked" data-testid="lead-request-date_of_birth-locked" role="status" tone="warning" className="mt-2 flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>
                 {text.dobStaffOnly}
               </span></StatusChip>
             ) : null}

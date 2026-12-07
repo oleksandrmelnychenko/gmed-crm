@@ -793,6 +793,51 @@ function filledFirstStep(except: string[] = []) {
 }
 
 test.describe("lead cabinet", () => {
+  test("parent reaches the named child's questionnaire from the account and the first field from home", async ({ page }) => {
+    const { request } = await setup(page, "lead");
+    const child = structuredClone(request);
+    Object.assign(child, { access_kind: "guardian", minor: true, lead_id: "child-two" });
+    child.personal_data.first_name = "Mia";
+    const submitted = structuredClone(child);
+    submitted.lead_id = "child-one";
+    submitted.personal_data.first_name = "Ben";
+    submitted.submitted_at = "2026-10-03T10:00:00Z";
+    await page.route("**/api/v1/me/lead-requests", (route) => route.fulfill({ json: { requests: [request, submitted, child] } }));
+    await page.goto("/account");
+    await page.getByRole("link", { name: "Fragebogen des Kindes öffnen — Ben Muster" }).click();
+    await expect(page.getByRole("heading", { name: /Anfrage für Ihr Kind: Ben Muster/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fragebogen für das Kind ausfüllen" })).toHaveCount(0);
+    await page.goto("/account");
+    await expect(page.getByRole("link", { name: /Fragebogen.*Anna Muster/ })).toHaveCount(0);
+    const fill = page.getByRole("link", { name: "Fragebogen für das Kind ausfüllen — Mia Muster" });
+    await fill.click();
+    await expect(page).toHaveURL(/\/request\?lead=child-two$/);
+    await expect(page.getByRole("heading", { name: /Anfrage für Ihr Kind: Mia Muster/ })).toBeVisible();
+    await page.goto("/");
+    await page.getByRole("button", { name: "Fragebogen für das Kind ausfüllen" }).click();
+    await expect(page.locator("#lead-request-first_name")).toBeFocused();
+    await expect(page.locator("#lead-request-first_name")).toHaveValue("Mia");
+  });
+
+  test("a parent's full patient dashboard does not open another person's form after child access ends", async ({ page }) => {
+    const { request } = await setup(page, "patient", { leadRequests: 1 });
+    Object.assign(request, { access_kind: "guardian", minor: true });
+    await page.route("**/api/v1/me/document-alerts", (route) => route.fulfill({ json: {
+      configured_rule_count: 0, document_pack_complete: true, missing_count: 0, required_documents: [], missing_documents: [],
+    } }));
+    await page.route("**/api/v1/me/clinical", (route) => route.fulfill({ json: { vitals_history: [] } }));
+    await page.goto("/");
+    const link = page.getByRole("link", { name: /Fragebogen für das Kind ausfüllen — Anna Muster/ });
+    await expect(link).toBeVisible();
+    // The child loses access while this entry is visible; a different form must not open.
+    const other = { ...request, lead_id: "unrelated", access_kind: "self" };
+    await page.route("**/api/v1/me/lead-requests", (route) => route.fulfill({ json: { requests: [other] } }));
+    await link.click();
+    await expect(page.getByTestId("lead-request")).toHaveCount(0);
+    await expect(page.getByTestId("lead-cabinet").getByRole("status")).toBeVisible();
+  });
+
+
   test("an inherited portal theme follows the server until the user chooses their own", async ({ page }) => {
     await setup(page, "lead");
     let defaultId = "gmed-orange";

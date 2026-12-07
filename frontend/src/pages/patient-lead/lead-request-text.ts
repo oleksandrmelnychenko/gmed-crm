@@ -56,6 +56,10 @@ import {
 export type LeadRequestText = {
   title: string;
   titleGuardian: string;
+  childFormTitle: string;
+  fillChildForm: string;
+  openChildForm: string;
+  representedPatient: string;
   /** The same in the login of a minor's guardian (Vormund): not "your child" (QA 2026-10-24). */
   titleVormund: string;
   /** The account label of a parent's login in the side bar, instead of "Patient". */
@@ -1148,6 +1152,10 @@ const de: LeadRequestText = {
   representativePepLegend: "Politisch exponierte Person und Sanktionen",
   title: "Ihre Anfrage",
   titleGuardian: "Anfrage für Ihr Kind",
+  childFormTitle: "Fragebogen des Kindes",
+  fillChildForm: "Fragebogen für das Kind ausfüllen",
+  openChildForm: "Fragebogen des Kindes öffnen",
+  representedPatient: "Vertretene Person",
   titleVormund: "Anfrage für das von Ihnen vertretene Kind",
   accountLabelGuardian: "Elternteil / gesetzliche Vertretung",
   accountLabelVormund: "Gesetzliche Vertretung",
@@ -1795,6 +1803,10 @@ const ru: LeadRequestText = {
   representativePepLegend: "Политически значимые лица и санкции",
   title: "Ваша заявка",
   titleGuardian: "Заявка для вашего ребёнка",
+  childFormTitle: "Анкета ребёнка",
+  fillChildForm: "Заполнить анкету ребёнка",
+  openChildForm: "Открыть анкету ребёнка",
+  representedPatient: "Кого вы представляете",
   titleVormund: "Заявка для ребёнка, которого вы представляете",
   accountLabelGuardian: "Родитель / законный представитель",
   accountLabelVormund: "Законный представитель",
@@ -2436,6 +2448,10 @@ const uk: LeadRequestText = {
   representativePepLegend: "Політично значущі особи та санкції",
   title: "Ваша заявка",
   titleGuardian: "Заявка для вашої дитини",
+  childFormTitle: "Анкета дитини",
+  fillChildForm: "Заповнити анкету дитини",
+  openChildForm: "Відкрити анкету дитини",
+  representedPatient: "Кого ви представляєте",
   titleVormund: "Заявка для дитини, яку ви представляєте",
   accountLabelGuardian: "Один із батьків / законний представник",
   accountLabelVormund: "Законний представник",
@@ -3077,6 +3093,10 @@ const en: LeadRequestText = {
   representativePepLegend: "Politically exposed persons and sanctions",
   title: "Your request",
   titleGuardian: "Request for your child",
+  childFormTitle: "Child’s questionnaire",
+  fillChildForm: "Fill in the child’s questionnaire",
+  openChildForm: "Open the child’s questionnaire",
+  representedPatient: "Who you represent",
   titleVormund: "Request for the child you represent",
   accountLabelGuardian: "Parent / legal representative",
   accountLabelVormund: "Legal representative",

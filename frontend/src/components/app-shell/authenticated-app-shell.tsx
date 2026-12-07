@@ -19,6 +19,7 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
 import { AppShellFrame } from "./app-shell-frame";
 import { resolveWorkspaceRailKind } from "./workspace-rail-resolver";
+import { ChildQuestionnairePanel } from "@/pages/patient-lead/child-questionnaire-panel";
 import { TwoFactorReminder } from "@/components/two-factor-reminder";
 import { clearApiCache } from "@/lib/api";
 import { selectPortalPatient, usePortalPatientId } from "@/lib/portal-patient-context";
@@ -116,6 +117,9 @@ function AuthenticatedAppShellContent() {
   return (
     <AppShellFrame workspaceRailKind={workspaceRailKind}>
       <TwoFactorReminder />
+      {user?.role === "patient" && (
+        location.pathname === "/account" || (location.pathname === "/" && !isLeadPortalUser(user))
+      ) && <ChildQuestionnairePanel key={user.id} />}
       {!accountPage && patients.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2">
           <label htmlFor="portal-patient" className="text-sm font-medium">
