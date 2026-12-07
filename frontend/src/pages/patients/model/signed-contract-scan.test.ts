@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  canImportSignedContractScan,
+  createSignedContractScanSaver,
+  notLaterThanNow,
+} from "./signed-contract-scan";
+
+function scan(name = "vertrag.pdf") {
+  return new File(["synthetic"], name, { type: "application/pdf" });
+}
+
+describe("createSignedContractScanSaver", () => {
+  it("does not upload the scan again when confirming the signature failed", async () => {
+    const upload = vi.fn(async () => ({ id: "document-1" }));
+    const markSigned = vi
+      .fn<(documentId: string, signedAtIso: string | null) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("framework_document_outdated"))
+      .mockResolvedValue({ ok: true });
+    const save = createSignedContractScanSaver({ upload, markSigned });
+    const file = scan();
+
+    await expect(save("patient-1", file, "2026-12-01T11:00:00.000Z")).rejects.toThrow(
+      "framework_document_outdated",
+    );
+    await expect(save("patient-1", file, "2026-12-01T11:00:00.000Z")).resolves.toBe("document-1");
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(markSigned).toHaveBeenCalledTimes(2);
+    expect(markSigned).toHaveBeenLastCalledWith("document-1", "2026-12-01T11:00:00.000Z");
+  });
+
+  it("repeats nothing once the scan is uploaded and its signature confirmed", async () => {
+    const upload = vi.fn(async () => ({ id: "document-1" }));
+    const markSigned = vi.fn(async () => ({ ok: true }));
+    const save = createSignedContractScanSaver({ upload, markSigned });
+    const file = scan();
+
+    await save("patient-1", file, null);
+    // The contract's own status update failed afterwards: the retry reaches it directly.
+    await save("patient-1", file, null);
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(markSigned).toHaveBeenCalledTimes(1);
+  });
+
+  it("uploads another picked file as its own document", async () => {
+    let next = 0;
+    const upload = vi.fn(async () => ({ id: `document-${++next}` }));
+    const markSigned = vi.fn(async () => ({ ok: true }));
+    const save = createSignedContractScanSaver({ upload, markSigned });
+
+    await expect(save("patient-1", scan("a.pdf"), null)).resolves.toBe("document-1");
+    await expect(save("patient-1", scan("b.pdf"), null)).resolves.toBe("document-2");
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("uploads again when the upload itself failed", async () => {
+    const upload = vi
+      .fn<(patientId: string, file: File) => Promise<{ id: string }>>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue({ id: "document-1" });
+    const markSigned = vi.fn(async () => ({ ok: true }));
+    const save = createSignedContractScanSaver({ upload, markSigned });
+    const file = scan();
+
+    await expect(save("patient-1", file, null)).rejects.toThrow("network");
+    await expect(save("patient-1", file, null)).resolves.toBe("document-1");
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(markSigned).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("notLaterThanNow", () => {
+  const now = new Date("2026-12-07T08:00:00.000Z");
+
+  it("keeps a past instant and replaces a future one with now", () => {
+    expect(notLaterThanNow("2026-12-01T11:00:00.000Z", now)).toBe("2026-12-01T11:00:00.000Z");
+    // Valid from today at noon, imported at nine: not signed three hours ahead.
+    expect(notLaterThanNow("2026-12-07T11:00:00.000Z", now)).toBe("2026-12-07T08:00:00.000Z");
+    expect(notLaterThanNow("2027-01-01T11:00:00.000Z", now)).toBe("2026-12-07T08:00:00.000Z");
+  });
+
+  it("leaves a missing date alone", () => {
+    expect(notLaterThanNow(null, now)).toBeNull();
+  });
+});
+
+describe("canImportSignedContractScan", () => {
+  it("is the CEO's and the patient manager's", () => {
+    expect(canImportSignedContractScan("ceo")).toBe(true);
+    expect(canImportSignedContractScan("patient_manager")).toBe(true);
+    // Billing edits contracts but cannot confirm a signature.
+    expect(canImportSignedContractScan("billing")).toBe(false);
+    expect(canImportSignedContractScan(undefined)).toBe(false);
+  });
+});

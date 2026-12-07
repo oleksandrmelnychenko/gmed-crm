@@ -103,6 +103,11 @@ import {
   type StaffOption,
 } from "./model/list-model";
 import { patientWorkspaceNavigation } from "./model/patient-navigation";
+import {
+  canImportSignedContractScan,
+  createSignedContractScanSaver,
+  notLaterThanNow,
+} from "./model/signed-contract-scan";
 import { usePatientDetailCoreData } from "./data/use-patient-detail-core-data";
 import { ProcessingRestrictionBanner } from "./ui/shared/processing-restriction-banner";
 import {
@@ -462,13 +467,6 @@ const INVOICE_STATUS_OPTIONS: InvoiceStatus[] = [
   "overdue",
   "cancelled",
 ];
-/** The instant itself, or now when it lies ahead: nothing was signed in the future. */
-function notLaterThanNow(iso: string | null): string | null {
-  if (!iso) return iso;
-  const now = new Date();
-  return new Date(iso).getTime() > now.getTime() ? now.toISOString() : iso;
-}
-
 function blankContractForm(): ContractFormState {
   return {
     status: "draft",
@@ -1721,16 +1719,20 @@ function usePatientDetailPageContent() {
   const contractCreateDraftIdRef = useRef<string | null>(null);
   const [contractSignedScanFile, setContractSignedScanFile] = useState<File | null>(null);
   const [contractStatusScanFile, setContractStatusScanFile] = useState<File | null>(null);
-  // The document a contract dialog has already uploaded for a picked scan and
-  // whether its signature is confirmed: a retry after a later step failed
-  // continues from there instead of uploading the same scan again.
-  const contractScanUploadsRef = useRef(
-    new WeakMap<File, { documentId: string; signed: boolean }>(),
+  // Remembers what a contract dialog has already saved for a picked scan, so
+  // a retry after a later step failed does not upload the same scan again.
+  const [saveSignedContractScan] = useState(() =>
+    createSignedContractScanSaver({
+      upload: (patientId, file) =>
+        uploadPatientDocument(buildPatientFrameworkContractUploadFormData(patientId, file)),
+      markSigned: (documentId, signedAtIso) =>
+        markPatientDocumentSigned(documentId, {
+          compliance_kind: "framework_contract",
+          signed_at: signedAtIso,
+        }),
+    }),
   );
-  // Confirming the signature of an uploaded scan is the CEO's and the patient
-  // manager's (the server's `mark-signed` rule): nobody else gets the picker.
-  const canImportSignedContractScan =
-    user?.role === "ceo" || user?.role === "patient_manager";
+  const mayImportSignedContractScan = canImportSignedContractScan(user?.role);
   const invoiceStatusInFlightRef = useRef(false);
   const dunningCreateInFlightRef = useRef(false);
 
@@ -1847,29 +1849,6 @@ function usePatientDetailPageContent() {
       reload();
     } catch (error) {
       setTabActionError(error instanceof Error ? error.message : t.common_failed_update);
-    }
-  }
-
-  async function saveSignedContractScan(
-    patientId: string,
-    file: File,
-    signedAtIso: string | null,
-  ) {
-    const uploads = contractScanUploadsRef.current;
-    let scan = uploads.get(file);
-    if (!scan) {
-      const uploaded = await uploadPatientDocument(
-        buildPatientFrameworkContractUploadFormData(patientId, file),
-      );
-      scan = { documentId: uploaded.id, signed: false };
-      uploads.set(file, scan);
-    }
-    if (!scan.signed) {
-      await markPatientDocumentSigned(scan.documentId, {
-        compliance_kind: "framework_contract",
-        signed_at: signedAtIso,
-      });
-      scan.signed = true;
     }
   }
 
@@ -2542,11 +2521,11 @@ function usePatientDetailPageContent() {
             onContractCreateStatusChange={(value) => setContractCreateForm((current) => ({ ...current, status: value as ContractStatus }))}
             onContractCreateSubmit={handleCreateContract}
             onContractSignedScanFileChange={
-              canImportSignedContractScan ? setContractSignedScanFile : undefined
+              mayImportSignedContractScan ? setContractSignedScanFile : undefined
             }
             onContractStatusSignedAtChange={(value) => setContractStatusForm((current) => ({ ...current, signedAt: value }))}
             onContractStatusScanFileChange={
-              canImportSignedContractScan ? setContractStatusScanFile : undefined
+              mayImportSignedContractScan ? setContractStatusScanFile : undefined
             }
             onContractStatusSubmit={handleSaveContractStatus}
             onContractStatusValueChange={(value) => setContractStatusForm((current) => ({ ...current, status: value as ContractStatus }))}
