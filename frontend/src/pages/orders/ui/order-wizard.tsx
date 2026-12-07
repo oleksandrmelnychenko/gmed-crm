@@ -62,6 +62,7 @@ const STEPS = [
 const FACT_LABELS: Record<keyof IntakeFacts, [string, string]> = {
   insurance_type: ["Тип страхования", "Versicherungsart"], insurance_provider: ["Страховая компания", "Versicherung"],
   insurance_number: ["Номер полиса", "Versicherungsnummer"], phone_primary: ["Телефон", "Telefon"], email: ["Email", "E-Mail"],
+  address_supplement: ["Доп. строка адреса", "Adresszusatz"],
   address_street: ["Улица и дом", "Straße und Hausnummer"], address_city: ["Город", "Ort"], address_zip: ["Индекс", "Postleitzahl"],
   address_country: ["Страна проживания", "Wohnsitzland"], pep_contract_partner: ["Пациент / партнёр договора — PEP", "Patient / Vertragspartner ist PEP"],
   pep_beneficial_owner: ["Бенефициар — PEP", "Wirtschaftlich Berechtigter ist PEP"],
@@ -261,8 +262,8 @@ export function OrderWizard({ patient, orderId, onClose, onCreated, onSaved, cli
   const documentBlockedHint = selectedDocumentKind === "cost_estimate" ? costEstimateHint : null;
   const selectedContract = contracts.find(contract => contract.id === data?.contract_id);
   const factsChanged = data && workspace ? changedFacts(workspace.baseline_facts, data.facts) : [];
-  const prettyFact = (key: keyof IntakeFacts, value: string | boolean | null) => {
-    if (value === null || value === "") return tx("Не указано", "Nicht angegeben");
+  const prettyFact = (key: keyof IntakeFacts, value: string | boolean | null | undefined) => {
+    if (value === undefined || value === null || value === "") return tx("Не указано", "Nicht angegeben");
     if (typeof value === "boolean") return value ? tx("Да", "Ja") : tx("Нет", "Nein");
     if (key === "insurance_type") return ({ private: tx("Частная", "Privat"), public: tx("Государственная", "Gesetzlich"), foreign: tx("Иностранная", "Ausländisch"), self_pay: tx("Без страховки / самостоятельно", "Selbstzahler") })[value] ?? value;
     // Stored as an ISO code or a legacy name such as "Germany".

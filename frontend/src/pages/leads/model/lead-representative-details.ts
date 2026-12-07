@@ -10,11 +10,12 @@ import type { LeadGuardianCandidate } from "../data/leads-api";
  * in the wizard (owner 2026-10-24): the parts the GwG sheet and the consent
  * form print. The server writes only what staff changed since loading.
  */
-export function representativeDetailsOf(person: Pick<LeadRepresentative, "birth_place" | "birth_country" | "citizenships" | "street" | "zip" | "city" | "country">): RepresentativeDetails {
+export function representativeDetailsOf(person: Pick<LeadRepresentative, "birth_place" | "birth_country" | "citizenships" | "address_supplement" | "street" | "zip" | "city" | "country">): RepresentativeDetails {
   return {
     birth_place: person.birth_place ?? "",
     birth_country: person.birth_country ?? "",
     citizenships: normalizeCitizenships(person.citizenships ?? []),
+    address_supplement: person.address_supplement ?? "",
     street: person.street ?? "",
     zip: person.zip ?? "",
     city: person.city ?? "",
@@ -22,13 +23,13 @@ export function representativeDetailsOf(person: Pick<LeadRepresentative, "birth_
   };
 }
 
-const TEXT_KEYS = ["birth_place", "birth_country", "street", "zip", "city", "country"] as const;
+const TEXT_KEYS = ["birth_place", "birth_country", "address_supplement", "street", "zip", "city", "country"] as const;
 
 /** Whether one field of the form holds the same value in both (spacing and the citizenship order aside). */
 function sameDetail(key: keyof RepresentativeDetails, a: RepresentativeDetails, b: RepresentativeDetails): boolean {
   return key === "citizenships"
     ? normalizeCitizenships(a.citizenships).join() === normalizeCitizenships(b.citizenships).join()
-    : oneLine(a[key]) === oneLine(b[key]);
+    : oneLine(a[key] ?? "") === oneLine(b[key] ?? "");
 }
 
 /** Whether staff changed anything against what the form loaded. */
@@ -71,6 +72,7 @@ export function representativeDetailsErrors(draft: RepresentativeDetails, loaded
   const errors: Partial<Record<keyof RepresentativeDetails, "too_long">> = {};
   if (oneLine(draft.city) !== oneLine(loaded.city) && oneLine(draft.city).length > PERSON_CITY_MAX) errors.city = "too_long";
   if (oneLine(draft.birth_place) !== oneLine(loaded.birth_place) && oneLine(draft.birth_place).length > 200) errors.birth_place = "too_long";
+  if (oneLine(draft.address_supplement ?? "") !== oneLine(loaded.address_supplement ?? "") && oneLine(draft.address_supplement ?? "").length > 200) errors.address_supplement = "too_long";
   if (oneLine(draft.street) !== oneLine(loaded.street) && oneLine(draft.street).length > 200) errors.street = "too_long";
   if (oneLine(draft.zip) !== oneLine(loaded.zip) && oneLine(draft.zip).length > 20) errors.zip = "too_long";
   return errors;
@@ -81,12 +83,13 @@ export function representativeDetailsErrors(draft: RepresentativeDetails, loaded
  * (DEV 2026-10-26: a father picked from the patients left it empty): `null`
  * for a row whose data the role may not see, or that holds none.
  */
-export function guardianCandidateDetails(candidate: Pick<LeadGuardianCandidate, "contact_hidden" | "street" | "zip" | "city" | "country" | "citizenships" | "birth_place" | "birth_country">): RepresentativeDetails | null {
+export function guardianCandidateDetails(candidate: Pick<LeadGuardianCandidate, "contact_hidden" | "address_supplement" | "street" | "zip" | "city" | "country" | "citizenships" | "birth_place" | "birth_country">): RepresentativeDetails | null {
   if (candidate.contact_hidden) return null;
   const details = representativeDetailsOf({
     birth_place: candidate.birth_place ?? null,
     birth_country: candidate.birth_country ?? null,
     citizenships: candidate.citizenships ?? [],
+    address_supplement: candidate.address_supplement ?? null,
     street: candidate.street ?? null,
     zip: candidate.zip ?? null,
     city: candidate.city ?? null,
@@ -109,10 +112,10 @@ export function fillEmptyRepresentativeDetails(
   const details = { ...current };
   const filled: (keyof RepresentativeDetails)[] = [];
   for (const key of [...TEXT_KEYS, "citizenships"] as const) {
-    const empty = key === "citizenships" ? current.citizenships.length === 0 : oneLine(current[key]) === "";
+    const empty = key === "citizenships" ? current.citizenships.length === 0 : oneLine(current[key] ?? "") === "";
     const fromPrevious = Boolean(previous) && !empty && sameDetail(key, current, previous!);
     if (!empty && !fromPrevious) continue;
-    const hasValue = key === "citizenships" ? values.citizenships.length > 0 : oneLine(values[key]) !== "";
+    const hasValue = key === "citizenships" ? values.citizenships.length > 0 : oneLine(values[key] ?? "") !== "";
     if (!hasValue) {
       // The earlier pick's value goes with that pick.
       if (fromPrevious) {
@@ -131,6 +134,7 @@ export const EMPTY_REPRESENTATIVE_DETAILS: RepresentativeDetails = {
   birth_place: "",
   birth_country: "",
   citizenships: [],
+  address_supplement: "",
   street: "",
   zip: "",
   city: "",

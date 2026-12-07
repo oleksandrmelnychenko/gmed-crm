@@ -354,6 +354,8 @@ export interface Translations
   providers_created_at: string;
   providers_city: string;
   providers_country: string;
+  providers_address_supplement: string;
+  providers_address_supplement_placeholder: string;
   providers_street: string;
   providers_zip: string;
   providers_fachbereich: string;
@@ -1117,6 +1119,8 @@ export interface Translations
   patients_insurance_type: string;
   patients_insurance_provider: string;
   patients_insurance_number: string;
+  patients_address_supplement: string;
+  patients_address_supplement_placeholder: string;
   patients_address_street: string;
   patients_address_city: string;
   patients_address_zip: string;

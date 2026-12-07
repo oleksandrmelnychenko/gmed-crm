@@ -65,6 +65,7 @@ export type WizardDraft = {
   legalSex: LegalSex | "";
   email: string;
   phone: string;
+  addressSupplement?: string;
   streetAddress: string;
   city: string;
   zipCode: string;
@@ -85,6 +86,7 @@ export function draftFromLead(lead: LeadDetail): WizardDraft {
     legalSex: (lead.legal_sex ?? "") as LegalSex | "",
     email: lead.email ?? "",
     phone: lead.phone ?? "",
+    addressSupplement: lead.address_supplement ?? "",
     streetAddress: lead.street_address ?? "",
     city: lead.city ?? "",
     zipCode: lead.zip_code ?? "",
@@ -289,6 +291,7 @@ export function wizardUpdatePayload(
   const payload: Record<string, unknown> = {
     requested_specialties: draft.requestedSpecialties,
     wizard_state: { step: currentStep, completed: completedSteps(draft) },
+    ...(draft.addressSupplement !== undefined ? { address_supplement: draft.addressSupplement.trim() } : {}),
     street_address: draft.streetAddress.trim(),
     city: draft.city.trim(),
     zip_code: draft.zipCode.trim(),

@@ -131,6 +131,7 @@ function OwnerCard({
           />,
           "sm:col-span-2 lg:col-span-3",
         )}
+        {labeled("address_supplement", input("address_supplement", 200), "sm:col-span-2 lg:col-span-3")}
         {labeled("street", input("street", 200), "sm:col-span-2 lg:col-span-3")}
         {labeled("zip", input("zip", 20))}
         {labeled("city", input("city", 200))}

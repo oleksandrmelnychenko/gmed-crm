@@ -275,6 +275,15 @@ export function PatientFormFields({
       />
 
       <FormSection icon={MapPin} title={l("patients_address")}>
+        <Field label={t.patients_address_supplement}>
+          <Input
+            value={form.addressSupplement}
+            onChange={(event) => onChange("addressSupplement", event.target.value)}
+            placeholder={t.patients_address_supplement_placeholder}
+            className={formInputClassName}
+            disabled={readOnly}
+          />
+        </Field>
         <Field label={t.patients_address_street}>
           <Input
             value={form.addressStreet}

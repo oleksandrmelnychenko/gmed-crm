@@ -175,6 +175,7 @@ export type LinkedPatient = {
   patient_id: string;
   first_name: string;
   last_name: string;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_city?: string | null;
   address_zip?: string | null;
@@ -226,6 +227,7 @@ export type DoctorSummary = {
   role_label: string | null;
   subrole: string | null;
   website: string | null;
+  address_supplement?: string | null;
   schwerpunkt: string | null;
   gender: ProviderPersonGender;
   opening_hours: string | null;
@@ -293,6 +295,7 @@ export type ProviderDetail = {
   provider_type: ProviderType;
   legal_name: string | null;
   tax_id: string | null;
+  address_supplement?: string | null;
   address_street: string | null;
   address_city: string | null;
   address_zip: string | null;
@@ -359,6 +362,7 @@ export type ProviderFormState = {
   providerType: ProviderType;
   legalName: string;
   taxId: string;
+  addressSupplement: string;
   addressStreet: string;
   addressCity: string;
   addressZip: string;
@@ -392,6 +396,7 @@ export type DoctorFormState = {
   roleLabel: string;
   subrole: string;
   website: string;
+  addressSupplement: string;
   schwerpunkt: string;
   gender: ProviderPersonGender;
   openingHours: string;

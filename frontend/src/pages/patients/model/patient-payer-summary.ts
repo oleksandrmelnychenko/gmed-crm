@@ -61,6 +61,7 @@ export type PatientPayerDeclaration = {
   relationship_kind: PayerRelationshipKind | null;
   /** Free text beside `other`, or one typed before the kinds existed. */
   relationship: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -86,6 +87,7 @@ export type PatientPayerDeclaration = {
   invoice_to?: InvoiceTo | null;
   /** Name and address on the invoice; only with `other`. */
   invoice_name: string | null;
+  invoice_address_supplement?: string | null;
   invoice_street: string | null;
   invoice_zip: string | null;
   invoice_city: string | null;
@@ -144,6 +146,7 @@ export type PatientInvoiceRecipient = {
   /** `patient`, `relation`, `payer_patient` or `contact`. */
   kind: string | null;
   name: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -236,6 +239,7 @@ function normalizeDeclaration(value: unknown): PatientPayerDeclaration | null {
     last_name: lastName,
     relationship_kind: named && isRelationshipKind(record.relationship_kind) ? record.relationship_kind : null,
     relationship: thirdParty ? text(record.relationship) : null,
+    address_supplement: named ? text(record.address_supplement) : null,
     street: named ? text(record.street) : null,
     zip: named ? text(record.zip) : null,
     city: named ? text(record.city) : null,
@@ -248,6 +252,7 @@ function normalizeDeclaration(value: unknown): PatientPayerDeclaration | null {
     // Section 7 applies to a self-payer as well; a server without it sends no key.
     ...(Object.hasOwn(record, "invoice_to") ? { invoice_to: isInvoiceTo(record.invoice_to) ? record.invoice_to : null } : {}),
     invoice_name: text(record.invoice_name),
+    invoice_address_supplement: text(record.invoice_address_supplement),
     invoice_street: text(record.invoice_street),
     invoice_zip: text(record.invoice_zip),
     invoice_city: text(record.invoice_city),
@@ -305,6 +310,7 @@ function normalizeInvoiceRecipient(value: unknown): PatientInvoiceRecipient | nu
     role: text(record.role),
     kind: text(record.kind),
     name: text(record.name),
+    address_supplement: text(record.address_supplement),
     street: text(record.street),
     zip: text(record.zip),
     city: text(record.city),
@@ -434,17 +440,18 @@ export function payerRelationshipLabel(declaration: PatientPayerDeclaration, tx:
 }
 
 export type PostalAddressParts = {
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
   country: string | null;
 };
 
-/** "street, zip city, country name" from the parts at hand; "—" without any. */
+/** "supplement, street, zip city, country name" from the parts at hand; "—" without any. */
 export function postalAddressLine(parts: PostalAddressParts, lang: string): string {
   const locality = [parts.zip, parts.city].filter(Boolean).join(" ");
   const country = parts.country ? countryNameForDisplay(parts.country, lang) || parts.country : "";
-  return [parts.street, locality, country].filter(Boolean).join(", ") || "—";
+  return [parts.address_supplement, parts.street, locality, country].filter(Boolean).join(", ") || "—";
 }
 
 /** "e-mail · phone"; "—" without either. */
@@ -497,6 +504,7 @@ export function invoiceToStatement(
   const address = other
     ? postalAddressLine(
         {
+          address_supplement: declaration.invoice_address_supplement,
           street: declaration.invoice_street,
           zip: declaration.invoice_zip,
           city: declaration.invoice_city,

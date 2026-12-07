@@ -111,6 +111,7 @@ function linkedProviderAddress(detail: ProviderSheetDetail, lang: Lang) {
     .join(" ")
     .trim();
   return [
+    detail.address_supplement,
     detail.address_street,
     cityLine,
     countryNameForDisplay(detail.address_country, lang),

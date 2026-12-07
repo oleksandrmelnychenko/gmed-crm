@@ -29,6 +29,7 @@ export type OrderPayerForm = {
   relationship: string;
   email: string;
   phone: string;
+  addressSupplement: string;
   street: string;
   zip: string;
   city: string;
@@ -51,6 +52,7 @@ export type OrderPayerSource = {
   payer_contact_relationship: string | null;
   payer_contact_email: string | null;
   payer_contact_phone: string | null;
+  payer_address_supplement?: string | null;
   payer_address_street?: string | null;
   payer_address_zip?: string | null;
   payer_address_city?: string | null;
@@ -71,6 +73,7 @@ export const EMPTY_ORDER_PAYER: OrderPayerForm = {
   relationship: "",
   email: "",
   phone: "",
+  addressSupplement: "",
   street: "",
   zip: "",
   city: "",
@@ -92,6 +95,7 @@ export function orderPayerToForm(source: OrderPayerSource): OrderPayerForm {
     relationship: source.payer_contact_relationship ?? "",
     email: source.payer_contact_email ?? "",
     phone: source.payer_contact_phone ?? "",
+    addressSupplement: source.payer_address_supplement ?? "",
     street: source.payer_address_street ?? "",
     zip: source.payer_address_zip ?? "",
     city: source.payer_address_city ?? "",
@@ -132,6 +136,7 @@ export function orderPayerPayload(form: OrderPayerForm) {
     payer_contact_relationship: text(form.relationship),
     payer_contact_email: text(form.email),
     payer_contact_phone: text(form.phone),
+    payer_address_supplement: text(form.addressSupplement),
     payer_address_street: text(form.street),
     payer_address_zip: text(form.zip),
     payer_address_city: text(form.city),

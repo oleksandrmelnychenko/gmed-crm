@@ -719,6 +719,7 @@ export interface PatientsPortalTranslations {
   patient_profile_editor_secondary_phone: string;
   patient_profile_editor_email: string;
   patient_profile_editor_address: string;
+  patient_profile_editor_address_supplement: string;
   patient_profile_editor_street: string;
   patient_profile_editor_city: string;
   patient_profile_editor_zip: string;
@@ -1699,6 +1700,7 @@ export const patientsPortalRu: PatientsPortalTranslations = {
   patient_profile_editor_secondary_phone: "Доп. телефон",
   patient_profile_editor_email: "Эл. почта",
   patient_profile_editor_address: "Адрес",
+  patient_profile_editor_address_supplement: "Доп. строка адреса",
   patient_profile_editor_street: "Улица",
   patient_profile_editor_city: "Город",
   patient_profile_editor_zip: "Индекс",
@@ -2670,6 +2672,7 @@ export const patientsPortalDe: PatientsPortalTranslations = {
   patient_profile_editor_secondary_phone: "Sekundäre Telefonnummer",
   patient_profile_editor_email: "E-Mail",
   patient_profile_editor_address: "Adresse",
+  patient_profile_editor_address_supplement: "Adresszusatz",
   patient_profile_editor_street: "Straße",
   patient_profile_editor_city: "Stadt",
   patient_profile_editor_zip: "PLZ",

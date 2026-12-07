@@ -27,6 +27,7 @@ const ZERO_RATE_EXEMPTION_CODE: &str = crate::tax_exemptions::MEDICAL_REASON_COD
 pub(super) struct EInvoiceParty {
     pub name: String,
     pub address_line: Option<String>,
+    pub address_line_two: Option<String>,
     pub postcode: Option<String>,
     pub city: Option<String>,
     /// ISO 3166-1 alpha-2.
@@ -34,6 +35,25 @@ pub(super) struct EInvoiceParty {
     pub email: Option<String>,
     pub vat_id: Option<String>,
     pub tax_number: Option<String>,
+}
+
+/// Maps `(street, address_supplement)` to CII `(LineOne, LineTwo)`:
+/// street goes into `LineOne` and supplement into `LineTwo`; if street is blank
+/// and supplement is set, supplement occupies `LineOne` so `LineTwo` is never emitted alone.
+pub(super) fn party_address_lines(
+    street: Option<String>,
+    address_supplement: Option<String>,
+) -> (Option<String>, Option<String>) {
+    let clean = |value: Option<String>| {
+        value
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    match (clean(street), clean(address_supplement)) {
+        (Some(street), supplement) => (Some(street), supplement),
+        (None, Some(supplement)) => (Some(supplement), None),
+        (None, None) => (None, None),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -481,6 +501,9 @@ fn party_xml(tag: &str, party: &EInvoiceParty) -> String {
     }
     if let Some(line) = text(&party.address_line) {
         xml.push_str(&format!("<ram:LineOne>{}</ram:LineOne>", escape(line)));
+    }
+    if let Some(line_two) = text(&party.address_line_two) {
+        xml.push_str(&format!("<ram:LineTwo>{}</ram:LineTwo>", escape(line_two)));
     }
     if let Some(city) = text(&party.city) {
         xml.push_str(&format!("<ram:CityName>{}</ram:CityName>", escape(city)));
@@ -981,6 +1004,7 @@ mod tests {
             seller: EInvoiceParty {
                 name: "GMed".to_string(),
                 address_line: Some("Musterstraße 1".to_string()),
+                address_line_two: None,
                 postcode: Some("80331".to_string()),
                 city: Some("München".to_string()),
                 country_code: Some("DE".to_string()),
@@ -1510,6 +1534,7 @@ mod tests {
         invoice.buyer = EInvoiceParty {
             name: "Beispiel GmbH".to_string(),
             address_line: Some("Industriestraße 9".to_string()),
+            address_line_two: None,
             postcode: Some("50667".to_string()),
             city: Some("Köln".to_string()),
             country_code: Some("DE".to_string()),
@@ -1949,5 +1974,42 @@ mod tests {
         assert_eq!(unit_code(Some("Tage")), "DAY");
         assert_eq!(unit_code(Some("unit")), "C62");
         assert_eq!(unit_code(None), "C62");
+    }
+
+    #[test]
+    fn buyer_address_supplement_writes_line_two_in_cii_xsd_order() {
+        assert_eq!(
+            party_address_lines(
+                Some("Rosenbergstrasse 60".into()),
+                Some("Institut auf dem Rosenberg".into())
+            ),
+            (
+                Some("Rosenbergstrasse 60".into()),
+                Some("Institut auf dem Rosenberg".into())
+            )
+        );
+        assert_eq!(
+            party_address_lines(None, Some("Institut auf dem Rosenberg".into())),
+            (Some("Institut auf dem Rosenberg".into()), None)
+        );
+
+        let mut invoice = sample();
+        let (line_one, line_two) = party_address_lines(
+            Some("Rosenbergstrasse 60".into()),
+            Some("Institut auf dem Rosenberg".into()),
+        );
+        invoice.buyer.address_line = line_one;
+        invoice.buyer.address_line_two = line_two;
+        invoice.buyer.postcode = Some("9000".into());
+        invoice.buyer.city = Some("St. Gallen".into());
+        invoice.buyer.country_code = Some("CH".into());
+
+        let xml = build_cii_xml(&invoice);
+        assert!(
+            xml.contains(
+                "<ram:PostalTradeAddress><ram:PostcodeCode>9000</ram:PostcodeCode><ram:LineOne>Rosenbergstrasse 60</ram:LineOne><ram:LineTwo>Institut auf dem Rosenberg</ram:LineTwo><ram:CityName>St. Gallen</ram:CityName><ram:CountryID>CH</ram:CountryID></ram:PostalTradeAddress>"
+            ),
+            "{xml}"
+        );
     }
 }

@@ -1,6 +1,7 @@
 type BasicDraft = {
   birthDate: string;
   phone: string;
+  addressSupplement?: string;
   street: string;
   zip: string;
   city: string;
@@ -10,6 +11,7 @@ type BasicDraft = {
 type BasicProfile = {
   date_of_birth?: string | null;
   phone?: string | null;
+  address_supplement?: string | null;
   street_address?: string | null;
   zip_code?: string | null;
   city?: string | null;
@@ -24,6 +26,9 @@ export function fillMissingParentProfile<Draft extends BasicDraft>(draft: Draft,
     ...draft,
     birthDate: draft.birthDate || profile.date_of_birth || "",
     phone: draft.phone.trim() ? draft.phone : profile.phone || "",
+    ...(draft.addressSupplement !== undefined
+      ? { addressSupplement: draft.addressSupplement.trim() ? draft.addressSupplement : profile.address_supplement || "" }
+      : {}),
     street: draft.street.trim() ? draft.street : profile.street_address || "",
     zip: draft.zip.trim() ? draft.zip : profile.zip_code || "",
     city: draft.city.trim() ? draft.city : profile.city || "",

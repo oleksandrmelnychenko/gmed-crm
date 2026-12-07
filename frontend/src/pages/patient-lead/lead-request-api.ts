@@ -45,6 +45,7 @@ export type LeadRequestPersonalData = {
   date_of_birth: string | null;
   legal_sex: string | null;
   citizenships: string[];
+  address_supplement?: string | null;
   street_address: string | null;
   zip_code: string | null;
   city: string | null;
@@ -79,6 +80,7 @@ export type LeadRequestPayer = {
   first_name: string | null;
   last_name: string | null;
   date_of_birth: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -144,6 +146,7 @@ export type LeadRequestPayerInput = {
   first_name?: string;
   last_name?: string;
   date_of_birth?: string;
+  address_supplement?: string;
   street?: string;
   zip?: string;
   city?: string;
@@ -186,6 +189,7 @@ export type PayerSelfTemplate = {
   email: string | null;
   phone: string | null;
   citizenships?: string[] | null;
+  address_supplement?: string | null;
   street?: string | null;
   zip?: string | null;
   city?: string | null;
@@ -458,6 +462,7 @@ export type LeadRequestRepresentative = {
   birth_place: string | null;
   birth_country: string | null;
   citizenships: string[];
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -566,6 +571,7 @@ export type LeadRequestBilling = {
   invoice_to: InvoiceTo | null;
   /** The address the invoice goes to; only with `other`. */
   invoice_name: string | null;
+  invoice_address_supplement?: string | null;
   invoice_street: string | null;
   invoice_zip: string | null;
   invoice_city: string | null;
@@ -623,6 +629,7 @@ export type LeadRequestRecipient = {
   organisation_name: string | null;
   legal_form: string | null;
   contact_name: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -647,6 +654,7 @@ export type RecipientPatch = Partial<
     | "recipient_organisation_name"
     | "recipient_legal_form"
     | "recipient_contact_name"
+    | "recipient_address_supplement"
     | "recipient_street"
     | "recipient_zip"
     | "recipient_city"

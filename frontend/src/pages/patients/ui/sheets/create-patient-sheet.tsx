@@ -187,6 +187,7 @@ function CreatePatientSheet({
         phone_secondary: toOptional(contactPayload.phoneSecondary),
         email: toOptional(contactPayload.email),
         contacts: contactPayload.contacts,
+        address_supplement: toOptional(form.addressSupplement),
         address_street: toOptional(form.addressStreet),
         address_city: toOptional(form.addressCity),
         address_zip: toOptional(form.addressZip),

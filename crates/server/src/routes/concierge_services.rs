@@ -2472,7 +2472,7 @@ async fn book_concierge_service_provider(
     }
 
     let provider = match sqlx::query(
-        r#"SELECT name, phone, email, address_street, address_city, address_country
+        r#"SELECT name, phone, email, address_supplement, address_street, address_city, address_country
            FROM providers
            WHERE id = $1
              AND provider_type = 'non_medical'
@@ -2516,6 +2516,9 @@ async fn book_concierge_service_provider(
         );
     }
     let provider_address = [
+        provider
+            .try_get::<Option<String>, _>("address_supplement")
+            .unwrap_or_default(),
         provider
             .try_get::<Option<String>, _>("address_street")
             .unwrap_or_default(),
@@ -3795,7 +3798,7 @@ async fn book_task_provider(
     }
 
     let provider = match sqlx::query(
-        r#"SELECT name, phone, email, address_street, address_city, address_country
+        r#"SELECT name, phone, email, address_supplement, address_street, address_city, address_country
            FROM providers
            WHERE id = $1 AND provider_type = 'non_medical' AND is_active = true
            FOR SHARE"#,
@@ -3837,6 +3840,9 @@ async fn book_task_provider(
         );
     }
     let provider_address = [
+        provider
+            .try_get::<Option<String>, _>("address_supplement")
+            .unwrap_or_default(),
         provider
             .try_get::<Option<String>, _>("address_street")
             .unwrap_or_default(),

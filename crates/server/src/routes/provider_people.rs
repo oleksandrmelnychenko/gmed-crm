@@ -213,7 +213,7 @@ async fn load_doctor_people(
                   d.title, d.role_code, d.role_label, to_jsonb(d)->>'subrole' AS subrole,
                   to_jsonb(d)->>'website' AS website, to_jsonb(d)->>'schwerpunkt' AS schwerpunkt,
                   d.gender, d.opening_hours, d.fachbereich, d.languages, d.phone, d.email,
-                  d.license_number, d.licensing_country, d.licensing_valid_until, d.notes,
+                  d.license_number, d.licensing_country, d.licensing_valid_until, d.address_supplement, d.notes,
                   d.created_at,
                   p.name AS provider_name,
                   p.provider_type AS provider_type,
@@ -223,6 +223,7 @@ async fn load_doctor_people(
                       'provider_type', p.provider_type,
                       'legal_name', p.legal_name,
                       'tax_id', p.tax_id,
+                      'address_supplement', p.address_supplement,
                       'address_city', p.address_city,
                       'address_country', p.address_country,
                       'parent_provider_id', p.parent_provider_id,
@@ -599,6 +600,7 @@ async fn load_doctor_people(
                 "license_number": row.try_get::<Option<String>, _>("license_number").unwrap_or_default(),
                 "licensing_country": row.try_get::<Option<String>, _>("licensing_country").unwrap_or_default(),
                 "licensing_valid_until": row.try_get::<Option<chrono::NaiveDate>, _>("licensing_valid_until").unwrap_or_default().map(|value| value.to_string()),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "notes": row.try_get::<Option<String>, _>("notes").unwrap_or_default(),
                 "patient_count": linked_patient_count,
                 "appointment_count": if metrics_restricted {
@@ -784,6 +786,7 @@ async fn load_doctor_linked_patients_map(
                        p.patient_id,
                        p.first_name,
                        p.last_name,
+                       p.address_supplement,
                        p.address_street,
                        p.address_city,
                        p.address_zip,
@@ -816,7 +819,7 @@ async fn load_doctor_linked_patients_map(
             -- Up to 200 visible patients per doctor, plus one marker row when
             -- some linked patients are hidden (its data is not sent).
             SELECT provider_id, doctor_id, id, patient_id, first_name, last_name,
-                   address_street, address_city, address_zip, address_country,
+                   address_supplement, address_street, address_city, address_zip, address_country,
                    appointment_count, leistung_count, concierge_count, last_interaction_at,
                    visible
             FROM ranked
@@ -891,6 +894,7 @@ async fn load_doctor_linked_patients_map(
             "patient_id": row.try_get::<String, _>("patient_id").unwrap_or_default(),
             "first_name": row.try_get::<String, _>("first_name").unwrap_or_default(),
             "last_name": row.try_get::<String, _>("last_name").unwrap_or_default(),
+            "address_supplement": address("address_supplement"),
             "address_street": address("address_street"),
             "address_city": address("address_city"),
             "address_zip": address("address_zip"),

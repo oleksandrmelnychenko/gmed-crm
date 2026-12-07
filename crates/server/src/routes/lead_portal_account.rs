@@ -510,6 +510,7 @@ async fn fill_guardian_profile_in_tx(
         sqlx::query(
             r#"UPDATE leads SET date_of_birth=COALESCE(date_of_birth,$2),
                phone=COALESCE(NULLIF(btrim(phone),''),$3),
+               address_supplement=COALESCE(NULLIF(btrim(address_supplement),''),$9),
                street_address=COALESCE(NULLIF(btrim(street_address),''),$4),
                zip_code=COALESCE(NULLIF(btrim(zip_code),''),$5),
                city=COALESCE(NULLIF(btrim(city),''),$6), country=COALESCE(NULLIF(btrim(country),''),$7),
@@ -517,7 +518,7 @@ async fn fill_guardian_profile_in_tx(
                WHERE id=$1"#,
         ).bind(lead_id).bind(birth_date).bind(contact.get("phone").and_then(Value::as_str))
             .bind(text("street")).bind(text("zip")).bind(text("city"))
-            .bind(text("country")).bind(&profile.citizenships).execute(&mut **tx).await?;
+            .bind(text("country")).bind(&profile.citizenships).bind(text("address_supplement")).execute(&mut **tx).await?;
     }
     Ok(())
 }

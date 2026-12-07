@@ -714,6 +714,7 @@ type Draft = {
   legalSex: string;
   email: string;
   phone: string;
+  addressSupplement: string;
   street: string;
   city: string;
   state: string;
@@ -1452,6 +1453,7 @@ function autosavePayload(
       birth_date: contact.birthDate || null,
       address: contact.address.trim() || null,
     })),
+    address_supplement: draft.addressSupplement.trim(),
     street_address: draft.street.trim(),
     city: draft.city.trim(),
     state: draft.state.trim(),
@@ -2128,6 +2130,7 @@ function draftFromLead(lead: LeadDetail): Draft {
     legalSex: lead.legal_sex ?? "",
     email: lead.email ?? "",
     phone: lead.phone ?? "",
+    addressSupplement: lead.address_supplement ?? "",
     street: lead.street_address ?? "",
     city: lead.city ?? "",
     state: lead.state ?? "",
@@ -2207,6 +2210,7 @@ function blankDraft(): Draft {
     legalSex: "",
     email: "",
     phone: "",
+    addressSupplement: "",
     street: "",
     city: "",
     state: "",
@@ -2280,6 +2284,7 @@ export function draftFromExistingPatient(patient: PatientDetail): Draft {
     legalSex: patientLegalSex(patient.gender),
     email: patient.email?.trim() ?? "",
     phone: patient.phone_primary?.trim() ?? "",
+    addressSupplement: patient.address_supplement?.trim() ?? "",
     street: patient.address_street?.trim() ?? "",
     city: patient.address_city?.trim() ?? "",
     zip: patient.address_zip?.trim() ?? "",
@@ -7129,11 +7134,12 @@ export function LeadWizard({
     };
     if (leadId && detailsDraft) {
       const { draft: typed, loaded } = detailsDraft;
-      const addressChanged = (["street", "zip", "city", "country"] as const)
-        .some((key) => typed[key].trim() !== loaded[key].trim());
+      const addressChanged = (["address_supplement", "street", "zip", "city", "country"] as const)
+        .some((key) => (typed[key] ?? "").trim() !== (loaded[key] ?? "").trim());
       if (addressChanged) {
         const addressOnly: RepresentativeDetails = {
           ...loaded,
+          address_supplement: typed.address_supplement ?? "",
           street: typed.street,
           zip: typed.zip,
           city: typed.city,
@@ -7763,6 +7769,11 @@ export function LeadWizard({
           document.lead_id === targetLeadId && isReplaceableFormVersion(document, generatedTemplateId)
         )),
       ).find((document) => document.is_latest_version);
+      const patientSignsSelf = !isMinor(draft.birthDate, new Date())
+        && !step1Portal.intake?.representation?.under_guardianship
+        && !(step1Portal.intake?.representation?.representatives ?? []).some(
+          (person) => person.role === "legal_guardian",
+        );
       const generated = await generateDocument({
         template_id: generatedTemplateId,
         lead_id: targetLeadId,
@@ -7777,7 +7788,7 @@ export function LeadWizard({
         bindings: {
           order_number: order?.order_number,
           party_city: draft.city.trim() || undefined,
-          party_sign_place: draft.city.trim() || undefined,
+          party_sign_place: patientSignsSelf ? (draft.city.trim() || undefined) : undefined,
           // The consent form's boxes are never preset by staff: only the
           // person's own choice from the cabinet ticks them (2026-10-12).
           // Required by the rule or carried out voluntarily: the tier names why.
@@ -8468,6 +8479,11 @@ ${serviceCommentLines.join("\n")}`
       if (needsQuote && !latestQuoteIsCurrent) {
         await createQuote(commercial.orderId, {});
       }
+      const patientSignsSelf = !isMinor(draft.birthDate, new Date())
+        && !step1Portal.intake?.representation?.under_guardianship
+        && !(step1Portal.intake?.representation?.representatives ?? []).some(
+          (person) => person.role === "legal_guardian",
+        );
       const generated = await generateDocument({
         template_id: templateId,
         lead_id: leadId,
@@ -8486,7 +8502,7 @@ ${serviceCommentLines.join("\n")}`
         bindings: {
           cost_threshold: (validCostThresholdInput(draft.costThreshold) && draft.costThreshold.trim()) || undefined,
           party_city: draft.city.trim() || undefined,
-          party_sign_place: draft.city.trim() || undefined,
+          party_sign_place: patientSignsSelf ? (draft.city.trim() || undefined) : undefined,
           specialties: draft.specialties.map((value) => specialtyDocumentLabel(value)).join(", "),
           period_from: draft.programDateFrom || undefined,
           period_to: draft.programDateTo || undefined,
@@ -10267,6 +10283,22 @@ ${serviceCommentLines.join("\n")}`
                     {draft.language && !preferredLanguageOptions(LANGUAGE_OPTIONS, draft.language).some((item) => item.value === draft.language) ? <option value={draft.language}>{draft.language}</option> : null}
                     {preferredLanguageOptions(LANGUAGE_OPTIONS, draft.language).map((item) => <option key={item.value} value={item.value} data-search-text={`${item.value} ${languageLabel(item.value, "ru")} ${languageLabel(item.value, "de")} ${englishLanguageName(item.value)}`}>{languageLabel(item.value, lang)}</option>)}
                   </NativeComboboxSelect>
+                </Field>
+                <Field
+                  label={tx("Доп. строка адреса", "Adresszusatz")}
+                  note={clientVisibleNote}
+                  portalField="address_supplement"
+                  htmlFor="lead-wizard-address-supplement"
+                >
+                  <Input
+                    id="lead-wizard-address-supplement"
+                    name="address_supplement"
+                    autoComplete="address-line2"
+                    placeholder={tx("напр. название школы, клиника и отделение, c/o", "z. B. Internat, Klinik & Abteilung, c/o")}
+                    className={inputClass}
+                    value={draft.addressSupplement}
+                    onChange={(event) => patch("addressSupplement", event.target.value)}
+                  />
                 </Field>
                 <Field
                   label={tx("Улица и дом", "Straße und Hausnummer")}
@@ -14103,7 +14135,7 @@ ${serviceCommentLines.join("\n")}`
                         {prefillNote}
                         <PendingRepresentativeDetailsForm
                           value={trustedContactPendingDetails}
-                          childAddress={draft ? { street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
+                          childAddress={draft ? { address_supplement: draft.addressSupplement, street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
                           tx={tx}
                           lang={lang}
                           disabled={isBusy}
@@ -14118,7 +14150,7 @@ ${serviceCommentLines.join("\n")}`
                       {prefillNote}
                       <LeadRepresentativeDetailsForm
                         person={person}
-                        childAddress={draft ? { street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
+                        childAddress={draft ? { address_supplement: draft.addressSupplement, street: draft.street, zip: draft.zip, city: draft.city, country: draft.country } : undefined}
                         tx={tx}
                         lang={lang}
                         disabled={isBusy}

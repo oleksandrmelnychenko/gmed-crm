@@ -644,7 +644,7 @@ function RepresentativeBlock({
    * 2026-10-26, B5/B6): the block repeats neither.
    */
   hintsAbove?: boolean;
-  childAddress?: Pick<LeadRequestPersonalData, "street_address" | "zip_code" | "city" | "country">;
+  childAddress?: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
   slot: RepresentativeSlot;
   /** The person on the server; `null` until the first save of this form has created it. */
   person: LeadRequestRepresentative | null;
@@ -878,6 +878,9 @@ function RepresentativeBlock({
             </Button>
           </div>
         ) : null}
+        {asked("address_supplement") ? (
+          <LabeledField {...labeled("address_supplement", "sm:col-span-2 lg:col-span-3")}>{textInput("address_supplement", 200)}</LabeledField>
+        ) : null}
         {asked("street") ? (
           <LabeledField {...labeled("street", "sm:col-span-2 lg:col-span-3")}>{textInput("street", 200)}</LabeledField>
         ) : null}
@@ -981,7 +984,7 @@ export function RepresentationSection({
   stepMissing = [],
 }: {
   request: LeadRequest;
-  childAddress?: Pick<LeadRequestPersonalData, "street_address" | "zip_code" | "city" | "country">;
+  childAddress?: Pick<LeadRequestPersonalData, "address_supplement" | "street_address" | "zip_code" | "city" | "country">;
   text: LeadRequestText;
   lang: string;
   enqueue: RequestQueue;

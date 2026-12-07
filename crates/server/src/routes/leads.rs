@@ -535,6 +535,7 @@ struct UpdateLeadRequest {
     middle_name: Option<String>,
     last_name: Option<String>,
     suffix: Option<String>,
+    address_supplement: Option<String>,
     street_address: Option<String>,
     city: Option<String>,
     state: Option<String>,
@@ -1405,13 +1406,13 @@ async fn list_guardian_candidates(
             SELECT id, 'patient'::text AS source, id AS patient_record_id,
                    patient_id AS display_id, first_name, last_name, birth_date, email,
                    phone_primary AS phone,
-                   concat_ws(', ', NULLIF(address_street, ''), NULLIF(address_zip, ''),
+                   concat_ws(', ', NULLIF(address_supplement, ''), NULLIF(address_street, ''), NULLIF(address_zip, ''),
                              NULLIF(address_city, ''), NULLIF(address_country, '')) AS address
             FROM patients WHERE is_active AND lifecycle_status = 'active'
             UNION ALL
             SELECT id, 'lead', NULL::uuid, NULL::text, first_name, last_name,
                    date_of_birth, email, phone,
-                   concat_ws(', ', NULLIF(street_address, ''), NULLIF(zip_code, ''), NULLIF(city, ''), NULLIF(country, ''))
+                   concat_ws(', ', NULLIF(address_supplement, ''), NULLIF(street_address, ''), NULLIF(zip_code, ''), NULLIF(city, ''), NULLIF(country, ''))
             FROM leads
             WHERE converted_patient_id IS NULL
               AND qualification_status NOT IN ('converted', 'archived', 'deleted')
@@ -1430,6 +1431,7 @@ async fn list_guardian_candidates(
                 SELECT {identity} FROM patients p {gwg} WHERE p.id = c.id
             ) ELSE (
                 SELECT jsonb_build_object(
+                    'address_supplement', l.address_supplement,
                     'street', l.street_address, 'zip', l.zip_code, 'city', l.city,
                     'country', l.country, 'citizenships', to_jsonb(l.citizenships),
                     'birth_place', g.birth_place, 'birth_country', g.birth_country)
@@ -2602,10 +2604,10 @@ async fn add_payer_relation_on_conversion(
     sqlx::query(
         r#"INSERT INTO patient_relations (
                 patient_id, related_name, relation_type, phone, email,
-                address_street, address_zip, address_city, address_country,
+                address_supplement, address_street, address_zip, address_city, address_country,
                 birth_date, citizenships, notes
            )
-           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+           SELECT $1, $2, $3, $4, $5, $13, $6, $7, $8, $9, $10, $11, $12
            WHERE NOT EXISTS (
                SELECT 1 FROM patient_relations existing
                WHERE existing.patient_id = $1
@@ -2625,6 +2627,7 @@ async fn add_payer_relation_on_conversion(
     .bind(payer.date_of_birth)
     .bind(&payer.citizenships)
     .bind("Плательщик")
+    .bind(payer.address_supplement.as_deref())
     .execute(conn)
     .await
     .map(|_| ())
@@ -4497,6 +4500,7 @@ async fn prefill_minor_repeat_representation(
                   COALESCE(NULLIF(btrim(r.email), ''), NULLIF(btrim(person.email), '')) AS email,
                   COALESCE(NULLIF(btrim(r.phone), ''), NULLIF(btrim(person.phone_primary), '')) AS phone,
                   COALESCE(person.birth_date, r.birth_date) AS birth_date,
+                  NULLIF(btrim(r.address_supplement), '') AS address_supplement,
                   NULLIF(btrim(r.address_street), '') AS street,
                   NULLIF(btrim(r.address_zip), '') AS zip,
                   NULLIF(btrim(r.address_city), '') AS city,
@@ -4521,6 +4525,7 @@ async fn prefill_minor_repeat_representation(
         };
         let contact_id: Uuid = relation.try_get("id")?;
         let related_patient_id: Option<Uuid> = relation.try_get("related_patient_id")?;
+        let address_supplement: Option<String> = relation.try_get("address_supplement")?;
         let street: Option<String> = relation.try_get("street")?;
         let zip: Option<String> = relation.try_get("zip")?;
         let city: Option<String> = relation.try_get("city")?;
@@ -4530,6 +4535,7 @@ async fn prefill_minor_repeat_representation(
             .try_get::<Option<String>, _>("country")?
             .filter(|code| code.len() == 2 && code.chars().all(|c| c.is_ascii_uppercase()));
         let address_text = [
+            address_supplement.clone(),
             street.clone(),
             [zip.clone(), city.clone()]
                 .into_iter()
@@ -4574,11 +4580,11 @@ async fn prefill_minor_repeat_representation(
             let reused: Option<bool> = sqlx::query_scalar(
                 r#"INSERT INTO lead_representatives (
                        lead_id, contact_id, role, contact_origin, first_name, last_name,
-                       street, zip, city, country, updated_by, citizenships,
+                       address_supplement, street, zip, city, country, updated_by, citizenships,
                        birth_place, birth_country, id_document_type, id_document_number,
                        id_issuing_authority, id_issuing_country, id_issued_on, id_valid_until,
                        id_data_entered_by, id_data_entered_at, id_data_client_at)
-                   SELECT $1, $2, 'legal_representative', 'staff', $3, $4, $5, $6, $7, $8, $9, $10,
+                   SELECT $1, $2, 'legal_representative', 'staff', $3, $4, $13, $5, $6, $7, $8, $9, $10,
                           earlier.birth_place, earlier.birth_country,
                           CASE WHEN earlier.valid THEN earlier.id_document_type END,
                           CASE WHEN earlier.valid THEN earlier.id_document_number END,
@@ -4625,6 +4631,7 @@ async fn prefill_minor_repeat_representation(
             .bind(&citizenships)
             .bind(patient_id)
             .bind(crate::app_time::today())
+            .bind(address_supplement)
             .fetch_optional(&mut **tx)
             .await?;
             if reused == Some(true) {
@@ -4830,11 +4837,11 @@ async fn prefill_repeat_billing(
     let recipient_copied = sqlx::query(
         r#"INSERT INTO lead_invoice_recipients (
                lead_id, recipient, recipient_is_payer, recipient_type, first_name, last_name,
-               organisation_name, legal_form, contact_name, street, zip, city, country, email,
+               organisation_name, legal_form, contact_name, address_supplement, street, zip, city, country, email,
                phone, relationship_kind, relationship, payment_reason, updated_by,
                representative_contact_id, legacy_name, from_section_seven)
            SELECT $1, r.recipient, r.recipient_is_payer, r.recipient_type, r.first_name, r.last_name,
-                  r.organisation_name, r.legal_form, r.contact_name, r.street, r.zip, r.city,
+                  r.organisation_name, r.legal_form, r.contact_name, r.address_supplement, r.street, r.zip, r.city,
                   r.country, r.email, r.phone, r.relationship_kind, r.relationship,
                   r.payment_reason, $4,
                   (SELECT rel.id FROM patient_relations rel
@@ -5075,8 +5082,8 @@ async fn create_repeat_intake(
     let id: Option<Uuid> = sqlx::query_scalar(
         // The citizenships the conversion carried to the record come back
         // (scenario test 2026-10-23: the repeat request asked them again).
-        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships)
-         SELECT p.first_name,p.last_name,p.email,p.phone_primary,'manual',$4::text,p.languages[1],p.birth_date,p.gender,p.address_street,p.address_city,p.address_zip,$2,'staff_wizard','patient_first',$3,p.id,p.id,p.citizenships
+        "INSERT INTO leads(first_name,last_name,email,phone,source,country,primary_language,date_of_birth,legal_sex,address_supplement,street_address,city,zip_code,created_by,intake_source,intake_model,creation_key,repeat_patient_id,prospect_patient_id,citizenships)
+         SELECT p.first_name,p.last_name,p.email,p.phone_primary,'manual',$4::text,p.languages[1],p.birth_date,p.gender,p.address_supplement,p.address_street,p.address_city,p.address_zip,$2,'staff_wizard','patient_first',$3,p.id,p.id,p.citizenships
          FROM patients p WHERE p.id=$1 AND p.lifecycle_status IN ('active','inactive') RETURNING id")
         .bind(patient).bind(auth.user_id).bind(key).bind(country).fetch_optional(&mut *tx).await.map_err(failed)?;
     let id = id.ok_or_else(|| {
@@ -5675,7 +5682,7 @@ async fn get_lead(
                   date_of_birth, legal_sex,
                   email, email_consent, phone, primary_phone_type, phones,
                   whatsapp_consent, whatsapp_number,
-                  source, country, citizenships, street_address, city, state, zip_code,
+                  source, country, citizenships, address_supplement, street_address, city, state, zip_code,
                   primary_language, needs_interpreter,
                   location, location_detailed, wants_membership, selected_program,
                   can_travel, has_medical_records, records_in_accepted_language,
@@ -5920,6 +5927,10 @@ async fn get_lead(
             row.try_get::<Vec<String>, _>("citizenships")
                 .unwrap_or_default()
         ),
+    );
+    obj.insert(
+        "address_supplement".into(),
+        s_opt(&row, "address_supplement"),
     );
     obj.insert("street_address".into(), s_opt(&row, "street_address"));
     obj.insert("city".into(), s_opt(&row, "city"));
@@ -6935,6 +6946,7 @@ async fn update_lead(
         && body.middle_name.is_none()
         && body.last_name.is_none()
         && body.suffix.is_none()
+        && body.address_supplement.is_none()
         && body.street_address.is_none()
         && body.city.is_none()
         && body.state.is_none()
@@ -7457,6 +7469,10 @@ async fn update_lead(
                services_internal_note = CASE
                    WHEN $47::text IS NULL THEN services_internal_note
                    ELSE NULLIF($47::text, '')
+               END,
+               address_supplement = CASE
+                   WHEN $48::text IS NULL THEN address_supplement
+                   ELSE NULLIF(btrim($48::text), '')
                END
            WHERE id = $1 AND qualification_status <> 'deleted' AND converted_patient_id IS NULL"#,
     )
@@ -7511,6 +7527,7 @@ async fn update_lead(
     .bind(body.has_insurance.is_some())
     .bind(insurance_type_supplied)
     .bind(services_internal_note)
+    .bind(body.address_supplement.as_deref())
     .execute(&mut *tx)
     .await;
     match update_result {
@@ -8934,7 +8951,7 @@ async fn create_prospect_patient(
                   country, primary_language, locale,
                   has_insurance, insurance_provider, insurance_number, insurance_type,
                   trusted_contacts,
-                  street_address, city, zip_code, notes,
+                  address_supplement, street_address, city, zip_code, notes,
                   primary_concern_text, additional_concerns,
                   qualification_status, converted_patient_id, failed_outcome_status,
                   prospect_patient_id, intake_model, wizard_state, citizenships,
@@ -9414,7 +9431,7 @@ async fn create_prospect_patient(
     let patient_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender,
                                  email, phone_primary, residence_country, languages,
-                                 address_street, address_city, address_zip, address_country,
+                                 address_supplement, address_street, address_city, address_zip, address_country,
                                  insurance_provider, insurance_number, insurance_type,
                                  emergency_contact_name, emergency_contact_phone,
                                  emergency_contact_relation, intake_profile, legal_status,
@@ -9422,7 +9439,7 @@ async fn create_prospect_patient(
                                  nationality, passport_expiry, passport_number,
                                  id_document_type, id_issuing_authority, id_issuing_country,
                                  id_issued_on, lifecycle_status, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $33, $10, $11, $12, $13,
                    $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
                    $26, $27, $28, $29, $30, $31, $32, 'prospective', false)
            RETURNING id"#,
@@ -9484,6 +9501,11 @@ async fn create_prospect_patient(
     .bind(identity_document.issuing_authority.as_deref())
     .bind(identity_document.issuing_country.as_deref())
     .bind(identity_document.issued_on)
+    .bind(
+        lead.try_get::<Option<String>, _>("address_supplement")
+            .ok()
+            .flatten(),
+    )
     .fetch_one(&mut *tx)
     .await
     {
@@ -9753,7 +9775,7 @@ async fn convert_lead(
                   trusted_contact_birth_date, trusted_contact_address, trusted_contacts,
                   preferred_location, visit_timing, message,
                   date_of_birth, legal_sex, qualification_status, converted_patient_id,
-                  failed_outcome_status, street_address, city, zip_code, notes,
+                  failed_outcome_status, address_supplement, street_address, city, zip_code, notes,
                   intake_model, prospect_patient_id,
                   wizard_state, citizenships, to_jsonb(leads) AS lead_snapshot
            FROM leads WHERE id = $1
@@ -10029,6 +10051,7 @@ async fn convert_lead(
                 trusted_contact_relation.clone(),
             ),
         );
+    let address_supplement: Option<String> = lead.try_get("address_supplement").ok().flatten();
     let street_address: Option<String> = lead.try_get("street_address").ok().flatten();
     let city: Option<String> = lead.try_get("city").ok().flatten();
     let zip_code: Option<String> = lead.try_get("zip_code").ok().flatten();
@@ -10304,6 +10327,7 @@ async fn convert_lead(
                        SET first_name = $2, last_name = $3, birth_date = $4, gender = $5,
                            email = $6, phone_primary = $7, phone_secondary = $8,
                            residence_country = $9, languages = $10,
+                           address_supplement = $33,
                            address_street = $11, address_city = $12, address_zip = $13,
                            address_country = $14, insurance_provider = $15,
                            insurance_number = $16, insurance_type = $17,
@@ -10358,6 +10382,7 @@ async fn convert_lead(
                 .bind(identity_document.issuing_authority.as_deref())
                 .bind(identity_document.issuing_country.as_deref())
                 .bind(identity_document.issued_on)
+                .bind(address_supplement.as_deref())
                 .fetch_optional(&mut *tx)
                 .await
                 {
@@ -10422,6 +10447,7 @@ async fn convert_lead(
                            id_issuing_authority = COALESCE($11, id_issuing_authority),
                            id_issuing_country = COALESCE($12, id_issuing_country),
                            id_issued_on = COALESCE($13, id_issued_on),
+                           address_supplement = COALESCE($14, address_supplement),
                            updated_at = now()
                        WHERE id = $1 AND lifecycle_status IN ('active', 'inactive')
                        RETURNING patient_id"#,
@@ -10439,6 +10465,7 @@ async fn convert_lead(
                 .bind(identity_document.issuing_authority.as_deref())
                 .bind(identity_document.issuing_country.as_deref())
                 .bind(identity_document.issued_on)
+                .bind(address_supplement.as_deref())
                 .fetch_optional(&mut *tx)
                 .await
                 {
@@ -10477,7 +10504,7 @@ async fn convert_lead(
             let inserted = match sqlx::query_scalar::<_, Uuid>(
                 r#"INSERT INTO patients (patient_id, first_name, last_name, birth_date, gender,
                                          email, phone_primary, phone_secondary, residence_country,
-                                         languages, address_street, address_city, address_zip,
+                                         languages, address_supplement, address_street, address_city, address_zip,
                                          address_country, insurance_provider, insurance_number,
                                          insurance_type, emergency_contact_name, emergency_contact_phone,
                                          emergency_contact_relation, intake_profile, legal_status, notes,
@@ -10485,7 +10512,7 @@ async fn convert_lead(
                                          nationality, passport_expiry, passport_number,
                                          id_document_type, id_issuing_authority,
                                          id_issuing_country, id_issued_on)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $34, $11, $12, $13, $14,
                            $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
                            $27, $28, $29, $30, $31, $32, $33)
                    RETURNING id"#,
@@ -10523,6 +10550,7 @@ async fn convert_lead(
             .bind(identity_document.issuing_authority.as_deref())
             .bind(identity_document.issuing_country.as_deref())
             .bind(identity_document.issued_on)
+            .bind(address_supplement.as_deref())
             .fetch_one(&mut *tx)
             .await
             {
@@ -10750,6 +10778,7 @@ async fn convert_lead(
                     row.zip.clone(),
                     row.city.clone(),
                     row.country.clone(),
+                    row.address_supplement.clone(),
                 )
             })
             .unwrap_or_default();
@@ -10824,10 +10853,11 @@ async fn convert_lead(
                            notes = COALESCE($6, notes),
                            email = COALESCE($7, email),
                            -- The address is one value: the lead's whole, or the stored one.
-                           address_street = CASE WHEN COALESCE($8, $9, $10, $11) IS NOT NULL THEN $8 ELSE address_street END,
-                           address_zip = CASE WHEN COALESCE($8, $9, $10, $11) IS NOT NULL THEN $9 ELSE address_zip END,
-                           address_city = CASE WHEN COALESCE($8, $9, $10, $11) IS NOT NULL THEN $10 ELSE address_city END,
-                           address_country = CASE WHEN COALESCE($8, $9, $10, $11) IS NOT NULL THEN $11 ELSE address_country END,
+                           address_supplement = CASE WHEN COALESCE($17, $8, $9, $10, $11) IS NOT NULL THEN $17 ELSE address_supplement END,
+                           address_street = CASE WHEN COALESCE($17, $8, $9, $10, $11) IS NOT NULL THEN $8 ELSE address_street END,
+                           address_zip = CASE WHEN COALESCE($17, $8, $9, $10, $11) IS NOT NULL THEN $9 ELSE address_zip END,
+                           address_city = CASE WHEN COALESCE($17, $8, $9, $10, $11) IS NOT NULL THEN $10 ELSE address_city END,
+                           address_country = CASE WHEN COALESCE($17, $8, $9, $10, $11) IS NOT NULL THEN $11 ELSE address_country END,
                            is_emergency_contact = is_emergency_contact OR $12,
                            -- A repeat request's entry is the relation itself: the relation
                            -- then remembers it, so the paying parent the request names is
@@ -10858,6 +10888,7 @@ async fn convert_lead(
                 .bind(existing_id)
                 .bind(birth_date)
                 .bind(&citizenships)
+                .bind(&address.4)
                 .fetch_optional(&mut *tx)
                 .await
             }
@@ -10866,10 +10897,10 @@ async fn convert_lead(
                     r#"INSERT INTO patient_relations (
                             patient_id, related_patient_id, related_name, relation_type,
                             is_emergency_contact, phone, notes, email,
-                            address_street, address_zip, address_city, address_country,
+                            address_supplement, address_street, address_zip, address_city, address_country,
                             source_contact_id, birth_date, citizenships
                        )
-                       VALUES ($1, $2, $3, $4, $12, $5, $6, $7, $8, $9, $10, $11, $13, $14, $15)
+                       VALUES ($1, $2, $3, $4, $12, $5, $6, $7, $16, $8, $9, $10, $11, $13, $14, $15)
                        RETURNING id"#,
                 )
                 .bind(patient_id)
@@ -10887,6 +10918,7 @@ async fn convert_lead(
                 .bind(contact_id)
                 .bind(birth_date)
                 .bind(&citizenships)
+                .bind(&address.4)
                 .fetch_optional(&mut *tx)
                 .await
             }
@@ -12463,7 +12495,7 @@ async fn ingest_lead_intake(
             first_name, middle_name, last_name, suffix, date_of_birth, legal_sex,
             email, email_consent, phone, primary_phone_type, phones,
             whatsapp_consent, whatsapp_number,
-            country, street_address, city, state, zip_code,
+            country, address_supplement, street_address, city, state, zip_code,
             primary_language, needs_interpreter,
             location, location_detailed, wants_membership, selected_program,
             can_travel, has_medical_records, records_in_accepted_language, has_travel_documents,
@@ -12479,7 +12511,7 @@ async fn ingest_lead_intake(
             $4, $5, $6, $7, $8, $9,
             $10, $11, $12, $13, $14,
             $15, $16,
-            $17, $18, $19, $20, $21,
+            $17, $51, $18, $19, $20, $21,
             $22, $23,
             $24, $25, $26, $27,
             $28, $29, $30, $31,
@@ -12549,6 +12581,7 @@ async fn ingest_lead_intake(
     .bind(user_agent)
     .bind(intake_source)
     .bind(lead_source)
+    .bind(str_opt(&payload["addressSupplement"]))
     .fetch_one(&mut *tx)
     .await;
 
@@ -12782,6 +12815,7 @@ pub(crate) async fn anonymize_lead_pii(
                whatsapp_number = NULL,
                source = 'Deleted',
                country = NULL,
+               address_supplement = NULL,
                street_address = NULL,
                city = NULL,
                state = NULL,
@@ -13410,7 +13444,7 @@ async fn purge_lead_side_records_in_tx(
         r#"UPDATE orders o
            SET payer_contact_name = NULL, payer_contact_email = NULL,
                payer_contact_phone = NULL, payer_contact_relationship = NULL,
-               payer_notes = NULL, payer_address_street = NULL, payer_address_zip = NULL,
+               payer_notes = NULL, payer_address_supplement = NULL, payer_address_street = NULL, payer_address_zip = NULL,
                payer_address_city = NULL, payer_address_country = NULL,
                payer_role = NULL, payer_contact_is_organisation = NULL
            WHERE o.source_lead_id = $1

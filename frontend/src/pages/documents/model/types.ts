@@ -274,6 +274,7 @@ export type PatientOption = {
 export type ProviderOption = {
   id: string;
   name: string;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_city: string | null;
   address_country?: string | null;

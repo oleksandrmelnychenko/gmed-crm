@@ -31,6 +31,7 @@ export const ASSET_ORIGIN_EVIDENCE_BINDING_KEY = "assetOriginEvidence";
 export type PatientPartyBindingSource = {
   address_city?: string | null;
   address_country?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   email?: string | null;
@@ -47,6 +48,7 @@ export function patientPartyBindingDefaults(
 ): DocumentBindingForm {
   if (!patient) return {};
   const values: DocumentBindingForm = {
+    party_address_supplement: patient.address_supplement?.trim() ?? "",
     party_street: patient.address_street?.trim() ?? "",
     party_zip: patient.address_zip?.trim() ?? "",
     party_city: patient.address_city?.trim() ?? "",
@@ -71,6 +73,7 @@ export type DocumentRelationSource = {
   relation_type?: string | null;
   is_default_payer?: boolean | null;
   email?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
@@ -78,14 +81,15 @@ export type DocumentRelationSource = {
   created_at?: string | null;
 };
 
-/** "Musterweg 1, 10115 Berlin" from the parts that are filled in. */
+/** "Internat St. Gallen, Musterweg 1, 10115 Berlin" from the parts that are filled in. */
 function addressText(source: {
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
 }): string {
   const city = [source.address_zip?.trim(), source.address_city?.trim()].filter(Boolean).join(" ");
-  return [source.address_street?.trim(), city].filter(Boolean).join(", ");
+  return [source.address_supplement?.trim(), source.address_street?.trim(), city].filter(Boolean).join(", ");
 }
 
 function relationName(relation: DocumentRelationSource): string {
@@ -108,6 +112,7 @@ export function defaultPayerBindings(
   if (!payer) return {};
   return onlyFilled({
     payer_name: relationName(payer),
+    payer_address_supplement: payer.address_supplement?.trim() ?? "",
     payer_street: payer.address_street?.trim() ?? "",
     payer_zip: payer.address_zip?.trim() ?? "",
     payer_city: payer.address_city?.trim() ?? "",
@@ -152,6 +157,7 @@ export function childConsentBindingDefaults(
   child: {
     name?: string | null;
     birth_date?: string | null;
+    address_supplement?: string | null;
     address_street?: string | null;
     address_zip?: string | null;
     address_city?: string | null;
@@ -179,6 +185,7 @@ export function childConsentBindingDefaults(
 }
 
 const PATIENT_PARTY_BINDING_KEYS = new Set([
+  "party_address_supplement",
   "party_street",
   "party_zip",
   "party_city",
@@ -742,6 +749,7 @@ export function formatDocumentGenerationError(
 }
 
 const PATIENT_PARTY_BINDING_FIELDS: BindingFieldDef[] = [
+  { key: "party_address_supplement", label: "Patient Adresszusatz", labelRu: "Доп. строка адреса пациента", kind: "text" },
   { key: "party_street", label: "Patient Straße", labelRu: "Улица пациента", kind: "text" },
   { key: "party_zip", label: "Patient PLZ", labelRu: "Индекс пациента", kind: "text" },
   { key: "party_city", label: "Patient Ort", labelRu: "Город пациента", kind: "text" },
@@ -839,6 +847,7 @@ export const DOCUMENT_BINDING_FIELDS: Record<string, BindingFieldDef[]> = {
     { key: "payer_salutation", label: "Zahler/in Anrede", labelRu: "Обращение к плательщику", kind: "text" },
     { key: "payer_name", label: "Zahler/in (Name)", labelRu: "Имя плательщика", kind: "text" },
     { key: "payer_birth_date", label: "Zahler/in (geb. am)", labelRu: "Дата рождения плательщика", kind: "date" },
+    { key: "payer_address_supplement", label: "Zahler/in Adresszusatz", labelRu: "Доп. строка адреса плательщика", kind: "text" },
     { key: "payer_street", label: "Zahler/in Straße", labelRu: "Улица плательщика", kind: "text" },
     { key: "payer_zip", label: "Zahler/in PLZ", labelRu: "Индекс плательщика", kind: "text" },
     { key: "payer_city", label: "Zahler/in Ort", labelRu: "Город плательщика", kind: "text" },

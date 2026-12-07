@@ -608,6 +608,7 @@ function createInvoiceUiState(seed: InvoiceCreateSeed): InvoiceUiState {
       contactEmail: "",
       contactPhone: "",
       contactRelationship: "",
+      addressSupplement: "",
       addressStreet: "",
       addressZip: "",
       addressCity: "",
@@ -6122,6 +6123,20 @@ function useStaffInvoicesPageContent() {
                       setPayerForm((current) => ({
                         ...current,
                         contactRelationship: event.target.value,
+                      }))
+                    }
+                    disabled={!access.canEditPayer || payerBusy}
+                  />
+                </Field>
+                <Field label={t.revenue_invoices_payer_address_supplement} className="sm:col-span-2">
+                  <Input
+                    className={shellInputClassName}
+                    value={payerForm.addressSupplement}
+                    placeholder={t.patients_address_supplement_placeholder}
+                    onChange={(event) =>
+                      setPayerForm((current) => ({
+                        ...current,
+                        addressSupplement: event.target.value,
                       }))
                     }
                     disabled={!access.canEditPayer || payerBusy}

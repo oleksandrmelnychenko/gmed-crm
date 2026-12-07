@@ -130,7 +130,7 @@ pub(crate) const INVOICE_RECIPIENT_VALUE: &str = r#"COALESCE(invoice.recipient_s
         invoice.patient_id, invoice.payer_patient_id, invoice.payer_patient_relation_id,
         invoice.payer_contact_name, invoice.payer_contact_email,
         invoice.payer_address_street, invoice.payer_address_zip, invoice.payer_address_city,
-        invoice.payer_address_country))"#;
+        invoice.payer_address_country, invoice.payer_address_supplement))"#;
 
 fn recipient_sql(sql: &str) -> String {
     sql.replace("{INVOICE_RECIPIENT_VALUE}", INVOICE_RECIPIENT_VALUE)

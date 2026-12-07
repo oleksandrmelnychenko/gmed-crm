@@ -55,6 +55,7 @@ export type RepresentativeDetails = {
   birth_place: string;
   birth_country: string;
   citizenships: string[];
+  address_supplement?: string;
   street: string;
   zip: string;
   city: string;

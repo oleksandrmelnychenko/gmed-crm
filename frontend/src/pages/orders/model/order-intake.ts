@@ -6,6 +6,7 @@ import type { ContractItem } from "@/pages/contracts/model/types";
 export type IntakeFacts = {
   insurance_type: string; insurance_provider: string; insurance_number: string;
   phone_primary: string; email: string;
+  address_supplement?: string;
   address_street: string; address_city: string; address_zip: string; address_country: string;
   pep_contract_partner: boolean | null; pep_beneficial_owner: boolean | null;
   pep_office: string; pep_asset_origin: string;

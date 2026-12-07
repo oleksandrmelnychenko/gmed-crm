@@ -727,6 +727,7 @@ export type ConciergeProvider = {
   id: string;
   name: string;
   provider_type: string;
+  address_supplement?: string | null;
   address_street: string | null;
   address_city: string | null;
   address_country: string | null;
@@ -1179,7 +1180,7 @@ export function conciergeTaskWorkload(
 
 export function conciergeProviderAddress(provider: ConciergeProvider | null | undefined): string {
   if (!provider) return "";
-  return [provider.address_street, provider.address_city, provider.address_country]
+  return [provider.address_supplement, provider.address_street, provider.address_city, provider.address_country]
     .map((part) => part?.trim())
     .filter(Boolean)
     .join(", ");
@@ -1334,6 +1335,7 @@ export function filterConciergeProviders(
     if (!needle) return true;
     return [
       provider.name,
+      provider.address_supplement,
       provider.address_street,
       provider.address_city,
       provider.address_country,

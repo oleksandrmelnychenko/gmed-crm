@@ -186,6 +186,9 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
           </Field>
         ) : null}
         <SubHeading>{text.seat}</SubHeading>
+        <Field context={context} field="address_supplement" className="sm:col-span-2 lg:col-span-3">
+          <TextInput context={context} field="address_supplement" maxLength={200} />
+        </Field>
         <Field context={context} field="street" className="sm:col-span-2 lg:col-span-3">
           <TextInput context={context} field="street" maxLength={200} />
         </Field>
@@ -278,6 +281,9 @@ export function DetailsStep({ context, email }: { context: StepContext; email: s
           invalid={Boolean(form.errorFor("citizenships"))}
           onChange={(next) => form.set("citizenships", next)}
         />
+      </Field>
+      <Field context={context} field="address_supplement" className="sm:col-span-2 lg:col-span-3">
+        <TextInput context={context} field="address_supplement" maxLength={200} autoComplete="address-line2" />
       </Field>
       <Field context={context} field="street" className="sm:col-span-2 lg:col-span-3">
         <TextInput context={context} field="street" maxLength={200} autoComplete="street-address" />

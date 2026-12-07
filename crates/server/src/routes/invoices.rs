@@ -6367,7 +6367,8 @@ async fn advance_detail_figures(
                        final_invoice.payer_patient_relation_id,
                        final_invoice.payer_contact_name, final_invoice.payer_contact_email,
                        final_invoice.payer_address_street, final_invoice.payer_address_zip,
-                       final_invoice.payer_address_city, final_invoice.payer_address_country)) AS recipient
+                       final_invoice.payer_address_city, final_invoice.payer_address_country,
+                       final_invoice.payer_address_supplement)) AS recipient
                ) resolved_final
                JOIN invoices advance
                  ON advance.order_id = final_invoice.order_id
@@ -6464,8 +6465,8 @@ async fn load_invoice_detail(
                   i.pdf_visible_to_patient, i.visibility_note, i.visibility_updated_at,
                   i.payer_patient_relation_id, i.payer_contact_name, i.payer_contact_email,
                   i.payer_contact_phone, i.payer_contact_relationship, i.payer_notes,
-                  i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-                  i.payer_address_country,
+                  i.payer_address_supplement, i.payer_address_street, i.payer_address_zip,
+                  i.payer_address_city, i.payer_address_country,
                   i.payer_updated_at, i.payer_patient_id, i.payer_role,
                   i.payer_contact_is_organisation,
                   NULLIF(trim(concat_ws(' ', payer_person.first_name, payer_person.last_name)), '') AS payer_patient_name,
@@ -7227,6 +7228,7 @@ async fn load_invoice_detail(
             "relation_type": row.try_get::<Option<String>, _>("payer_relation_type").unwrap_or_default(),
             "relation_patient_name": row.try_get::<Option<String>, _>("payer_relation_patient_name").unwrap_or_default(),
             "relation_patient_pid": row.try_get::<Option<String>, _>("payer_relation_patient_pid").unwrap_or_default(),
+            "address_supplement": row.try_get::<Option<String>, _>("payer_address_supplement").unwrap_or_default(),
             "address_street": row.try_get::<Option<String>, _>("payer_address_street").unwrap_or_default(),
             "address_zip": row.try_get::<Option<String>, _>("payer_address_zip").unwrap_or_default(),
             "address_city": row.try_get::<Option<String>, _>("payer_address_city").unwrap_or_default(),
@@ -9252,7 +9254,7 @@ async fn export_accounting_ledger(
                    i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
                    i.payer_contact_name, i.payer_contact_email,
                    i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-                   i.payer_address_country)) AS value
+                   i.payer_address_country, i.payer_address_supplement)) AS value
                WHERE i.id IS NOT NULL
            ) rcpt ON true
            LEFT JOIN external_invoices ei ON ei.id = ae.source_external_invoice_id
@@ -9432,7 +9434,7 @@ async fn list_invoices(
                    i.patient_id, i.payer_patient_id, i.payer_patient_relation_id,
                    i.payer_contact_name, i.payer_contact_email,
                    i.payer_address_street, i.payer_address_zip, i.payer_address_city,
-                   i.payer_address_country)) AS value
+                   i.payer_address_country, i.payer_address_supplement)) AS value
            ) rcpt
            WHERE ($1::text IS NULL
                    OR de_normalize(concat_ws(' ',
@@ -17099,6 +17101,7 @@ async fn load_einvoice(
         seller: zugferd::EInvoiceParty {
             name: setting("agency_name").unwrap_or_default(),
             address_line: seller_street,
+            address_line_two: None,
             postcode: seller_postcode,
             city: seller_city,
             country_code: setting("agency_country_code").map(|code| code.to_uppercase()),
@@ -17106,17 +17109,22 @@ async fn load_einvoice(
             vat_id: optional("issued_vat_id"),
             tax_number: optional("issued_tax_number"),
         },
-        buyer: zugferd::EInvoiceParty {
-            name: recipient.name,
-            address_line: recipient.street,
-            postcode: recipient.zip,
-            city: recipient.city,
-            country_code: recipient.country_code,
-            email: recipient.email,
-            // BT-48; EN 16931 has no tax number of the buyer, so the
-            // Steuernummer stays in the snapshot and out of the XML.
-            vat_id: zugferd::buyer_vat_identifier(recipient.vat_id.as_deref()),
-            tax_number: None,
+        buyer: {
+            let (buyer_line_one, buyer_line_two) =
+                zugferd::party_address_lines(recipient.street, recipient.address_supplement);
+            zugferd::EInvoiceParty {
+                name: recipient.name,
+                address_line: buyer_line_one,
+                address_line_two: buyer_line_two,
+                postcode: recipient.zip,
+                city: recipient.city,
+                country_code: recipient.country_code,
+                email: recipient.email,
+                // BT-48; EN 16931 has no tax number of the buyer, so the
+                // Steuernummer stays in the snapshot and out of the XML.
+                vat_id: zugferd::buyer_vat_identifier(recipient.vat_id.as_deref()),
+                tax_number: None,
+            }
         },
         lines,
         total_gross,

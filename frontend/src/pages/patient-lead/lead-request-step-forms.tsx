@@ -656,6 +656,16 @@ export function PersonStep({ request, text, lang, enqueue, onChange, missing, na
       {/* Address and contact (owner 2026-10-09: one tab with the consent and the person). */}
       <Section icon={MapPin} title={childSectionTitle(text, "address", request.minor)}>
         <div className={GRID}>
+          <FormField field="address_supplement" text={text} error={errorFor("address_supplement")} className="sm:col-span-2">
+            <Input
+              {...fieldProps("address_supplement")}
+              className={inputClass}
+              autoComplete="address-line2"
+              maxLength={200}
+              value={draft.address_supplement}
+              onChange={(event) => set("address_supplement", event.target.value)}
+            />
+          </FormField>
           <FormField field="street_address" text={text} error={errorFor("street_address")} required className="sm:col-span-2">
             <Input
               {...fieldProps("street_address")}
@@ -773,6 +783,16 @@ export function ContactStep({ request, text, lang, enqueue, onChange, missing, n
     <StepFrame testId="lead-request-step-contact" step="contact" request={request} text={text} missing={missing} nav={nav} saveState={parts.state}>
       <Section icon={MapPin} title={childSectionTitle(text, "address", request.minor)}>
         <div className={GRID}>
+          <FormField field="address_supplement" text={text} error={errorFor("address_supplement")} className="sm:col-span-2">
+            <Input
+              {...fieldProps("address_supplement")}
+              className={inputClass}
+              autoComplete="address-line2"
+              maxLength={200}
+              value={draft.address_supplement}
+              onChange={(event) => set("address_supplement", event.target.value)}
+            />
+          </FormField>
           <FormField field="street_address" text={text} error={errorFor("street_address")} required className="sm:col-span-2">
             <Input
               {...fieldProps("street_address")}

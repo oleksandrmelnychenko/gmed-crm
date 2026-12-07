@@ -146,6 +146,7 @@ export type LeadRepresentative = {
   birth_place: string | null;
   birth_country: string | null;
   citizenships: string[];
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -217,6 +218,7 @@ export type LeadPortalRecipient = {
   name: string | null;
   legal_form: string | null;
   contact_name: string | null;
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -253,6 +255,7 @@ export type LeadPortalBilling = {
   invoice_to: InvoiceTo | null;
   /** Name and address on the invoice; only with `other`. */
   invoice_name: string | null;
+  invoice_address_supplement?: string | null;
   invoice_street: string | null;
   invoice_zip: string | null;
   invoice_city: string | null;
@@ -660,6 +663,7 @@ function normalizeRepresentative(value: unknown): LeadRepresentative | null {
     citizenships: Array.isArray(raw.citizenships)
       ? raw.citizenships.filter((item): item is string => typeof item === "string" && item.trim() !== "")
       : [],
+    address_supplement: textOrNull(raw.address_supplement),
     street: textOrNull(raw.street),
     zip: textOrNull(raw.zip),
     city: textOrNull(raw.city),
@@ -729,6 +733,7 @@ export function normalizeLeadPortalBilling(value: unknown): LeadPortalBilling | 
                 name: textOrNull(party.name),
                 legal_form: textOrNull(party.legal_form),
                 contact_name: textOrNull(party.contact_name),
+                address_supplement: textOrNull(party.address_supplement),
                 street: textOrNull(party.street),
                 zip: textOrNull(party.zip),
                 city: textOrNull(party.city),
@@ -749,6 +754,7 @@ export function normalizeLeadPortalBilling(value: unknown): LeadPortalBilling | 
     recipient_updated_at: textOrNull(raw.recipient_updated_at),
     invoice_to: INVOICE_TO_VALUES.find((item) => item === raw.invoice_to) ?? null,
     invoice_name: textOrNull(raw.invoice_name),
+    invoice_address_supplement: textOrNull(raw.invoice_address_supplement),
     invoice_street: textOrNull(raw.invoice_street),
     invoice_zip: textOrNull(raw.invoice_zip),
     invoice_city: textOrNull(raw.invoice_city),

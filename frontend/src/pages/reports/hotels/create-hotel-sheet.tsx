@@ -42,7 +42,7 @@ export function CreateHotelSheet({ lang, onClose, onCreated }: { lang: Lang; onC
   }
   const sections = [
     { icon: IdCard, title: lang === "ru" ? "Данные гостиницы" : "Hoteldaten", fields: [["name", labels.name, "text"], ["legalName", labels.legal, "text"]] },
-    { icon: MapPin, title: lang === "ru" ? "Адрес" : "Adresse", fields: [["addressCity", labels.city, "text"], ["addressCountry", labels.country, "text"], ["addressStreet", labels.street, "text"], ["addressZip", labels.zip, "text"]] },
+    { icon: MapPin, title: lang === "ru" ? "Адрес" : "Adresse", fields: [["addressSupplement", labels.addressSupplement, "text"], ["addressStreet", labels.street, "text"], ["addressZip", labels.zip, "text"], ["addressCity", labels.city, "text"], ["addressCountry", labels.country, "text"]] },
     { icon: ContactRound, title: lang === "ru" ? "Контакты" : "Kontaktdaten", fields: [["phone", labels.phone, "tel"], ["email", labels.email, "email"], ["website", labels.website, "url"]] },
   ] as const;
   // Release the creation form's focus trap before opening the hotel details dialog.

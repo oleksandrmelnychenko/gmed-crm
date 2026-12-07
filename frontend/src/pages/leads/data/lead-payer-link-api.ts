@@ -111,6 +111,7 @@ export type PayerBeneficialOwner = {
   birth_place: string | null;
   /** ISO codes (client decision 2026-11-02: several may be entered). */
   citizenships?: string[];
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -128,6 +129,7 @@ export type PayerQuestionnaireAnswers = {
   birth_place: string | null;
   birth_country: string | null;
   citizenships: string[];
+  address_supplement?: string | null;
   street: string | null;
   zip: string | null;
   city: string | null;
@@ -385,6 +387,7 @@ function normalizeOwner(value: unknown): PayerBeneficialOwner | null {
     date_of_birth: textOrNull(raw.date_of_birth),
     birth_place: textOrNull(raw.birth_place),
     citizenships: stringList(raw.citizenships),
+    address_supplement: textOrNull(raw.address_supplement),
     street: textOrNull(raw.street),
     zip: textOrNull(raw.zip),
     city: textOrNull(raw.city),
@@ -401,6 +404,7 @@ const TEXT_ANSWER_KEYS = [
   "date_of_birth",
   "birth_place",
   "birth_country",
+  "address_supplement",
   "street",
   "zip",
   "city",

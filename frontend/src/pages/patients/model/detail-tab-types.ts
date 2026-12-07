@@ -62,6 +62,7 @@ export type RelationItem = {
   phone?: string | null;
   notes?: string | null;
   email?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;

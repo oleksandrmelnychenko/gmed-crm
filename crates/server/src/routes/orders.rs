@@ -14933,7 +14933,7 @@ async fn order_group_payload(
                 COALESCE(order_service_total_gross(id), total_estimated) AS total_estimated, currency,
                 payer_patient_relation_id, payer_contact_name, payer_contact_email,
                 payer_contact_phone, payer_contact_relationship, payer_notes,
-                payer_patient_id, payer_address_street, payer_address_zip,
+                payer_patient_id, payer_address_supplement, payer_address_street, payer_address_zip,
                 payer_address_city, payer_address_country, payer_role,
                 payer_contact_is_organisation,
                 (SELECT NULLIF(btrim(concat_ws(' ', person.first_name, person.last_name)), '')
@@ -15066,6 +15066,9 @@ async fn order_group_payload(
                 .unwrap_or_default(),
             "payer_patient_pid": head
                 .try_get::<Option<String>, _>("payer_patient_pid")
+                .unwrap_or_default(),
+            "payer_address_supplement": head
+                .try_get::<Option<String>, _>("payer_address_supplement")
                 .unwrap_or_default(),
             "payer_address_street": head
                 .try_get::<Option<String>, _>("payer_address_street")
@@ -15566,6 +15569,7 @@ async fn set_order_payer(
             payer_contact_phone = $6,
             payer_contact_relationship = $7,
             payer_notes = $8,
+            payer_address_supplement = $16,
             payer_address_street = $9,
             payer_address_zip = $10,
             payer_address_city = $11,
@@ -15592,6 +15596,7 @@ async fn set_order_payer(
     .bind(&record.payer_role)
     .bind(auth.user_id)
     .bind(record.contact_is_organisation)
+    .bind(&record.address_supplement)
     .execute(&mut *transaction)
     .await
     {
@@ -15626,6 +15631,7 @@ async fn set_order_payer(
         "payer_contact_phone": record.contact_phone,
         "payer_contact_relationship": record.contact_relationship,
         "payer_notes": record.notes,
+        "payer_address_supplement": record.address_supplement,
         "payer_address_street": record.address_street,
         "payer_address_zip": record.address_zip,
         "payer_address_city": record.address_city,

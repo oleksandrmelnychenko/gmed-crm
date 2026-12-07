@@ -92,6 +92,7 @@ pub struct Representative {
     pub birth_date: Option<NaiveDate>,
     pub email: Option<String>,
     pub phone: Option<String>,
+    pub address_supplement: Option<String>,
     pub street: Option<String>,
     pub zip: Option<String>,
     pub city: Option<String>,
@@ -107,6 +108,7 @@ impl Representative {
             .collect::<Vec<_>>()
             .join(" ");
         let parts = [
+            self.address_supplement.clone(),
             self.street.clone(),
             (!locality.is_empty()).then_some(locality),
             self.country.clone(),
@@ -483,6 +485,7 @@ async fn load_relations(
                   COALESCE(person.birth_date, relation.birth_date) AS birth_date,
                   COALESCE(NULLIF(btrim(relation.email), ''), NULLIF(btrim(person.email), '')) AS email,
                   COALESCE(NULLIF(btrim(relation.phone), ''), NULLIF(btrim(person.phone_primary), '')) AS phone,
+                  CASE WHEN has_own THEN relation.address_supplement ELSE person.address_supplement END AS address_supplement,
                   CASE WHEN has_own THEN relation.address_street ELSE person.address_street END AS street,
                   CASE WHEN has_own THEN relation.address_zip ELSE person.address_zip END AS zip,
                   CASE WHEN has_own THEN relation.address_city ELSE person.address_city END AS city,
@@ -490,7 +493,8 @@ async fn load_relations(
            FROM patient_relations relation
            LEFT JOIN patients person ON person.id = relation.related_patient_id
            CROSS JOIN LATERAL (
-               SELECT COALESCE(NULLIF(btrim(relation.address_street), ''),
+               SELECT COALESCE(NULLIF(btrim(relation.address_supplement), ''),
+                               NULLIF(btrim(relation.address_street), ''),
                                NULLIF(btrim(relation.address_zip), ''),
                                NULLIF(btrim(relation.address_city), ''),
                                NULLIF(btrim(relation.address_country), '')) IS NOT NULL AS has_own
@@ -523,6 +527,7 @@ async fn load_relations(
             birth_date: row.try_get("birth_date").unwrap_or_default(),
             email: clean(row.try_get("email").unwrap_or_default()),
             phone: clean(row.try_get("phone").unwrap_or_default()),
+            address_supplement: clean(row.try_get("address_supplement").unwrap_or_default()),
             street: clean(row.try_get("street").unwrap_or_default()),
             zip: clean(row.try_get("zip").unwrap_or_default()),
             city: clean(row.try_get("city").unwrap_or_default()),

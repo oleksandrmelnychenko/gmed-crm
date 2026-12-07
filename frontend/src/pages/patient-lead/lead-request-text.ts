@@ -672,6 +672,8 @@ export function payerQuestionnaireFieldLabel(text: LeadRequestText, field: strin
     case "former_names":
     case "habitual_residence_country":
       return text.identificationFields[field];
+    case "address_supplement":
+      return text.fields.address_supplement;
     case "street":
       return text.fields.street_address;
     case "zip":
@@ -744,6 +746,8 @@ export function payerFieldLabel(
       return guardian ? text.payerRelationship : text.payerRelationshipToYou;
     case "payer_payment_reason":
       return text.recipient.paymentReason;
+    case "payer_address_supplement":
+      return text.fields.address_supplement;
     case "payer_street":
       return organisation ? text.payerSeatStreet : text.fields.street_address;
     case "payer_zip":
@@ -796,6 +800,8 @@ export function recipientFieldLabel(text: LeadRequestText, field: keyof Recipien
       return text.recipient.legalForm;
     case "contact_name":
       return text.recipient.contactName;
+    case "address_supplement":
+      return text.fields.address_supplement;
     case "street":
       return text.fields.street_address;
     case "zip":
@@ -835,6 +841,8 @@ export function representativeFieldLabel(text: LeadRequestText, field: Represent
     case "country":
     case "phone":
       return text.fields[field];
+    case "address_supplement":
+      return text.fields.address_supplement;
     case "street":
       return text.fields.street_address;
     case "zip":
@@ -1037,6 +1045,7 @@ const CHILD_SECTION_OF: Partial<Record<PersonalField, keyof LeadRequestText["chi
   date_of_birth: "person",
   legal_sex: "person",
   citizenships: "person",
+  address_supplement: "address",
   street_address: "address",
   zip_code: "address",
   city: "address",
@@ -1169,6 +1178,7 @@ const de: LeadRequestText = {
     date_of_birth: "Geburtsdatum",
     legal_sex: "Geschlecht laut Ausweis",
     citizenships: CITIZENSHIP_FIELD_LABELS.de,
+    address_supplement: "Adresszusatz",
     street_address: "Straße und Hausnummer",
     zip_code: "Postleitzahl",
     city: "Ort",
@@ -1660,6 +1670,7 @@ const de: LeadRequestText = {
   billingFields: {
     invoice_to: "Wer ist Rechnungsempfänger?",
     invoice_name: "Name auf der Rechnung",
+    invoice_address_supplement: "Adresszusatz",
     invoice_street: "Straße und Hausnummer",
     invoice_zip: "PLZ",
     invoice_city: "Ort",
@@ -1814,6 +1825,7 @@ const ru: LeadRequestText = {
     date_of_birth: "Дата рождения",
     legal_sex: "Пол согласно документам",
     citizenships: CITIZENSHIP_FIELD_LABELS.ru,
+    address_supplement: "Доп. строка адреса",
     street_address: "Улица и дом",
     zip_code: "Почтовый индекс",
     city: "Город",
@@ -2300,6 +2312,7 @@ const ru: LeadRequestText = {
   billingFields: {
     invoice_to: "Кто является получателем счёта?",
     invoice_name: "Имя или название на счёте",
+    invoice_address_supplement: "Доп. строка адреса",
     invoice_street: "Улица и дом",
     invoice_zip: "Почтовый индекс",
     invoice_city: "Город",
@@ -2453,6 +2466,7 @@ const uk: LeadRequestText = {
     date_of_birth: "Дата народження",
     legal_sex: "Стать за документами",
     citizenships: CITIZENSHIP_FIELD_LABELS.uk,
+    address_supplement: "Дод. рядок адреси",
     street_address: "Вулиця і будинок",
     zip_code: "Поштовий індекс",
     city: "Місто",
@@ -2939,6 +2953,7 @@ const uk: LeadRequestText = {
   billingFields: {
     invoice_to: "Хто є отримувачем рахунку?",
     invoice_name: "Ім’я або назва на рахунку",
+    invoice_address_supplement: "Дод. рядок адреси",
     invoice_street: "Вулиця і будинок",
     invoice_zip: "Поштовий індекс",
     invoice_city: "Місто",
@@ -3092,6 +3107,7 @@ const en: LeadRequestText = {
     date_of_birth: "Date of birth",
     legal_sex: "Sex as in the ID document",
     citizenships: CITIZENSHIP_FIELD_LABELS.en,
+    address_supplement: "Address supplement",
     street_address: "Street and number",
     zip_code: "Postcode",
     city: "City",
@@ -3571,6 +3587,7 @@ const en: LeadRequestText = {
   billingFields: {
     invoice_to: "Who is the invoice recipient?",
     invoice_name: "Name on the invoice",
+    invoice_address_supplement: "Address supplement",
     invoice_street: "Street and number",
     invoice_zip: "Postcode",
     invoice_city: "City",

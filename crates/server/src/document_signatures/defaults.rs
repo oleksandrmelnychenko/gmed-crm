@@ -616,20 +616,22 @@ async fn order_payer_signer(state: &AppState, source: &PgRow) -> Result<Option<S
     {
         return Ok(None);
     }
-    let recipient: Option<Value> =
-        sqlx::query_scalar("SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-            .bind(patient_id)
-            .bind(record.payer_patient_id)
-            .bind(record.payer_patient_relation_id)
-            .bind(&record.contact_name)
-            .bind(&record.contact_email)
-            .bind(&record.address_street)
-            .bind(&record.address_zip)
-            .bind(&record.address_city)
-            .bind(&record.address_country)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db_error)?;
+    let recipient: Option<Value> = sqlx::query_scalar(
+        "SELECT invoice_recipient_resolve($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(patient_id)
+    .bind(record.payer_patient_id)
+    .bind(record.payer_patient_relation_id)
+    .bind(&record.contact_name)
+    .bind(&record.contact_email)
+    .bind(&record.address_street)
+    .bind(&record.address_zip)
+    .bind(&record.address_city)
+    .bind(&record.address_country)
+    .bind(&record.address_supplement)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(db_error)?;
     // The Kostenübernehmer has its own role and signature frame (`payer`).
     Ok(recipient
         .as_ref()

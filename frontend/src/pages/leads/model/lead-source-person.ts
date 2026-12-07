@@ -67,6 +67,7 @@ export type SourcePersonSeed = {
   birthDate?: string;
   email?: string;
   phone?: string;
+  addressSupplement?: string;
   street?: string;
   zip?: string;
   city?: string;
@@ -79,6 +80,7 @@ type RelationLike = {
   related_name: string;
   phone?: string | null;
   email?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
@@ -116,6 +118,7 @@ export function seedFromPatientRelation(relation: RelationLike): SourcePersonSee
     citizenships: citizenshipCodes(relation.citizenships),
     phone: relation.phone?.trim() ?? "",
     email: relation.email?.trim() ?? "",
+    addressSupplement: relation.address_supplement?.trim() ?? "",
     street: relation.address_street?.trim() ?? "",
     zip: relation.address_zip?.trim() ?? "",
     city: relation.address_city?.trim() ?? "",
@@ -127,6 +130,7 @@ export function seedFromPatientRelation(relation: RelationLike): SourcePersonSee
 type RepresentativeLike = {
   date_of_birth?: string | null;
   citizenships?: readonly string[] | null;
+  address_supplement?: string | null;
   street?: string | null;
   zip?: string | null;
   city?: string | null;
@@ -142,6 +146,7 @@ export function seedFromTrustedContact(
     phone: contact.phone?.trim() ?? "",
     email: contact.email?.trim() ?? "",
     birthDate: contact.birth_date?.trim() || representative?.date_of_birth?.trim() || "",
+    addressSupplement: representative?.address_supplement?.trim() ?? "",
     street: representative?.street?.trim() ?? "",
     zip: representative?.zip?.trim() ?? "",
     city: representative?.city?.trim() ?? "",
@@ -156,6 +161,7 @@ type IdentityDraft = {
   birthDate: string;
   email: string;
   phone: string;
+  addressSupplement?: string;
   street: string;
   zip: string;
   city: string;
@@ -176,6 +182,9 @@ export function fillMissingFromSeed<Draft extends IdentityDraft & { citizenships
     birthDate: pick(draft.birthDate, seed.birthDate),
     email: pick(draft.email, seed.email),
     phone: pick(draft.phone, seed.phone),
+    ...(draft.addressSupplement !== undefined
+      ? { addressSupplement: pick(draft.addressSupplement, seed.addressSupplement) }
+      : {}),
     street: pick(draft.street, seed.street),
     zip: pick(draft.zip, seed.zip),
     city: pick(draft.city, seed.city),
@@ -216,6 +225,7 @@ export function prefilledFieldLabels(fields: readonly string[], tx: Tx): string[
     date_of_birth: tx("дата рождения", "Geburtsdatum"),
     phone: tx("телефон", "Telefon"),
     email: tx("e-mail", "E-Mail"),
+    address_supplement: tx("доп. строка адреса", "Adresszusatz"),
     street_address: tx("улица", "Straße"),
     zip_code: tx("индекс", "PLZ"),
     city: tx("город", "Ort"),

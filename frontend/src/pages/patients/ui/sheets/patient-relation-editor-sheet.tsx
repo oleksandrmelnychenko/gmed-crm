@@ -515,6 +515,25 @@ function PatientRelationEditorSheet({
             />
             <EmailDomainWarning email={form.email} lang={lang} />
           </FormField>
+          <FormField
+            label={tx("Доп. строка адреса", "Adresszusatz")}
+            htmlFor="relation-address-supplement"
+          >
+            <Input
+              id="relation-address-supplement"
+              value={form.addressSupplement}
+              placeholder={tx(
+                "напр. название школы, клиника и отделение, c/o",
+                "z. B. Internat, Klinik & Abteilung, c/o",
+              )}
+              onChange={(event) =>
+                dispatchRelationState((current) => ({
+                  form: { ...current.form, addressSupplement: event.target.value },
+                }))
+              }
+              className={inputClass}
+            />
+          </FormField>
           <FormField label={tx("Улица и дом", "Straße und Hausnummer")} htmlFor="relation-street">
             <Input
               id="relation-street"

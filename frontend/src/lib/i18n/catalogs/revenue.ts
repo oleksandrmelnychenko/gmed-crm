@@ -311,6 +311,7 @@ export interface RevenueTranslations {
   revenue_invoices_phone: string;
   revenue_invoices_relationship: string;
   revenue_invoices_payer_notes: string;
+  revenue_invoices_payer_address_supplement: string;
   revenue_invoices_payer_address_street: string;
   revenue_invoices_payer_address_zip: string;
   revenue_invoices_payer_address_city: string;
@@ -1255,6 +1256,7 @@ export const revenueRu: RevenueTranslations = {
   revenue_invoices_phone: "Телефон",
   revenue_invoices_relationship: "Отношение",
   revenue_invoices_payer_notes: "Примечания по плательщику",
+  revenue_invoices_payer_address_supplement: "Доп. строка адреса",
   revenue_invoices_payer_address_street: "Улица и дом",
   revenue_invoices_payer_address_zip: "Индекс",
   revenue_invoices_payer_address_city: "Город",
@@ -1681,6 +1683,7 @@ export const revenueDe: RevenueTranslations = {
   revenue_invoices_phone: "Telefon",
   revenue_invoices_relationship: "Beziehung",
   revenue_invoices_payer_notes: "Zahlernotizen",
+  revenue_invoices_payer_address_supplement: "Adresszusatz",
   revenue_invoices_payer_address_street: "Straße und Hausnummer",
   revenue_invoices_payer_address_zip: "PLZ",
   revenue_invoices_payer_address_city: "Ort",
