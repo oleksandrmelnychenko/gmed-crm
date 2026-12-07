@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/api";
 
 import {
+  deliverOrderLeistung,
   fetchOrderOpenConciergeServices,
   fetchOrderWorkspace,
   normalizeOrderAmendment,
@@ -43,6 +44,43 @@ describe("fetchOrderWorkspace", () => {
     expect(workspace.workflow).toBeNull();
     expect(workspace.assignments).toEqual([]);
     expect(workspace.detail.id).toBe("order-1");
+  });
+});
+
+describe("deliverOrderLeistung", () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset().mockResolvedValue({ ok: true });
+  });
+
+  it("supports legacy service_date, empty body, and split deliveries payload", async () => {
+    await deliverOrderLeistung("order-1", "line-1", "2026-12-01");
+    expect(apiFetchMock).toHaveBeenLastCalledWith("/orders/order-1/leistungen/line-1/deliver", {
+      method: "POST",
+      body: JSON.stringify({ service_date: "2026-12-01" }),
+    });
+
+    await deliverOrderLeistung("order-1", "line-1", {
+      deliveries: [
+        { service_date: "2026-12-01", quantity: "4" },
+        { service_date: "2026-12-04", quantity: "2" },
+      ],
+      close_remainder: false,
+    });
+    expect(apiFetchMock).toHaveBeenLastCalledWith("/orders/order-1/leistungen/line-1/deliver", {
+      method: "POST",
+      body: JSON.stringify({
+        deliveries: [
+          { service_date: "2026-12-01", quantity: "4" },
+          { service_date: "2026-12-04", quantity: "2" },
+        ],
+        close_remainder: false,
+      }),
+    });
+
+    await deliverOrderLeistung("order-1", "line-1");
+    expect(apiFetchMock).toHaveBeenLastCalledWith("/orders/order-1/leistungen/line-1/deliver", {
+      method: "POST",
+    });
   });
 });
 

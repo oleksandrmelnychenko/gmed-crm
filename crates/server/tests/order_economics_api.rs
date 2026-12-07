@@ -2022,3 +2022,104 @@ async fn the_ceo_assistant_reads_order_money_and_changes_nothing() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
 }
+
+/// Basket items (`basket_added_at IS NOT NULL`) are delivered billing actuals,
+/// not part of the planned estimate (`order_service_total_gross`, `budget.rs`).
+/// `GET /orders/{id}/economics` excludes them from `planned.revenue_*` whenever
+/// non-cancelled billable planned services exist, and skips non-billable lines;
+/// basket-only orders keep summing their billable basket items.
+#[tokio::test]
+async fn economics_planned_excludes_basket_actuals_when_planned_services_exist() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let (app, pool, admin_id) = (context.app, context.pool, context.admin_id);
+    let ceo = auth_header(admin_id, "ceo");
+    let tag = Uuid::new_v4().simple().to_string();
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-EB-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // 3 planned services (240 + 360 + 200 = 800 net / 952 gross) + 2 basket
+    // actuals (360 + 200 = 560 net / 666.40 gross) + 1 non-billable line.
+    sqlx::query(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency,
+               vat_rate, is_cost_passthrough, patient_billable, status,
+               delivered_at, service_date, basket_added_by, basket_added_at
+           ) VALUES
+               ($1, $2, 'Dolmetscher', 4, 60, 'EUR', 19, false, true, 'planned', NULL, NULL, NULL, NULL),
+               ($1, $2, 'Beratung', 1, 360, 'EUR', 19, false, true, 'planned', NULL, NULL, NULL, NULL),
+               ($1, $2, 'Organisation', 2, 100, 'EUR', 19, false, true, 'planned', NULL, NULL, NULL, NULL),
+               ($1, $2, 'Beratung (Korb)', 1, 360, 'EUR', 19, false, true, 'delivered', now(), CURRENT_DATE, $3, now()),
+               ($1, $2, 'Organisation (Korb)', 2, 100, 'EUR', 19, false, true, 'delivered', now(), CURRENT_DATE, $3, now()),
+               ($1, $2, 'Intern', 1, 100, 'EUR', 19, false, false, 'delivered', now(), CURRENT_DATE, $3, now())"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, economics) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/economics"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "economics: {economics:?}");
+    assert_eq!(economics["planned"]["revenue_net"], "800");
+    assert_eq!(economics["planned"]["revenue_gross"], "952");
+
+    // Basket-only order sums billable basket items and excludes non-billable ones.
+    let basket_only_order: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-EBO-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency,
+               vat_rate, is_cost_passthrough, patient_billable, status,
+               delivered_at, service_date, basket_added_by, basket_added_at
+           ) VALUES
+               ($1, $2, 'Beratung (Korb)', 1, 360, 'EUR', 19, false, true, 'delivered', now(), CURRENT_DATE, $3, now()),
+               ($1, $2, 'Intern', 1, 200, 'EUR', 19, false, false, 'delivered', now(), CURRENT_DATE, $3, now())"#,
+    )
+    .bind(basket_only_order)
+    .bind(patient_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, basket_only) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{basket_only_order}/economics"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "basket_only: {basket_only:?}");
+    assert_eq!(basket_only["planned"]["revenue_net"], "360");
+    assert_eq!(basket_only["planned"]["revenue_gross"], "428.4");
+}

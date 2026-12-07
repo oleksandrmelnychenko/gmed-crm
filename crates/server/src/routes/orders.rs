@@ -5361,6 +5361,30 @@ fn economics_money(value: rust_decimal::Decimal) -> String {
     money::money_string(value)
 }
 
+/// Whether an `order_leistungen` row counts toward the order's planned
+/// economics (`planned.revenue_*`, `planned.partner_cost_*`).
+///
+/// Mirrors `order_service_total_gross`, `contracts.rs`, and `budget.rs`:
+/// basket actuals (`basket_added_at IS NOT NULL`) are excluded from planned
+/// totals whenever the order has at least one non-cancelled billable planned
+/// service, while basket-only orders keep counting their billable basket lines.
+/// Lines marked «Учтено, не выставлять» (`patient_billable = false`) are never
+/// part of planned revenue.
+fn economics_line_counts_as_planned(
+    currency_matches_order: bool,
+    calculation_valid: bool,
+    cancelled: bool,
+    patient_billable: bool,
+    basket_item: bool,
+    has_planned_billable: bool,
+) -> bool {
+    currency_matches_order
+        && calculation_valid
+        && !cancelled
+        && patient_billable
+        && !(has_planned_billable && basket_item)
+}
+
 /// What the patient still has to pay on an order («Осталось получить»):
 /// paid advance cash not applied yet settles the order's open settlement
 /// invoices, never the advances' own open rest (QA 2026-11-16 S2-1: an
@@ -6082,6 +6106,8 @@ async fn get_order_economics(
                   catalog.name_ru AS catalog_name_ru,
                   service.status,
                   service.is_cost_passthrough,
+                  service.patient_billable,
+                  service.basket_added_at IS NOT NULL AS basket_item,
                   UPPER(service.currency) AS currency,
                   CASE WHEN service.quantity > 0
                              AND service.quantity <= 1000000
@@ -6445,6 +6471,14 @@ async fn get_order_economics(
     // agency margin.
     let mut planned_passthrough = PassthroughAmounts::default();
     let mut actual_passthrough = PassthroughAmounts::default();
+    let has_planned_billable = service_rows.iter().any(|row| {
+        let cancelled = row
+            .try_get::<String, _>("status")
+            .is_ok_and(|status| status == "cancelled");
+        let billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        let basket_item = row.try_get::<bool, _>("basket_item").unwrap_or(false);
+        !cancelled && billable && !basket_item
+    });
     let services = service_rows
         .into_iter()
         .map(|row| {
@@ -6463,7 +6497,16 @@ async fn get_order_economics(
             let is_cost_passthrough = row
                 .try_get::<bool, _>("is_cost_passthrough")
                 .unwrap_or(false);
-            let counts_as_planned = currency_matches_order && calculation_valid && !cancelled;
+            let patient_billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+            let basket_item = row.try_get::<bool, _>("basket_item").unwrap_or(false);
+            let counts_as_planned = economics_line_counts_as_planned(
+                currency_matches_order,
+                calculation_valid,
+                cancelled,
+                patient_billable,
+                basket_item,
+                has_planned_billable,
+            );
             let quantity = row
                 .try_get::<rust_decimal::Decimal, _>("quantity")
                 .unwrap_or(rust_decimal::Decimal::ZERO);
@@ -13268,6 +13311,19 @@ async fn update_leistung_planned_cost(
     .into_response()
 }
 
+/// Maximum number of dated chunks accepted in a single delivery request.
+const MAX_DELIVERY_CHUNKS: usize = 50;
+/// Error code when multi-date/partial/excess delivery is requested on a line
+/// that is already invoiced, billed, or belongs to a service group.
+const LEISTUNG_SPLIT_NOT_ALLOWED: &str = "leistung_split_not_allowed";
+
+/// One dated delivery chunk in «Отметить как оказанную».
+#[derive(Deserialize)]
+struct DeliveryChunkRequest {
+    service_date: String,
+    quantity: serde_json::Value,
+}
+
 /// Staff records that a service was actually provided. A service may already be
 /// invoiced (approval is no longer a step), so only the delivery timestamp gates
 /// this; a planned service also moves to delivered. The concierge records only
@@ -13276,7 +13332,227 @@ async fn update_leistung_planned_cost(
 #[derive(Deserialize, Default)]
 struct DeliverLeistungRequest {
     /// The day the service was rendered (`YYYY-MM-DD`, Europe/Berlin).
+    #[serde(default)]
     service_date: Option<String>,
+    /// Optional dated chunks for partial, excess, or multi-date delivery of a
+    /// planned service. When omitted, the full line is marked delivered on
+    /// `service_date` (default: today).
+    #[serde(default)]
+    deliveries: Option<Vec<DeliveryChunkRequest>>,
+    /// When `deliveries` sums to less than the planned quantity: `false`
+    /// (default) keeps the undelivered remainder in `planned` status; `true`
+    /// closes the remainder without leaving an open planned row.
+    #[serde(default)]
+    close_remainder: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlannedDeliveryChunk {
+    service_date: chrono::NaiveDate,
+    quantity: rust_decimal::Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeliveryExecutionPlan {
+    SingleInPlace {
+        service_date: chrono::NaiveDate,
+    },
+    PartialKeepRemainder {
+        remaining_quantity: rust_decimal::Decimal,
+        chunks: Vec<PlannedDeliveryChunk>,
+    },
+    DeliverInPlaceAndSplit {
+        first: PlannedDeliveryChunk,
+        extra: Vec<PlannedDeliveryChunk>,
+        closed_remainder_quantity: rust_decimal::Decimal,
+        excess_quantity: rust_decimal::Decimal,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeliveryPlanError {
+    Unprocessable(String),
+    SplitNotAllowed(&'static str),
+}
+
+fn delivery_quantity_string(value: rust_decimal::Decimal) -> String {
+    value.round_commercial(4).normalize().to_string()
+}
+
+fn parse_delivery_chunks(
+    raw: &[DeliveryChunkRequest],
+    today: chrono::NaiveDate,
+) -> Result<Vec<PlannedDeliveryChunk>, DeliveryPlanError> {
+    if raw.is_empty() {
+        return Err(DeliveryPlanError::Unprocessable(
+            "deliveries must contain at least one entry".to_string(),
+        ));
+    }
+    if raw.len() > MAX_DELIVERY_CHUNKS {
+        return Err(DeliveryPlanError::Unprocessable(format!(
+            "At most {MAX_DELIVERY_CHUNKS} delivery dates can be submitted at once"
+        )));
+    }
+    let max_quantity = rust_decimal::Decimal::from(1_000_000);
+    let mut chunks = Vec::with_capacity(raw.len());
+    let mut total = rust_decimal::Decimal::ZERO;
+    for entry in raw {
+        let day_raw = entry.service_date.trim();
+        let service_date = match chrono::NaiveDate::parse_from_str(day_raw, "%Y-%m-%d") {
+            Ok(day) if day <= today => day,
+            Ok(_) => {
+                return Err(DeliveryPlanError::Unprocessable(
+                    "The service date cannot lie in the future".to_string(),
+                ));
+            }
+            Err(_) => {
+                return Err(DeliveryPlanError::Unprocessable(
+                    "Invalid service_date (YYYY-MM-DD)".to_string(),
+                ));
+            }
+        };
+        let quantity = match basket::quantity_input(Some(&entry.quantity), "quantity") {
+            Ok(Some(value)) if value > rust_decimal::Decimal::ZERO => value.round_commercial(4),
+            Ok(_) => {
+                return Err(DeliveryPlanError::Unprocessable(
+                    "Each delivery quantity must be greater than zero".to_string(),
+                ));
+            }
+            Err(message) => return Err(DeliveryPlanError::Unprocessable(message)),
+        };
+        if quantity > max_quantity {
+            return Err(DeliveryPlanError::Unprocessable(
+                "Delivery quantity exceeds maximum allowed value".to_string(),
+            ));
+        }
+        total += quantity;
+        if total > max_quantity {
+            return Err(DeliveryPlanError::Unprocessable(
+                "Total delivered quantity exceeds maximum allowed value".to_string(),
+            ));
+        }
+        chunks.push(PlannedDeliveryChunk {
+            service_date,
+            quantity,
+        });
+    }
+    Ok(chunks)
+}
+
+fn plan_service_delivery(
+    planned_quantity: rust_decimal::Decimal,
+    unit_price_snapshot: rust_decimal::Decimal,
+    can_split: bool,
+    fallback_service_date: chrono::NaiveDate,
+    chunks: Option<Vec<PlannedDeliveryChunk>>,
+    close_remainder: bool,
+) -> Result<DeliveryExecutionPlan, DeliveryPlanError> {
+    let Some(chunks) = chunks else {
+        return Ok(DeliveryExecutionPlan::SingleInPlace {
+            service_date: fallback_service_date,
+        });
+    };
+    let total = chunks
+        .iter()
+        .map(|chunk| chunk.quantity)
+        .sum::<rust_decimal::Decimal>();
+    let max_line_total = rust_decimal::Decimal::new(999_999_999_999, 2);
+    if total * unit_price_snapshot > max_line_total {
+        return Err(DeliveryPlanError::Unprocessable(
+            "Total delivered amount exceeds maximum allowed value".to_string(),
+        ));
+    }
+    let modifies_or_splits = chunks.len() > 1 || total != planned_quantity || close_remainder;
+    if modifies_or_splits && !can_split {
+        return Err(DeliveryPlanError::SplitNotAllowed(
+            "Partial, excess, or multi-date delivery is only allowed for unbilled planned services outside a service group",
+        ));
+    }
+    if chunks.len() == 1 && total == planned_quantity {
+        return Ok(DeliveryExecutionPlan::SingleInPlace {
+            service_date: chunks[0].service_date,
+        });
+    }
+    if total < planned_quantity && !close_remainder {
+        return Ok(DeliveryExecutionPlan::PartialKeepRemainder {
+            remaining_quantity: (planned_quantity - total).round_commercial(4),
+            chunks,
+        });
+    }
+    let closed_remainder_quantity = if total < planned_quantity {
+        (planned_quantity - total).round_commercial(4)
+    } else {
+        rust_decimal::Decimal::ZERO
+    };
+    let excess_quantity = if total > planned_quantity {
+        (total - planned_quantity).round_commercial(4)
+    } else {
+        rust_decimal::Decimal::ZERO
+    };
+    let mut iter = chunks.into_iter();
+    let first = iter.next().ok_or_else(|| {
+        DeliveryPlanError::Unprocessable("deliveries must contain at least one entry".to_string())
+    })?;
+    Ok(DeliveryExecutionPlan::DeliverInPlaceAndSplit {
+        first,
+        extra: iter.collect(),
+        closed_remainder_quantity,
+        excess_quantity,
+    })
+}
+
+/// Inserts a delivered child row split from a planned order service line,
+/// preserving its exact commercial terms and catalog wording snapshot while
+/// leaving planned partner costs on the original row.
+async fn insert_delivered_split_line(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    parent_id: Uuid,
+    chunk: &PlannedDeliveryChunk,
+) -> Result<Uuid, sqlx::Error> {
+    let delivered_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, agency_service_id, agency_service_price_version_id,
+               description, quantity, unit_price, currency, vat_rate, discount_percent,
+               is_cost_passthrough, tax_profile_id, vat_source, provider_id, doctor_id,
+               notes, external_document_id, status, delivered_at, service_date,
+               invoice_note, performed_by, patient_billable, not_billable_reason,
+               split_from_leistung_id
+           )
+           SELECT parent.order_id, parent.patient_id, parent.agency_service_id,
+                  parent.agency_service_price_version_id, parent.description, $2,
+                  parent.unit_price_snapshot, parent.currency_snapshot, parent.vat_rate_snapshot,
+                  parent.discount_percent, parent.is_cost_passthrough, parent.tax_profile_id,
+                  parent.vat_source, parent.provider_id, parent.doctor_id,
+                  parent.notes, parent.external_document_id, 'delivered', now(), $3,
+                  parent.invoice_note, parent.performed_by, parent.patient_billable,
+                  parent.not_billable_reason,
+                  COALESCE(parent.split_from_leistung_id, parent.id)
+           FROM order_leistungen parent
+           WHERE parent.id = $1
+           RETURNING id"#,
+    )
+    .bind(parent_id)
+    .bind(chunk.quantity)
+    .bind(chunk.service_date)
+    .fetch_one(&mut **tx)
+    .await?;
+    // Inserting refreshes catalog wording; keep the wording snapshot the order
+    // was originally planned with (same invariant as appointments.rs).
+    sqlx::query(
+        r#"UPDATE order_leistungen delivered
+           SET agency_service_key_snapshot = planned.agency_service_key_snapshot,
+               agency_service_name_snapshot = planned.agency_service_name_snapshot,
+               agency_service_description_snapshot = planned.agency_service_description_snapshot,
+               agency_service_unit_label_snapshot = planned.agency_service_unit_label_snapshot,
+               agency_service_description_items_snapshot = planned.agency_service_description_items_snapshot
+           FROM order_leistungen planned
+           WHERE delivered.id = $1 AND planned.id = $2"#,
+    )
+    .bind(delivered_id)
+    .bind(parent_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(delivered_id)
 }
 
 async fn deliver_leistung(
@@ -13299,9 +13575,25 @@ async fn deliver_leistung(
         }
     };
     let today = crate::app_time::today();
-    let service_date = match stated_service_date(request.service_date.as_deref(), today) {
-        Ok(day) => day.unwrap_or(today),
-        Err(response) => return response,
+    let parsed_chunks = match request.deliveries.as_deref() {
+        Some(raw) => match parse_delivery_chunks(raw, today) {
+            Ok(chunks) => Some(chunks),
+            Err(DeliveryPlanError::Unprocessable(message)) => {
+                return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
+            }
+            Err(DeliveryPlanError::SplitNotAllowed(message)) => {
+                return coded_err(StatusCode::CONFLICT, LEISTUNG_SPLIT_NOT_ALLOWED, message);
+            }
+        },
+        None => None,
+    };
+    let fallback_service_date = if parsed_chunks.is_some() {
+        today
+    } else {
+        match stated_service_date(request.service_date.as_deref(), today) {
+            Ok(day) => day.unwrap_or(today),
+            Err(response) => return response,
+        }
     };
     match can_access_order(&state, &auth, order_id, None).await {
         Ok(true) => {}
@@ -13349,90 +13641,309 @@ async fn deliver_leistung(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    let delivered = sqlx::query(
-        "UPDATE order_leistungen line
-         SET status = CASE WHEN line.status = 'planned' THEN 'delivered' ELSE line.status END,
-             delivered_at = now(),
-             service_date = $3
-         FROM order_leistungen previous
-         WHERE previous.id = line.id
-           AND line.delivered_at IS NULL AND line.status <> 'cancelled'
-           -- Estimated outlays an invoice billed are a placeholder, never a
-           -- delivered cost (QA3 C S1-1).
-           AND NOT (line.status = 'invoiced' AND line.is_cost_passthrough
-                    AND btrim(line.description) = 'Voraussichtliche Auslagen')
-           -- Pre-invoiced interpreter hour pools are settled from approved
-           -- interpreter reports (`order_prepaid_interpreter_hours`); manually
-           -- marking the pool delivered breaks unused-hours credit and causes
-           -- duplicate billing on subsequent reports.
-           AND NOT (
-               line.status = 'invoiced'
-               AND line.delivered_at IS NULL
-               AND line.approved_at IS NULL
-               AND line.source_medical_appointment_id IS NULL
-               AND COALESCE(
-                   line.agency_service_key_snapshot,
-                   (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id)
-               ) = 'interpreter_hours'
-           )
-           AND line.id = $2 AND line.order_id = $1
-         RETURNING previous.status AS previous_status, line.status",
-    )
-    .bind(order_id)
-    .bind(leistung_id)
-    .bind(service_date)
-    .fetch_optional(&mut *transaction)
-    .await;
-    // The status change and its audit row commit together.
-    if let Ok(Some(row)) = &delivered {
-        if let Err(e) = audit::write_in_transaction(
+    // Lock order before order_leistungen (same order as cancel_leistung and
+    // basket mutations to prevent lock inversion).
+    let terms_before = match client_terms::lock_before(&mut transaction, order_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(e) => {
+            tracing::error!(error = %e, %order_id, %leistung_id, "lock order terms for deliver leistung");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+    let select_sql = format!(
+        r#"SELECT line.status,
+                  line.quantity,
+                  line.unit_price_snapshot,
+                  line.source_service_group_id,
+                  {billed} AS billed,
+                  {billed_quantity} AS billed_quantity
+           FROM order_leistungen line
+           WHERE line.id = $2
+             AND line.order_id = $1
+             AND line.delivered_at IS NULL
+             AND line.status <> 'cancelled'
+             -- Estimated outlays an invoice billed are a placeholder, never a
+             -- delivered cost (QA3 C S1-1).
+             AND NOT (line.status = 'invoiced' AND line.is_cost_passthrough
+                      AND btrim(line.description) = 'Voraussichtliche Auslagen')
+             -- Pre-invoiced interpreter hour pools are settled from approved
+             -- interpreter reports (`order_prepaid_interpreter_hours`); manually
+             -- marking the pool delivered breaks unused-hours credit and causes
+             -- duplicate billing on subsequent reports.
+             AND NOT (
+                 line.status = 'invoiced'
+                 AND line.delivered_at IS NULL
+                 AND line.approved_at IS NULL
+                 AND line.source_medical_appointment_id IS NULL
+                 AND COALESCE(
+                     line.agency_service_key_snapshot,
+                     (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id)
+                 ) = 'interpreter_hours'
+             )
+           FOR UPDATE OF line"#,
+        billed = basket::LINE_BILLED_SQL,
+        billed_quantity = basket::LINE_BILLED_QUANTITY_SQL,
+    );
+    let target = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&select_sql))
+        .bind(order_id)
+        .bind(leistung_id)
+        .fetch_optional(&mut *transaction)
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                "Leistung not found or already delivered",
+            );
+        }
+        Err(e) => {
+            tracing::error!(error = %e, %order_id, %leistung_id, "load leistung for delivery");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+    };
+
+    let previous_status = target.try_get::<String, _>("status").unwrap_or_default();
+    let planned_quantity = target
+        .try_get::<rust_decimal::Decimal, _>("quantity")
+        .unwrap_or(rust_decimal::Decimal::ZERO);
+    let unit_price_snapshot = target
+        .try_get::<rust_decimal::Decimal, _>("unit_price_snapshot")
+        .unwrap_or(rust_decimal::Decimal::ZERO);
+    let has_service_group = target
+        .try_get::<Option<Uuid>, _>("source_service_group_id")
+        .unwrap_or_default()
+        .is_some();
+    let billed = target.try_get::<bool, _>("billed").unwrap_or(false);
+    let billed_quantity = target
+        .try_get::<rust_decimal::Decimal, _>("billed_quantity")
+        .unwrap_or(rust_decimal::Decimal::ZERO);
+    let can_split = previous_status == "planned"
+        && !billed
+        && billed_quantity <= rust_decimal::Decimal::ZERO
+        && !has_service_group;
+
+    let plan = match plan_service_delivery(
+        planned_quantity,
+        unit_price_snapshot,
+        can_split,
+        fallback_service_date,
+        parsed_chunks,
+        request.close_remainder,
+    ) {
+        Ok(plan) => plan,
+        Err(DeliveryPlanError::Unprocessable(message)) => {
+            return err(StatusCode::UNPROCESSABLE_ENTITY, &message);
+        }
+        Err(DeliveryPlanError::SplitNotAllowed(message)) => {
+            return coded_err(StatusCode::CONFLICT, LEISTUNG_SPLIT_NOT_ALLOWED, message);
+        }
+    };
+
+    let mut delivered_entries: Vec<(Uuid, chrono::NaiveDate, rust_decimal::Decimal)> = Vec::new();
+    let mut remaining_id: Option<Uuid> = None;
+    let mut remaining_quantity = rust_decimal::Decimal::ZERO;
+    let mut closed_remainder_quantity = rust_decimal::Decimal::ZERO;
+    let mut excess_quantity = rust_decimal::Decimal::ZERO;
+    let mut line_modified_or_split = false;
+    let final_status: String;
+
+    match plan {
+        DeliveryExecutionPlan::SingleInPlace { service_date } => {
+            final_status = if previous_status == "planned" {
+                "delivered".to_string()
+            } else {
+                previous_status.clone()
+            };
+            if let Err(e) = sqlx::query(
+                "UPDATE order_leistungen
+                 SET status = $2,
+                     delivered_at = now(),
+                     service_date = $3
+                 WHERE id = $1",
+            )
+            .bind(leistung_id)
+            .bind(&final_status)
+            .bind(service_date)
+            .execute(&mut *transaction)
+            .await
+            {
+                tracing::error!(error = %e, %order_id, %leistung_id, "deliver leistung in place");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+            delivered_entries.push((leistung_id, service_date, planned_quantity));
+        }
+        DeliveryExecutionPlan::PartialKeepRemainder {
+            remaining_quantity: rem_qty,
+            chunks,
+        } => {
+            line_modified_or_split = true;
+            final_status = "planned".to_string();
+            remaining_id = Some(leistung_id);
+            remaining_quantity = rem_qty;
+            if let Err(e) = sqlx::query(
+                "UPDATE order_leistungen SET quantity = $2 WHERE id = $1 AND status = 'planned'",
+            )
+            .bind(leistung_id)
+            .bind(rem_qty)
+            .execute(&mut *transaction)
+            .await
+            {
+                tracing::error!(error = %e, %order_id, %leistung_id, "update remaining planned quantity");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+            for chunk in &chunks {
+                match insert_delivered_split_line(&mut transaction, leistung_id, chunk).await {
+                    Ok(delivered_id) => {
+                        delivered_entries.push((delivered_id, chunk.service_date, chunk.quantity));
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, %order_id, %leistung_id, "insert partial delivery split line");
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                    }
+                }
+            }
+        }
+        DeliveryExecutionPlan::DeliverInPlaceAndSplit {
+            first,
+            extra,
+            closed_remainder_quantity: closed_qty,
+            excess_quantity: over_qty,
+        } => {
+            line_modified_or_split = true;
+            final_status = "delivered".to_string();
+            closed_remainder_quantity = closed_qty;
+            excess_quantity = over_qty;
+            if let Err(e) = sqlx::query(
+                "UPDATE order_leistungen
+                 SET status = 'delivered',
+                     delivered_at = now(),
+                     service_date = $2,
+                     quantity = $3
+                 WHERE id = $1 AND status = 'planned'",
+            )
+            .bind(leistung_id)
+            .bind(first.service_date)
+            .bind(first.quantity)
+            .execute(&mut *transaction)
+            .await
+            {
+                tracing::error!(error = %e, %order_id, %leistung_id, "deliver first split chunk");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+            delivered_entries.push((leistung_id, first.service_date, first.quantity));
+            for chunk in &extra {
+                match insert_delivered_split_line(&mut transaction, leistung_id, chunk).await {
+                    Ok(delivered_id) => {
+                        delivered_entries.push((delivered_id, chunk.service_date, chunk.quantity));
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, %order_id, %leistung_id, "insert extra delivery split line");
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                    }
+                }
+            }
+        }
+    }
+
+    if line_modified_or_split {
+        if let Err(e) = sync_order_total_estimated(&mut transaction, order_id).await {
+            tracing::error!(error = %e, %order_id, %leistung_id, "sync order total after delivery");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+        }
+        if let Err(e) = client_terms::keep_signature_for_actual(
             &mut transaction,
-            &audit::domain_event(
-                "deliver_order_service",
-                Some(auth.user_id),
-                "order_leistung",
-                Some(leistung_id),
-                serde_json::json!({
-                    "order_id": order_id,
-                    "previous_status": row.try_get::<String, _>("previous_status").unwrap_or_default(),
-                    "status": row.try_get::<String, _>("status").unwrap_or_default(),
-                    "service_date": service_date.to_string(),
-                }),
-            ),
+            order_id,
+            &terms_before,
+            Some(auth.user_id),
+            leistung_id,
+            "keep_order_client_signature_on_service_delivery",
         )
         .await
         {
-            tracing::error!(error = %e, %order_id, %leistung_id, "audit deliver leistung");
-            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-        }
-        if let Err(e) = transaction.commit().await {
-            tracing::error!(error = %e, %order_id, %leistung_id, "commit deliver leistung");
+            tracing::error!(error = %e, %order_id, %leistung_id, "keep order signature after delivery");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     }
-    match delivered {
-        Ok(Some(_)) => {
-            crate::realtime::publish_order_event(
-                &state,
-                Some(auth.user_id),
-                "order.leistung_delivered",
-                order_id,
-                serde_json::json!({
-                    "leistung_id": leistung_id,
-                }),
-            )
-            .await;
-            Json(serde_json::json!({"ok": true})).into_response()
-        }
-        Ok(_) => err(
-            StatusCode::NOT_FOUND,
-            "Leistung not found or already delivered",
+
+    let delivered_quantity = delivered_entries
+        .iter()
+        .map(|(_, _, quantity)| *quantity)
+        .sum::<rust_decimal::Decimal>();
+    let closed_remainder = closed_remainder_quantity > rust_decimal::Decimal::ZERO;
+    let first_service_date = delivered_entries
+        .first()
+        .map(|(_, day, _)| day.to_string())
+        .unwrap_or_default();
+    let delivered_ids: Vec<Uuid> = delivered_entries.iter().map(|(id, _, _)| *id).collect();
+    let audit_deliveries: Vec<serde_json::Value> = delivered_entries
+        .iter()
+        .map(|(id, day, quantity)| {
+            serde_json::json!({
+                "id": id,
+                "service_date": day.to_string(),
+                "quantity": delivery_quantity_string(*quantity),
+            })
+        })
+        .collect();
+
+    // The delivery mutation and its audit row commit together.
+    if let Err(e) = audit::write_in_transaction(
+        &mut transaction,
+        &audit::domain_event(
+            "deliver_order_service",
+            Some(auth.user_id),
+            "order_leistung",
+            Some(leistung_id),
+            serde_json::json!({
+                "order_id": order_id,
+                "previous_status": previous_status,
+                "status": final_status,
+                "service_date": first_service_date,
+                "planned_quantity": delivery_quantity_string(planned_quantity),
+                "delivered_quantity": delivery_quantity_string(delivered_quantity),
+                "remaining_quantity": delivery_quantity_string(remaining_quantity),
+                "closed_remainder_quantity": delivery_quantity_string(closed_remainder_quantity),
+                "excess_quantity": delivery_quantity_string(excess_quantity),
+                "close_remainder": closed_remainder,
+                "remaining_id": remaining_id,
+                "deliveries": audit_deliveries,
+            }),
         ),
-        Err(e) => {
-            tracing::error!(error = %e, "deliver leistung");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-        }
+    )
+    .await
+    {
+        tracing::error!(error = %e, %order_id, %leistung_id, "audit deliver leistung");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
+    if let Err(e) = transaction.commit().await {
+        tracing::error!(error = %e, %order_id, %leistung_id, "commit deliver leistung");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+    crate::realtime::publish_order_event(
+        &state,
+        Some(auth.user_id),
+        "order.leistung_delivered",
+        order_id,
+        serde_json::json!({
+            "leistung_id": leistung_id,
+            "delivered_ids": delivered_ids,
+            "remaining_id": remaining_id,
+        }),
+    )
+    .await;
+    Json(serde_json::json!({
+        "ok": true,
+        "planned_quantity": delivery_quantity_string(planned_quantity),
+        "delivered_quantity": delivery_quantity_string(delivered_quantity),
+        "remaining_quantity": delivery_quantity_string(remaining_quantity),
+        "excess_quantity": delivery_quantity_string(excess_quantity),
+        "closed_remainder": closed_remainder,
+        "remaining_id": remaining_id,
+        "delivered_ids": delivered_ids,
+    }))
+    .into_response()
 }
 
 /// The day a service was rendered as staff state it: `None` when nothing was
@@ -17289,5 +17800,201 @@ mod tests {
                 "Preparation documents still need to be sent",
             ]
         );
+    }
+
+    #[test]
+    fn economics_planned_excludes_basket_when_planned_exists_and_skips_unbillable() {
+        // Planned billable service counts.
+        assert!(economics_line_counts_as_planned(
+            true, true, false, true, false, true
+        ));
+        // Basket actual is excluded from planned totals when planned services exist.
+        assert!(!economics_line_counts_as_planned(
+            true, true, false, true, true, true
+        ));
+        // Basket-only order counts billable basket items.
+        assert!(economics_line_counts_as_planned(
+            true, true, false, true, true, false
+        ));
+        // Non-billable («Учтено, не выставлять») and cancelled lines never count.
+        assert!(!economics_line_counts_as_planned(
+            true, true, false, false, false, true
+        ));
+        assert!(!economics_line_counts_as_planned(
+            true, true, false, false, true, false
+        ));
+        assert!(!economics_line_counts_as_planned(
+            true, true, true, true, false, true
+        ));
+        // Currency mismatch or invalid calculation never counts.
+        assert!(!economics_line_counts_as_planned(
+            false, true, false, true, false, true
+        ));
+        assert!(!economics_line_counts_as_planned(
+            true, false, false, true, false, true
+        ));
+    }
+
+    #[test]
+    fn delivery_chunk_parsing_accepts_decimals_and_rejects_bad_inputs() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let parsed = parse_delivery_chunks(
+            &[
+                DeliveryChunkRequest {
+                    service_date: "2026-12-01".into(),
+                    quantity: serde_json::json!("2,5"),
+                },
+                DeliveryChunkRequest {
+                    service_date: "2026-12-07".into(),
+                    quantity: serde_json::json!(3.25),
+                },
+            ],
+            today,
+        )
+        .unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].quantity, rust_decimal::Decimal::new(25, 1));
+        assert_eq!(parsed[1].quantity, rust_decimal::Decimal::new(325, 2));
+
+        assert!(matches!(
+            parse_delivery_chunks(&[], today),
+            Err(DeliveryPlanError::Unprocessable(_))
+        ));
+        assert!(matches!(
+            parse_delivery_chunks(
+                &[DeliveryChunkRequest {
+                    service_date: "2026-12-08".into(),
+                    quantity: serde_json::json!(1),
+                }],
+                today,
+            ),
+            Err(DeliveryPlanError::Unprocessable(_))
+        ));
+        assert!(matches!(
+            parse_delivery_chunks(
+                &[DeliveryChunkRequest {
+                    service_date: "2026-12-07".into(),
+                    quantity: serde_json::json!(0),
+                }],
+                today,
+            ),
+            Err(DeliveryPlanError::Unprocessable(_))
+        ));
+        let too_many: Vec<DeliveryChunkRequest> = (0..=MAX_DELIVERY_CHUNKS)
+            .map(|_| DeliveryChunkRequest {
+                service_date: "2026-12-07".into(),
+                quantity: serde_json::json!(1),
+            })
+            .collect();
+        assert!(matches!(
+            parse_delivery_chunks(&too_many, today),
+            Err(DeliveryPlanError::Unprocessable(_))
+        ));
+    }
+
+    #[test]
+    fn service_delivery_planner_handles_full_split_partial_excess_and_guards() {
+        let d1 = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let d2 = chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let d3 = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let nine = rust_decimal::Decimal::from(9);
+        let price = rust_decimal::Decimal::from(100);
+        let chunk = |day, qty: i64| PlannedDeliveryChunk {
+            service_date: day,
+            quantity: rust_decimal::Decimal::from(qty),
+        };
+
+        // Legacy mode without deliveries: single in-place even if !can_split.
+        assert_eq!(
+            plan_service_delivery(nine, price, false, d1, None, false),
+            Ok(DeliveryExecutionPlan::SingleInPlace { service_date: d1 })
+        );
+        // Single full-quantity entry: single in-place even on invoiced line.
+        assert_eq!(
+            plan_service_delivery(nine, price, false, d1, Some(vec![chunk(d2, 9)]), false),
+            Ok(DeliveryExecutionPlan::SingleInPlace { service_date: d2 })
+        );
+        // Multi-date split summing to planned (3 + 4 + 2 = 9).
+        assert_eq!(
+            plan_service_delivery(
+                nine,
+                price,
+                true,
+                d1,
+                Some(vec![chunk(d1, 3), chunk(d2, 4), chunk(d3, 2)]),
+                false,
+            ),
+            Ok(DeliveryExecutionPlan::DeliverInPlaceAndSplit {
+                first: chunk(d1, 3),
+                extra: vec![chunk(d2, 4), chunk(d3, 2)],
+                closed_remainder_quantity: rust_decimal::Decimal::ZERO,
+                excess_quantity: rust_decimal::Decimal::ZERO,
+            })
+        );
+        // Partial delivery keeping remainder (4 + 2 = 6 of 9 -> 3 left planned).
+        assert_eq!(
+            plan_service_delivery(
+                nine,
+                price,
+                true,
+                d1,
+                Some(vec![chunk(d1, 4), chunk(d2, 2)]),
+                false,
+            ),
+            Ok(DeliveryExecutionPlan::PartialKeepRemainder {
+                remaining_quantity: rust_decimal::Decimal::from(3),
+                chunks: vec![chunk(d1, 4), chunk(d2, 2)],
+            })
+        );
+        // Partial delivery closing remainder (4 + 2 = 6 of 9, close_remainder = true).
+        assert_eq!(
+            plan_service_delivery(
+                nine,
+                price,
+                true,
+                d1,
+                Some(vec![chunk(d1, 4), chunk(d2, 2)]),
+                true,
+            ),
+            Ok(DeliveryExecutionPlan::DeliverInPlaceAndSplit {
+                first: chunk(d1, 4),
+                extra: vec![chunk(d2, 2)],
+                closed_remainder_quantity: rust_decimal::Decimal::from(3),
+                excess_quantity: rust_decimal::Decimal::ZERO,
+            })
+        );
+        // Excess delivery across multiple dates (5 + 4 + 3 = 12 of 9 -> +3 excess).
+        assert_eq!(
+            plan_service_delivery(
+                nine,
+                price,
+                true,
+                d1,
+                Some(vec![chunk(d1, 5), chunk(d2, 4), chunk(d3, 3)]),
+                false,
+            ),
+            Ok(DeliveryExecutionPlan::DeliverInPlaceAndSplit {
+                first: chunk(d1, 5),
+                extra: vec![chunk(d2, 4), chunk(d3, 3)],
+                closed_remainder_quantity: rust_decimal::Decimal::ZERO,
+                excess_quantity: rust_decimal::Decimal::from(3),
+            })
+        );
+        // Guards: splitting/changing qty on invoiced or service-group line refused.
+        assert!(matches!(
+            plan_service_delivery(nine, price, false, d1, Some(vec![chunk(d1, 6)]), false),
+            Err(DeliveryPlanError::SplitNotAllowed(_))
+        ));
+        assert!(matches!(
+            plan_service_delivery(
+                nine,
+                price,
+                false,
+                d1,
+                Some(vec![chunk(d1, 4), chunk(d2, 5)]),
+                false,
+            ),
+            Err(DeliveryPlanError::SplitNotAllowed(_))
+        ));
     }
 }

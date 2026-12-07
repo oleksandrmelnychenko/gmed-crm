@@ -151,6 +151,24 @@ export function basketItemBillable(item: BilledState & Pick<BasketItem, "patient
   return item.patient_billable && basketOpenQuantity(item) > 0;
 }
 
+/**
+ * Whether a basket item can be removed via `DELETE /orders/{id}/basket/{lid}`:
+ * manually added basket service or Kostenübernahme outlay with zero billed quantity.
+ */
+export function basketItemRemovable(
+  item: Pick<BasketItem, "editable" | "basket_item" | "on_invoice" | "billed_quantity">,
+  canEdit: boolean,
+): boolean {
+  const billed = Number(item.billed_quantity ?? 0);
+  return (
+    canEdit &&
+    item.editable &&
+    item.basket_item &&
+    !item.on_invoice &&
+    (!Number.isFinite(billed) || billed <= 0)
+  );
+}
+
 /** Items still open in column «Выполнено»: billable, with a quantity on no invoice, not moved. */
 export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet<string>): BasketItem[] {
   return items.filter((item) => basketItemBillable(item) && !moved.has(item.id));

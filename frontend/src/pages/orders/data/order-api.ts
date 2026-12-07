@@ -439,10 +439,49 @@ export function approveOrderLeistung(orderId: string, leistungId: string) {
   return post(`/orders/${orderId}/leistungen/${leistungId}/approve`);
 }
 
-/** Marks a service delivered; `serviceDate` (`YYYY-MM-DD`) is the day it was rendered. */
-export function deliverOrderLeistung(orderId: string, leistungId: string, serviceDate?: string) {
+export type DeliverLeistungEntry = {
+  service_date: string;
+  quantity: string;
+};
+
+export type DeliverOrderLeistungPayload =
+  | {
+      service_date?: string;
+    }
+  | {
+      deliveries: DeliverLeistungEntry[];
+      close_remainder?: boolean;
+    };
+
+export type DeliverOrderLeistungResponse = {
+  ok?: boolean;
+  planned_quantity?: string;
+  delivered_quantity?: string;
+  remaining_quantity?: string;
+  excess_quantity?: string;
+  closed_remainder?: boolean;
+  remaining_id?: string | null;
+  delivered_ids?: string[];
+};
+
+/**
+ * Marks a service delivered: accepts a single `serviceDate` (`YYYY-MM-DD`) for
+ * backward-compatible full delivery or `{ deliveries, close_remainder }` for
+ * partial, excess, or multi-date split delivery.
+ */
+export function deliverOrderLeistung(
+  orderId: string,
+  leistungId: string,
+  payload?: string | DeliverOrderLeistungPayload,
+) {
   const path = `/orders/${orderId}/leistungen/${leistungId}/deliver`;
-  return serviceDate ? postJson<void>(path, { service_date: serviceDate }) : post(path);
+  if (typeof payload === "string") {
+    return postJson<DeliverOrderLeistungResponse>(path, { service_date: payload });
+  }
+  if (payload) {
+    return postJson<DeliverOrderLeistungResponse>(path, payload);
+  }
+  return post(path);
 }
 
 /** Corrects the day a service marked delivered by hand was rendered. */

@@ -1,0 +1,249 @@
+import type { ComponentProps, ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BasketItem, OrderBasket } from "../model/order-basket";
+import {
+  BasketInvoiceColumns,
+  BasketTable,
+  RemoveBasketItemDialog,
+} from "./order-basket-panel";
+
+const state = vi.hoisted(() => ({
+  removeItem: vi.fn(),
+  toastSuccess: vi.fn(),
+  buttons: new Map<string, () => void>(),
+  inputOnChange: null as ((value: string) => void) | null,
+}));
+
+vi.mock("../data/order-basket-api", () => ({
+  addOrderBasketItem: vi.fn(),
+  createBasketInvoice: vi.fn(),
+  createOrderEstimate: vi.fn(),
+  fetchOrderBasket: vi.fn(),
+  fetchOrderQuotes: vi.fn(),
+  removeOrderBasketItem: state.removeItem,
+  splitOrderBasketItem: vi.fn(),
+  updateOrderBasketItem: vi.fn(),
+  uploadOutlayDocument: vi.fn(),
+}));
+
+vi.mock("@/components/ui/toast", () => ({
+  toast: {
+    success: state.toastSuccess,
+    error: vi.fn(),
+  },
+}));
+
+vi.mock("@/components/ui/dialog", () => ({
+  Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) => (open ? <div>{children}</div> : null),
+  DialogContent: ({ children, ...props }: ComponentProps<"div">) => <div {...props}>{children}</div>,
+  DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
+  DialogHeader: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
+  DialogFooter: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock("@/components/ui/button", () => ({
+  Button: ({ children, onClick, ...props }: ComponentProps<"button"> & { "data-testid"?: string }) => {
+    const key = props["data-testid"];
+    if (key && onClick) {
+      state.buttons.set(key, () => onClick({} as never));
+    }
+    return <button {...props}>{children}</button>;
+  },
+}));
+
+vi.mock("@/components/ui/input", () => ({
+  Input: ({ onChange, ...props }: ComponentProps<"input">) => {
+    if (onChange) {
+      state.inputOnChange = (value: string) => onChange({ target: { value } } as never);
+    }
+    return <input onChange={onChange} {...props} />;
+  },
+}));
+
+vi.mock("@/components/data-table/data-table-surface", () => ({
+  DataTableSurface: ({
+    rows,
+    rowActions,
+  }: {
+    rows: BasketItem[];
+    rowActions?: (row: BasketItem) => ReactNode;
+  }) => (
+    <div data-testid="mock-data-table">
+      {rows.map((row) => (
+        <div key={row.id} data-row-id={row.id}>
+          <span>{row.description}</span>
+          {rowActions?.(row)}
+        </div>
+      ))}
+    </div>
+  ),
+}));
+
+const tx = (ru: string, de: string) => ru || de;
+const money = (value: unknown) => `${Number(value ?? 0).toFixed(2)} €`;
+
+function makeItem(overrides: Partial<BasketItem> = {}): BasketItem {
+  return {
+    id: "item-1",
+    kind: "service",
+    source: "basket",
+    status: "delivered",
+    description: "Beratungsleistungen",
+    agency_service_id: "svc-1",
+    service_name: "Beratungsleistungen",
+    unit_label: "unit",
+    service_date: "2026-11-27",
+    service_date_to: null,
+    quantity: "1.00",
+    unit_price: "360.00",
+    discount_percent: "0.00",
+    vat_rate: "19.00",
+    vat_category: "standard",
+    net: "360.00",
+    vat: "68.40",
+    gross: "428.40",
+    is_cost_passthrough: false,
+    outlay_kind: null,
+    invoice_note: null,
+    patient_billable: true,
+    not_billable_reason: null,
+    document_id: null,
+    document_name: null,
+    external_invoice_id: null,
+    added_by: null,
+    added_by_name: null,
+    performed_by: null,
+    performed_by_name: null,
+    added_at: null,
+    on_invoice: false,
+    billed_quantity: "0.00",
+    quoted: false,
+    editable: true,
+    basket_item: true,
+    ...overrides,
+  };
+}
+
+function makeBasket(items: BasketItem[]): OrderBasket {
+  const zero = { net: "0.00", vat: "0.00", gross: "0.00" };
+  return {
+    order_id: "order-1",
+    currency: "EUR",
+    items,
+    staff: [],
+    sums: {
+      services: zero,
+      kostenuebernahme: zero,
+      kostenuebernahme_patient_invoice: zero,
+      kostenuebernahme_subcontractor: zero,
+      internal: zero,
+      total_gross: "0.00",
+    },
+  };
+}
+
+describe("OrderBasketPanel removal actions", () => {
+  beforeEach(() => {
+    state.removeItem.mockReset().mockResolvedValue({ id: "item-1" });
+    state.toastSuccess.mockReset();
+    state.buttons.clear();
+    state.inputOnChange = null;
+  });
+
+  it("shows remove button in card view («В счёт») for unbilled basket items (open & non-billable) and hides it for non-basket/invoiced items", () => {
+    const removableOpen = makeItem({ id: "open-manual", description: "Manual duplicate" });
+    const removableProcessed = makeItem({
+      id: "processed-manual",
+      description: "Non-billable manual",
+      patient_billable: false,
+    });
+    const plannedOrderLine = makeItem({
+      id: "planned-delivered",
+      description: "From order plan",
+      source: "order",
+      basket_item: false,
+    });
+    const partlyInvoiced = makeItem({
+      id: "partly-billed",
+      description: "Partly billed",
+      on_invoice: true,
+      editable: false,
+      billed_quantity: "1.00",
+      open_quantity: "1.00",
+      quantity: "2.00",
+    });
+
+    const onRemove = vi.fn();
+    const html = renderToStaticMarkup(
+      <BasketInvoiceColumns
+        basket={makeBasket([removableOpen, removableProcessed, plannedOrderLine, partlyInvoiced])}
+        orderId="order-1"
+        patientId="patient-1"
+        canEdit
+        canBill
+        lang="ru"
+        tx={tx}
+        de={false}
+        money={money}
+        onEdit={() => undefined}
+        onRemove={onRemove}
+        onChanged={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="basket-remove-item-open-manual"');
+    expect(html).toContain('data-testid="basket-remove-item-processed-manual"');
+    expect(html).not.toContain('data-testid="basket-remove-item-planned-delivered"');
+    expect(html).not.toContain('data-testid="basket-remove-item-partly-billed"');
+
+    state.buttons.get("basket-remove-item-open-manual")?.();
+    expect(onRemove).toHaveBeenCalledWith(removableOpen);
+  });
+
+  it("shows remove button in table view («Таблица») only for removable unbilled basket items", () => {
+    const removable = makeItem({ id: "tbl-manual", description: "Manual service" });
+    const nonBasket = makeItem({ id: "tbl-order", source: "order", basket_item: false });
+    const onRemove = vi.fn();
+
+    const html = renderToStaticMarkup(
+      <BasketTable
+        items={[removable, nonBasket]}
+        tx={tx}
+        de={false}
+        money={money}
+        canEdit
+        onEdit={() => undefined}
+        onRemove={onRemove}
+      />,
+    );
+
+    expect(html).toContain('data-testid="basket-table-remove-item-tbl-manual"');
+    expect(html).not.toContain('data-testid="basket-table-remove-item-tbl-order"');
+
+    state.buttons.get("basket-table-remove-item-tbl-manual")?.();
+    expect(onRemove).toHaveBeenCalledWith(removable);
+  });
+
+  it("renders confirmation dialog details and keeps confirm disabled until a reason is entered", () => {
+    const item = makeItem({ id: "dup-1", description: "Organisation der Behandlung", gross: "238.00" });
+    const html = renderToStaticMarkup(
+      <RemoveBasketItemDialog
+        item={item}
+        orderId="order-1"
+        tx={tx}
+        money={money}
+        onClose={() => undefined}
+        onRemoved={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="remove-basket-item-dialog"');
+    expect(html).toContain("Organisation der Behandlung");
+    expect(html).toContain("238.00 €");
+    expect(html).toContain('data-testid="remove-basket-item-confirm"');
+    expect(html).toContain("disabled");
+  });
+});

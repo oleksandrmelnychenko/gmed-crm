@@ -4,6 +4,7 @@ import {
   basketDateLabel,
   basketInvoiceSelection,
   basketItemPartlyBilled,
+  basketItemRemovable,
   basketOpenQuantity,
   invoiceableQuoteId,
   invoiceDraftLine,
@@ -153,5 +154,15 @@ describe("order basket", () => {
       ]),
     ).toBe("b");
     expect(invoiceableQuoteId([{ id: "x", status: "rejected" }])).toBeNull();
+  });
+
+  it("allows removing only unbilled manual basket services and outlays when editing is permitted", () => {
+    expect(basketItemRemovable(item(), true)).toBe(true);
+    expect(basketItemRemovable(item({ patient_billable: false, is_cost_passthrough: true }), true)).toBe(true);
+    expect(basketItemRemovable(item(), false)).toBe(false);
+    expect(basketItemRemovable(item({ editable: false }), true)).toBe(false);
+    expect(basketItemRemovable(item({ basket_item: false, source: "order" }), true)).toBe(false);
+    expect(basketItemRemovable(item({ on_invoice: true }), true)).toBe(false);
+    expect(basketItemRemovable(item({ billed_quantity: "0.50" }), true)).toBe(false);
   });
 });

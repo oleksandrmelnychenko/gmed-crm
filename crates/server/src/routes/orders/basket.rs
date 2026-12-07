@@ -253,7 +253,10 @@ fn decimal_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>
 
 /// A quantity as the forms send it. Unlike an amount it has no thousands
 /// groups: «1.255» is 1,255 units (hours with three decimals), not 1255.
-fn quantity_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>, String> {
+pub(super) fn quantity_input(
+    value: Option<&Value>,
+    subject: &str,
+) -> Result<Option<Decimal>, String> {
     if let Some(Value::String(text)) = value {
         let text = text.trim();
         if !text.contains(',') && text.matches('.').count() == 1 {
@@ -1475,6 +1478,7 @@ struct CurrentLine {
     pass_through: bool,
     basket_item: bool,
     billed: bool,
+    billed_quantity: Decimal,
     waived: bool,
     quantity: Decimal,
     unit_price: Decimal,
@@ -1510,11 +1514,13 @@ async fn lock_line(
                         AND quote.line_items @> jsonb_build_array(
                             jsonb_build_object('source_order_leistung_id', line.id::text))
                   ) AS quoted,
-                  {billed} AS billed
+                  {billed} AS billed,
+                  {billed_quantity} AS billed_quantity
            FROM order_leistungen line
            WHERE line.id = $1 AND line.order_id = $2
            FOR UPDATE OF line"#,
         billed = LINE_BILLED_SQL,
+        billed_quantity = LINE_BILLED_QUANTITY_SQL,
     );
     let row = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(line_id)
@@ -1530,6 +1536,7 @@ async fn lock_line(
         pass_through: row.try_get("is_cost_passthrough").unwrap_or(false),
         basket_item: row.try_get("basket_item").unwrap_or(false),
         billed: row.try_get("billed").unwrap_or(false),
+        billed_quantity: row.try_get("billed_quantity").unwrap_or_default(),
         waived: row.try_get("waived").unwrap_or(false),
         quantity: row.try_get("quantity").unwrap_or_default(),
         unit_price: row.try_get("unit_price").unwrap_or_default(),
@@ -1549,7 +1556,11 @@ async fn lock_line(
 /// 409 for an item an invoice bills (draft included) or that is no longer
 /// open in the basket.
 fn ensure_open(line: &CurrentLine) -> Result<(), axum::response::Response> {
-    if line.status == "invoiced" || line.billed || line.waived {
+    if line.status == "invoiced"
+        || line.billed
+        || line.billed_quantity > Decimal::ZERO
+        || line.waived
+    {
         return Err((
             StatusCode::CONFLICT,
             Json(json!({

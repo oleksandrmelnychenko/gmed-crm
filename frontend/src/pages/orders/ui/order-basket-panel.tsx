@@ -4,17 +4,21 @@ import {
   ArrowRight,
   Ban,
   CheckCircle2,
+  Columns2,
   FileText,
   LoaderCircle,
   Pencil,
   Plus,
   ReceiptText,
+  Search,
   ShoppingBasket,
+  Table2,
   Trash2,
 } from "lucide-react";
 
-import { DataTable } from "@/components/data-table/data-table";
+import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
+import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,6 +60,7 @@ import {
   basketDateLabel,
   basketItemBillable,
   basketItemPartlyBilled,
+  basketItemRemovable,
   basketOpenQuantity,
   invoiceableQuoteId,
   invoiceDraftLine,
@@ -173,9 +178,11 @@ export function OrderBasketPanel({
   }, [outlayDraft, basket, canEdit, onOutlayDraftUsed]);
 
   const reload = useCallback(() => {
+    clearApiCache(`/orders/${orderId}`);
+    notifyOrderBudgetChanged(orderId);
     if (onChanged) onChanged();
     else setRevision((value) => value + 1);
-  }, [onChanged]);
+  }, [onChanged, orderId]);
 
   const money = (value: unknown) => formatMoneyAmount(value, basket?.currency || currency);
   const items = useMemo(() => basket?.items ?? [], [basket]);
@@ -188,23 +195,46 @@ export function OrderBasketPanel({
         </h3>
         <div className="flex flex-wrap items-center gap-2">
           {billingView ? (
-            <div role="tablist" className="inline-flex rounded-lg border border-border/70 p-0.5">
-              {(["invoice", "table"] as const).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === key}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-medium",
-                    view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
-                  )}
-                  onClick={() => setView(key)}
-                >
-                  {key === "invoice" ? tx("В счёт", "Abrechnen") : tx("Таблица", "Tabelle")}
-                </button>
-              ))}
+            <div className="inline-flex items-center gap-2">
+              <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+                {tx("Вид:", "Ansicht:")}
+              </span>
+              <div
+                role="tablist"
+                aria-label={tx("Режим отображения корзины", "Ansicht des Leistungskorbs")}
+                className="inline-flex h-8 items-center rounded-lg border border-border bg-muted/80 p-0.5"
+              >
+                {(
+                  [
+                    { key: "invoice", label: tx("В счёт", "Abrechnen"), Icon: Columns2 },
+                    { key: "table", label: tx("Таблица", "Tabelle"), Icon: Table2 },
+                  ] as const
+                ).map(({ key, label, Icon }) => {
+                  const active = view === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "bg-card font-semibold text-foreground shadow-xs ring-1 ring-border/70"
+                          : "font-medium text-muted-foreground hover:text-foreground",
+                      )}
+                      onClick={() => setView(key)}
+                    >
+                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+          ) : null}
+          {billingView && canEdit ? (
+            <span aria-hidden="true" className="hidden h-5 w-px bg-border/80 sm:inline-block" />
           ) : null}
           {canEdit ? (
             <>
@@ -241,6 +271,7 @@ export function OrderBasketPanel({
           de={de}
           money={money}
           onEdit={setEditing}
+          onRemove={setRemoving}
           onChanged={reload}
         />
       ) : null}
@@ -297,6 +328,7 @@ export function OrderBasketPanel({
           item={removing}
           orderId={orderId}
           tx={tx}
+          money={money}
           onClose={() => setRemoving(null)}
           onRemoved={reload}
         />
@@ -354,7 +386,14 @@ function DocumentLink({ item, tx }: { item: BasketItem; tx: Tx }) {
   );
 }
 
-function BasketTable({
+function basketItemStatusLabel(item: BasketItem, tx: Tx): string {
+  if (!item.patient_billable) return tx("Не выставляется", "Nicht an Patient");
+  if (basketItemPartlyBilled(item)) return tx("Частично в счёте", "Teilweise in Rechnung");
+  if (item.on_invoice) return tx("В счёте", "In Rechnung");
+  return tx("К выставлению", "Offen");
+}
+
+export function BasketTable({
   items,
   tx,
   de,
@@ -371,12 +410,32 @@ function BasketTable({
   onEdit: (item: BasketItem) => void;
   onRemove: (item: BasketItem) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const visibleItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) =>
+      [
+        item.description,
+        item.performed_by_name ?? "",
+        item.invoice_note ?? "",
+        item.document_name ?? "",
+        basketDateLabel(item),
+        basketItemStatusLabel(item, tx),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [items, search, tx]);
+
   const columns: ColumnDef<BasketItem>[] = [
     {
       id: "date",
-      label: "Datum",
+      label: tx("Дата", "Datum"),
       accessor: (item) => item.service_date ?? "",
-      width: 170,
+      filterType: "date",
+      width: 108,
       render: (item) => <span className={cn(NUMBER, "whitespace-nowrap")}>{basketDateLabel(item)}</span>,
     },
     {
@@ -384,43 +443,110 @@ function BasketTable({
       label: tx("Услуга", "Leistung"),
       accessor: (item) => item.description,
       required: true,
-      minWidth: 260,
+      pinned: "left",
+      minWidth: 240,
+      width: 300,
       render: (item) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium">{item.description}</div>
-          <ItemChips item={item} tx={tx} de={de} />
+        <div className="min-w-0 space-y-0.5">
+          <div title={item.description} className="line-clamp-2 font-medium leading-snug text-foreground">
+            {item.description}
+          </div>
+          {item.source === "concierge_service" || item.is_cost_passthrough ? (
+            <div className="flex flex-wrap gap-1">
+              {item.source === "concierge_service" ? (
+                <StatusChip tone="info" className="py-0 text-[10px] leading-4">
+                  {tx("Консьерж", "Concierge")}
+                </StatusChip>
+              ) : null}
+              {item.is_cost_passthrough ? (
+                <StatusChip tone="info" className="py-0 text-[10px] leading-4">
+                  {outlayKindLabel(item.outlay_kind, de) || (de ? "Kostenübernahme" : "Возмещение расходов")}
+                </StatusChip>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ),
+    },
+    {
+      id: "status",
+      label: tx("Статус", "Status"),
+      accessor: (item) => basketItemStatusLabel(item, tx),
+      filterType: "enum",
+      width: 155,
+      render: (item) => {
+        if (!item.patient_billable) {
+          return (
+            <StatusChip tone="neutral" className="py-0 text-[11px] leading-5" title={item.not_billable_reason ?? undefined}>
+              {tx("Не выставляется", "Nicht an Patient")}
+            </StatusChip>
+          );
+        }
+        if (basketItemPartlyBilled(item)) {
+          return (
+            <StatusChip tone="warning" className="py-0 text-[11px] leading-5">
+              {tx("В счёте", "In Rechnung")}{" "}
+              <span className={NUMBER}>
+                {Number(item.billed_quantity ?? 0).toLocaleString("de-DE")}/{Number(item.quantity).toLocaleString("de-DE")}
+              </span>
+            </StatusChip>
+          );
+        }
+        if (item.on_invoice) {
+          return (
+            <StatusChip tone="success" className="py-0 text-[11px] leading-5">
+              {tx("В счёте", "In Rechnung")}
+            </StatusChip>
+          );
+        }
+        return (
+          <StatusChip tone="warning" className="py-0 text-[11px] leading-5">
+            {tx("К выставлению", "Offen")}
+          </StatusChip>
+        );
+      },
     },
     {
       id: "performer",
       label: tx("Исполнитель", "Ausgeführt von"),
       accessor: (item) => item.performed_by_name ?? "",
-      width: 160,
+      width: 165,
       render: (item) => <span className="truncate">{item.performed_by_name || "—"}</span>,
     },
     {
       id: "quantity",
       label: tx("Кол-во", "Menge"),
       accessor: (item) => Number(item.quantity),
+      filterType: "number",
       align: "right",
-      width: 80,
+      width: 78,
       render: (item) => <span className={NUMBER}>{Number(item.quantity).toLocaleString("de-DE")}</span>,
     },
     {
       id: "unit_price",
       label: tx("Цена", "Einzelpreis"),
       accessor: (item) => Number(item.unit_price),
+      filterType: "number",
       align: "right",
-      width: 110,
-      render: (item) => <span className={NUMBER}>{money(item.unit_price)}</span>,
+      width: 105,
+      render: (item) => (
+        <div className="text-right">
+          <span className={NUMBER}>{money(item.unit_price)}</span>
+          {Number(item.discount_percent) > 0 ? (
+            <div className={cn(NUMBER, "text-[10.5px] text-muted-foreground")}>
+              −{Number(item.discount_percent).toLocaleString("de-DE")} %
+            </div>
+          ) : null}
+        </div>
+      ),
     },
     {
       id: "discount",
       label: tx("Скидка", "Rabatt"),
       accessor: (item) => Number(item.discount_percent),
+      filterType: "number",
       align: "right",
-      width: 80,
+      width: 84,
       render: (item) => (
         <span className={NUMBER}>{Number(item.discount_percent) > 0 ? `${Number(item.discount_percent).toLocaleString("de-DE")} %` : "—"}</span>
       ),
@@ -429,15 +555,17 @@ function BasketTable({
       id: "gross",
       label: tx("Брутто", "Brutto"),
       accessor: (item) => Number(item.gross),
+      filterType: "number",
       align: "right",
-      width: 120,
+      width: 112,
       render: (item) => <span className={cn(NUMBER, "font-semibold")}>{money(item.gross)}</span>,
     },
     {
       id: "note",
       label: tx("Примечание", "Hinweis"),
       accessor: (item) => item.invoice_note ?? "",
-      minWidth: 180,
+      minWidth: 160,
+      width: 180,
       render: (item) => <span className="line-clamp-2 text-xs">{item.invoice_note || "—"}</span>,
     },
     {
@@ -449,33 +577,55 @@ function BasketTable({
     },
   ];
   return (
-    <DataTable
-      rows={items}
+    <DataTableSurface
+      rows={visibleItems}
       columns={columns}
       rowId={(item) => item.id}
-      density="comfortable"
-      storageKey="orders:basket-v1"
+      defaultDensity="compact"
+      defaultHiddenColumns={["discount", "note"]}
+      storageKey="orders:basket-v2"
       rowsGrowWithContent
       mobilePrimaryColumnId="service"
-      mobileDetailColumnIds={["date", "performer", "quantity", "unit_price", "discount", "gross", "note", "document"]}
-      rowBackground={(item) => (item.patient_billable ? null : "bg-muted/40 text-muted-foreground")}
-      disableRowHover
+      mobileDetailColumnIds={["date", "status", "performer", "quantity", "unit_price", "gross", "note", "document"]}
+      rowBackground={(item) => (item.patient_billable ? null : "bg-muted/35 text-muted-foreground")}
+      toolbarStart={
+        <div className="relative min-w-44 flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label={tx("Поиск в корзине", "Im Leistungskorb suchen")}
+            placeholder={tx("Поиск по услуге, исполнителю…", "Leistung, Mitarbeiter…")}
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+      }
       rowActionsAlwaysVisible
-      rowActionsWidth={72}
+      rowActionsWidth={76}
       rowActionsLabel={<span className="sr-only">{tx("Действия", "Aktionen")}</span>}
       rowActions={(item) =>
         canEdit && item.editable ? (
           <div className="flex items-center gap-0.5">
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Изменить", "Bearbeiten")} onClick={() => onEdit(item)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={tx("Изменить", "Bearbeiten")}
+              title={tx("Изменить", "Bearbeiten")}
+              onClick={() => onEdit(item)}
+            >
               <Pencil className="size-3.5" />
             </Button>
-            {item.basket_item ? (
+            {basketItemRemovable(item, canEdit) ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                 aria-label={tx("Удалить", "Entfernen")}
+                title={tx("Удалить", "Entfernen")}
+                data-testid={`basket-table-remove-item-${item.id}`}
                 onClick={() => onRemove(item)}
               >
                 <Trash2 className="size-3.5" />
@@ -506,7 +656,7 @@ function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; 
   const sums = basket.sums;
   return (
     <dl className="ml-auto w-full max-w-xl rounded-xl border border-border/70 bg-card px-4 py-2" data-testid="basket-sums">
-      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-6 text-[10px] font-medium uppercase text-muted-foreground">
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-6 text-[11px] font-medium text-muted-foreground">
         <span />
         <span>{tx("Нетто", "Netto")}</span>
         <span>{tx("НДС", "USt.")}</span>
@@ -525,7 +675,7 @@ function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; 
 }
 
 /** Billing's two columns: «Выполнено» (open) → «В счёт», then draft or immediate release. */
-function BasketInvoiceColumns({
+export function BasketInvoiceColumns({
   basket,
   orderId,
   patientId,
@@ -536,6 +686,7 @@ function BasketInvoiceColumns({
   de,
   money,
   onEdit,
+  onRemove,
   onChanged,
 }: {
   basket: OrderBasket;
@@ -548,6 +699,7 @@ function BasketInvoiceColumns({
   de: boolean;
   money: (value: unknown) => string;
   onEdit: (item: BasketItem) => void;
+  onRemove: (item: BasketItem) => void;
   onChanged: () => void;
 }) {
   const [lines, setLines] = useState<InvoiceDraftLine[]>([]);
@@ -713,23 +865,42 @@ function BasketInvoiceColumns({
                 <ItemChips item={item} tx={tx} de={de} />
               </div>
               <span className={cn(NUMBER, "text-sm font-semibold")}>{money(item.on_invoice ? item.open_gross : item.gross)}</span>
-              {canBill ? (
+              {canBill || (canEdit && item.editable) ? (
                 <div className="flex flex-col gap-1">
-                  <Button type="button" size="sm" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
-                    {tx("В счёт", "Abrechnen")}
-                    <ArrowRight className="size-3.5" />
-                  </Button>
-                  {item.editable ? (
+                  {canBill ? (
+                    <Button type="button" size="sm" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
+                      {tx("В счёт", "Abrechnen")}
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  ) : null}
+                  {canBill && item.editable ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
                       <Ban className="size-3.5" />
                       {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
                     </Button>
                   ) : null}
-                  {item.editable && canEdit ? (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
-                      <Pencil className="size-3.5" />
-                      {tx("Изменить", "Bearbeiten")}
-                    </Button>
+                  {(item.editable && canEdit) || basketItemRemovable(item, canEdit) ? (
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {item.editable && canEdit ? (
+                        <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
+                          <Pencil className="size-3.5" />
+                          {tx("Изменить", "Bearbeiten")}
+                        </Button>
+                      ) : null}
+                      {basketItemRemovable(item, canEdit) ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          data-testid={`basket-remove-item-${item.id}`}
+                          onClick={() => onRemove(item)}
+                        >
+                          <Trash2 className="size-3.5" />
+                          {tx("Удалить", "Entfernen")}
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -746,6 +917,20 @@ function BasketInvoiceColumns({
                 {canBill ? (
                   <Button type="button" size="xs" variant="ghost" onClick={() => void reopen(item)}>
                     {tx("Вернуть", "Zurück")}
+                  </Button>
+                ) : null}
+                {basketItemRemovable(item, canEdit) ? (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={tx("Удалить", "Entfernen")}
+                    title={tx("Удалить", "Entfernen")}
+                    data-testid={`basket-remove-item-${item.id}`}
+                    onClick={() => onRemove(item)}
+                  >
+                    <Trash2 className="size-3.5" />
                   </Button>
                 ) : null}
               </div>
@@ -892,20 +1077,27 @@ function BasketInvoiceColumns({
   );
 }
 
-function RemoveBasketItemDialog({ item, orderId, tx, onClose, onRemoved }: {
-  item: BasketItem; orderId: string; tx: Tx; onClose: () => void; onRemoved: () => void;
+export function RemoveBasketItemDialog({ item, orderId, tx, money, onClose, onRemoved }: {
+  item: BasketItem;
+  orderId: string;
+  tx: Tx;
+  money?: (value: unknown) => string;
+  onClose: () => void;
+  onRemoved: () => void;
 }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fieldId = useId();
-  const valid = reason.trim().length >= 3;
+  const trimmedReason = reason.trim();
+  const valid = trimmedReason.length >= 3;
   async function submit() {
     if (!valid || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await removeOrderBasketItem(orderId, item.id, reason.trim());
+      await removeOrderBasketItem(orderId, item.id, trimmedReason);
+      toast.success(tx("Позиция удалена из корзины", "Position aus dem Leistungskorb entfernt"));
       onRemoved();
       onClose();
     } catch (reason_) {
@@ -916,18 +1108,44 @@ function RemoveBasketItemDialog({ item, orderId, tx, onClose, onRemoved }: {
   }
   return (
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" data-testid="remove-basket-item-dialog">
         <DialogHeader>
           <DialogTitle><SectionHeading icon={Trash2}>{tx("Удалить из корзины", "Aus dem Leistungskorb entfernen")}</SectionHeading></DialogTitle>
         </DialogHeader>
-        <p className="break-words text-sm font-medium">{item.description}</p>
+        <div className="space-y-1 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
+          <p className="break-words text-sm font-medium text-foreground">{item.description}</p>
+          <p className={cn(NUMBER, "text-xs text-muted-foreground")}>
+            {basketDateLabel(item)}
+            {" · "}
+            {Number(item.quantity).toLocaleString("de-DE")}
+            {money ? ` × ${money(item.unit_price)} · ${money(item.gross)}` : ""}
+          </p>
+        </div>
         <Field htmlFor={fieldId} label={tx("Причина", "Grund")} required>
-          <Input id={fieldId} value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+          <Input
+            id={fieldId}
+            value={reason}
+            maxLength={1000}
+            disabled={busy}
+            placeholder={tx("Например: добавлено по ошибке или дубликат", "z. B. versehentlich erfasst oder Duplikat")}
+            onChange={(event) => setReason(event.target.value)}
+          />
         </Field>
+        {trimmedReason.length > 0 && trimmedReason.length < 3 ? (
+          <p className="text-xs text-muted-foreground">
+            {tx("Укажите не менее 3 символов.", "Bitte mindestens 3 Zeichen angeben.")}
+          </p>
+        ) : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
-          <Button type="button" variant="destructive" disabled={!valid || busy} onClick={() => void submit()}>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={!valid || busy}
+            data-testid="remove-basket-item-confirm"
+            onClick={() => void submit()}
+          >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
             {tx("Удалить", "Entfernen")}
           </Button>

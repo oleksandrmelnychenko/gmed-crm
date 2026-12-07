@@ -371,6 +371,7 @@ import {
   DeliverLeistungDialog,
   type DeliverLeistungTarget,
 } from "./ui/deliver-leistung-dialog";
+import { canSplitLeistungDelivery } from "./model/deliver-leistung";
 import {
   OrderCancellationBanner,
   OrderCancellationDialog,
@@ -3491,14 +3492,19 @@ function useOrdersPageContent() {
     }
   }
 
-  // «Отметить как оказанную» asks for the day the service was rendered
-  // (owner 2026-11-28); the dialog sends it.
+  // «Отметить как оказанную» asks for the day(s) and delivered quantity
+  // (partial, excess, or multi-date split on unbilled planned lines).
   function handleDeliverLeistung(leistungId: string) {
     if (!selectedOrderId) return;
     const line = orderDetail?.leistungen?.find((item) => item.id === leistungId);
     setDeliverLeistungTarget({
       id: leistungId,
       name: line ? normalizeLeistungDescription(line.description) : "",
+      plannedQuantity: line?.quantity,
+      unitLabel: line?.agency_service_unit_label_snapshot ?? line?.agency_service_unit_label ?? null,
+      unitPrice: line?.unit_price,
+      currency: line?.currency || orderDetail?.currency || "EUR",
+      allowSplit: canSplitLeistungDelivery(line),
     });
   }
 

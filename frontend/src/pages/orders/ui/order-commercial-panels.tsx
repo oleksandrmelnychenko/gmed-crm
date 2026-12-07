@@ -162,7 +162,7 @@ export function OrderCommercialSubNav({
     },
     {
       key: "invoices",
-      label: tx("Счета пациенту и экономика", "Patientenrechnungen & Finanzen"),
+      label: tx("Счета пациенту", "Patientenrechnungen"),
       icon: Wallet,
     },
     {

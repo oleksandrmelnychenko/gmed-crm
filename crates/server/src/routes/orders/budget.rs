@@ -304,6 +304,38 @@ pub(crate) fn contract_sum(
     })
 }
 
+/// One billable, non-cancelled order service line considered for the planned
+/// own-services sum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OrderBudgetServiceLine {
+    pub is_basket_item: bool,
+    pub is_cost_passthrough: bool,
+    pub amounts: Amounts,
+}
+
+/// Sums the planned own-service amounts of an order.
+///
+/// Basket items (`basket_added_at IS NOT NULL`) are delivered billing actuals,
+/// not part of the planned estimate (`order_service_total_gross`,
+/// `contracts.rs`). Whenever the order has at least one non-cancelled
+/// patient-billable planned service, basket items are excluded so recording
+/// actuals in the basket never double-counts against the estimate. Orders
+/// holding nothing but basket items keep summing them so their planned total
+/// matches the basket-backed quote.
+pub(crate) fn planned_own_service_amounts(
+    lines: &[OrderBudgetServiceLine],
+    has_planned_billable: bool,
+) -> Amounts {
+    let mut total = Amounts::default();
+    for line in lines {
+        if line.is_cost_passthrough || (has_planned_billable && line.is_basket_item) {
+            continue;
+        }
+        total.add(line.amounts);
+    }
+    total
+}
+
 /// Visits that will add a treatment-organisation line when completed: the
 /// pending medical visits beyond the units the order's lines still have.
 /// Returns (visits not covered, units still free after the pending visits).
@@ -537,6 +569,7 @@ async fn get_order_budget(
     let services = match sqlx::query(
         r#"SELECT service.id, service.status, service.is_cost_passthrough,
                   service.patient_billable,
+                  service.basket_added_at IS NOT NULL AS basket_item,
                   UPPER(service.currency) AS currency,
                   service.quantity, service.unit_price_snapshot, service.vat_rate_snapshot,
                   service.discount_percent,
@@ -568,12 +601,14 @@ async fn get_order_budget(
     };
     let mut line_amounts_by_id: HashMap<Uuid, (bool, Amounts)> = HashMap::new();
     let mut billed_lines = std::collections::HashSet::new();
-    let mut planned_services = Amounts::default();
+    let mut has_planned_billable = false;
+    let mut eligible_lines: Vec<OrderBudgetServiceLine> = Vec::new();
     for row in &services {
         let id: Uuid = row.try_get("id").unwrap_or_default();
         let cancelled = row
             .try_get::<String, _>("status")
             .is_ok_and(|status| status == "cancelled");
+        let basket_item = row.try_get::<bool, _>("basket_item").unwrap_or(false);
         let passthrough = row
             .try_get::<bool, _>("is_cost_passthrough")
             .unwrap_or(false);
@@ -587,6 +622,9 @@ async fn get_order_budget(
         // «Erfasst, nicht berechnen»: work done, nothing owed — no part of
         // the money the budget compares with the contract sum.
         let billable = row.try_get::<bool, _>("patient_billable").unwrap_or(true);
+        if !cancelled && billable && !basket_item {
+            has_planned_billable = true;
+        }
         if cancelled || !valid || !billable {
             continue;
         }
@@ -601,10 +639,13 @@ async fn get_order_budget(
             row.try_get("discount_percent").unwrap_or(Decimal::ZERO),
         ));
         line_amounts_by_id.insert(id, (passthrough, amounts));
-        if !passthrough {
-            planned_services.add(amounts);
-        }
+        eligible_lines.push(OrderBudgetServiceLine {
+            is_basket_item: basket_item,
+            is_cost_passthrough: passthrough,
+            amounts,
+        });
     }
+    let planned_services = planned_own_service_amounts(&eligible_lines, has_planned_billable);
 
     let amendment_rows = match sqlx::query(
         r#"SELECT amendment.delta_amount, amendment.vat_rate, amendment.is_cost_passthrough,
@@ -725,7 +766,18 @@ async fn get_order_budget(
                 LEFT JOIN agency_service_catalog catalog ON catalog.id = line.agency_service_id
                 WHERE line.order_id = $1
                   AND line.status <> 'cancelled'
+                  AND line.patient_billable
                   AND line.source_service_group_id IS NULL
+                  AND (
+                      line.basket_added_at IS NULL
+                      OR NOT EXISTS (
+                          SELECT 1 FROM order_leistungen planned
+                          WHERE planned.order_id = line.order_id
+                            AND planned.basket_added_at IS NULL
+                            AND planned.status <> 'cancelled'
+                            AND planned.patient_billable
+                      )
+                  )
                   AND COALESCE(line.agency_service_key_snapshot, catalog.service_key)
                       = 'treatment_organization') AS units,
                (SELECT COUNT(*) FROM appointments appointment
@@ -1600,5 +1652,68 @@ mod tests {
         );
         assert_eq!(total.net, Decimal::from(95));
         assert_eq!(total.gross, Decimal::new(11306, 2));
+    }
+
+    #[test]
+    fn planned_own_services_exclude_basket_actuals_when_planned_services_exist() {
+        let entry =
+            |is_basket_item: bool, is_cost_passthrough: bool, net: i64, gross_cents: i64| {
+                OrderBudgetServiceLine {
+                    is_basket_item,
+                    is_cost_passthrough,
+                    amounts: Amounts {
+                        net: Decimal::from(net),
+                        gross: Decimal::new(gross_cents, 2),
+                    },
+                }
+            };
+        // Exact A-20261117-0012 scenario: 3 planned own services (285.60 +
+        // 428.40 + 238.00 = 952.00) alongside 2 basket actuals (428.40 +
+        // 238.00 = 666.40) and a pass-through line.
+        let lines = vec![
+            entry(false, false, 240, 28560),
+            entry(false, false, 360, 42840),
+            entry(false, false, 200, 23800),
+            entry(false, true, 500, 50000),
+            entry(true, false, 360, 42840),
+            entry(true, false, 200, 23800),
+            entry(true, true, 150, 15000),
+        ];
+        let total = planned_own_service_amounts(&lines, true);
+        assert_eq!(total.net, Decimal::from(800));
+        assert_eq!(total.gross, Decimal::new(95200, 2));
+    }
+
+    #[test]
+    fn planned_own_services_count_basket_items_on_basket_only_order() {
+        let lines = vec![
+            OrderBudgetServiceLine {
+                is_basket_item: true,
+                is_cost_passthrough: false,
+                amounts: Amounts {
+                    net: Decimal::from(360),
+                    gross: Decimal::new(42840, 2),
+                },
+            },
+            OrderBudgetServiceLine {
+                is_basket_item: true,
+                is_cost_passthrough: false,
+                amounts: Amounts {
+                    net: Decimal::from(200),
+                    gross: Decimal::new(23800, 2),
+                },
+            },
+            OrderBudgetServiceLine {
+                is_basket_item: true,
+                is_cost_passthrough: true,
+                amounts: Amounts {
+                    net: Decimal::from(500),
+                    gross: Decimal::new(50000, 2),
+                },
+            },
+        ];
+        let total = planned_own_service_amounts(&lines, false);
+        assert_eq!(total.net, Decimal::from(560));
+        assert_eq!(total.gross, Decimal::new(66640, 2));
     }
 }
