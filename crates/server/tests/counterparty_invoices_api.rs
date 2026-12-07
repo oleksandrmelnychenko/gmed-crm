@@ -93,9 +93,9 @@ async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
 async fn seed_provider(pool: &PgPool, tag: &str) -> Uuid {
     sqlx::query_scalar(
         r#"INSERT INTO providers (
-               name, provider_type, address_street, address_zip, address_city,
+               name, provider_type, address_supplement, address_street, address_zip, address_city,
                address_country, email, phone, is_active
-           ) VALUES ($1, 'medical', 'Klinikstraße 10', '80336', 'München', 'DE', $2, '+49 89 123456', true)
+           ) VALUES ($1, 'medical', 'Haus 3, Verwaltung', 'Klinikstraße 10', '80336', 'München', 'DE', $2, '+49 89 123456', true)
            RETURNING id"#,
     )
     .bind(format!("Universitätsklinikum {tag} GmbH"))
@@ -208,13 +208,14 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     .await;
     assert_eq!(dir_status, StatusCode::OK, "{dir_body}");
     let dir_items = dir_body["items"].as_array().unwrap();
-    assert!(
-        dir_items
-            .iter()
-            .any(|item| item["entity_type"] == "provider"
-                && item["provider_id"] == json!(provider_id)),
-        "expected provider in directory: {dir_body}"
-    );
+    let provider_item = dir_items
+        .iter()
+        .find(|item| item["entity_type"] == "provider" && item["provider_id"] == json!(provider_id))
+        .unwrap_or_else(|| panic!("expected provider in directory: {dir_body}"));
+    // The dialog sends the address it shows, so the directory hands over
+    // every line of it.
+    assert_eq!(provider_item["address_supplement"], "Haus 3, Verwaltung");
+    assert_eq!(provider_item["address_street"], "Klinikstraße 10");
     assert!(
         dir_items.iter().any(|item| {
             item["entity_type"] == "provider_doctor"
@@ -222,6 +223,42 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         }),
         "expected provider_doctor in directory: {dir_body}"
     );
+
+    // An open request is a recipient; a converted one is offered as its
+    // patient, and a deleted (anonymised) one not at all.
+    let mut lead_ids = Vec::new();
+    for status in ["new", "converted", "deleted"] {
+        let lead_id: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO leads (first_name, last_name, email, date_of_birth, legal_sex,
+                                  qualification_status, compliance_status, intake_source)
+               VALUES ('Lena', $1, $2, DATE '1980-05-05', 'female', $3, 'pending', 'staff_wizard')
+               RETURNING id"#,
+        )
+        .bind(format!("Anfrage {tag}"))
+        .bind(format!("lead-{status}-{tag}@example.com"))
+        .bind(status)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        lead_ids.push(lead_id);
+    }
+    let (lead_dir_status, lead_dir) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/recipients/directory?search={tag}"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(lead_dir_status, StatusCode::OK, "{lead_dir}");
+    let listed_leads: Vec<&Value> = lead_dir["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["entity_type"] == "lead")
+        .collect();
+    assert_eq!(listed_leads.len(), 1, "{lead_dir}");
+    assert_eq!(listed_leads[0]["entity_id"], json!(lead_ids[0]));
 
     // 2. PatientManager cannot create a counterparty invoice.
     let request_id = Uuid::new_v4();
@@ -272,9 +309,9 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert!(clinic_inv["patient_id"].is_null());
     assert_eq!(clinic_inv["portal_visible"], false);
     assert_eq!(clinic_inv["status"], "draft");
-    assert_eq!(clinic_inv["total_net"], "1000.00");
-    assert_eq!(clinic_inv["total_vat"], "190.00");
-    assert_eq!(clinic_inv["total_gross"], "1190.00");
+    assert_eq!(clinic_inv["total_net"], "1000");
+    assert_eq!(clinic_inv["total_vat"], "190");
+    assert_eq!(clinic_inv["total_gross"], "1190");
     assert_eq!(clinic_inv["recipient_provider_id"], json!(provider_id));
     assert_eq!(clinic_inv["payer_vat_id"], "DE987654321");
     assert_eq!(clinic_inv["payer_buyer_reference"], "04011000-12345-67");
@@ -418,9 +455,9 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     )
     .await;
     assert_eq!(draft_put_status, StatusCode::OK, "{updated_draft}");
-    assert_eq!(updated_draft["total_net"], "1200.00");
-    assert_eq!(updated_draft["total_vat"], "228.00");
-    assert_eq!(updated_draft["total_gross"], "1428.00");
+    assert_eq!(updated_draft["total_net"], "1200");
+    assert_eq!(updated_draft["total_vat"], "228");
+    assert_eq!(updated_draft["total_gross"], "1428");
 
     // 7. Release draft -> PDF + ZUGFeRD XML (verifying BT-10 BuyerReference & BT-48 VAT ID).
     let (release_status, released) = json_request(
@@ -492,6 +529,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         &format!("/api/v1/invoices/{clinic_invoice_id}/payments"),
         &billing_auth,
         Some(json!({
+            "request_id": Uuid::new_v4(),
             "amount_gross": "500.00",
             "payment_method": "bank_transfer",
             "received_on": "2026-12-07",
@@ -507,16 +545,20 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         &format!("/api/v1/invoices/{clinic_invoice_id}/credit-notes"),
         &billing_auth,
         Some(json!({
+            "request_id": Uuid::new_v4(),
+            "issued_on": "2026-12-07",
             "reason": "Kulanznachlass Klinik",
             "lines": [{ "line_index": 1, "amount_gross": "238.00" }]
         })),
     )
     .await;
     assert_eq!(cn_status, StatusCode::CREATED, "{cn_body}");
-    let cn_id = cn_body["credit_note"]["id"]
-        .as_str()
-        .or_else(|| cn_body["id"].as_str())
-        .unwrap();
+    let cn_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM invoice_credit_note_transactions WHERE invoice_id = $1")
+            .bind(clinic_invoice_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let (cn_pdf_status, cn_pdf) = raw_request(
         &app,
         "GET",
@@ -527,27 +569,33 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     assert_eq!(cn_pdf_status, StatusCode::OK);
     assert!(cn_pdf.starts_with(b"%PDF-"));
 
-    // Mark overdue and issue a dunning letter.
-    let (overdue_status, _) = json_request(
-        &app,
-        "POST",
-        &format!("/api/v1/invoices/{clinic_invoice_id}/status"),
-        &billing_auth,
-        Some(json!({ "status": "overdue" })),
-    )
-    .await;
-    assert_eq!(overdue_status, StatusCode::OK);
-
+    // The payment term has run out: the first reminder goes to the clinic
+    // and the invoice becomes overdue with it.
+    sqlx::query("UPDATE invoices SET due_date = CURRENT_DATE - 1 WHERE id = $1")
+        .bind(clinic_invoice_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let (dun_status, dun_body) = json_request(
         &app,
         "POST",
         &format!("/api/v1/invoices/{clinic_invoice_id}/dunning"),
         &billing_auth,
-        Some(json!({ "note": "Erste Erinnerung Klinik" })),
+        Some(json!({ "level": "first", "note": "Erste Erinnerung Klinik" })),
     )
     .await;
-    assert_eq!(dun_status, StatusCode::CREATED, "{dun_body}");
-    let dunning_id = dun_body["id"].as_str().unwrap();
+    assert_eq!(dun_status, StatusCode::OK, "{dun_body}");
+    let (dunning_id, dunned_status): (Uuid, String) = sqlx::query_as(
+        r#"SELECT dunning.id, invoice.status
+           FROM invoice_dunning_events dunning
+           JOIN invoices invoice ON invoice.id = dunning.invoice_id
+           WHERE dunning.invoice_id = $1 AND dunning.level = 'first'"#,
+    )
+    .bind(clinic_invoice_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(dunned_status, "overdue");
     let (dun_pdf_status, dun_pdf) = raw_request(
         &app,
         "GET",
@@ -684,19 +732,21 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         .await;
         assert_eq!(st, StatusCode::OK);
     }
-    let (overpay_status, _) = json_request(
+    let (overpay_status, overpay_body) = json_request(
         &app,
         "POST",
         &format!("/api/v1/invoices/{custom_a_id}/payments"),
         &billing_auth,
         Some(json!({
+            "request_id": Uuid::new_v4(),
+            "accept_overpayment": true,
             "amount_gross": "150.00",
             "payment_method": "bank_transfer",
             "received_on": "2026-12-07"
         })),
     )
     .await;
-    assert_eq!(overpay_status, StatusCode::CREATED);
+    assert_eq!(overpay_status, StatusCode::CREATED, "{overpay_body}");
 
     // Attempting to transfer credit from Partner Alpha to Partner Beta MUST fail!
     let (cross_transfer_status, cross_body) = json_request(
@@ -705,17 +755,20 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         &format!("/api/v1/invoices/{custom_a_id}/credit-transfers"),
         &billing_auth,
         Some(json!({
+            "request_id": Uuid::new_v4(),
             "target_invoice_id": custom_b_id,
             "amount_gross": "50.00",
-            "reason": "Cross-recipient must fail"
+            "note": "Cross-recipient must fail"
         })),
     )
     .await;
-    assert!(
-        matches!(
-            cross_transfer_status,
-            StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::BAD_REQUEST
-        ),
-        "expected credit transfer between two different non-patient recipients to be rejected, got {cross_transfer_status}: {cross_body}"
+    assert_eq!(
+        cross_transfer_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{cross_body}"
+    );
+    assert_eq!(
+        cross_body["error"], "credit_transfer_other_person",
+        "{cross_body}"
     );
 }

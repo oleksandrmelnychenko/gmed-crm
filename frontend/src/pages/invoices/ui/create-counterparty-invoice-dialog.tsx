@@ -39,6 +39,7 @@ export type CounterpartyInvoiceFormState = {
   isOrganisation: boolean;
   email: string;
   phone: string;
+  addressSupplement: string;
   street: string;
   zip: string;
   city: string;
@@ -66,6 +67,7 @@ export function blankCounterpartyInvoiceForm(): CounterpartyInvoiceFormState {
     isOrganisation: true,
     email: "",
     phone: "",
+    addressSupplement: "",
     street: "",
     zip: "",
     city: "",
@@ -95,6 +97,7 @@ export function applyDirectoryRecordToForm(
     isOrganisation: item.is_organisation,
     email: item.email ?? "",
     phone: item.phone ?? "",
+    addressSupplement: item.address_supplement ?? "",
     street: item.address_street ?? "",
     zip: item.address_zip ?? "",
     city: item.address_city ?? "",
@@ -190,6 +193,7 @@ export function buildCounterpartyInvoicePayload(
     payer_contact_is_organisation: form.isOrganisation,
     payer_contact_email: text(form.email),
     payer_contact_phone: text(form.phone),
+    payer_address_supplement: text(form.addressSupplement),
     payer_address_street: text(form.street),
     payer_address_zip: text(form.zip),
     payer_address_city: text(form.city),
@@ -564,6 +568,16 @@ export function CreateCounterpartyInvoiceDialog({
                   value={form.phone}
                   onChange={(event) =>
                     setForm((current) => ({ ...current, phone: event.target.value }))
+                  }
+                />
+              </Field>
+              <Field label={de ? "Adresszusatz" : "Доп. строка адреса"} className="sm:col-span-2">
+                <Input
+                  className={inputClass}
+                  value={form.addressSupplement}
+                  data-testid="counterparty-address-supplement"
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, addressSupplement: event.target.value }))
                   }
                 />
               </Field>

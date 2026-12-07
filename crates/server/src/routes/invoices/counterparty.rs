@@ -1014,7 +1014,7 @@ pub(super) async fn search_recipient_directory(
     if include("provider") {
         let rows = match sqlx::query(
             r#"SELECT id, name, legal_name, email, phone, tax_id,
-                      address_street, address_zip, address_city, address_country
+                      address_supplement, address_street, address_zip, address_city, address_country
                FROM providers
                WHERE archived_at IS NULL
                  AND ($1::text IS NULL
@@ -1064,6 +1064,7 @@ pub(super) async fn search_recipient_directory(
                 "subtitle": legal_name.filter(|l| l != &name).map(|_| name),
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
                 "phone": row.try_get::<Option<String>, _>("phone").unwrap_or_default(),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -1080,6 +1081,7 @@ pub(super) async fn search_recipient_directory(
         let rows = match sqlx::query(
             r#"SELECT pd.id, pd.provider_id, pd.title, pd.name, pd.display_name, pd.email, pd.phone,
                       pr.name AS provider_name,
+                      pr.address_supplement,
                       pr.address_street, pr.address_zip, pr.address_city, pr.address_country
                FROM provider_doctors pd
                JOIN providers pr ON pr.id = pd.provider_id
@@ -1134,6 +1136,7 @@ pub(super) async fn search_recipient_directory(
                 "subtitle": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
                 "phone": row.try_get::<Option<String>, _>("phone").unwrap_or_default(),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -1147,7 +1150,7 @@ pub(super) async fn search_recipient_directory(
         let rows = match sqlx::query(
             r#"SELECT id, patient_id AS patient_pid, title, first_name, last_name,
                       email, phone_primary,
-                      address_street, address_zip, address_city, address_country
+                      address_supplement, address_street, address_zip, address_city, address_country
                FROM patients
                WHERE ($1::text IS NULL
                       OR patient_id ILIKE $1
@@ -1198,6 +1201,7 @@ pub(super) async fn search_recipient_directory(
                 "subtitle": patient_pid,
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
                 "phone": row.try_get::<Option<String>, _>("phone_primary").unwrap_or_default(),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -1211,7 +1215,9 @@ pub(super) async fn search_recipient_directory(
         let rows = match sqlx::query(
             r#"SELECT id, first_name, last_name, email, phone, country, qualification_status
                FROM leads
-               WHERE qualification_status <> 'archived'
+               -- A converted lead is offered as its patient; archived and
+               -- deleted (anonymised) requests are no recipients.
+               WHERE qualification_status NOT IN ('archived', 'deleted', 'converted')
                  AND ($1::text IS NULL
                       OR concat_ws(' ', first_name, last_name) ILIKE $1
                       OR COALESCE(email, '') ILIKE $1)
@@ -1297,7 +1303,8 @@ pub(super) async fn search_recipient_directory(
     if include("provider_staff") {
         let rows = match sqlx::query(
             r#"SELECT s.id, s.display_name, s.role, pr.name AS provider_name,
-                      pr.email, pr.address_street, pr.address_zip, pr.address_city, pr.address_country
+                      pr.email, pr.address_supplement,
+                      pr.address_street, pr.address_zip, pr.address_city, pr.address_country
                FROM provider_staff s
                JOIN providers pr ON pr.id = s.provider_id
                WHERE s.is_active = true
@@ -1327,6 +1334,7 @@ pub(super) async fn search_recipient_directory(
                 "display_name": row.try_get::<String, _>("display_name").unwrap_or_default(),
                 "subtitle": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
+                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),

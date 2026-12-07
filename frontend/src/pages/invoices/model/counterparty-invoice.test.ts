@@ -184,6 +184,7 @@ describe("counterparty outgoing invoices model", () => {
       display_name: "Charité Partnerklinik",
       is_organisation: true,
       email: "finance@charite.example",
+      address_supplement: "Campus Mitte, Verwaltung",
       address_street: "Charitéplatz 1",
       address_zip: "10117",
       address_city: "Berlin",
@@ -219,6 +220,9 @@ describe("counterparty outgoing invoices model", () => {
       payer_patient_id: null,
       entity_type: "provider",
       entity_id: "prov-123",
+      // The explicit address replaces the record's one, supplement included.
+      payer_address_supplement: "Campus Mitte, Verwaltung",
+      payer_address_street: "Charitéplatz 1",
       payer_vat_id: "DE111222333",
       payer_buyer_reference: "LEITWEG-991",
       currency: "EUR",

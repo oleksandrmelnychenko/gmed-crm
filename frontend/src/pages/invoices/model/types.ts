@@ -22,6 +22,7 @@ export type RecipientDirectoryItem = {
   is_organisation: boolean;
   email?: string | null;
   phone?: string | null;
+  address_supplement?: string | null;
   address_street?: string | null;
   address_zip?: string | null;
   address_city?: string | null;
