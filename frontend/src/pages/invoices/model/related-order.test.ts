@@ -38,6 +38,14 @@ describe("relatedOrderOptions", () => {
     expect(relatedOrderOptions(unlinked, [order(1), order(2)])).toEqual([order(1), order(2)]);
   });
 
+  it("does not offer a request's order that has no patient yet", () => {
+    const intake = { ...order(3), order_number: "A-3", patient_id: null as unknown as string, patient_pid: "" };
+    expect(relatedOrderOptions(unlinked, [order(1), intake, order(2)]).map((option) => option.id)).toEqual([
+      "order-1",
+      "order-2",
+    ]);
+  });
+
   it("keeps the linked order on top when the results do not contain it", () => {
     const options = relatedOrderOptions(linked, [order(1)]);
     expect(options.map((option) => option.id)).toEqual(["order-7", "order-1"]);

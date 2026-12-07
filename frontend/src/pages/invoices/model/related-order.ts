@@ -16,9 +16,11 @@ export function relatedOrderLabel(invoice: RelatedOrderFields): string {
 /**
  * The orders to choose from: the search results, with the linked order kept
  * on top when the results do not contain it (so the field can show it).
+ * A request's order without a patient yet (`A-…`) has no economics to count
+ * the invoice in and is not offered.
  */
 export function relatedOrderOptions(invoice: RelatedOrderFields, results: OrderOption[]): OrderOption[] {
-  const limited = results.slice(0, RELATED_ORDER_OPTION_LIMIT);
+  const limited = results.filter((order) => Boolean(order.patient_id)).slice(0, RELATED_ORDER_OPTION_LIMIT);
   const linkedId = invoice.related_order_id;
   if (!linkedId || limited.some((order) => order.id === linkedId)) return limited;
   const found = results.find((order) => order.id === linkedId);

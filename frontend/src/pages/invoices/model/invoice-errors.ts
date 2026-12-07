@@ -9,6 +9,14 @@ import { formatMoneyAmount } from "@/lib/money";
 type Pair = [de: string, ru: string];
 
 const EXACT: Record<string, Pair> = {
+  "linked order was not found": [
+    "Der Auftrag wurde nicht gefunden.",
+    "Заказ не найден.",
+  ],
+  "only a counterparty invoice can be linked to an order this way": [
+    "So lässt sich nur eine Rechnung an einen Geschäftspartner einem Auftrag zuordnen.",
+    "Так привязать к заказу можно только счёт контрагенту.",
+  ],
   "credit note was already reversed": [
     "Diese Gutschrift wurde bereits storniert.",
     "Эта кредит-нота уже сторнирована.",
