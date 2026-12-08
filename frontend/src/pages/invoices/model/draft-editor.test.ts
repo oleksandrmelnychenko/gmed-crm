@@ -15,6 +15,9 @@ import {
   draftFinalLineComparison,
   draftFinalSummary,
   isFinalDraft,
+  blankFreeFormLineFor,
+  freeFormVatChoices,
+  freeFormVatValue,
   linePartAmounts,
   type DraftEditorPayload,
 } from "./draft-editor";
@@ -270,5 +273,45 @@ describe("advance split rounding like the server (QA2 A S3-6)", () => {
     expect(amountsForGross(87.4, 19)).toEqual({ net: 73.45, vat: 13.95, gross: 87.4 });
     // 101,75 at 19 %: 85,50 + 16,25 (plain division would give 85,50 too).
     expect(amountsForGross(101.75, 19)).toEqual({ net: 85.5, vat: 16.25, gross: 101.75 });
+  });
+});
+
+describe("VAT choices of a counterparty line (QA 2026-12-08, T5-06)", () => {
+  const profiles = [
+    { id: "std", profile_key: "standard_vat", name: "Standard VAT (19%)", vat_rate: "19.00", vat_category: "standard" },
+    { id: "exempt", profile_key: "vat_exempt_0", name: "VAT exempt 0%", vat_rate: "0", vat_category: "exempt" },
+    { id: "pass", profile_key: "pass_through_0", name: "Durchlaufender Posten 0 %", vat_rate: "0", vat_category: "pass_through" },
+  ];
+
+  it("offers 19, 7 and 0 % once each, the profiles under their UI names", () => {
+    const line = blankFreeFormLineFor("line-1", profiles);
+    expect(line).toMatchObject({ taxProfileId: "std", vatRate: "19", vatCategory: "standard" });
+    expect(freeFormVatValue(line)).toBe("std");
+    const choices = freeFormVatChoices(profiles, line, "ru");
+    expect(choices.map((choice) => choice.label)).toEqual([
+      "Стандартная ставка 19 %",
+      "7 %",
+      "Без НДС (освобождено) 0 %",
+      "Транзитные расходы 0 %",
+    ]);
+    expect(choices.find((choice) => choice.value === "rate:7")?.patch).toEqual({
+      taxProfileId: "",
+      vatRate: "7",
+      vatCategory: "reduced",
+    });
+  });
+
+  it("offers every plain rate without profiles and keeps an older line's own rate", () => {
+    const plain = freeFormVatChoices([], { taxProfileId: "", vatRate: "19", vatCategory: "standard" }, "de");
+    expect(plain.map((choice) => choice.value)).toEqual(["rate:19", "rate:7", "rate:0"]);
+    const older = freeFormVatChoices(profiles, { taxProfileId: "", vatRate: "16", vatCategory: "standard" }, "de");
+    expect(older.map((choice) => choice.label)).toEqual([
+      "Regelsteuersatz 19 %",
+      "16 %",
+      "7 %",
+      "Steuerfrei 0 %",
+      "Durchlaufender Posten 0 %",
+    ]);
+    expect(freeFormVatValue({ taxProfileId: "", vatRate: "16" })).toBe("rate:16");
   });
 });

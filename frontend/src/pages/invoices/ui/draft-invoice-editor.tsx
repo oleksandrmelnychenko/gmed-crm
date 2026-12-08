@@ -20,7 +20,7 @@ import { fetchInvoiceDraftEditor, fetchInvoiceTaxProfiles, updateInvoiceDraft } 
 import {
   advanceSplitPreview,
   advanceSplitProblem,
-  blankFreeFormLine,
+  blankFreeFormLineFor,
   defaultSplitForm,
   draftFormDirty,
   draftFormFrom,
@@ -34,6 +34,8 @@ import {
   draftFinalLineComparison,
   draftFinalSummary,
   isFinalDraft,
+  freeFormVatChoices,
+  freeFormVatValue,
   type DraftEditorPayload,
   type DraftForm,
   type DraftFreeFormLineForm,
@@ -475,7 +477,7 @@ export function DraftInvoiceEditorDialog({
                                 ...current,
                                 freeFormLines: [
                                   ...current.freeFormLines,
-                                  blankFreeFormLine(`line-${Date.now()}-${current.freeFormLines.length}`),
+                                  blankFreeFormLineFor(`line-${Date.now()}-${current.freeFormLines.length}`, taxProfiles),
                                 ],
                               }
                             : current,
@@ -556,24 +558,17 @@ export function DraftInvoiceEditorDialog({
                             <NativeComboboxSelect
                               className={selectClass}
                               aria-label={`${copy.taxProfile} ${index + 1}`}
-                              value={line.taxProfileId}
+                              value={freeFormVatValue(line)}
                               onChange={(event) => {
-                                const profile = taxProfiles.find((p) => p.id === event.target.value);
-                                if (profile) {
-                                  setFreeFormLine(index, {
-                                    taxProfileId: profile.id,
-                                    vatRate: String(profile.vat_rate).replace(".", ","),
-                                    vatCategory: profile.vat_category,
-                                  });
-                                } else {
-                                  setFreeFormLine(index, { taxProfileId: "" });
-                                }
+                                const choice = freeFormVatChoices(taxProfiles, line, lang).find(
+                                  (item) => item.value === event.target.value,
+                                );
+                                if (choice) setFreeFormLine(index, choice.patch);
                               }}
                             >
-                              <option value="">{`${line.vatRate || "0"} % (${line.vatCategory})`}</option>
-                              {taxProfiles.map((profile) => (
-                                <option key={profile.id} value={profile.id}>
-                                  {`${profile.name} (${profile.vat_rate}%)`}
+                              {freeFormVatChoices(taxProfiles, line, lang).map((choice) => (
+                                <option key={choice.value} value={choice.value}>
+                                  {choice.label}
                                 </option>
                               ))}
                             </NativeComboboxSelect>

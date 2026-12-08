@@ -8,7 +8,9 @@
  */
 
 import { moneyFinalLinePartAmounts, moneyLineAmounts, moneyLinePartAmounts, normalizeMoneyInput, parseMoneyInput, roundCents, sameCents, toCents } from "@/lib/money";
+import { taxProfileLabel } from "@/lib/tax-profile-label";
 import { netForGross } from "./invoice-model";
+import type { TaxProfileOption } from "./types";
 
 import {
   receivedPaymentFormFrom,
@@ -179,6 +181,98 @@ export function blankFreeFormLine(key: string): DraftFreeFormLineForm {
     discountPercent: "",
     comment: "",
   };
+}
+
+/** A new free-form line, on the standard 19 % profile when there is one (as the create dialog does). */
+export function blankFreeFormLineFor(key: string, profiles: readonly TaxProfileOption[]): DraftFreeFormLineForm {
+  const line = blankFreeFormLine(key);
+  const standard = profiles.find(
+    (profile) => profile.is_active !== false && Number(profile.vat_rate) === 19 && profile.vat_category === "standard",
+  );
+  return standard ? { ...line, ...freeFormVatPatch(standard) } : line;
+}
+
+/** A VAT choice of a free-form (counterparty) line: a tax profile or a plain rate. */
+export type FreeFormVatChoice = {
+  value: string;
+  label: string;
+  patch: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate" | "vatCategory">;
+};
+
+/** The rates a free-form line offers without a profile, when no profile carries them. */
+const PLAIN_VAT_RATES: ReadonlyArray<{ rate: number; category: string }> = [
+  { rate: 19, category: "standard" },
+  { rate: 7, category: "reduced" },
+  { rate: 0, category: "exempt" },
+];
+
+function vatRateText(rate: number): string {
+  return String(rate).replace(".", ",");
+}
+
+function freeFormVatPatch(profile: TaxProfileOption): FreeFormVatChoice["patch"] {
+  return {
+    taxProfileId: profile.id,
+    vatRate: vatRateText(Number(profile.vat_rate)),
+    vatCategory: profile.vat_category,
+  };
+}
+
+/** The select value of a line: its tax profile, else its plain rate. */
+export function freeFormVatValue(line: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate">): string {
+  if (line.taxProfileId) return line.taxProfileId;
+  const rate = line.vatRate.trim() === "" ? 0 : parseMoneyInput(line.vatRate);
+  return `rate:${Number.isFinite(rate) ? rate : line.vatRate.trim()}`;
+}
+
+/**
+ * The VAT select of a free-form (counterparty) line (QA 2026-12-08, T5-06):
+ * the tax profiles under their UI names, as on patient positions, and 19, 7
+ * and 0 % as plain rates where no profile carries the rate, so every rate is
+ * offered once. The line's own rate stays selectable when it is neither.
+ */
+export function freeFormVatChoices(
+  profiles: readonly TaxProfileOption[],
+  line: Pick<DraftFreeFormLineForm, "taxProfileId" | "vatRate" | "vatCategory">,
+  lang: string,
+): FreeFormVatChoice[] {
+  const offered = profiles.filter((profile) => profile.is_active !== false || profile.id === line.taxProfileId);
+  const choices: Array<FreeFormVatChoice & { rate: number }> = offered.map((profile) => {
+    const rate = Number(profile.vat_rate);
+    const uiName = taxProfileLabel(profile, lang);
+    return {
+      value: profile.id,
+      label: /\d\s*%/.test(uiName) ? uiName : `${uiName} · ${vatRateText(rate)} %`,
+      patch: freeFormVatPatch(profile),
+      rate,
+    };
+  });
+  const profileRates = new Set(
+    offered.filter((profile) => profile.vat_category !== "pass_through").map((profile) => toCents(Number(profile.vat_rate))),
+  );
+  for (const { rate, category } of PLAIN_VAT_RATES) {
+    if (profileRates.has(toCents(rate))) continue;
+    choices.push({
+      value: `rate:${rate}`,
+      label: `${vatRateText(rate)} %`,
+      patch: { taxProfileId: "", vatRate: vatRateText(rate), vatCategory: category },
+      rate,
+    });
+  }
+  const current = freeFormVatValue(line);
+  if (!choices.some((choice) => choice.value === current)) {
+    const rate = line.vatRate.trim() === "" ? 0 : parseMoneyInput(line.vatRate);
+    choices.push({
+      value: current,
+      label: `${line.vatRate.trim() || "0"} %`,
+      patch: { taxProfileId: line.taxProfileId, vatRate: line.vatRate, vatCategory: line.vatCategory },
+      rate: Number.isFinite(rate) ? rate : 0,
+    });
+  }
+  return choices
+    .map((choice, index) => ({ choice, index }))
+    .sort((left, right) => right.choice.rate - left.choice.rate || left.index - right.index)
+    .map(({ choice }) => ({ value: choice.value, label: choice.label, patch: choice.patch }));
 }
 
 function freeFormLinesFrom(payload: DraftEditorPayload): DraftFreeFormLineForm[] {

@@ -19,6 +19,8 @@ import {
 import {
   blankFreeFormLine,
   draftFreeFormTotals,
+  freeFormVatChoices,
+  freeFormVatValue,
   type DraftFreeFormLineForm,
 } from "../model/draft-editor";
 import { localizeInvoiceError } from "../model/invoice-errors";
@@ -785,24 +787,17 @@ export function CreateCounterpartyInvoiceDialog({
                             id={`counterparty-${line.key}-taxProfileId`}
                             className={selectClass}
                             aria-label={de ? "Steuerprofil" : "Налоговый профиль"}
-                            value={line.taxProfileId}
+                            value={freeFormVatValue(line)}
                             onChange={(event) => {
-                              const profile = taxProfiles.find((p) => p.id === event.target.value);
-                              if (profile) {
-                                setLine(index, {
-                                  taxProfileId: profile.id,
-                                  vatRate: String(profile.vat_rate).replace(".", ","),
-                                  vatCategory: profile.vat_category,
-                                });
-                              } else {
-                                setLine(index, { taxProfileId: "" });
-                              }
+                              const choice = freeFormVatChoices(taxProfiles, line, uiLang).find(
+                                (item) => item.value === event.target.value,
+                              );
+                              if (choice) setLine(index, choice.patch);
                             }}
                           >
-                            <option value="">{`${line.vatRate || "0"} %`}</option>
-                            {taxProfiles.map((profile) => (
-                              <option key={profile.id} value={profile.id}>
-                                {`${profile.name} (${profile.vat_rate}%)`}
+                            {freeFormVatChoices(taxProfiles, line, uiLang).map((choice) => (
+                              <option key={choice.value} value={choice.value}>
+                                {choice.label}
                               </option>
                             ))}
                           </NativeComboboxSelect>
