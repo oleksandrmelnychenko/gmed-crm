@@ -2215,7 +2215,39 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
     assert_eq!(supplier_name.as_deref(), Some("Berlin Driver GmbH"));
 
     // Re-billed to the patient, the line is named after the Concierge
-    // service, not supplier + CON-<id> (QA 2026-11-12 C-4).
+    // service, not supplier + CON-<id> (QA 2026-11-12 C-4): Billing sees that
+    // default text and may write its own (QA 2026-12-08 T7-06).
+    let (status, workspace) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/billing-workspace"),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{workspace}");
+    let expense = workspace["expenses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(external_invoice_id))
+        .expect("the posted receipt is billable");
+    assert_eq!(expense["line_description"], "Airport transfer", "{expense}");
+    let (status, too_long) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/billing-invoices"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": order_id,
+            "invoice_type": "interim",
+            "external_invoice_ids": [external_invoice_id],
+            "external_invoice_descriptions": { external_invoice_id.to_string(): "x".repeat(501) },
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{too_long}");
     let (status, rebilled) = json_request(
         &context.app,
         "POST",
@@ -2226,6 +2258,9 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
             "order_id": order_id,
             "invoice_type": "interim",
             "external_invoice_ids": [external_invoice_id],
+            "external_invoice_descriptions": {
+                external_invoice_id.to_string(): "  Transfer zum Flughafen  ",
+            },
         })),
     )
     .await;
@@ -2237,7 +2272,7 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
             .fetch_one(&context.pool)
             .await
             .unwrap();
-    assert_eq!(description.as_deref(), Some("Airport transfer"));
+    assert_eq!(description.as_deref(), Some("Transfer zum Flughafen"));
 
     // A receipt nobody has paid yet stays owed to a partner, so it needs one;
     // its patient share is the full amount, booked once delivered.

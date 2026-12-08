@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildDirectOrderServicesPayload,
+  buildExternalInvoiceDescriptions,
   openServicesGrossTotal,
   selectableOpenServicesForDraft,
   visibleOpenServicesForDraft,
@@ -121,6 +122,14 @@ describe("patient-level multi-order open services in patient billing tab", () =>
       { order_leistung_id: "svc-completed", quantity: "1" },
       { order_leistung_id: "svc-active", quantity: "2", comment: "Begleitung Klinik" },
     ]);
+  });
+
+  it("sends only edited receipt line texts that differ from the default", () => {
+    expect(buildExternalInvoiceDescriptions(
+      ["ext-1", "ext-2", "ext-3", "ext-4"],
+      { "ext-1": "Transfer Flughafen", "ext-2": "Hotel", "ext-3": "Taxi", "ext-4": null },
+      { "ext-1": "  Flughafentransfer am 02.10.  ", "ext-2": " Hotel ", "ext-3": "   ", "ext-5": "Not selected" },
+    )).toEqual({ "ext-1": "Flughafentransfer am 02.10." });
   });
 
   it("allows combining concierge services from multiple orders on an orderless patient invoice", () => {

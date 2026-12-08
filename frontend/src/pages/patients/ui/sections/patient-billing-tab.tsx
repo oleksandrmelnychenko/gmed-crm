@@ -82,6 +82,8 @@ type BillingExpense = {
   /** The order of the cost: its own, else the order of its Concierge service. */
   proposed_order_id?: string | null;
   concierge_receipt?: boolean;
+  /** The default text of its re-billing line on the patient invoice. */
+  line_description?: string | null;
   /** The receipt's concierge service and the live invoice that bills it at its sale price (QA D-02). */
   concierge_service_id?: string | null;
   concierge_sale_billed?: boolean;
@@ -204,6 +206,25 @@ export function buildDirectOrderServicesPayload(
   });
 }
 
+export const REBILLED_LINE_TEXT_MAX_LENGTH = 500;
+
+/**
+ * Billing's own text for the lines of re-billed receipts (QA 2026-12-08
+ * T7-06): only an edited, non-empty text that differs from the default.
+ */
+export function buildExternalInvoiceDescriptions(
+  selectedIds: readonly string[],
+  defaults: Readonly<Record<string, string | null | undefined>>,
+  texts: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const id of selectedIds) {
+    const edited = texts[id]?.trim();
+    if (edited && edited !== (defaults[id] ?? "").trim()) result[id] = edited;
+  }
+  return result;
+}
+
 export function lineGross(line: InvoiceLineItem, invoiceType: InvoiceType) {
   const quantity = availableQuantity(line, invoiceType);
   if (!(quantity > 0)) return 0;
@@ -253,6 +274,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
   const [invoiceType, setInvoiceType] = useState<InvoiceType>("final");
   const [dueDate, setDueDate] = useState("");
   const [selectedExpenses, setSelectedExpenses] = useState<string[]>([]);
+  // Edited line texts of the selected receipts, by incoming invoice.
+  const [expenseTexts, setExpenseTexts] = useState<Record<string, string>>({});
   const [selectedConcierge, setSelectedConcierge] = useState<string[]>([]);
   const [selectedOpenServices, setSelectedOpenServices] = useState<string[]>([]);
   const [openServiceComments, setOpenServiceComments] = useState<Record<string, string>>({});
@@ -319,6 +342,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     conciergeNoPrice: (count: number) => `${count} abrechnungsbereite Concierge-Leistung(en) ohne Verkaufspreis werden nicht angeboten. Preis in der Leistung erfassen:`,
     readOnly: "Nur Ansicht.",
     noOrderShort: "Ohne Auftrag",
+    lineTexts: "Text der Belegpositionen auf der Rechnung",
+    lineText: "Text auf der Rechnung",
   } : {
     title: "Выставление пациенту",
     order: "Заказ (необязательно)", noOrder: "Без заказа", currency: "Валюта", quote: "Предложение с услугами", noQuote: "Только расходы — без предложения", type: "Тип счёта",
@@ -367,6 +392,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
     conciergeNoPrice: (count: number) => `Готовые услуги Concierge без цены продажи (${count}) не предлагаются. Укажите цену в услуге:`,
     readOnly: "Только просмотр.",
     noOrderShort: "Без заказа",
+    lineTexts: "Текст позиций расходов в счёте",
+    lineText: "Текст в счёте",
   };
 
   useEffect(() => {
@@ -481,7 +508,8 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       - creditTotal,
     )
     : openServicesTotal;
-  const expenseTotal = readyExpenses.filter(expense => selectedExpenses.includes(expense.id))
+  const selectedReadyExpenses = readyExpenses.filter(expense => selectedExpenses.includes(expense.id));
+  const expenseTotal = selectedReadyExpenses
     .reduce((sum, expense) => sum + Number(expense.remaining_receivable_gross || 0), 0);
   // The approved overage the server adds to the invoice of the last open lines.
   const billsAllOpenLines = selectedLines.length > 0
@@ -544,6 +572,11 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
             return { line_index, quantity: String(availableQuantity(serviceLines[line_index], invoiceType)), ...(comment ? { comment } : {}) };
           }) : null,
           external_invoice_ids: selectedExpenses,
+          external_invoice_descriptions: buildExternalInvoiceDescriptions(
+            selectedExpenses,
+            Object.fromEntries(readyExpenses.map(expense => [expense.id, expense.line_description])),
+            expenseTexts,
+          ),
           concierge_service_ids: billableConciergeIds,
           ...(billedQuote && invoiceType === "final" && finalExtras.length > 0
             ? { order_services: finalExtras.map(extra => ({ order_leistung_id: extra.order_leistung_id, quantity: extra.quantity, ...(extra.invoice_note?.trim() ? { comment: extra.invoice_note.trim() } : {}) })) }
@@ -558,6 +591,7 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
       toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       setRequestId(crypto.randomUUID());
       setSelectedExpenses([]);
+      setExpenseTexts({});
       setSelectedConcierge([]);
       setSelectedOpenServices([]);
       setOpenServiceComments({});
@@ -874,6 +908,22 @@ export function PatientBillingTab({ patientId }: { patientId: string }) {
         {conciergeSection}
 
         <DataTableSurface rows={[...readyExpenses, ...otherExpenses]} columns={expenseColumns} rowId={row => row.id} dictionary={t as unknown as Record<string, string>} defaultDensity="compact" storageKey={`patient-billing-expenses-${patientId}`} mobilePrimaryColumnId="document" mobileDetailColumnIds={["provider", "payment", "patient_invoice", "amount", "waiver"]} emptyState={copy.noExpenses} toolbarStart={<AdminSectionTitle icon={ReceiptText}>{copy.expenses}</AdminSectionTitle>} />
+        {selectedReadyExpenses.length ? <section className="overflow-hidden rounded-xl border border-border/70" data-testid="patient-billing-expense-texts">
+          <div className="border-b border-border/60 px-4 py-3"><AdminSectionTitle icon={ReceiptText}>{copy.lineTexts}</AdminSectionTitle></div>
+          <div className="divide-y divide-border/60">
+            {selectedReadyExpenses.map(expense => <label key={expense.id} className="block space-y-1 px-4 py-3 text-xs text-muted-foreground">
+              <span className="font-mono">{expense.external_invoice_number}{expense.provider_name ? ` · ${expense.provider_name}` : ""}</span>
+              <Input
+                type="text"
+                maxLength={REBILLED_LINE_TEXT_MAX_LENGTH}
+                disabled={saving}
+                aria-label={`${copy.lineText}: ${expense.external_invoice_number}`}
+                value={expenseTexts[expense.id] ?? expense.line_description ?? ""}
+                onChange={event => setExpenseTexts(current => ({ ...current, [expense.id]: event.target.value }))}
+              />
+            </label>)}
+          </div>
+        </section> : null}
 
         <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card/95 px-4 py-3 backdrop-blur">
           <div><p className="text-xs text-muted-foreground">{copy.total}</p><p className="font-mono text-lg font-semibold tabular-nums">{formatMoneyAmount(String(total), activeCurrency)}</p></div>

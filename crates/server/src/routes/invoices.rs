@@ -364,6 +364,10 @@ struct CreatePatientBillingInvoiceRequest {
     internal_note: Option<String>,
     line_items: Option<Vec<CreateInvoiceLineSelection>>,
     external_invoice_ids: Vec<Uuid>,
+    /// Billing's own text for the line of a re-billed receipt, by incoming
+    /// invoice (QA 2026-12-08 T7-06); empty keeps the default text.
+    #[serde(default)]
+    external_invoice_descriptions: BTreeMap<Uuid, String>,
     /// Ready concierge services billed at their sale price (F-C8).
     #[serde(default)]
     concierge_service_ids: Vec<Uuid>,
@@ -381,6 +385,8 @@ struct UpdateInvoiceInternalNoteRequest {
 
 /// Longest staff-only note on a quote or an invoice (DB check as well).
 pub(crate) const INTERNAL_NOTE_MAX_CHARS: usize = 4000;
+/// Longest text Billing gives the line of a re-billed receipt.
+const REBILLED_LINE_TEXT_MAX_CHARS: usize = 500;
 /// Error code: the staff-only note is longer than [`INTERNAL_NOTE_MAX_CHARS`].
 pub(crate) const INTERNAL_NOTE_TOO_LONG: &str = "internal_note_too_long";
 
@@ -10180,6 +10186,26 @@ async fn get_patient_billing_workspace(
                     -- the Concierge service of the receipt (QA 2026-11-12 C-1).
                     'proposed_order_id', COALESCE(external.order_id, concierge_link.order_id),
                     'concierge_receipt', external.source_concierge_expense_id IS NOT NULL,
+                    -- The default text of its re-billing line, as the patient
+                    -- invoice names it unless Billing writes its own
+                    -- (QA 2026-12-08 T7-06).
+                    'line_description', COALESCE(
+                        (SELECT COALESCE(
+                                    NULLIF(BTRIM(receipt_text_service.title), ''),
+                                    NULLIF(BTRIM(receipt_text_task_service.title), ''),
+                                    NULLIF(BTRIM(receipt_text_task.title), '')
+                                )
+                         FROM concierge_expense_submissions receipt_text
+                         LEFT JOIN concierge_services receipt_text_service
+                           ON receipt_text_service.id = receipt_text.concierge_service_id
+                         LEFT JOIN tasks receipt_text_task
+                           ON receipt_text_task.id = receipt_text.task_id
+                         LEFT JOIN concierge_services receipt_text_task_service
+                           ON receipt_text_task_service.id = receipt_text_task.concierge_service_id
+                         WHERE receipt_text.id = external.source_concierge_expense_id),
+                        COALESCE(NULLIF(BTRIM(provider.name), ''), external.supplier_name, 'Provider')
+                            || ' · ' || COALESCE(external.external_invoice_number, '')
+                    ),
                     -- One billing path per concierge cost (QA D-02): the
                     -- receipt's service, and the live invoice that bills it
                     -- at its sale price.
@@ -10849,6 +10875,16 @@ async fn create_patient_billing_invoice(
         Ok(value) => value,
         Err(_) => return internal_note_too_long(),
     };
+    if body
+        .external_invoice_descriptions
+        .values()
+        .any(|text| text.trim().chars().count() > REBILLED_LINE_TEXT_MAX_CHARS)
+    {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The text of a re-billed receipt line is limited to 500 characters",
+        );
+    }
 
     let quote_context = if let Some(quote_id) = body.quote_id {
         let Some(context) = (match load_quote_invoice_context(&state, quote_id).await {
@@ -11231,13 +11267,22 @@ async fn create_patient_billing_invoice(
             .try_get::<String, _>("external_invoice_number")
             .unwrap_or_default();
         // A posted Concierge receipt is named after its service on the
-        // patient's invoice, not supplier + CON-<id> (QA 2026-11-12 C-4).
-        let description = match source
-            .try_get::<Option<String>, _>("concierge_title")
-            .unwrap_or_default()
+        // patient's invoice, not supplier + CON-<id> (QA 2026-11-12 C-4),
+        // unless Billing wrote its own text for the line (QA 2026-12-08 T7-06).
+        let description = match body
+            .external_invoice_descriptions
+            .get(&external_id)
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty())
         {
-            Some(title) => title,
-            None => format!("{provider_name} · {source_number}"),
+            Some(text) => text.to_string(),
+            None => match source
+                .try_get::<Option<String>, _>("concierge_title")
+                .unwrap_or_default()
+            {
+                Some(title) => title,
+                None => format!("{provider_name} · {source_number}"),
+            },
         };
         line_items.push(json!({
             "description": description,
