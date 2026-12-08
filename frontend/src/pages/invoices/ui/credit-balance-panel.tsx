@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { createCreditTransfer, reverseCreditTransfer } from "../data/invoice-api";
 import {
   creditTransferDefaultAmount,
+  creditTransferDefaultsKey,
   creditTransferProblem,
   creditTransferTargetLabel,
   creditTransferTargets,
@@ -88,11 +89,17 @@ export function CreditBalancePanel({
   const [reversalReason, setReversalReason] = useState("");
 
   const target = openTargets.find((item) => item.invoice_id === targetId);
-  useEffect(() => {
+  // Proposes the first target again only when the credit or the targets
+  // change: every realtime reload brought a new array and wiped the typed
+  // transfer (QA 2026-12-08, T5-08).
+  const defaultsKey = creditTransferDefaultsKey(creditBalance, openTargets);
+  const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
+  if (defaultsFor !== defaultsKey) {
+    setDefaultsFor(defaultsKey);
     const first = openTargets[0];
     setTargetId(first?.invoice_id ?? "");
     setAmountGross(first ? creditTransferDefaultAmount(creditBalance, first.balance_due) : "");
-  }, [creditBalance, openTargets]);
+  }
 
   const problem = creditTransferProblem(amountGross, creditBalance, target?.balance_due);
   const hasCredit = toCents(credit) > 0;

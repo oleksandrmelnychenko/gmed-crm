@@ -112,6 +112,18 @@ export function creditTransferDefaultAmount(credit: unknown, targetBalance: unkn
   return Number.isFinite(available) && available > 0 ? moneyInputText(roundCents(available)) : "";
 }
 
+/**
+ * What the proposed transfer is derived from. A reload hands over equal
+ * targets in a new array; the typed transfer stays until the credit or a
+ * target really changes (QA 2026-12-08, T5-08).
+ */
+export function creditTransferDefaultsKey(
+  credit: unknown,
+  targets: readonly InvoiceCreditTransferTarget[],
+): string {
+  return [String(credit ?? ""), ...targets.map((target) => `${target.invoice_id}:${target.balance_due}`)].join("|");
+}
+
 export type CreditTransferProblem = "invalid_amount" | "exceeds_credit" | "exceeds_target" | "no_target";
 
 export function creditTransferProblem(

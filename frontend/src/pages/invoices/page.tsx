@@ -2048,6 +2048,15 @@ function useStaffInvoicesPageContent() {
   const loadedInvoiceIdRef = useRef<string | null>(null);
   const statusDialogOpenRef = useRef(statusDialogOpen);
   statusDialogOpenRef.current = statusDialogOpen;
+  const payerDialogOpenRef = useRef(payerDialogOpen);
+  payerDialogOpenRef.current = payerDialogOpen;
+  const visibilityDialogOpenRef = useRef(visibilityDialogOpen);
+  visibilityDialogOpenRef.current = visibilityDialogOpen;
+  // The invoice the card shows. A reload of it (realtime event, own save)
+  // refreshes in place: the loading state unmounted the card, the sheet
+  // jumped to the top and open forms lost their input (QA 2026-12-08, T5-08).
+  const shownInvoiceIdRef = useRef<string | null>(null);
+  shownInvoiceIdRef.current = detail && !detailError ? detail.id : null;
   const keepStatusFormRef = useRef(false);
   const applyLoadedInvoiceDetail = useCallback((
     data: NonNullable<typeof detail>,
@@ -2062,15 +2071,24 @@ function useStaffInvoicesPageContent() {
     // 2026-11-19). A refusal belongs to the invoice and attempt it was given
     // for: it appeared in the status dialog of the next invoice (QA
     // 2026-11-10, D-11).
-    if (!(statusDialogOpenRef.current && loadedInvoiceIdRef.current === data.id)) {
+    const sameInvoice = loadedInvoiceIdRef.current === data.id;
+    if (!(statusDialogOpenRef.current && sameInvoice)) {
       setStatusForm(invoiceToStatusForm(data));
       setStatusError(null);
       setStatusConfirmation(null);
       setStornoConfirmOpen(false);
     }
-    setVisibilityForm(invoiceToVisibilityForm(data));
-    setPayerForm(invoiceToPayerForm(data));
-    if (loadedInvoiceIdRef.current !== data.id) {
+    // An open recipient or portal dialog of the same invoice keeps what is
+    // being typed and its refusal (QA 2026-12-08, T5-08).
+    if (!(visibilityDialogOpenRef.current && sameInvoice)) {
+      setVisibilityForm(invoiceToVisibilityForm(data));
+      setVisibilityError(null);
+    }
+    if (!(payerDialogOpenRef.current && sameInvoice)) {
+      setPayerForm(invoiceToPayerForm(data));
+      setPayerError(null);
+    }
+    if (!sameInvoice) {
       loadedInvoiceIdRef.current = data.id;
       setDunningForm({ note: "" });
       setDunningError(null);
@@ -2087,8 +2105,6 @@ function useStaffInvoicesPageContent() {
       setReversingRefundId("");
       setRefundReversalReason("");
     }
-    setVisibilityError(null);
-    setPayerError(null);
     dispatchWorkspaceState({
       detail: data,
       dunningEvents: dunning,
@@ -2194,7 +2210,9 @@ function useStaffInvoicesPageContent() {
     }
     let ignore = false;
     async function loadDetail() {
-      dispatchWorkspaceState({ detailBusy: true });
+      if (shownInvoiceIdRef.current !== selectedInvoiceId) {
+        dispatchWorkspaceState({ detailBusy: true });
+      }
       try {
         const { invoice: data, dunning, payments, creditNotes, refunds } =
           await fetchInvoiceWorkspace(selectedInvoiceId);

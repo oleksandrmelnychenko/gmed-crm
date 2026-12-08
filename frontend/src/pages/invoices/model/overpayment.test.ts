@@ -5,6 +5,7 @@ import { formatMoneyAmount } from "@/lib/money";
 import { localizeInvoiceError } from "./invoice-errors";
 import {
   creditTransferDefaultAmount,
+  creditTransferDefaultsKey,
   creditTransferProblem,
   creditTransferTargetLabel,
   creditTransferTargets,
@@ -96,5 +97,20 @@ describe("credit transfers", () => {
     expect(creditTransferProblem("700.01", "700", "800")).toBe("exceeds_credit");
     expect(creditTransferProblem("500", "700", "452.2")).toBe("exceeds_target");
     expect(creditTransferProblem("100", "700", undefined)).toBe("no_target");
+  });
+
+  it("keeps the typed transfer when a reload brings the same targets (QA 2026-12-08, T5-08)", () => {
+    const target = {
+      invoice_id: "inv-2",
+      invoice_number: "INV-2",
+      invoice_type: "final",
+      order_number: null,
+      balance_due: "452.20",
+    };
+    const loaded = creditTransferDefaultsKey("700", [target]);
+    expect(creditTransferDefaultsKey("700", [{ ...target }])).toBe(loaded);
+    expect(creditTransferDefaultsKey("700", [{ ...target, balance_due: "100.00" }])).not.toBe(loaded);
+    expect(creditTransferDefaultsKey("650", [target])).not.toBe(loaded);
+    expect(creditTransferDefaultsKey("700", [])).not.toBe(loaded);
   });
 });
