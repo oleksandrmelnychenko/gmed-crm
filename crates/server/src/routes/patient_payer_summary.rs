@@ -83,6 +83,9 @@ impl RecipientSummary {
             "role": self.inherited.record.payer_role,
             "kind": self.recipient.kind,
             "name": self.recipient.name,
+            // The Adresszusatz, as the invoice and the contract print it
+            // before the street (QA 2026-12-08, T6-06).
+            "address_supplement": self.recipient.address_supplement,
             "street": self.recipient.street,
             "zip": self.recipient.zip,
             "city": self.recipient.city,

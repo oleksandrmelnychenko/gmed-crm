@@ -441,6 +441,7 @@ async fn the_roles_of_the_card_and_a_patient_without_a_lead() {
             "role": null,
             "kind": "patient",
             "name": "Ada Muster",
+            "address_supplement": null,
             "street": "Patientenweg 3",
             "zip": "10117",
             "city": "Berlin",
@@ -607,6 +608,7 @@ async fn a_self_payer_adult_and_a_third_party_person() {
             "role": "cost_bearer",
             "kind": "contact",
             "name": "Viktor Zahler",
+            "address_supplement": null,
             "street": "Ringstr. 9",
             "zip": "1010",
             "city": "Wien",
@@ -684,6 +686,7 @@ async fn a_self_payer_adult_and_a_third_party_person() {
             "role": "invoice_address",
             "kind": "contact",
             "name": "Elsa Muster",
+            "address_supplement": null,
             "street": "Nebenweg 2",
             "zip": "80331",
             "city": "München",
@@ -937,6 +940,7 @@ async fn a_minor_whose_parent_pays_and_a_minor_paid_by_a_relative() {
             "role": "contracting_party",
             "kind": "relation",
             "name": "Anna Muster",
+            "address_supplement": null,
             "street": "Musterweg 1",
             "zip": "10115",
             "city": "Berlin",
@@ -1120,4 +1124,59 @@ async fn a_relative_pays_for_a_minor_the_newest_conversion_counts_and_an_open_re
         json!({ "lead_id": prospect_lead, "has_declaration": true })
     );
     assert_eq!(body["invoice_recipient"]["source"], "none");
+}
+
+/// QA 2026-12-08, T6-06: the card names the Adresszusatz of the invoice
+/// recipient — the patient's own and that of a paying relation.
+#[tokio::test]
+async fn the_recipient_carries_the_address_supplement() {
+    let Some(app) = test_app().await else { return };
+    let patient_id = seed_patient(&app, "Zoe", "1980-05-05").await;
+    let body = summary(&app, patient_id, "ceo").await;
+    assert!(
+        body["invoice_recipient"]["address_supplement"].is_null(),
+        "{body}"
+    );
+
+    sqlx::query(
+        "UPDATE patients SET address_supplement = 'c/o Klinik am See, Station 4B' WHERE id = $1",
+    )
+    .bind(patient_id)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    let body = summary(&app, patient_id, "ceo").await;
+    assert_eq!(body["invoice_recipient"]["kind"], "patient", "{body}");
+    assert_eq!(
+        body["invoice_recipient"]["address_supplement"], "c/o Klinik am See, Station 4B",
+        "{body}"
+    );
+    assert_eq!(body["invoice_recipient"]["street"], "Patientenweg 3");
+
+    // A paying relation with its own supplement replaces the patient's.
+    let relation = seed_relation(
+        &app,
+        patient_id,
+        "Hans Zahler",
+        "spouse",
+        Some("hans.zahler@example.com"),
+        true,
+        true,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE patient_relations SET address_supplement = 'Hinterhaus, 2. OG' WHERE id = $1",
+    )
+    .bind(relation)
+    .execute(app.pool())
+    .await
+    .unwrap();
+    let body = summary(&app, patient_id, "billing").await;
+    assert_eq!(body["invoice_recipient"]["kind"], "relation", "{body}");
+    assert_eq!(body["invoice_recipient"]["name"], "Hans Zahler", "{body}");
+    assert_eq!(
+        body["invoice_recipient"]["address_supplement"], "Hinterhaus, 2. OG",
+        "{body}"
+    );
+    assert_eq!(body["invoice_recipient"]["street"], "Musterweg 1");
 }
