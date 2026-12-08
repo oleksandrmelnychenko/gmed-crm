@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey } from "./table-model";
+import { cashMovementIsInflow, describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey } from "./table-model";
 import type { CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
 
 const supplier: CompanyProviderPosition = { provider_id: null, provider_name: "Telekom Deutschland GmbH", invoice_total_gross: "300", company_paid_gross: "150", payable_remaining_gross: "100", expected_remaining_gross: "50", invoice_count: 4, open_invoice_count: 2, partial_invoice_count: 1, settled_invoice_count: 1, latest_payment_on: null };
@@ -60,5 +60,21 @@ describe("describeCashMovement", () => {
   it("keeps unknown descriptions as they are", () => {
     expect(describeCashMovement("Manual correction after audit", "ru")).toEqual({ label: "Manual correction after audit", reference: null });
     expect(describeCashMovement("  ", "de")).toEqual({ label: "—", reference: null });
+  });
+});
+
+describe("cashMovementIsInflow", () => {
+  // QA 2026-12-08 T5-01: a reversal keeps the side of what it cancels but
+  // moves the money the other way.
+  it("follows the signed amount, not the side of the operation", () => {
+    expect(cashMovementIsInflow({ movement: "inflow", signed_amount: "95.2" })).toBe(true);
+    expect(cashMovementIsInflow({ movement: "inflow", signed_amount: "-95.2" })).toBe(false);
+    expect(cashMovementIsInflow({ movement: "outflow", signed_amount: "-100" })).toBe(false);
+    expect(cashMovementIsInflow({ movement: "outflow", signed_amount: "100" })).toBe(true);
+  });
+
+  it("falls back to the side when the amount is unreadable", () => {
+    expect(cashMovementIsInflow({ movement: "outflow", signed_amount: "" })).toBe(false);
+    expect(cashMovementIsInflow({ movement: "inflow", signed_amount: "" })).toBe(true);
   });
 });

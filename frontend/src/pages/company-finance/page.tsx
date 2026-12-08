@@ -42,7 +42,7 @@ import { ConciergeExpenseReviewPanel } from "./concierge-expense-review-panel";
 import { ProviderSettlementDialog } from "./provider-settlement-dialog";
 import { ProviderStatementDialog } from "./provider-statement-dialog";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
-import { describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey, type PatientSideFilter, type ProviderSettlementFilter } from "./table-model";
+import { cashMovementIsInflow, describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey, type PatientSideFilter, type ProviderSettlementFilter } from "./table-model";
 import {
   assignAccountingEntryFinancialAccount,
   fetchCompanyConciergeExpenseQueue,
@@ -829,10 +829,12 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       ),
     },
     // Net and VAT carry the sign of the movement like the gross (E F19:
-    // a reversal read "84,03 € / 15,97 €" next to "− 100,00 €").
-    { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => `${row.movement === "inflow" ? "+" : "−"} ${money(row.amount_net)}` },
-    { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => `${row.movement === "inflow" ? "+" : "−"} ${money(row.amount_vat)}` },
-    { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("font-semibold", row.movement === "inflow" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{row.movement === "inflow" ? "+" : "−"} {money(row.amount_gross)}</span> },
+    // a reversal read "84,03 € / 15,97 €" next to "− 100,00 €"); the sign is
+    // the money's direction, so a reversal reads opposite to what it cancels
+    // (QA 2026-12-08 T5-01).
+    { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => `${cashMovementIsInflow(row) ? "+" : "−"} ${money(row.amount_net)}` },
+    { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => `${cashMovementIsInflow(row) ? "+" : "−"} ${money(row.amount_vat)}` },
+    { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("font-semibold", cashMovementIsInflow(row) ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_gross)}</span> },
   ], [accounts?.items, assignmentBusyId, lang, locale, money, openExternalInvoice, readOnly, text]);
 
   async function handleAssignMovement(entryId: string, financialAccountId: string) {

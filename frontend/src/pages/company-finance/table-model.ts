@@ -1,4 +1,4 @@
-import type { CompanyBalanceSide, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
+import type { CompanyBalanceSide, CompanyCashMovement, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
 
 export type PatientSideFilter = "all" | CompanyBalanceSide | "reconciliation";
 export type ProviderSettlementFilter = "open" | "partial" | "settled" | "expected" | "all";
@@ -117,4 +117,14 @@ export function describeCashMovement(description: string, lang: "ru" | "de"): Ca
     }
   }
   return { label: trimmed || "—", reference: null };
+}
+
+/**
+ * Whether a cash movement brought money in: the sign of its `signed_amount`.
+ * A reversal stays on the side of the operation it cancels (`movement`) but
+ * moves money the other way (QA 2026-12-08 T5-01: «Отмена оплаты … + 95,20 €»).
+ */
+export function cashMovementIsInflow(row: Pick<CompanyCashMovement, "movement" | "signed_amount">): boolean {
+  const signed = Number.parseFloat(String(row.signed_amount));
+  return Number.isFinite(signed) ? signed >= 0 : row.movement === "inflow";
 }
