@@ -21289,6 +21289,10 @@ async fn generate_document(
                     &context,
                     &generated_doc_id,
                     payment_terms.as_ref(),
+                    &quote
+                        .as_ref()
+                        .map(|value| value.terms.clone())
+                        .unwrap_or_default(),
                 )
             } else {
                 build_single_order_pdf(&context, &generated_doc_id)
@@ -25133,7 +25137,12 @@ fn build_order_cost_estimate_pdf(
     context: &GeneratedSingleOrderContext,
     fallback_document_reference: &str,
 ) -> Result<GeneratedPdf, &'static str> {
-    build_order_cost_estimate_pdf_with_terms(context, fallback_document_reference, None)
+    build_order_cost_estimate_pdf_with_terms(
+        context,
+        fallback_document_reference,
+        None,
+        &CostEstimateQuoteTerms::default(),
+    )
 }
 
 /// The Auftraggeber fields of the cost estimate: the patient's name, or each
@@ -25193,10 +25202,12 @@ fn cost_estimate_contracting_cells(
 
 /// `payment_terms`: the prepayment set on the order (owner decision
 /// 2026-10-11); `None` keeps the wording of an estimate without order data.
+/// `quote_terms`: the validity and the client note of the quote.
 fn build_order_cost_estimate_pdf_with_terms(
     context: &GeneratedSingleOrderContext,
     fallback_document_reference: &str,
     payment_terms: Option<&crate::order_document_texts::KvPaymentTerms>,
+    quote_terms: &CostEstimateQuoteTerms,
 ) -> Result<GeneratedPdf, &'static str> {
     let (document, regular, bold) = new_admin_pdf()?;
     let document_reference =
@@ -25253,6 +25264,9 @@ fn build_order_cost_estimate_pdf_with_terms(
             fmt_de_date(context.document_date.or(context.order_date)),
         ),
     ];
+    if let Some(valid_until) = quote_terms.valid_until {
+        meta_cells.push(("Gültig bis:", fmt_de_date(Some(valid_until))));
+    }
     meta_cells.extend(cost_estimate_contracting_cells(context));
     if context.contracting.parents_contract() {
         // The parents are the party; the child receives the services.
@@ -25412,6 +25426,28 @@ fn build_order_cost_estimate_pdf_with_terms(
     }
     if let Some(note) = mixed_contract_vat_note(&listed_items) {
         admin_block(&mut layout, &note, 3.0, 0.0);
+    }
+    // The note the quote prints for the client, a block per paragraph.
+    if let Some(note) = quote_terms.client_note.as_deref() {
+        let paragraphs = note
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        if !paragraphs.is_empty() {
+            layout.text_block(
+                "Hinweise",
+                11.0,
+                true,
+                0.0,
+                TreatmentPlanPdfColor::Body,
+                5.0,
+                1.0,
+            );
+            for paragraph in paragraphs {
+                admin_block(&mut layout, paragraph, 0.0, 1.0);
+            }
+        }
     }
     let bank_lines = [
         ("Kontoinhaber", context.agency.bank_holder.as_deref()),
@@ -33982,6 +34018,15 @@ struct OrderQuoteSummary {
     total_vat: Option<String>,
     total_gross: Option<String>,
     line_items: Vec<GeneratedContractLineItem>,
+    terms: CostEstimateQuoteTerms,
+}
+
+/// What a quote states besides its lines and the Kostenvoranschlag prints:
+/// its validity and the note for the client (QA 2026-12-08, T1-04).
+#[derive(Clone, Default)]
+struct CostEstimateQuoteTerms {
+    valid_until: Option<NaiveDate>,
+    client_note: Option<String>,
 }
 
 /// The date a business document prints for an order or a contract: the day
@@ -34258,7 +34303,7 @@ async fn load_order_quote_summary(
     let row = sqlx::query(
         r#"SELECT quote_number, total_net::TEXT AS total_net,
                   total_vat::TEXT AS total_vat, total_gross::TEXT AS total_gross,
-                  line_items
+                  line_items, valid_until, notes
            FROM quotes
            WHERE order_id = $1
              AND status <> 'superseded'
@@ -34302,6 +34347,17 @@ async fn load_order_quote_summary(
             .ok()
             .flatten()
             .map(|v| fmt_money_de(&v)),
+        terms: CostEstimateQuoteTerms {
+            valid_until: row
+                .try_get::<Option<NaiveDate>, _>("valid_until")
+                .ok()
+                .flatten(),
+            client_note: row
+                .try_get::<Option<String>, _>("notes")
+                .ok()
+                .flatten()
+                .filter(|note| !note.trim().is_empty()),
+        },
         line_items,
     }))
 }
@@ -49455,6 +49511,86 @@ mod tests {
             previous_position = position;
         }
         assert!(estimate_text.contains("Berlin, den 16.07.2026"));
+    }
+
+    /// QA 2026-12-08, T1-04: the Kostenvoranschlag prints the validity and
+    /// the client note of its quote, the note before the payment block.
+    #[test]
+    fn order_cost_estimate_prints_the_quote_validity_and_client_note() {
+        let context = GeneratedSingleOrderContext {
+            has_flat_fee: false,
+            language: "de".to_string(),
+            auto_name: "Kostenvoranschlag".to_string(),
+            title_override: None,
+            patient_pid: "PT-KV-NOTE".to_string(),
+            party: legal_test_party("Germany"),
+            agency: AgencyContractSettings {
+                bank_holder: Some("GMED Testkonto".to_string()),
+                bank_name: Some("Testbank".to_string()),
+                bank_swift: Some("TESTDEFF".to_string()),
+                bank_iban: Some("DE00 0000 0000 0000 0000 00".to_string()),
+                ..legal_test_agency()
+            },
+            order_number: "EA-2026-0031".to_string(),
+            contract_number: Some("RV-2026-0031".to_string()),
+            order_sequence: 1,
+            order_date: NaiveDate::from_ymd_opt(2026, 12, 8),
+            document_date: None,
+            contract_date: NaiveDate::from_ymd_opt(2026, 12, 1),
+            specialties: None,
+            examination_purpose: None,
+            treatment_purpose: None,
+            order_components: None,
+            period_from: None,
+            period_to: None,
+            payer: None,
+            quote_number: Some("KV-2026-0031".to_string()),
+            line_items: vec![priced_line(
+                "Beratungsleistungen",
+                "1",
+                "100,00 €",
+                "119,00 €",
+                "19",
+            )],
+            total_net: Some("100,00 €".to_string()),
+            total_vat: Some("19,00 €".to_string()),
+            total_gross: Some("119,00 €".to_string()),
+            party_sign_place: None,
+            party_sign_date: None,
+            agency_sign_place: None,
+            agency_sign_date: None,
+            generated_at: Utc.with_ymd_and_hms(2026, 12, 8, 10, 0, 0).unwrap(),
+            contracting: super::ContractingDoc::default(),
+        };
+
+        let plain =
+            normalized_pdf_text(&build_order_cost_estimate_pdf(&context, "DOC-KV-NOTE").unwrap());
+        assert!(!plain.contains("Gültig bis:"));
+        assert!(!plain.contains("Vorbefunde"));
+
+        let terms = super::CostEstimateQuoteTerms {
+            valid_until: NaiveDate::from_ymd_opt(2027, 1, 15),
+            client_note: Some(
+                "Bitte bringen Sie Ihre Vorbefunde mit.\n\nDie Termine sind vorläufig.".to_string(),
+            ),
+        };
+        let text = normalized_pdf_text(
+            &super::build_order_cost_estimate_pdf_with_terms(&context, "DOC-KV-NOTE", None, &terms)
+                .unwrap(),
+        );
+        assert!(text.contains("Gültig bis:"), "{text}");
+        assert!(text.contains("15.01.2027"), "{text}");
+        let total = text.find("Gesamtsumme:").unwrap();
+        let note = text
+            .find("Hinweise Bitte bringen Sie Ihre Vorbefunde mit.")
+            .expect("note heading and first paragraph");
+        let second = text
+            .find("Die Termine sind vorläufig.")
+            .expect("second note paragraph");
+        let payment = text
+            .find("Der angegebene Gesamtbetrag ist vor Behandlungs-/Auftragsbeginn")
+            .unwrap();
+        assert!(total < note && note < second && second < payment, "{text}");
     }
 
     fn priced_line(
