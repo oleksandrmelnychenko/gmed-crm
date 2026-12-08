@@ -2155,6 +2155,21 @@ async fn receipts_of_an_appointment_task_land_on_its_order_and_gmed_paid_ones_ne
         "{task_context}"
     );
 
+    // A receipt dated in the future is refused, not booked for today
+    // (QA 2026-12-08 T7-02).
+    let (status, future) = submit_fixture_expense(
+        &context.app,
+        &concierge,
+        service_id,
+        Uuid::new_v4(),
+        "agency",
+        true,
+        gmed_server::app_time::today() + Duration::days(1),
+        &format!("{tag}-future"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{future}");
+
     let (status, created) = submit_fixture_expense(
         &context.app,
         &concierge,

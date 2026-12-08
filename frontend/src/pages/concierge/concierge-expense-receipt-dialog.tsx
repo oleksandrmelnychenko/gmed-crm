@@ -23,6 +23,7 @@ import { appDateKey, formatAppDateTime } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, moneyInputText, normalizeMoneyInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 
 import {
   calculateConciergeExpenseGross,
@@ -240,6 +241,8 @@ export function ConciergeExpenseReceiptDialog({
   const [vendor, setVendor] = useState("");
   const [vendorMode, setVendorMode] = useState<"suggestion" | "manual">("suggestion");
   const [expenseDate, setExpenseDate] = useState(todayInputValue);
+  // A typed future date is refused at the field, never replaced by today (QA T7-02).
+  const [expenseDateRefused, setExpenseDateRefused] = useState(false);
   const [netInput, setNetInput] = useState("");
   const [grossInput, setGrossInput] = useState("");
   const [amountSource, setAmountSource] = useState<"net" | "gross">("net");
@@ -285,6 +288,7 @@ export function ConciergeExpenseReceiptDialog({
       context &&
       vendor.trim() &&
       expenseDate &&
+      !expenseDateRefused &&
       (documentMissing || (file && !validateConciergeExpenseReceiptFile(file))) &&
       validMoney &&
       !submitting,
@@ -348,6 +352,11 @@ export function ConciergeExpenseReceiptDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    // The field says why it did not take the typed date.
+    if (expenseDateRefused) {
+      setFormError("");
+      return;
+    }
     const validation = documentMissing ? null : validateConciergeExpenseReceiptFile(file);
     if (validation || !service || !context || !canSubmit) {
       setFileError(validation);
@@ -561,7 +570,7 @@ export function ConciergeExpenseReceiptDialog({
                           />
                         ) : null}
                       </ConciergeField>
-                      <ConciergeField label={labels.expenseDate}><Input type="date" value={expenseDate} max={todayInputValue()} required onChange={(event) => setExpenseDate(event.target.value)} /></ConciergeField>
+                      <ConciergeField label={labels.expenseDate}><GuardedDateInput value={expenseDate} max={todayInputValue()} required onRefusedChange={setExpenseDateRefused} onChange={(event) => setExpenseDate(event.target.value)} /></ConciergeField>
                       <ConciergeField label={labels.currency}><Input readOnly value={currency} /></ConciergeField>
                       <ConciergeField label={labels.net}><Input inputMode="decimal" placeholder="0,00" value={amountSource === "net" ? netInput : moneyInputText(amountNet)} required onChange={(event) => { setAmountSource("net"); setNetInput(event.target.value); }} /></ConciergeField>
                       <ConciergeField label={labels.vat}>
