@@ -115,7 +115,10 @@ pub(super) async fn active_final_invoice_on_quote(
 pub(super) const ADVANCE_OVER_BILLED: &str = "advance_over_billed_quote";
 
 /// Whether a draft advance exceeds what the quote has left to bill, when
-/// invoices already bill part of it.
+/// invoices already bill part of it or other advances of the order still ask
+/// for it. The advances of a replaced estimate version count too: the new
+/// version carries the same services, and two versions together must not
+/// ask for more than the order holds (QA 2026-12-08, T1-01).
 pub(super) async fn advance_exceeds_unbilled_quote(
     conn: &mut PgConnection,
     invoice_id: Uuid,
@@ -147,18 +150,25 @@ pub(super) async fn advance_exceeds_unbilled_quote(
                0
            )), 0)::NUMERIC
            FROM invoices other
+           LEFT JOIN quotes other_quote ON other_quote.id = other.quote_id
            LEFT JOIN LATERAL (
                SELECT SUM(allocation.amount_gross) AS amount
                FROM invoice_prepayment_allocations allocation
                WHERE allocation.advance_invoice_id = other.id
            ) allocated ON TRUE
-           WHERE other.quote_id = $1
+           -- The advances a final invoice of this quote would settle, as in
+           -- `quote_open_advance_rest`.
+           WHERE (other.quote_id = $1
+                  OR (other.order_id = $3
+                      AND (other.quote_id IS NULL
+                           OR other_quote.status IN ('superseded', 'rejected', 'expired'))))
              AND other.id <> $2
              AND other.invoice_type = 'advance'
              AND other.status NOT IN ('draft', 'cancelled')"#,
     )
     .bind(quote_id)
     .bind(invoice_id)
+    .bind(order_id)
     .fetch_one(&mut *conn)
     .await?;
     if billed.is_empty() && cancelled.is_empty() && existing_advances <= Decimal::ZERO {

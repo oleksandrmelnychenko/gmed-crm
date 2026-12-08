@@ -1688,6 +1688,119 @@ async fn advance_invoice_takes_only_what_interim_invoices_leave_of_the_quote() {
     release_invoice(&app, &billing_bearer, advance["id"].as_str().unwrap()).await;
 }
 
+/// QA 2026-12-08, T1-01: the advance of a replaced estimate version still
+/// asks for its money, so the new version takes only what is left beside it
+/// (advances of 5.339,82 were released on an order of 3.634,11).
+#[tokio::test]
+async fn advance_of_a_new_estimate_version_counts_the_advances_of_the_replaced_one() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("advance-new-version");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let billing_bearer = auth_header_for(billing_id, "billing");
+    seed_patient_assignment(&pool, patient_id, billing_id, admin_id).await;
+    let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    seed_order_leistung(&pool, order_id, "First part", 500.0, "approved").await;
+    seed_order_leistung(&pool, order_id, "Second part", 238.0, "approved").await;
+    let first_quote = create_quote(&app, &billing_bearer, order_id).await;
+    let line_of = |quote: &Value, description: &str| {
+        quote["line_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|line| line["description"] == description)
+            .unwrap()
+    };
+
+    // The first part as an advance of the first version, released.
+    let (status, advance) = json_request(
+        &app,
+        "POST",
+        &format!(
+            "/api/v1/quotes/{}/invoices",
+            first_quote["id"].as_str().unwrap()
+        ),
+        &billing_bearer,
+        Some(json!({
+            "invoice_type": "advance",
+            "advance_basis": "positions",
+            "line_items": [{ "line_index": line_of(&first_quote, "First part"), "quantity": "1" }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{advance}");
+    release_invoice(&app, &billing_bearer, advance["id"].as_str().unwrap()).await;
+
+    // A third service makes a new version that replaces the first.
+    seed_order_leistung(&pool, order_id, "Third part", 100.0, "approved").await;
+    let second_quote = create_quote(&app, &billing_bearer, order_id).await;
+    assert_eq!(
+        second_quote["superseded_quotes"][0]["id"], first_quote["id"],
+        "{second_quote}"
+    );
+    let invoices_path = format!(
+        "/api/v1/quotes/{}/invoices",
+        second_quote["id"].as_str().unwrap()
+    );
+    let advance_of = |parts: &[&str]| {
+        json!({
+            "invoice_type": "advance",
+            "advance_basis": "positions",
+            "line_items": parts
+                .iter()
+                .map(|part| json!({ "line_index": line_of(&second_quote, part), "quantity": "1" }))
+                .collect::<Vec<_>>(),
+        })
+    };
+
+    // Every line of the new version beside the first advance is more than the
+    // order holds: the release is refused and nothing is released.
+    let (status, whole) = json_request(
+        &app,
+        "POST",
+        &invoices_path,
+        &billing_bearer,
+        Some(advance_of(&["First part", "Second part", "Third part"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{whole}");
+    let whole_path = format!("/api/v1/invoices/{}/status", whole["id"].as_str().unwrap());
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &whole_path,
+        &billing_bearer,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "advance_over_billed_quote", "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &whole_path,
+        &billing_bearer,
+        Some(json!({ "status": "cancelled", "reason": "Neue Version" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // What the first advance does not ask for goes through.
+    let (status, rest) = json_request(
+        &app,
+        "POST",
+        &invoices_path,
+        &billing_bearer,
+        Some(advance_of(&["Second part", "Third part"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rest}");
+    release_invoice(&app, &billing_bearer, rest["id"].as_str().unwrap()).await;
+}
+
 /// QA 2026-11-01, Y2 B2, B3, B4, B5: an approved overage that nothing can bill
 /// held the order for good; a decline changed nothing and said 200; a closed
 /// order took new consumption.
