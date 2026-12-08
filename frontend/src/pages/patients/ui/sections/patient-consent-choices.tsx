@@ -15,8 +15,16 @@ import { useLang } from "@/lib/i18n";
 import { formatPortalTimestamp } from "@/lib/portal-datetime";
 import { cn } from "@/lib/utils";
 import { useOutdatedDocumentRenewal } from "@/pages/documents/ui/outdated-document-renewal";
-import { CONSENT_FORM_CHANNELS, type ConsentFormChoices, type StaffConsentChannel, type StaffConsentRecord } from "@/pages/patient-lead/lead-request-api";
+import {
+  CONSENT_FORM_CHANNELS,
+  CONSENT_FORM_CORE,
+  hasCoreConsents,
+  type ConsentFormChoices,
+  type StaffConsentChannel,
+  type StaffConsentRecord,
+} from "@/pages/patient-lead/lead-request-api";
 import { consentFormText } from "@/pages/patient-lead/lead-request-consent-form-text";
+import { RequiredMark } from "@/pages/patient-lead/lead-request-parts";
 import { cabinetStaffText } from "@/pages/patient-lead/lead-request-staff-mode";
 import { TrustedPersonsEditor, TrustedPersonsList } from "@/pages/patient-lead/lead-trusted-persons-editor";
 import {
@@ -33,6 +41,7 @@ import {
 import {
   changeToSend,
   consentDraftOf,
+  coreConsentsMissing,
   documentsToRenew,
   draftChanged,
   listedPersons,
@@ -44,7 +53,7 @@ import { ConsentCard, ConsentRecordFields, focusConsentRecordHow } from "./patie
 type Lang = "ru" | "de" | "uk" | "en";
 
 const TEXT: Record<Lang, {
-  title: string; change: string; channels: string; persons: string; none: string; waiting: string;
+  title: string; change: string; core: string; channels: string; persons: string; none: string; waiting: string;
   history: string; signed: string; save: string; consent: string; newVersion: string;
   sources: Record<string, string>; staff: string; nothingChanged: string; failed: string;
   loadFailed: string; retry: string;
@@ -52,52 +61,52 @@ const TEXT: Record<Lang, {
   openDocuments: string; renewed: string;
 }> = {
   ru: {
-    title: "Согласия и доверенные лица", change: "Изменить согласия", channels: "Каналы связи", persons: "Доверенные лица",
+    title: "Согласия и доверенные лица", change: "Изменить согласия", core: "Обязательные согласия", channels: "Каналы связи", persons: "Доверенные лица",
     none: "Никого", waiting: "ожидает подписи", history: "История", signed: "подписано", save: "Сохранить",
     consent: "Я подтверждаю согласие", newVersion: "Создать новую версию",
     sources: { lead_portal: "Заявка", staff_recorded: "Заявка, сотрудник", staff_correction: "Исправление", patient_staff: "Сотрудник", patient_portal: "Портал" },
     staff: "GMED", nothingChanged: "Нет изменений", failed: "Не удалось сохранить.",
     loadFailed: "Не удалось загрузить согласия.", retry: "Повторить",
-    coreRequired: "Согласия на обработку данных GMED здесь не отзываются: запрос «Отзыв согласия».",
+    coreRequired: "Отметьте три обязательных согласия.",
     consentRequired: "Подтвердите согласие на передачу данных названным лицам.",
     byGuardian: "Для несовершеннолетнего выбирает родитель или опекун.",
     outdated: "Текст согласия изменился. Обновите страницу.", howLabel: "Как клиент сообщил", saved: "Сохранено",
     openDocuments: "Открыть в документах", renewed: "Новая версия согласия — в разделе «Документы»",
   },
   de: {
-    title: "Einwilligungen und Vertrauenspersonen", change: "Einwilligungen ändern", channels: "Kommunikationswege", persons: "Vertrauenspersonen",
+    title: "Einwilligungen und Vertrauenspersonen", change: "Einwilligungen ändern", core: "Erforderliche Einwilligungen", channels: "Kommunikationswege", persons: "Vertrauenspersonen",
     none: "Niemand", waiting: "wartet auf Unterschrift", history: "Verlauf", signed: "unterschrieben", save: "Speichern",
     consent: "Ich bestätige die Einwilligung", newVersion: "Neue Version erstellen",
     sources: { lead_portal: "Anfrage", staff_recorded: "Anfrage, Mitarbeiter", staff_correction: "Korrektur", patient_staff: "Mitarbeiter", patient_portal: "Portal" },
     staff: "GMED", nothingChanged: "Keine Änderungen", failed: "Speichern fehlgeschlagen.",
     loadFailed: "Einwilligungen konnten nicht geladen werden.", retry: "Erneut versuchen",
-    coreRequired: "Die Einwilligungen in die Verarbeitung durch GMED werden hier nicht widerrufen: Antrag «Widerruf der Einwilligung».",
+    coreRequired: "Kreuzen Sie die drei erforderlichen Einwilligungen an.",
     consentRequired: "Bestätigen Sie die Einwilligung zur Weitergabe an die genannten Personen.",
     byGuardian: "Für Minderjährige wählt ein Elternteil oder der Vormund.",
     outdated: "Der Einwilligungstext hat sich geändert. Laden Sie die Seite neu.", howLabel: "Wie der Kunde es mitgeteilt hat", saved: "Gespeichert",
     openDocuments: "In Dokumenten öffnen", renewed: "Neue Version der Einwilligung – unter «Dokumente»",
   },
   uk: {
-    title: "Згоди та довірені особи", change: "Змінити згоди", channels: "Канали зв’язку", persons: "Довірені особи",
+    title: "Згоди та довірені особи", change: "Змінити згоди", core: "Обов’язкові згоди", channels: "Канали зв’язку", persons: "Довірені особи",
     none: "Нікого", waiting: "очікує підпису", history: "Історія", signed: "підписано", save: "Зберегти",
     consent: "Я підтверджую згоду", newVersion: "Створити нову версію",
     sources: { lead_portal: "Заявка", staff_recorded: "Заявка, співробітник", staff_correction: "Виправлення", patient_staff: "Співробітник", patient_portal: "Портал" },
     staff: "GMED", nothingChanged: "Немає змін", failed: "Не вдалося зберегти.",
     loadFailed: "Не вдалося завантажити згоди.", retry: "Повторити",
-    coreRequired: "Згоди на обробку даних GMED тут не відкликаються: запит «Відкликання згоди».",
+    coreRequired: "Позначте три обов’язкові згоди.",
     consentRequired: "Підтвердьте згоду на передачу даних названим особам.",
     byGuardian: "За неповнолітнього обирає батько, мати або опікун.",
     outdated: "Текст згоди змінився. Оновіть сторінку.", howLabel: "Як клієнт повідомив", saved: "Збережено",
     openDocuments: "Відкрити в документах", renewed: "Нова версія згоди — у розділі «Документи»",
   },
   en: {
-    title: "Consents and trusted persons", change: "Change consents", channels: "Communication channels", persons: "Trusted persons",
+    title: "Consents and trusted persons", change: "Change consents", core: "Required consents", channels: "Communication channels", persons: "Trusted persons",
     none: "Nobody", waiting: "awaiting signature", history: "History", signed: "signed", save: "Save",
     consent: "I confirm the consent", newVersion: "Create new version",
     sources: { lead_portal: "Request", staff_recorded: "Request, staff", staff_correction: "Correction", patient_staff: "Staff", patient_portal: "Portal" },
     staff: "GMED", nothingChanged: "No changes", failed: "Could not save.",
     loadFailed: "Could not load consents.", retry: "Retry",
-    coreRequired: "The consents to processing by GMED are not withdrawn here: use the request «Withdraw consent».",
+    coreRequired: "Tick the three required consents.",
     consentRequired: "Confirm the consent to share data with the named persons.",
     byGuardian: "For a minor, a parent or the guardian chooses.",
     outdated: "The consent text has changed. Reload the page.", howLabel: "How the client told us", saved: "Saved",
@@ -118,6 +127,45 @@ function errorCode(error: unknown): { code?: string; field?: unknown; index?: un
 /** The channels a person may still choose: Threema only while it is ticked (no longer offered). */
 function shownChannels(state: PatientConsentState): (keyof ConsentFormChoices)[] {
   return CONSENT_FORM_CHANNELS.filter((key) => key !== "channel_threema" || state.requested?.choices.channel_threema);
+}
+
+/**
+ * The three consents the service runs on, offered while the newest choice lacks one of them
+ * (`coreConsentsMissing`, QA T6-02). Each is required; none is offered for unticking later.
+ */
+export function CoreConsentFields({
+  choices,
+  options,
+  disabled = false,
+  showErrors,
+  testIdPrefix,
+  onToggle,
+}: {
+  choices: ConsentFormChoices;
+  options: Record<keyof ConsentFormChoices, string>;
+  disabled?: boolean;
+  showErrors: boolean;
+  testIdPrefix: string;
+  onToggle: (key: keyof ConsentFormChoices) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      {CONSENT_FORM_CORE.map((key) => {
+        const missing = showErrors && !choices[key];
+        return (
+          <label key={key} className={cn(
+            "flex min-h-11 min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0 pointer-coarse:min-h-11 pointer-coarse:py-1.5",
+            missing && "text-destructive",
+          )}>
+            <input type="checkbox" className={cn(checkboxClass, "mt-0.5 shrink-0")} checked={choices[key]} disabled={disabled}
+              aria-required="true" aria-invalid={missing || undefined}
+              onChange={() => onToggle(key)} data-testid={`${testIdPrefix}-${key}`} />
+            <span>{options[key]}<RequiredMark /></span>
+          </label>
+        );
+      })}
+    </div>
+  );
 }
 
 /**
@@ -163,6 +211,7 @@ export function PatientConsentChoicesDialog({
     }
   }, [open, state]);
   const changed = draftChanged(draft, state);
+  const coreMissing = coreConsentsMissing(state);
   const sent = changeToSend(draft, state, lang);
   const withdrawal = onlyWithdraws(sent.choices, sent.recipients, state);
   const needsConsent = sent.recipients.length > 0 && !withdrawal;
@@ -171,6 +220,10 @@ export function PatientConsentChoicesDialog({
     setShowErrors(true);
     // Staff: «Как клиент сообщил» is required; it is marked with the other missing answers.
     if (staff && !how) setHowMissing(true);
+    if (coreMissing && !hasCoreConsents(draft.choices)) {
+      setError(text.coreRequired);
+      return;
+    }
     if (trustedPersonsProblem(draft.persons)) return;
     if (needsConsent && !draft.consentGiven) {
       setError(text.consentRequired);
@@ -228,6 +281,12 @@ export function PatientConsentChoicesDialog({
           </div>
         )}
       >
+        {coreMissing ? (
+          <ConsentCard icon={ShieldCheck} title={text.core} fieldset testId="patient-consent-core">
+            <CoreConsentFields choices={draft.choices} options={formText.options} disabled={busy} showErrors={showErrors}
+              testIdPrefix="patient-consent" onToggle={toggle} />
+          </ConsentCard>
+        ) : null}
         <ConsentCard icon={MessageSquare} title={text.channels} fieldset testId="patient-consent-channels">
           <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 sm:gap-y-2">
             {shownChannels(state).map((key) => (

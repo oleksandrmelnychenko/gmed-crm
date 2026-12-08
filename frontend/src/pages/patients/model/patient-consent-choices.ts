@@ -1,6 +1,8 @@
 import { normalizeScopeCodes } from "@/lib/consent-recipient-scope";
 import {
   CONSENT_FORM_CHANNELS,
+  CONSENT_FORM_CORE,
+  hasCoreConsents,
   NO_CONSENT_FORM_CHOICES,
   type ConsentFormChoices,
   type ConsentRecipient,
@@ -22,6 +24,16 @@ export function consentDraftOf(state: PatientConsentState): PatientConsentDraft 
     persons: recipientDrafts(state.requested?.recipients ?? []),
     consentGiven: false,
   };
+}
+
+/**
+ * Whether the newest choice lacks one of the three consents the service runs on (no consent form
+ * yet, an older record): the editors then offer them, since the server saves a choice only with
+ * all three (`consent_core_required`, QA T6-02). Once given they are withdrawn only by the privacy
+ * request, so they are never offered for unticking.
+ */
+export function coreConsentsMissing(state: PatientConsentState): boolean {
+  return !hasCoreConsents(state.requested?.choices ?? NO_CONSENT_FORM_CHOICES);
 }
 
 /** Who a trusted person is, as the server compares them: the name (case, spaces) and the date of birth. */
@@ -78,7 +90,9 @@ export function draftChanged(draft: PatientConsentDraft, state: PatientConsentSt
   const before = state.requested;
   const sent = recipientsToSend(draft.persons) as ConsentRecipient[];
   const beforeChoices = before?.choices ?? NO_CONSENT_FORM_CHOICES;
-  if (CONSENT_FORM_CHANNELS.some((key) => draft.choices[key] !== beforeChoices[key])) return true;
+  if ([...CONSENT_FORM_CORE, ...CONSENT_FORM_CHANNELS].some((key) => draft.choices[key] !== beforeChoices[key])) {
+    return true;
+  }
   if (!before) return true;
   const earlier = before.recipients;
   if (sent.length !== earlier.length) return true;

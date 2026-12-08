@@ -5,13 +5,13 @@ import { checkboxClass } from "@/components/record-workspace/primitives/design-t
 import { ApiRequestError } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { CONSENT_FORM_CHANNELS, type ConsentFormChoices, type StaffConsentChannel } from "@/pages/patient-lead/lead-request-api";
+import { CONSENT_FORM_CHANNELS, hasCoreConsents, type ConsentFormChoices, type StaffConsentChannel } from "@/pages/patient-lead/lead-request-api";
 import { consentFormText } from "@/pages/patient-lead/lead-request-consent-form-text";
 import { TrustedPersonsEditor } from "@/pages/patient-lead/lead-trusted-persons-editor";
 import { trustedPersonsProblem } from "@/pages/patient-lead/lead-trusted-persons-model";
 import { fetchPatientConsentState, savePatientConsentChange, type PatientConsentState } from "../../data/patient-consent-choices-api";
-import { changeToSend, consentDraftOf, draftChanged, onlyWithdraws, type PatientConsentDraft } from "../../model/patient-consent-choices";
-import { consentText } from "./patient-consent-choices";
+import { changeToSend, consentDraftOf, coreConsentsMissing, draftChanged, onlyWithdraws, type PatientConsentDraft } from "../../model/patient-consent-choices";
+import { consentText, CoreConsentFields } from "./patient-consent-choices";
 import { ConsentCard, ConsentRecordFields, focusConsentRecordHow } from "./patient-consent-parts";
 
 /** The templates that print the consent choice (the Einverständniserklärung, the minor's forms). */
@@ -55,6 +55,7 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
   }, [patientId, lang]);
 
   const changed = Boolean(state && draft && draftChanged(draft, state));
+  const coreMissing = Boolean(state && coreConsentsMissing(state));
   const sent = state && draft ? changeToSend(draft, state, lang) : null;
   const needsConsent = Boolean(state && sent && sent.recipients.length > 0 && !onlyWithdraws(sent.choices, sent.recipients, state));
 
@@ -63,6 +64,10 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
       if (!state || !draft || !changed) return true;
       setShowErrors(true);
       if (!how) setHowMissing(true);
+      if (coreMissing && !hasCoreConsents(draft.choices)) {
+        setError(text.coreRequired);
+        return false;
+      }
       if (trustedPersonsProblem(draft.persons)) return false;
       if (needsConsent && !draft.consentGiven) {
         setError(text.consentRequired);
@@ -90,14 +95,21 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
         return false;
       }
     },
-  }), [state, draft, changed, needsConsent, how, note, patientId, lang, text]);
+  }), [state, draft, changed, coreMissing, needsConsent, how, note, patientId, lang, text]);
 
   if (!state || !draft || !state.can_edit) return null;
   const toggle = (key: keyof ConsentFormChoices) => setDraft((current) => current && ({ ...current, choices: { ...current.choices, [key]: !current.choices[key] } }));
   const channels = CONSENT_FORM_CHANNELS.filter((key) => key !== "channel_threema" || state.requested?.choices.channel_threema);
   return (
     <ConsentCard icon={ShieldCheck} title={text.title} testId="generate-consent-editor">
-      <fieldset className="min-w-0 space-y-1.5">
+      {coreMissing ? (
+        <fieldset className="min-w-0 space-y-1.5">
+          <legend className="mb-1.5 font-mono text-xs font-medium text-foreground/75">{text.core}</legend>
+          <CoreConsentFields choices={draft.choices} options={formText.options} showErrors={showErrors}
+            testIdPrefix="generate-consent" onToggle={toggle} />
+        </fieldset>
+      ) : null}
+      <fieldset className={cn("min-w-0 space-y-1.5", coreMissing && "border-t border-border/60 pt-3")}>
         <legend className="mb-1.5 font-mono text-xs font-medium text-foreground/75">{text.channels}</legend>
         <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
           {channels.map((key) => (
