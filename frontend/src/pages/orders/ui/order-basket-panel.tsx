@@ -1455,7 +1455,7 @@ export function BasketItemDialog({
         <DialogHeader>
           <DialogTitle><SectionHeading icon={outlay ? ReceiptText : ShoppingBasket}>{title}</SectionHeading></DialogTitle>
         </DialogHeader>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {outlay ? (
             <>
               <Field
