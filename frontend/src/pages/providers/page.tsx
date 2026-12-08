@@ -4769,13 +4769,16 @@ function taxonomyAttributeReadOnlyRows(detail: ProviderDetail, lang: "de" | "ru"
   ]);
 
   return Array.from(keys).flatMap((key) => {
-    const raw = detail.taxonomy_attributes?.[key];
-    const value =
-      raw === null || raw === undefined
-        ? ""
-        : typeof raw === "string"
-          ? raw
-          : String(raw);
+    const raw: unknown = detail.taxonomy_attributes?.[key];
+    // Structured attributes (the hotel's breakfast terms) have their own
+    // screens; only plain values are listed here (QA T7-08).
+    const plain = (item: unknown) =>
+      typeof item === "string" || typeof item === "number" || typeof item === "boolean"
+        ? String(item)
+        : "";
+    const value = Array.isArray(raw)
+      ? raw.map(plain).filter((item) => item.trim()).join(", ")
+      : plain(raw);
     return value.trim()
       ? [{ label: taxonomyAttributeLabel(key, lang), value }]
       : [];
