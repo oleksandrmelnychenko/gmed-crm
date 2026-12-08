@@ -803,6 +803,10 @@ function useStaffInvoicesPageContent() {
       lang === "de"
         ? "Der Zahler steht auf der ausgestellten Rechnung. Für einen anderen Zahler die Rechnung stornieren und neu ausstellen."
         : "Плательщик указан в выпущенном счёте. Чтобы сменить плательщика, отмените счёт и выпустите новый.",
+    recipientLockedAfterRelease:
+      lang === "de"
+        ? "Der Rechnungsempfänger steht auf der ausgestellten Rechnung. Für einen anderen Empfänger die Rechnung stornieren und neu ausstellen."
+        : "Получатель указан в выпущенном счёте. Чтобы сменить получателя, отмените счёт и выпустите новый.",
     payerRole: lang === "de" ? "Rechnungsempfänger" : "Получатель счёта",
     // Counterparty invoices: no patient behind the recipient (QA T5-07).
     recipientAddress: lang === "de" ? "Rechnungsanschrift" : "Адрес в счёте",
@@ -5152,7 +5156,13 @@ function useStaffInvoicesPageContent() {
                         // refuses changes after release (cancel and reissue).
                         disabled={!access.canEditPayer || isInvoiceReleased(detail)}
                         aria-label={t.common_edit}
-                        title={isInvoiceReleased(detail) ? text.payerLockedAfterRelease : undefined}
+                        title={
+                          isInvoiceReleased(detail)
+                            ? counterpartyDetail
+                              ? text.recipientLockedAfterRelease
+                              : text.payerLockedAfterRelease
+                            : undefined
+                        }
                       >
                         <Pencil className="size-3.5" />
                       </Button>
