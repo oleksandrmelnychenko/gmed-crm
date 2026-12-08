@@ -625,9 +625,9 @@ fn portal_export_documents_sql() -> String {
 /// handler until somebody decides the patient gets it. Staff notes, the
 /// consents' context (it holds the staff note), the working tasks and
 /// reminders, the AI analyses and the labels hidden from the patient
-/// (`access_policies`) are not listed; nor is the clinical record, which the
-/// portal does not show at all: it goes out through the staff handler
-/// (QA 2026-11-01).
+/// (`access_policies`) are not listed; nor is the staff clinical record: the
+/// patient's download gets the medical record as the portal shows it instead
+/// (`medical_record`, QA T6-07).
 const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
     // As the portal's privacy page shows it (no staff names or notes; built
     // so by `export_history`).
@@ -662,6 +662,13 @@ const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
             "phone_primary",
             "phone_secondary",
             "nationality",
+            "citizenships",
+            "residence_country",
+            "address_supplement",
+            "address_street",
+            "address_zip",
+            "address_city",
+            "address_country",
             "languages",
             "insurance_type",
             "insurance_provider",
@@ -1010,6 +1017,24 @@ pub(crate) async fn build_patient_export_payload(
 
     let patient = require_patient_export_section(patient, "patient")?
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "Patient not found"))?;
+    // The address and the citizenships belong to the copy as well (QA T6-07).
+    let patient_residence = require_patient_export_section(
+        sqlx::query_scalar::<_, Value>(
+            r#"SELECT jsonb_build_object(
+                   'address_supplement', address_supplement,
+                   'address_street', address_street,
+                   'address_zip', address_zip,
+                   'address_city', address_city,
+                   'address_country', address_country,
+                   'residence_country', residence_country,
+                   'citizenships', COALESCE(to_jsonb(citizenships), '[]'::jsonb))
+               FROM patients WHERE id = $1"#,
+        )
+        .bind(patient_id)
+        .fetch_one(&state.db)
+        .await,
+        "patient",
+    )?;
 
     let portal_login = audience.portal_login(actor_id);
     let portal = portal_login.is_some();
@@ -1464,7 +1489,7 @@ pub(crate) async fn build_patient_export_payload(
         "consent_choice_history",
     )?;
 
-    let export = serde_json::json!({
+    let mut export = serde_json::json!({
         "export_type": "DSGVO Art. 15 - Right of Access",
         "exported_at": chrono::Utc::now(),
         "exported_by": actor_id,
@@ -1670,6 +1695,20 @@ pub(crate) async fn build_patient_export_payload(
         "medication_ai_analysis_events": medication_ai_analysis_events,
         "consent_choice_history": consent_choice_history,
     });
+    if let (Some(fields), Value::Object(residence)) = (
+        export.get_mut("patient").and_then(Value::as_object_mut),
+        patient_residence,
+    ) {
+        fields.extend(residence);
+    }
+    // The patient's own download carries the medical record as the portal
+    // shows it (`GET /me/clinical`, owner decision 2026-11-28), never the
+    // staff copy above (QA T6-07).
+    let portal_medical_record = if portal {
+        Some(super::me_clinical::portal_clinical_view(state, patient_id).await?)
+    } else {
+        None
+    };
 
     state.audit_sender.try_send(audit::domain_event(
         "dsgvo_data_export",
@@ -1685,7 +1724,14 @@ pub(crate) async fn build_patient_export_payload(
 
     Ok(match audience {
         PatientExportAudience::StaffHandler => export,
-        PatientExportAudience::PatientPortal => narrow_export_for_patient(&export),
+        PatientExportAudience::PatientPortal => {
+            let mut narrowed = narrow_export_for_patient(&export);
+            if let (Some(fields), Some(record)) = (narrowed.as_object_mut(), portal_medical_record)
+            {
+                fields.insert("medical_record".to_string(), record);
+            }
+            narrowed
+        }
     })
 }
 

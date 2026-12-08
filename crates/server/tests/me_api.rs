@@ -383,6 +383,27 @@ async fn patient_can_export_own_data_via_me_export() {
 
     seed_patient_assignment(&pool, patient_id, patient_user_id, admin_id).await;
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    // QA T6-07: the address, the citizenships and the medical record as the
+    // portal shows it belong to the patient's own copy; the staff note of a
+    // diagnosis does not.
+    sqlx::query(
+        r#"UPDATE patients
+           SET address_street = 'Musterweg 1', address_zip = '86150',
+               address_city = 'Augsburg', address_country = 'DE',
+               citizenships = ARRAY['DE', 'UA']
+           WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_diagnoses (patient_id, label, note) VALUES ($1, 'Gonarthrose', 'STAFF-NOTE-diagnosis')",
+    )
+    .bind(patient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let patient_bearer = auth_header_for(patient_user_id, "patient");
     let (status, body) =
@@ -392,6 +413,20 @@ async fn patient_can_export_own_data_via_me_export() {
     assert_eq!(body["patient"]["id"], patient_id.to_string());
     let orders = body["orders"].as_array().expect("orders export array");
     assert!(orders.iter().any(|item| item["id"] == order_id.to_string()));
+    assert_eq!(body["patient"]["address_street"], "Musterweg 1", "{body}");
+    assert_eq!(body["patient"]["address_zip"], "86150", "{body}");
+    assert_eq!(body["patient"]["address_city"], "Augsburg", "{body}");
+    assert_eq!(
+        body["patient"]["citizenships"],
+        json!(["DE", "UA"]),
+        "{body}"
+    );
+    assert_eq!(
+        body["medical_record"]["diagnoses"][0]["label"], "Gonarthrose",
+        "{body}"
+    );
+    assert!(body.get("clinical_record").is_none(), "{body}");
+    assert!(!body.to_string().contains("STAFF-NOTE"), "{body}");
 
     let audit_count =
         wait_for_patient_audit_action(&pool, patient_id, "dsgvo_data_export", 1).await;
