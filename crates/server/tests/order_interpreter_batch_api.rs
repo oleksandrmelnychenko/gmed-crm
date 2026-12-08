@@ -961,3 +961,117 @@ async fn approval_needs_the_hours_the_reviewer_saw_and_a_reversed_report_is_file
     assert_eq!(kept_hours, rust_decimal::Decimal::new(25, 1));
     assert_eq!(kept_status, "approved");
 }
+
+/// The suggestions of one visit, by interpreter, in the order the server
+/// ranks them.
+async fn suggestion_ranks(fx: &Fixture, visit: Uuid) -> Vec<(String, bool)> {
+    let (status, body) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/appointments/{visit}/interpreter-suggestions"),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body.as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["interpreter_id"].as_str().unwrap().to_string(),
+                item["declined"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+// QA T2-05: whoever declined the visit is never the recommendation, also
+// after the visit went to someone else; taking it back clears the mark.
+#[tokio::test]
+async fn an_interpreter_who_declined_the_visit_is_ranked_last() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let declining = seed_user(&fx.pool, &format!("{}-a", fx.tag), "interpreter").await;
+    let other = seed_user(&fx.pool, &format!("{}-b", fx.tag), "interpreter").await;
+    // The declining interpreter worked with the patient before: without the
+    // decline he would lead the list.
+    let earlier = seed_visit(&fx, fx.order_id, "medical", day(-10), "09:00", "10:00").await;
+    sqlx::query(
+        "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'accepted', status = 'completed' WHERE id = $1",
+    )
+    .bind(earlier)
+    .bind(declining)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let visit = seed_visit(&fx, fx.order_id, "medical", day(15), "09:00", "10:00").await;
+    let position = |ranks: &[(String, bool)], id: Uuid| {
+        ranks
+            .iter()
+            .position(|(item, _)| *item == id.to_string())
+            .unwrap_or_else(|| panic!("{id} missing: {ranks:?}"))
+    };
+    let ranks = suggestion_ranks(&fx, visit).await;
+    assert!(
+        position(&ranks, declining) < position(&ranks, other),
+        "{ranks:?}"
+    );
+
+    // Booked and declined: last, marked.
+    sqlx::query(
+        "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'declined' WHERE id = $1",
+    )
+    .bind(visit)
+    .bind(declining)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let ranks = suggestion_ranks(&fx, visit).await;
+    assert_eq!(
+        ranks.last().unwrap(),
+        &(declining.to_string(), true),
+        "{ranks:?}"
+    );
+    assert!(!ranks[position(&ranks, other)].1);
+
+    // Given to another interpreter since: the logged decline still counts.
+    sqlx::query(
+        r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
+           VALUES ($1, 'interpreter_response', 'appointment', $2,
+                   jsonb_build_object('from', 'pending', 'to', 'declined', 'interpreter_id', $3::text))"#,
+    )
+    .bind(declining)
+    .bind(visit)
+    .bind(declining.to_string())
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'pending' WHERE id = $1",
+    )
+    .bind(visit)
+    .bind(other)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let ranks = suggestion_ranks(&fx, visit).await;
+    assert_eq!(
+        ranks.last().unwrap(),
+        &(declining.to_string(), true),
+        "{ranks:?}"
+    );
+
+    // Taking the booking back clears the mark.
+    sqlx::query(
+        "UPDATE appointments SET interpreter_id = $2, interpreter_response = 'accepted' WHERE id = $1",
+    )
+    .bind(visit)
+    .bind(declining)
+    .execute(&fx.pool)
+    .await
+    .unwrap();
+    let ranks = suggestion_ranks(&fx, visit).await;
+    assert!(!ranks[position(&ranks, declining)].1, "{ranks:?}");
+}

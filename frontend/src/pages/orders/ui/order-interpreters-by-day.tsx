@@ -198,15 +198,23 @@ export function OrderInterpretersByDay({
         if (cancelled) return;
         const primary = lists[0] ?? [];
         const busyIds = new Set<string>();
+        // Who declined any selected visit of the day comes last (QA T2-05).
+        const declinedIds = new Set<string>();
         for (const list of lists) {
           for (const item of list) {
             if (item.is_busy) busyIds.add(item.interpreter_id);
+            if (item.declined) declinedIds.add(item.interpreter_id);
           }
         }
         const merged = primary
-          .map((item) => (busyIds.has(item.interpreter_id) ? { ...item, is_busy: true } : item))
+          .map((item) => ({
+            ...item,
+            is_busy: Boolean(item.is_busy) || busyIds.has(item.interpreter_id),
+            declined: Boolean(item.declined) || declinedIds.has(item.interpreter_id),
+          }))
           .sort(
             (left, right) =>
+              Number(left.declined) - Number(right.declined) ||
               Number(left.is_busy) - Number(right.is_busy) ||
               right.score - left.score ||
               left.interpreter_name.localeCompare(right.interpreter_name),

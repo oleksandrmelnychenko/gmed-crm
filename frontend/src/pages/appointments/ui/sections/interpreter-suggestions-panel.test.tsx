@@ -80,6 +80,33 @@ describe("InterpreterSuggestionsPanel", () => {
     expect(html).not.toContain("2027-04-28");
   });
 
+  it("never recommends an interpreter who declined this appointment (QA T2-05)", () => {
+    const base = {
+      role: "interpreter",
+      preference: "neutral" as const,
+      language_status: "language listed",
+      languages: [],
+      previous_appointment_count: 0,
+      completed_appointment_count: 0,
+      approved_report_count: 0,
+      total_report_hours: "0",
+      average_feedback_score: null,
+      last_worked_at: null,
+      reasons: ["available interpreter"],
+    };
+    const html = renderToStaticMarkup(
+      <InterpreterSuggestionsPanel
+        suggestions={[
+          { ...base, interpreter_id: "no", interpreter_name: "Declining Interpreter", score: 90, declined: true },
+          { ...base, interpreter_id: "yes", interpreter_name: "Other Interpreter", score: 5 },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("Рекомендуется сейчас: Other Interpreter");
+    expect(html).toContain("Отказался от приёма");
+  });
+
   it("renders preference controls and patient interpreter history", () => {
     const html = renderToStaticMarkup(
       <InterpreterSuggestionsPanel

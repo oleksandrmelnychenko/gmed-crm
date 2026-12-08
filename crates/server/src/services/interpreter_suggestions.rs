@@ -23,6 +23,9 @@ pub struct InterpreterSuggestion {
     /// 2026-11-12, E F2): such an interpreter is never the recommendation,
     /// and assigning him would be refused with 409.
     pub is_busy: bool,
+    /// Declined this very appointment (QA T2-05): listed last, never the
+    /// recommendation. Taking the booking back again clears it.
+    pub declined: bool,
     pub score: i64,
     pub reasons: Vec<String>,
 }
@@ -42,10 +45,27 @@ pub async fn load_appointment_interpreter_suggestions_for_actor(
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH target AS (
                 SELECT a.id, a.patient_id, a.date, a.end_date, a.time_start, a.time_end,
+                       a.interpreter_id, a.interpreter_response,
                        COALESCE(p.languages, ARRAY[]::text[]) AS patient_languages
                 FROM appointments a
                 JOIN patients p ON p.id = a.patient_id
                 WHERE a.id = $1
+           ),
+           -- Interpreters whose last answer to this appointment was a decline,
+           -- also when the visit was given to someone else since.
+           declined_before AS (
+                SELECT latest.interpreter_id
+                FROM (
+                    SELECT DISTINCT ON (log.context ->> 'interpreter_id')
+                           log.context ->> 'interpreter_id' AS interpreter_id,
+                           log.context ->> 'to' AS response
+                    FROM audit_log log
+                    WHERE log.entity_type = 'appointment'
+                      AND log.entity_id = $1
+                      AND log.action = 'interpreter_response'
+                    ORDER BY log.context ->> 'interpreter_id', log.created_at DESC
+                ) latest
+                WHERE latest.response = 'declined'
            ),
            history AS (
                 SELECT a.interpreter_id,
@@ -128,7 +148,16 @@ pub async fn load_appointment_interpreter_suggestions_for_actor(
                   COALESCE(history.total_report_hours, 0) AS total_report_hours,
                   feedback.average_feedback_score,
                   history.last_worked_at,
-                  (busy.interpreter_id IS NOT NULL) AS is_busy
+                  (busy.interpreter_id IS NOT NULL) AS is_busy,
+                  -- The booked interpreter's own answer wins over the log.
+                  CASE
+                      WHEN target.interpreter_id = u.id
+                          THEN target.interpreter_response IS NOT DISTINCT FROM 'declined'
+                      ELSE EXISTS (
+                          SELECT 1 FROM declined_before
+                          WHERE declined_before.interpreter_id = u.id::text
+                      )
+                  END AS declined
            FROM target
            JOIN users u ON u.is_active = true
                        AND (
@@ -186,6 +215,7 @@ pub async fn load_appointment_interpreter_suggestions_for_actor(
             .unwrap_or_default()
             .map(|value| value.to_string());
         let is_busy = row.try_get::<bool, _>("is_busy").unwrap_or(false);
+        let declined = row.try_get::<bool, _>("declined").unwrap_or(false);
 
         let language_status = language_status(&languages, &patient_languages);
         let (score, reasons) = suggestion_score(
@@ -215,15 +245,18 @@ pub async fn load_appointment_interpreter_suggestions_for_actor(
             average_feedback_score,
             last_worked_at,
             is_busy,
+            declined,
             score,
             reasons,
         });
     }
 
-    // Free interpreters first: the top entry is the recommendation.
+    // Free interpreters first: the top entry is the recommendation. Whoever
+    // declined this appointment comes last (QA T2-05).
     suggestions.sort_by(|left, right| {
-        left.is_busy
-            .cmp(&right.is_busy)
+        left.declined
+            .cmp(&right.declined)
+            .then_with(|| left.is_busy.cmp(&right.is_busy))
             .then_with(|| right.score.cmp(&left.score))
             .then_with(|| left.interpreter_name.cmp(&right.interpreter_name))
     });

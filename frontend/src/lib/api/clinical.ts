@@ -17,6 +17,8 @@ export type InterpreterSuggestion = {
   last_worked_at: string | null;
   /** Booked on another visit at this time: never the recommendation. */
   is_busy?: boolean;
+  /** Declined this appointment: listed last, never the recommendation. */
+  declined?: boolean;
   score: number;
   reasons: string[];
 };

@@ -58,8 +58,9 @@ export function InterpreterSuggestionsPanel({
   const { t } = useLang();
   // An interpreter booked on another visit at this time is never the
   // recommendation: assigning him is refused (concierge QA 2026-11-12, E F2).
+  // Nor is one who declined this appointment (QA T2-05).
   const topSuggestion =
-    suggestions.find((suggestion) => !suggestion.is_busy) ?? null;
+    suggestions.find((suggestion) => !suggestion.is_busy && !suggestion.declined) ?? null;
   const preferredCount = history.filter(
     (item) => item.preference === "preferred",
   ).length;
@@ -136,6 +137,14 @@ export function InterpreterSuggestionsPanel({
                           className="rounded-full border-amber-300 bg-amber-50 text-amber-900"
                         >
                           {t.appointments_interpreter_busy_at_this_time}
+                        </Badge>
+                      ) : null}
+                      {suggestion.declined ? (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full border-rose-300 bg-rose-50 text-rose-900"
+                        >
+                          {t.appointments_interpreter_declined_this_visit}
                         </Badge>
                       ) : null}
                     </div>
