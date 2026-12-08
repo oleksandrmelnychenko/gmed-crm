@@ -236,6 +236,11 @@ const MESSAGES: Record<string, Pair> = {
     "Für die Auswahl eines Arztes muss ein Leistungserbringer angegeben werden.",
     "Для выбора врача необходимо указать поставщика.",
   ],
+  // An incoming invoice due before its own date (QA 2026-12-08, T5-36).
+  "due date cannot be before the invoice date": [
+    "Das Fälligkeitsdatum darf nicht vor dem Rechnungsdatum liegen.",
+    "Срок оплаты не может быть раньше даты счёта.",
+  ],
   "invoice date cannot be in the future": [
     "Das Rechnungsdatum darf nicht in der Zukunft liegen.",
     "Дата счёта не может быть в будущем.",

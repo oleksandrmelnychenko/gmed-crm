@@ -171,6 +171,9 @@ async fn update(
         Ok(value) => value,
         Err(response) => return response,
     };
+    if let Err(response) = super::ensure_due_not_before_invoice_date(invoice_date, due_date) {
+        return response;
+    }
     let mut amounts = [None, None, None];
     for (slot, (value, subject)) in amounts.iter_mut().zip([
         (body.amount_net, "Invoice net amount"),

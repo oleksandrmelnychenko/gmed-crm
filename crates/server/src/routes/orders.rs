@@ -703,6 +703,25 @@ fn parse_optional_invoice_date(
     Ok(parsed)
 }
 
+#[allow(clippy::result_large_err)]
+/// A supplier invoice due before its own date is a typing error (QA
+/// 2026-12-08, T5-36: invoice 08.12., due 01.12. was stored).
+pub(super) fn ensure_due_not_before_invoice_date(
+    invoice_date: Option<chrono::NaiveDate>,
+    due_date: Option<chrono::NaiveDate>,
+) -> Result<(), axum::response::Response> {
+    if invoice_date
+        .zip(due_date)
+        .is_some_and(|(invoice, due)| due < invoice)
+    {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Due date cannot be before the invoice date",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_optional_order_date(
     value: Option<&str>,
 ) -> Result<Option<chrono::NaiveDate>, axum::response::Response> {
@@ -10824,6 +10843,9 @@ async fn create_unassigned_external_invoice(
         Ok(value) => value,
         Err(response) => return response,
     };
+    if let Err(response) = ensure_due_not_before_invoice_date(invoice_date, due_date) {
+        return response;
+    }
     let amount_net = match money_decimal_from_f64(
         body.amount_net.unwrap_or(0.0),
         "Company invoice net amount",
@@ -11112,6 +11134,9 @@ async fn create_external_invoice(
         Ok(value) => value,
         Err(resp) => return resp,
     };
+    if let Err(response) = ensure_due_not_before_invoice_date(invoice_date, due_date) {
+        return response;
+    }
     let amount_net = match money_decimal_from_f64(
         body.amount_net.unwrap_or(0.0),
         "External invoice net amount",
@@ -11526,7 +11551,8 @@ async fn update_external_invoice(
 
     let current = match sqlx::query(
         r#"SELECT status, paid_by, amount_net, amount_vat, amount_gross,
-                  UPPER(currency) AS currency, order_leistung_id, provider_id, updated_at
+                  UPPER(currency) AS currency, order_leistung_id, provider_id, updated_at,
+                  invoice_date, due_date
            FROM external_invoices
            WHERE id = $1 AND order_id = $2"#,
     )
@@ -11660,6 +11686,21 @@ async fn update_external_invoice(
             .try_get::<rust_decimal::Decimal, _>("amount_net")
             .unwrap_or(rust_decimal::Decimal::ZERO)
     });
+    // A changed date keeps the due date on or after the invoice date (QA
+    // 2026-12-08, T5-36); an untouched stored pair is not re-judged.
+    if invoice_date.is_some() || due_date.is_some() {
+        let stored = |column: &str| {
+            current
+                .try_get::<Option<chrono::NaiveDate>, _>(column)
+                .unwrap_or_default()
+        };
+        if let Err(response) = ensure_due_not_before_invoice_date(
+            invoice_date.or_else(|| stored("invoice_date")),
+            due_date.or_else(|| stored("due_date")),
+        ) {
+            return response;
+        }
+    }
     let effective_amount_vat = amount_vat.unwrap_or_else(|| {
         current
             .try_get::<rust_decimal::Decimal, _>("amount_vat")

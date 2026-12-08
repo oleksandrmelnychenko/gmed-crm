@@ -10,6 +10,11 @@ type Pair = [de: string, ru: string];
 
 const EXACT: Record<string, Pair> = {
   // A supplier invoice saved from «Проверка входящего инвойса» (QA 2026-12-08, T5-05).
+  // An incoming invoice due before its own date (QA 2026-12-08, T5-36).
+  "due date cannot be before the invoice date": [
+    "Das Fälligkeitsdatum darf nicht vor dem Rechnungsdatum liegen.",
+    "Срок оплаты не может быть раньше даты инвойса.",
+  ],
   "invoice date cannot be in the future": [
     "Das Rechnungsdatum darf nicht in der Zukunft liegen.",
     "Дата инвойса не может быть в будущем.",
