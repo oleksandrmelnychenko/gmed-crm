@@ -2028,6 +2028,125 @@ async fn a_basket_kostenuebernahme_is_cancelled_only_in_the_basket() {
     assert!(!has_item(&case.basket(&case.billing).await, outlay));
 }
 
+/// Nor is its supplier invoice cancelled apart from it in the order's
+/// incoming invoices (QA 2026-12-08, T3-03). Cancelled there in one click,
+/// a billed outlay kept charging the patient a pass-through cost GMED no
+/// longer booked, and an open one stayed billable with no supplier invoice.
+/// Open, the outlay is removed in the basket; on a patient invoice, draft or
+/// released, that invoice is undone first.
+#[tokio::test]
+async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (status, created) = case
+        .add(
+            &case.billing,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Sonnen-Apotheke, Rezept 5",
+                "amount_gross": "45,10",
+                "paid_on": days_ago(1),
+                "outlay_kind": "patient_invoice",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let outlay = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let supplier = Uuid::parse_str(created["external_invoice_id"].as_str().unwrap()).unwrap();
+    async fn update_supplier(case: &Case, supplier: Uuid, body: Value) -> (StatusCode, Value) {
+        call(
+            &case.ctx.app,
+            "POST",
+            &format!(
+                "/api/v1/orders/{}/external-invoices/{supplier}/update",
+                case.order_id
+            ),
+            &case.billing,
+            Some(body),
+        )
+        .await
+    }
+    async fn supplier_status(pool: &PgPool, supplier: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE id = $1")
+            .bind(supplier)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    // Open: the basket removes both together.
+    for body in [
+        json!({ "status": "cancelled" }),
+        json!({ "status": "cancelled", "clear_order_leistung": true }),
+    ] {
+        let (status, refused) = update_supplier(&case, supplier, body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}: {refused:?}");
+        assert_eq!(refused["error"], "basket_outlay_cancel_in_basket");
+    }
+    assert_eq!(supplier_status(&case.ctx.pool, supplier).await, "received");
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(
+        item(&basket, outlay)["external_invoice_id"],
+        supplier.to_string()
+    );
+    // Approved, the same: the basket removal still cancels an approved
+    // supplier invoice with its outlay (it refuses only a paid one).
+    let (status, approved) =
+        update_supplier(&case, supplier, json!({ "status": "approved" })).await;
+    assert_eq!(status, StatusCode::OK, "{approved:?}");
+    let (status, refused) =
+        update_supplier(&case, supplier, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "basket_outlay_cancel_in_basket");
+    assert_eq!(supplier_status(&case.ctx.pool, supplier).await, "approved");
+
+    // On a draft, then on the released invoice: refused with its own code.
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": outlay, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let (status, refused) =
+        update_supplier(&case, supplier, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "basket_outlay_supplier_invoice_billed");
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &case.ceo,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    let (status, refused) =
+        update_supplier(&case, supplier, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "basket_outlay_supplier_invoice_billed");
+    assert_eq!(supplier_status(&case.ctx.pool, supplier).await, "approved");
+    let line_status: String =
+        sqlx::query_scalar("SELECT status FROM order_leistungen WHERE id = $1")
+            .bind(outlay)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(line_status, "invoiced");
+}
+
 /// A new estimate version lists what the patient is billed for. Work recorded
 /// as «Erfasst, nicht berechnen» was listed too, while the order total leaves
 /// it out: that estimate could never be accepted.

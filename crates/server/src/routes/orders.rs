@@ -11683,6 +11683,25 @@ async fn update_external_invoice(
     } else {
         body.order_leistung_id.or(current_order_leistung_id)
     };
+    // The supplier invoice of a Kostenübernahme leaves its line neither while
+    // a patient invoice bills the outlay nor, for a basket outlay, outside
+    // the basket (QA 2026-12-08, T3-03).
+    if let Some(line_id) = current_order_leistung_id
+        && ((status == Some("cancelled") && current_status != "cancelled")
+            || effective_order_leistung_id != current_order_leistung_id)
+    {
+        match basket::outlay_supplier_invoice_leave_refusal(&state.db, line_id).await {
+            Ok(None) => {}
+            Ok(Some(response)) => return response,
+            Err(error) => {
+                tracing::error!(error = %error, external_invoice_id = %external_invoice_id, "check the outlay of a supplier invoice");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update external invoice",
+                );
+            }
+        }
+    }
     // An order with pass-through lines: the supplier invoice keeps naming the
     // service it pays, the link is neither removed nor skipped by a later
     // change (owner 2026-11-30); a cancellation needs none.

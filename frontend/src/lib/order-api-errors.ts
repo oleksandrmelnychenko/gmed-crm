@@ -18,6 +18,7 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   basket_item_quoted_terms: "api_orders_basket_item_quoted_terms",
   outlay_kind_required: "api_orders_basket_outlay_kind_required",
   basket_outlay_supplier_invoice_settled: "api_orders_basket_outlay_supplier_invoice_settled",
+  basket_outlay_supplier_invoice_billed: "api_orders_basket_outlay_supplier_invoice_billed",
   service_date_after_period: "api_orders_service_date_after_period",
   // A cancelled or completed order takes no new or reopened checklist work (workflow_checklists.rs, QA F05).
   order_checklist_closed: "api_orders_checklist_closed",

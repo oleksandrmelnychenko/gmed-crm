@@ -15,6 +15,13 @@ import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { selectClass as shellSelectClassName, tokens } from "@/components/ui-shell";
@@ -315,6 +322,7 @@ export function OrderSupplierInvoicesPanel({
 }: OrderSupplierInvoicesPanelProps) {
   const de = lang === "de";
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [cancelTarget, setCancelTarget] = useState<ExternalInvoice | null>(null);
   const serviceRequired = supplierInvoiceServiceRequired(leistungen);
 
   const toggleExpanded = (invoiceId: string) => {
@@ -451,7 +459,13 @@ export function OrderSupplierInvoicesPanel({
               ? externalInvoiceStatusTransitions(invoice.status, canDecidePayment)
               : [];
             const positiveTransitions = transitions.filter((status) => status !== "cancelled");
-            const canCancel = transitions.includes("cancelled");
+            // A basket Kostenübernahme and its supplier invoice leave together, in the basket.
+            const basketOutlay = Boolean(
+              linkedService?.basket_item &&
+                linkedService.is_cost_passthrough &&
+                linkedService.status !== "cancelled",
+            );
+            const canCancel = transitions.includes("cancelled") && !basketOutlay;
             const showAllocationButton =
               canManage &&
               ((numberFromUnknown(invoice.patient_receivable_gross) ?? 0) > 0 ||
@@ -522,7 +536,7 @@ export function OrderSupplierInvoicesPanel({
                 value={invoice.order_leistung_id ?? ""}
                 onChange={(event) => onServiceChange(invoice.id, event.target.value)}
                 className={cn(shellSelectClassName, className)}
-                disabled={invoiceUpdating}
+                disabled={invoiceUpdating || basketOutlay}
                 aria-label={de ? "Zugeordnete Leistung" : "Связанная услуга"}
               >
                 {serviceRequired ? (
@@ -767,8 +781,9 @@ export function OrderSupplierInvoicesPanel({
                         variant="ghost"
                         size="sm"
                         className="ml-auto min-h-8 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
-                        onClick={() => onUpdateStatus(invoice.id, "cancelled")}
+                        onClick={() => setCancelTarget(invoice)}
                         disabled={invoiceUpdating}
+                        data-testid="external-invoice-cancel"
                       >
                         <Ban className="size-3.5 shrink-0" />
                         {labels.cancel}
@@ -884,6 +899,57 @@ export function OrderSupplierInvoicesPanel({
           })}
         </div>
       )}
+
+      <Dialog
+        open={cancelTarget !== null}
+        onOpenChange={(open) => (!open ? setCancelTarget(null) : undefined)}
+      >
+        <DialogContent className="sm:max-w-md" data-testid="external-invoice-cancel-dialog">
+          <DialogHeader>
+            <DialogTitle>
+              <SectionHeading icon={Ban}>
+                {de ? "Lieferantenrechnung stornieren?" : "Отменить счёт поставщика?"}
+              </SectionHeading>
+            </DialogTitle>
+          </DialogHeader>
+          {cancelTarget ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
+              <div className="min-w-0 space-y-0.5">
+                <div className="break-words font-mono font-medium text-foreground">
+                  {cancelTarget.external_invoice_number}
+                </div>
+                {cancelTarget.provider_name ? (
+                  <div className="break-words text-muted-foreground">
+                    {cancelTarget.provider_name}
+                  </div>
+                ) : null}
+              </div>
+              <div className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                {formatMoney(cancelTarget.amount_gross, cancelTarget.currency)}
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCancelTarget(null)}>
+              {de ? "Zurück" : "Назад"}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="external-invoice-cancel-confirm"
+              onClick={() => {
+                if (!cancelTarget) return;
+                const invoiceId = cancelTarget.id;
+                setCancelTarget(null);
+                onUpdateStatus(invoiceId, "cancelled");
+              }}
+            >
+              <Ban className="size-4" />
+              {labels.cancel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

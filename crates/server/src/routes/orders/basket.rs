@@ -1628,6 +1628,66 @@ fn ensure_open(line: &CurrentLine) -> Result<(), axum::response::Response> {
     Ok(())
 }
 
+/// Error code: a patient invoice bills the outlay of this supplier invoice.
+const OUTLAY_SUPPLIER_INVOICE_BILLED: &str = "basket_outlay_supplier_invoice_billed";
+/// Error code: a basket outlay and its supplier invoice go together, in the
+/// basket (also refused for its order service, `cancel_leistung`).
+const OUTLAY_CANCEL_IN_BASKET: &str = "basket_outlay_cancel_in_basket";
+
+/// Why the supplier invoice of a Kostenübernahme may not leave its line
+/// (cancelled, or moved to another service) in the order's incoming
+/// invoices; `None` when it may. QA 2026-12-08, T3-03: cancelled there in one
+/// click, the patient kept paying a billed pass-through cost GMED no longer
+/// booked, and an open basket outlay stayed billable with no supplier
+/// invoice (an amount edit filed none either). While an active invoice bills
+/// the outlay (a draft too), the invoice is undone first; an open basket
+/// outlay is removed in the basket, which cancels both together.
+pub(super) async fn outlay_supplier_invoice_leave_refusal(
+    db: &sqlx::PgPool,
+    line_id: Uuid,
+) -> Result<Option<axum::response::Response>, sqlx::Error> {
+    let sql = format!(
+        r#"SELECT line.is_cost_passthrough, line.status,
+                  line.basket_added_at IS NOT NULL AS basket_item,
+                  {billed} AS billed
+           FROM order_leistungen line
+           WHERE line.id = $1"#,
+        billed = LINE_BILLED_SQL,
+    );
+    let Some(row) = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
+        .bind(line_id)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let status = row.try_get::<String, _>("status").unwrap_or_default();
+    if !row
+        .try_get::<bool, _>("is_cost_passthrough")
+        .unwrap_or(false)
+        || status == "cancelled"
+    {
+        return Ok(None);
+    }
+    if row.try_get::<bool, _>("billed").unwrap_or(false) {
+        return Ok(Some(coded_err(
+            StatusCode::CONFLICT,
+            OUTLAY_SUPPLIER_INVOICE_BILLED,
+            "A patient invoice bills the outlay of this supplier invoice: remove it from the draft or credit the invoice first",
+        )));
+    }
+    if row.try_get::<bool, _>("basket_item").unwrap_or(false)
+        && matches!(status.as_str(), "delivered" | "approved")
+    {
+        return Ok(Some(coded_err(
+            StatusCode::CONFLICT,
+            OUTLAY_CANCEL_IN_BASKET,
+            "A Kostenübernahme is removed in the order basket, together with its supplier invoice",
+        )));
+    }
+    Ok(None)
+}
+
 /// `PATCH /orders/{id}/basket/{lid}`: the day or period, quantity, price or
 /// amount of a basket item; the invoice note, the discount and «not billed to
 /// the patient» of any item no invoice bills yet.

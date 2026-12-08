@@ -258,4 +258,65 @@ describe("OrderSupplierInvoicesPanel rendering", () => {
     expect(html).not.toContain("Просрочено:");
     expect(html).not.toContain("Не распределено");
   });
+
+  it("offers no cancel for the supplier invoice of a basket Kostenübernahme", () => {
+    const basketOutlay = {
+      ...leistungen[0],
+      id: "line-basket",
+      status: "delivered",
+      basket_item: true,
+    } as Leistung;
+    const linked: ExternalInvoice = {
+      ...invoices[1],
+      id: "inv-basket",
+      order_leistung_id: "line-basket",
+      external_invoice_number: "KU-basket",
+    };
+    const html = renderToStaticMarkup(
+      <OrderSupplierInvoicesPanel
+        orderId="order-1"
+        currency="EUR"
+        invoices={[invoices[1], linked]}
+        leistungen={[basketOutlay]}
+        metrics={{ total: 2, overdue: 0, paid: 0, gross: 360, receivable: 0, allocated: 0, liability: 360 }}
+        lang="ru"
+        canManage
+        canDecidePayment
+        detailRequiresPatient={false}
+        updatingId={null}
+        labels={{
+          sectionTitle: "Внешние счета",
+          createTitle: "Зарегистрировать внешний счёт",
+          emptyTitle: "Нет счетов",
+          emptyDescription: "",
+          openLinkedDocument: "Документ",
+          providerFallback: "Партнёр",
+          net: "Нетто",
+          vat: "НДС",
+          invoiceDate: "Дата счёта",
+          dueDate: "Срок оплаты",
+          received: "Получен",
+          paid: "Оплачен",
+          markApproved: "Подтвердить счёт",
+          cancel: "Отменить",
+        }}
+        externalInvoiceStatusLabel={() => "На проверке"}
+        normalizeLeistungDescription={(d) => d}
+        formatMoney={(v) => `${Number(v ?? 0).toFixed(2)} €`}
+        formatDateLabel={(v) => v || ""}
+        formatDateTimeLabel={(v) => v || ""}
+        formatDateOnlyLabel={(v) => (v ? v.slice(0, 10) : "")}
+        onCreateClick={noop}
+        onOpenDocument={noop}
+        onServiceChange={noop}
+        onOpenAllocation={noop}
+        onMarkDelivered={noop}
+        onUpdateStatus={noop}
+        onPayViaCompanyBalance={noop}
+      />,
+    );
+
+    // Only the unlinked invoice keeps its cancel button.
+    expect(html.match(/data-testid="external-invoice-cancel"/g)).toHaveLength(1);
+  });
 });
