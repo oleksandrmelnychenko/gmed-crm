@@ -350,3 +350,28 @@ export function LeadWizardStepNav({
     </nav>
   );
 }
+
+/**
+ * What scrolls the step: the step panel, or on a phone or a short screen the
+ * whole dialog with only the footer sticking (lead-wizard-layout.css, QA T8-20).
+ */
+export function leadWizardStepScroller(panel: HTMLElement): { scroller: HTMLElement; bottomInset: number } {
+  const dialog = panel.closest<HTMLElement>(".lead-wizard-dialog");
+  if (dialog && window.getComputedStyle(dialog).overflowY === "auto") {
+    const footer = dialog.querySelector<HTMLElement>(":scope > .lead-wizard-footer");
+    return { scroller: dialog, bottomInset: footer?.offsetHeight ?? 0 };
+  }
+  return { scroller: panel, bottomInset: 0 };
+}
+
+/** Centres a target of the step in what is visible of it, without scrolling anything outside the wizard. */
+export function scrollLeadWizardStepTo(panel: HTMLElement, target: HTMLElement) {
+  const { scroller, bottomInset } = leadWizardStepScroller(panel);
+  const scrollerRect = scroller.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const visibleHeight = scroller.clientHeight - bottomInset;
+  scroller.scrollTo({
+    top: scroller.scrollTop + targetRect.top - scrollerRect.top
+      - Math.max(0, (visibleHeight - targetRect.height) / 2),
+  });
+}

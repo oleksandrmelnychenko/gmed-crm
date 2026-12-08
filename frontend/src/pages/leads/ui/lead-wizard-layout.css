@@ -188,3 +188,27 @@
     min-height: 44px;
   }
 }
+
+/* A phone or a short screen (landscape, open keyboard): header, action bar and step strip
+   scroll away with the step; only the footer with «Далее» stays (QA 2026-12-08, T8-20). */
+@media (max-width: 639px), (max-height: 500px) {
+  .lead-wizard-dialog {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 6rem;
+  }
+
+  .lead-wizard-dialog > #lead-wizard-step-panel {
+    flex: 1 0 auto;
+    overflow-x: clip;
+    overflow-y: visible;
+    scrollbar-gutter: auto;
+  }
+
+  .lead-wizard-dialog > .lead-wizard-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+  }
+}

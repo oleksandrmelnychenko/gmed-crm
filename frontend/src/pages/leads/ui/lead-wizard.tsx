@@ -172,6 +172,8 @@ import {
   LeadWizardHeader,
   LeadWizardNextActionBar,
   LeadWizardStepNav,
+  leadWizardStepScroller,
+  scrollLeadWizardStepTo,
   type WizardHeaderBadge,
 } from "./wizard/lead-wizard-shell";
 import { WizardCollapsibleCard } from "./wizard/wizard-collapsible-card";
@@ -5530,7 +5532,8 @@ export function LeadWizard({
   }, [lang, open, step]);
 
   useEffect(() => {
-    stepPanelRef.current?.scrollTo({ top: 0 });
+    const panel = stepPanelRef.current;
+    if (panel) leadWizardStepScroller(panel).scroller.scrollTo({ top: 0 });
   }, [open, step]);
 
   const order = orders[0] ?? null;
@@ -8879,13 +8882,8 @@ ${serviceCommentLines.join("\n")}`
       const panel = stepPanelRef.current;
       if (field && panel?.contains(field)) {
         // scrollIntoView also scrolls the overflow-hidden modal, which can move
-        // its header and entire body out of view. Only the step panel scrolls.
-        const panelRect = panel.getBoundingClientRect();
-        const fieldRect = field.getBoundingClientRect();
-        panel.scrollTo({
-          top: panel.scrollTop + fieldRect.top - panelRect.top
-            - Math.max(0, (panel.clientHeight - fieldRect.height) / 2),
-        });
+        // its header and entire body out of view. Only the step scroller moves.
+        scrollLeadWizardStepTo(panel, field);
         field.focus({ preventScroll: true });
         window.requestAnimationFrame(() => keepFocus(field, 0));
       } else if (++attempts < 30) {
@@ -8928,13 +8926,7 @@ ${serviceCommentLines.join("\n")}`
       const field = authority
         ? form.querySelector<HTMLElement>("button, label[for]")
         : form.querySelector<HTMLElement>("select, input");
-      const target = field ?? form;
-      const panelRect = panel.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      panel.scrollTo({
-        top: panel.scrollTop + targetRect.top - panelRect.top
-          - Math.max(0, (panel.clientHeight - targetRect.height) / 2),
-      });
+      scrollLeadWizardStepTo(panel, field ?? form);
       field?.focus({ preventScroll: true });
     }));
   }
@@ -9692,7 +9684,7 @@ ${serviceCommentLines.join("\n")}`
         overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
         showOverlay={!documentPreview}
         showCloseButton={!saveInProgress}
-        className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-clip rounded-lg p-0 [&_dt]:font-mono [&_[data-wizard-field-label]]:font-mono sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),68rem)] sm:w-[91vw] sm:max-w-[91vw] sm:pb-0"
+        className="lead-wizard-dialog flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-clip rounded-lg p-0 [&_dt]:font-mono [&_[data-wizard-field-label]]:font-mono sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),68rem)] sm:w-[91vw] sm:max-w-[91vw] sm:pb-0"
       >
         <DialogTitle className="sr-only">{tx("Оформление обращения", "Lead-Aufnahme")}</DialogTitle>
         <LeadWizardHeader
@@ -13422,7 +13414,7 @@ ${serviceCommentLines.join("\n")}`
           </fieldset>
         </main>
         {draft ? (
-          <footer className="shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
+          <footer className="lead-wizard-footer shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
             {error || autosaveStatus === "error" ? (
               <div role="alert" className="mb-3 flex max-h-28 items-start gap-2 overflow-y-auto rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -13524,9 +13516,14 @@ ${serviceCommentLines.join("\n")}`
                   </Button>
                 ) : null}
                 {nextStep ? (
-                  <Button type="button" variant="default" className="h-9" disabled={loading || isBusy} onClick={() => navigateToStep(nextStep.id)}>
+                  <Button type="button" variant="default" className="h-9" aria-label={step === "order_docs" ? tx("К подписанию и готовности", "Zu Unterschrift & Abschluss") : undefined} disabled={loading || isBusy} onClick={() => navigateToStep(nextStep.id)}>
                     {busy === "save" || busy === "intake" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-                    {step === "order_docs" ? tx("К подписанию и готовности", "Zu Unterschrift & Abschluss") : tx("Далее", "Weiter")}
+                    {step === "order_docs" ? (
+                      <>
+                        <span className="sm:hidden">{tx("К подписанию", "Zu Unterschrift")}</span>
+                        <span className="hidden sm:inline">{tx("К подписанию и готовности", "Zu Unterschrift & Abschluss")}</span>
+                      </>
+                    ) : tx("Далее", "Weiter")}
                     <ArrowRight aria-hidden="true" className="size-3.5" />
                   </Button>
                 ) : leadConverted && lead?.converted_patient_id ? (
