@@ -309,6 +309,10 @@ struct ListInvoicesQuery {
     /// the Billing home's «requested advances» counter (release QA
     /// 2026-11-13, C F2), the rule of `open_advance_requests`.
     open: Option<bool>,
+    /// With `order_id`: also the patient invoices without an order that bill
+    /// lines of that order, the invoices its economics count (the rule of
+    /// `order_invoice_shares_cte!` in orders.rs; QA 2026-12-08, T2-03).
+    order_lines: Option<bool>,
     page: Option<usize>,
     per_page: Option<usize>,
 }
@@ -9788,7 +9792,20 @@ async fn list_invoices(
                    OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
                        AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($1, '\D', '', 'g') || '%'))
              AND ($2::uuid IS NULL OR i.patient_id = $2)
-             AND ($3::uuid IS NULL OR i.order_id = $3)
+             AND ($3::uuid IS NULL OR i.order_id = $3
+                  OR ($10::bool IS TRUE
+                      AND i.order_id IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM orders lined_order
+                          WHERE lined_order.id = $3
+                            AND i.patient_id = lined_order.patient_id
+                            AND UPPER(i.currency) = UPPER(lined_order.currency))
+                      AND EXISTS (
+                          SELECT 1
+                          FROM jsonb_array_elements(
+                              CASE WHEN jsonb_typeof(i.line_items) = 'array'
+                                   THEN i.line_items ELSE '[]'::jsonb END) AS line(value)
+                          WHERE line.value ->> 'source_order_id' = $3::text)))
              AND ($4::uuid IS NULL OR i.quote_id = $4)
              AND ($5::text IS NULL
                   OR invoice_display_status(i.status, i.total_gross, i.credited_amount) = $5
@@ -9820,6 +9837,7 @@ async fn list_invoices(
     .bind(query.created_within_days.map(|days| days.clamp(1, 3660)))
     .bind(query.open)
     .bind(scope_filter)
+    .bind(query.order_lines)
     .fetch_all(&state.db)
     .await
     {

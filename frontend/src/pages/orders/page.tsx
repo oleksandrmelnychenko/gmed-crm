@@ -204,6 +204,7 @@ import {
 } from "./model/partner-cost-amounts";
 import { parseOrderStatusBlocker, resolveOrderNextStep } from "./model/order-next-step";
 import { orderNotYetBilledGross } from "./model/order-prepayment";
+import { orderInvoiceStripFigures } from "./model/order-invoice-strip";
 import { orderDraftTarget, orderLoadErrorKey, type OrderDraftTarget } from "./model/order-load-error";
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import {
@@ -6476,6 +6477,9 @@ function useOrdersPageContent() {
                       invoicesHref={detailInvoicesHref}
                       canCreateInvoice={hasCapability(user, "invoices.finance")}
                       orderStepsLocked={orderStepsLocked}
+                      economicsFigures={orderInvoiceStripFigures(
+                        orderEconomics?.order_id === orderDetail.id ? orderEconomics.actual : null,
+                      )}
                       onChanged={triggerReload}
                     />
 

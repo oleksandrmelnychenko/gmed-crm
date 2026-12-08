@@ -3325,6 +3325,41 @@ async fn decoupled_patient_billing_multi_order_late_outlay_and_orderless_invoice
     assert_eq!(lines[2]["source_order_id"], order2_id.to_string());
     assert_eq!(lines[3]["source"], "concierge_service");
 
+    // The order's patient invoices tab lists the invoice for each order it
+    // bills lines of, when asked to (QA 2026-12-08, T2-03); another order of
+    // the same patient it bills nothing of does not list it.
+    let order3_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (patient_id, order_number, status, phase, currency, created_by)
+           VALUES ($1, $2, 'active', 'execution', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(format!("AUF-C3-{}", Uuid::new_v4().simple()))
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    for (order, order_lines, expected) in [
+        (case.order_id, true, true),
+        (order2_id, true, true),
+        (order3_id, true, false),
+        (case.order_id, false, false),
+    ] {
+        let path =
+            format!("/api/v1/invoices?order_id={order}&order_lines={order_lines}&per_page=100");
+        let (status, list) = call(&case.ctx.app, "GET", &path, &case.billing, None).await;
+        assert_eq!(status, StatusCode::OK, "{list:?}");
+        let listed = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == invoice_id.to_string());
+        assert_eq!(
+            listed, expected,
+            "{order} order_lines={order_lines}: {list:?}"
+        );
+    }
+
     // Double-billing prevention: attempting to bill late_outlay again is rejected.
     let (status, conflict) = call(
         &case.ctx.app,

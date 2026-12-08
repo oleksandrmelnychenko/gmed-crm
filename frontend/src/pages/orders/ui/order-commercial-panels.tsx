@@ -69,6 +69,11 @@ import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import { splitOrderBasketItem } from "../data/order-basket-api";
 import { type EstimateOutdatedGate, openEstimateOutdatedQuestion } from "../model/estimate-outdated";
 import { orderInvoiceCreateForm } from "../model/order-invoice-create";
+import {
+  isOwnOrderInvoice,
+  orderInvoiceDrafts,
+  type OrderInvoiceStripFigures,
+} from "../model/order-invoice-strip";
 import type { OrderCommercialSubTab } from "../sections";
 import {
   OrderInvoiceDeleteDraftDialog,
@@ -749,6 +754,7 @@ export function OrderPatientInvoicesPanel({
   invoicesHref,
   canCreateInvoice,
   orderStepsLocked,
+  economicsFigures = null,
   onChanged,
 }: {
   orderId: string;
@@ -759,6 +765,8 @@ export function OrderPatientInvoicesPanel({
   invoicesHref: string;
   canCreateInvoice: boolean;
   orderStepsLocked: boolean;
+  /** The strip's money, from the order economics (QA 2026-12-08, T2-03). */
+  economicsFigures?: OrderInvoiceStripFigures | null;
   onChanged?: () => void;
 }) {
   const { user } = useAuth();
@@ -804,8 +812,10 @@ export function OrderPatientInvoicesPanel({
     let cancelled = false;
     setError(null);
     setForbidden(false);
+    // With the patient's invoices without an order that bill lines of this
+    // order, as its economics count them (QA 2026-12-08, T2-03).
     apiFetch<InvoiceListResponse | InvoiceItem[]>(
-      `/invoices?order_id=${encodeURIComponent(orderId)}&per_page=100`,
+      `/invoices?order_id=${encodeURIComponent(orderId)}&order_lines=true&per_page=100`,
       { forceFresh: reloadNonce > 0 || localReload > 0 },
     )
       .then((res) => {
@@ -1029,29 +1039,8 @@ export function OrderPatientInvoicesPanel({
     }
   }
 
-  const summary = useMemo(() => {
-    const list = invoices ?? [];
-    let draftCount = 0;
-    let draftGross = 0;
-    let issuedGross = 0;
-    let openDue = 0;
-    let paidGross = 0;
-    for (const inv of list) {
-      const gross = Number(inv.total_gross ?? 0) || 0;
-      const due = Number(inv.balance_due ?? 0) || 0;
-      const paid = Number(inv.paid_amount ?? 0) || 0;
-      const isDraft = inv.status === "draft" && !isInvoiceReleased(inv);
-      if (isDraft) {
-        draftCount += 1;
-        draftGross += gross;
-      } else if (inv.status !== "cancelled" && inv.status !== "credited") {
-        issuedGross += gross;
-        if (due > 0) openDue += due;
-        if (paid > 0) paidGross += paid;
-      }
-    }
-    return { total: list.length, draftCount, draftGross, issuedGross, openDue, paidGross };
-  }, [invoices]);
+  // The money comes from the order economics; the list gives the own drafts.
+  const drafts = useMemo(() => orderInvoiceDrafts(invoices ?? [], orderId), [invoices, orderId]);
 
   if (forbidden) return null;
 
@@ -1077,9 +1066,9 @@ export function OrderPatientInvoicesPanel({
               {invoices.length}
             </StatusChip>
           ) : null}
-          {summary.draftCount > 0 ? (
+          {drafts.count > 0 ? (
             <StatusChip tone="warning" className="py-0 text-[11px] leading-5 tabular-nums">
-              {de ? `Entwürfe: ${summary.draftCount}` : `Черновиков: ${summary.draftCount}`}
+              {de ? `Entwürfe: ${drafts.count}` : `Черновиков: ${drafts.count}`}
             </StatusChip>
           ) : null}
         </div>
@@ -1132,35 +1121,35 @@ export function OrderPatientInvoicesPanel({
         </div>
       </div>
 
-      {invoices && invoices.length > 0 ? (
+      {invoices && invoices.length > 0 && (economicsFigures || drafts.count > 0) ? (
         <div
           data-testid="order-patient-invoices-summary"
           className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border/60 bg-muted/20 px-4 py-2.5"
         >
-          {summary.issuedGross > 0 ? (
+          {economicsFigures && economicsFigures.billedGross > 0 ? (
             <SummaryFigure
               label={tx("Выставлено", "Ausgestellt")}
-              value={formatMoneyAmount(summary.issuedGross, currency)}
+              value={formatMoneyAmount(economicsFigures.billedGross, currency)}
             />
           ) : null}
-          {summary.openDue > 0 ? (
+          {economicsFigures && economicsFigures.openGross > 0 ? (
             <SummaryFigure
               label={tx("К оплате", "Offen")}
-              value={formatMoneyAmount(summary.openDue, currency)}
+              value={formatMoneyAmount(economicsFigures.openGross, currency)}
               tone="warning"
             />
           ) : null}
-          {summary.paidGross > 0 ? (
+          {economicsFigures && economicsFigures.collectedGross > 0 ? (
             <SummaryFigure
               label={tx("Оплачено", "Bezahlt")}
-              value={formatMoneyAmount(summary.paidGross, currency)}
+              value={formatMoneyAmount(economicsFigures.collectedGross, currency)}
               tone="success"
             />
           ) : null}
-          {summary.draftCount > 0 ? (
+          {drafts.count > 0 ? (
             <SummaryFigure
               label={tx("Черновики", "Entwürfe")}
-              value={`${summary.draftCount} · ${formatMoneyAmount(summary.draftGross, currency)}`}
+              value={`${drafts.count} · ${formatMoneyAmount(drafts.gross, currency)}`}
               tone="warning"
             />
           ) : null}
@@ -1209,7 +1198,10 @@ export function OrderPatientInvoicesPanel({
             const expanded = Boolean(expandedIds[invoice.id]);
             const fullInvoice = invoiceDetails[invoice.id] ?? invoice;
             const pdfBusy = pdfBusyId === invoice.id;
-            const showActionRow = isDraft || isOpenIssued;
+            // A patient invoice without an order is handled in «Счета»: here
+            // it is only shown, with its PDF and link.
+            const ownInvoice = isOwnOrderInvoice(invoice, orderId);
+            const showActionRow = ownInvoice && (isDraft || isOpenIssued);
 
             return (
               <div
@@ -1244,6 +1236,15 @@ export function OrderPatientInvoicesPanel({
                       <Badge variant="outline" className="rounded-full px-2 py-0 text-[10.5px] leading-5">
                         {invoiceTypeLabel(invoice.invoice_type, de)}
                       </Badge>
+                      {ownInvoice ? null : (
+                        <Badge
+                          variant="outline"
+                          className="rounded-full px-2 py-0 text-[10.5px] leading-5"
+                          data-testid="order-patient-invoice-without-order"
+                        >
+                          {tx("Общий счёт пациента", "Sammelrechnung des Patienten")}
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                       <span className="tabular-nums">
@@ -1492,7 +1493,7 @@ export function OrderPatientInvoicesPanel({
         onOpenInvoice={(draftId) => {
           setCreateOpen(false);
           const found = (invoices ?? []).find((item) => item.id === draftId);
-          if (found) setEditDraftTarget(found);
+          if (found && isOwnOrderInvoice(found, orderId)) setEditDraftTarget(found);
         }}
       />
 
