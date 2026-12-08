@@ -179,6 +179,13 @@ import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { PatientInvoicesPage } from "@/pages/patients/portal-invoices-page";
 import { usePatientDetailLabels } from "@/pages/patients/model/detail-model";
 import { organisationAfterTypedName } from "@/pages/orders/model/order-payer";
+import { fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
+import {
+  localizeReceiptAccountError,
+  receiptAccounts,
+  suggestedReceiptAccountId,
+} from "@/pages/company-finance/payment-account";
+import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
 import { cn } from "@/lib/utils";
 import {
   dunningLevelTone,
@@ -1194,6 +1201,10 @@ function useStaffInvoicesPageContent() {
     newPaymentDraft(undefined),
   );
   const paymentForm = paymentDraft.draft;
+  // The GMED account the receipt is booked on (QA 2026-12-08 T5-02): the
+  // suggestion follows the payment method until billing picks one.
+  const [paymentAccounts, setPaymentAccounts] = useState<CompanyFinancialAccount[]>([]);
+  const [pickedPaymentAccountId, setPickedPaymentAccountId] = useState("");
   // VAT split of a part payment on an advance set by hand (owner 2026-11-15); null = pro rata.
   const [paymentSplit, setPaymentSplit] = useState<PaymentSplitValues | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
@@ -1411,11 +1422,26 @@ function useStaffInvoicesPageContent() {
   useEffect(() => {
     // A prefill, not an edit: the open balance received today is the baseline.
     resetPaymentForm(newPaymentDraft(detail?.balance_due));
+    setPickedPaymentAccountId("");
     setPaymentSplit(null);
     setPaymentError(null);
     setReversingPaymentId("");
     setReversalNote("");
   }, [detail?.id, detail?.balance_due]);
+
+  const paymentAccountCurrency = detail?.currency;
+  useEffect(() => {
+    if (!paymentAccountCurrency || !access.canManage) {
+      setPaymentAccounts([]);
+      return;
+    }
+    let active = true;
+    // Without the list the receipt is booked on the default account.
+    void fetchCompanyFinancialAccounts(paymentAccountCurrency, true)
+      .then((payload) => { if (active) setPaymentAccounts(payload.items ?? []); })
+      .catch(() => { if (active) setPaymentAccounts([]); });
+    return () => { active = false; };
+  }, [paymentAccountCurrency, access.canManage]);
 
   async function handleOpenInvoicePdfPreview(invoice: InvoiceItem) {
     setInvoicePdfPreviewBusy(true);
@@ -2349,6 +2375,10 @@ function useStaffInvoicesPageContent() {
   );
   const paymentSplitInvalid = paymentSplitShown && paymentSplit !== null
     && paymentSplitProblem(detail?.advance_categories?.categories, parseMoneyInput(paymentForm.amountGross), paymentSplit, lang) !== null;
+  const offeredPaymentAccounts = receiptAccounts(paymentAccounts, detail?.currency);
+  const paymentAccountId = offeredPaymentAccounts.some((account) => account.id === pickedPaymentAccountId)
+    ? pickedPaymentAccountId
+    : suggestedReceiptAccountId(paymentAccounts, detail?.currency, paymentForm.paymentMethod);
 
   async function handleRecordPayment() {
     if (!detail) return;
@@ -2383,8 +2413,10 @@ function useStaffInvoicesPageContent() {
         ...(paymentSplitShown && paymentSplit
           ? { category_split: paymentSplitPayload(detail.advance_categories?.categories, paymentSplit) }
           : {}),
+        ...(paymentAccountId ? { financial_account_id: paymentAccountId } : {}),
       });
       setPaymentSplit(null);
+      setPickedPaymentAccountId("");
       // The booked payment leaves an empty form (amount, today, bank transfer,
       // no overpayment confirmation), so a second click cannot book it again
       // (QA 2026-11-11, N2). The reload prefills a remaining balance.
@@ -2392,7 +2424,10 @@ function useStaffInvoicesPageContent() {
       setOverpaymentAcceptedFor(null);
       setReloadToken((current) => current + 1);
     } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
+      setPaymentError(
+        localizeReceiptAccountError(error, lang)
+          ?? localizeInvoiceError(error, lang, t.common_error, detail.currency),
+      );
     } finally {
       paymentInFlight.current = false;
       setPaymentBusy(false);
@@ -4053,6 +4088,22 @@ function useStaffInvoicesPageContent() {
                             ))}
                           </NativeComboboxSelect>
                         </Field>
+                        {offeredPaymentAccounts.length > 1 ? (
+                          <Field label={lang === "de" ? "GMED-Konto, auf dem das Geld eingegangen ist" : "Счёт GMED, куда поступили деньги"}>
+                            <NativeComboboxSelect
+                              value={paymentAccountId}
+                              data-testid="payment-financial-account"
+                              onChange={(event) => setPickedPaymentAccountId(event.target.value)}
+                              className={selectClassName}
+                            >
+                              {offeredPaymentAccounts.map((account) => (
+                                <option key={account.id} value={account.id}>
+                                  {account.name}
+                                </option>
+                              ))}
+                            </NativeComboboxSelect>
+                          </Field>
+                        ) : null}
                         <Field label={text.paymentDate}>
                           <GuardedDateInput
                             key={`payment-date:${detail.id}`}

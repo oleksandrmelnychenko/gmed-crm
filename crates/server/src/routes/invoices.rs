@@ -478,6 +478,9 @@ struct CreateInvoicePaymentRequest {
     /// How a part payment of an advance is split over its VAT categories,
     /// set by hand (owner 2026-11-15); absent = pro rata.
     category_split: Option<Vec<PaymentCategorySplitPart>>,
+    /// The GMED account that received the money, e.g. a cash box for a cash
+    /// receipt (QA T5-02); absent = the default account of the currency.
+    financial_account_id: Option<Uuid>,
 }
 
 /// One part of a payment split: a VAT category of the advance
@@ -2004,6 +2007,7 @@ async fn insert_invoice_cash_accounting_entries(
     entry_date: NaiveDate,
     actor_id: Uuid,
     is_refund: bool,
+    receipt_account_id: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
     let is_reversal = transaction_type == "reversal";
     let signed_gross = if is_refund != is_reversal {
@@ -2029,6 +2033,14 @@ async fn insert_invoice_cash_accounting_entries(
         signed_gross,
     )
     .await?;
+    // A reversal stays on the accounts of the entries it reverses; a new
+    // receipt goes to the account billing chose (QA T5-02), else the trigger
+    // books it on the default account of the currency.
+    let receipt_account_id = if is_reversal {
+        None
+    } else {
+        receipt_account_id
+    };
     // A counterparty invoice has no order of its own (`invoices.order_id` is
     // empty); its cash is booked on the order it names internally, so the
     // accounting register shows that order (QA T5-11). A reversal keeps the
@@ -2069,7 +2081,7 @@ async fn insert_invoice_cash_accounting_entries(
             "refund_transaction_type": is_refund.then_some(transaction_type),
             "payment_method": payment_method, "payment_reference": payment_reference,
         }))
-        .bind(actor_id).bind(line.financial_account_id)
+        .bind(actor_id).bind(line.financial_account_id.or(receipt_account_id))
         .execute(&mut **transaction).await?;
     }
     Ok(())
@@ -2098,8 +2110,94 @@ async fn insert_invoice_payment_accounting_entries(
         entry_date,
         actor_id,
         false,
+        None,
     )
     .await
+}
+
+/// A new receipt booked on the GMED account billing chose (QA T5-02);
+/// `None` books it on the default account of the currency.
+#[allow(clippy::too_many_arguments)]
+async fn insert_invoice_receipt_accounting_entries(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    context: &InvoicePaymentContext,
+    transaction_id: Uuid,
+    amount_gross: Decimal,
+    payment_method: &str,
+    payment_reference: Option<&str>,
+    entry_date: NaiveDate,
+    actor_id: Uuid,
+    financial_account_id: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    insert_invoice_cash_accounting_entries(
+        transaction,
+        context,
+        transaction_id,
+        "payment",
+        amount_gross,
+        payment_method,
+        payment_reference,
+        entry_date,
+        actor_id,
+        false,
+        financial_account_id,
+    )
+    .await
+}
+
+/// Checks the GMED account a receipt is booked on (QA T5-02): an active
+/// account of the invoice currency, opened on or before the receipt day
+/// (an earlier movement would fall outside its balance).
+async fn check_receipt_account(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account_id: Uuid,
+    currency: &str,
+    received_on: NaiveDate,
+) -> Result<(), axum::response::Response> {
+    let account = sqlx::query(
+        r#"SELECT currency, is_active, opening_balance_on
+           FROM company_financial_accounts
+           WHERE id = $1"#,
+    )
+    .bind(account_id)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %account_id, "load the account of an invoice receipt");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to record payment",
+        )
+    })?;
+    let Some(account) = account else {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Payment account not found",
+        ));
+    };
+    if !account
+        .try_get::<String, _>("currency")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case(currency)
+    {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Payment account currency does not match the invoice",
+        ));
+    }
+    if !account.try_get::<bool, _>("is_active").unwrap_or(false) {
+        return Err(err(StatusCode::CONFLICT, "Payment account is inactive"));
+    }
+    if account
+        .try_get::<NaiveDate, _>("opening_balance_on")
+        .is_ok_and(|opening_on| received_on < opening_on)
+    {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "Payment date precedes the opening balance of the payment account",
+        ));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2125,6 +2223,7 @@ async fn insert_invoice_refund_accounting_entries(
         entry_date,
         actor_id,
         true,
+        None,
     )
     .await
 }
@@ -13307,6 +13406,8 @@ struct PaymentReceipt<'a> {
     accept_overpayment: bool,
     payer_name: Option<String>,
     category_split: Option<&'a [PaymentCategorySplitPart]>,
+    /// The GMED account that received the money; `None` = default account.
+    financial_account_id: Option<Uuid>,
 }
 
 struct RecordedPayment {
@@ -13406,6 +13507,15 @@ async fn record_invoice_payment_tx(
             "Payer name is too long (max 200)",
         ));
     }
+    if let Some(account_id) = receipt.financial_account_id {
+        check_receipt_account(
+            transaction,
+            account_id,
+            &context.currency,
+            receipt.received_on,
+        )
+        .await?;
+    }
     let payment_id = match sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO invoice_payment_transactions (
                 invoice_id, transaction_type, request_id, amount_gross, payment_method,
@@ -13445,16 +13555,16 @@ async fn record_invoice_payment_tx(
         tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "store payment VAT split");
         return Err(failed());
     }
-    if let Err(e) = insert_invoice_payment_accounting_entries(
+    if let Err(e) = insert_invoice_receipt_accounting_entries(
         transaction,
         context,
         payment_id,
-        "payment",
         amount_gross,
         receipt.payment_method,
         receipt.payment_reference.as_deref(),
         receipt.received_on,
         actor_id,
+        receipt.financial_account_id,
     )
     .await
     {
@@ -13495,6 +13605,7 @@ async fn record_invoice_payment_tx(
             "received_on": receipt.received_on.to_string(),
             "patient_id": context.patient_id,
             "category_split": category_split.as_deref().map(advance_rows::rows_to_json),
+            "financial_account_id": receipt.financial_account_id,
         }),
     )
     .await
@@ -13662,6 +13773,7 @@ async fn record_received_payment_at_release(
             accept_overpayment,
             payer_name: None,
             category_split: None,
+            financial_account_id: None,
         },
         actor_id,
     )
@@ -13860,7 +13972,32 @@ async fn create_invoice_payment(
                 .try_get::<Option<String>, _>("note")
                 .map(|value| value == note)
                 .unwrap_or(false);
-        if !same_request {
+        // A repeated request names the account the receipt was booked on.
+        let same_account = match body.financial_account_id {
+            None => true,
+            Some(account_id) => match sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS (
+                       SELECT 1 FROM accounting_entries
+                       WHERE source_invoice_payment_transaction_id = $1
+                         AND financial_account_id = $2
+                   )"#,
+            )
+            .bind(payment_id)
+            .bind(account_id)
+            .fetch_one(&mut *transaction)
+            .await
+            {
+                Ok(value) => value,
+                Err(e) => {
+                    tracing::error!(error = %e, invoice_id = %invoice_id, "load replayed payment account");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to record payment",
+                    );
+                }
+            },
+        };
+        if !same_request || !same_account {
             return err(
                 StatusCode::CONFLICT,
                 "request_id was already used for another payment",
@@ -13899,6 +14036,7 @@ async fn create_invoice_payment(
             accept_overpayment: body.accept_overpayment.unwrap_or(false),
             payer_name,
             category_split: body.category_split.as_deref(),
+            financial_account_id: body.financial_account_id,
         },
         auth.user_id,
     )
@@ -14793,6 +14931,33 @@ async fn correct_invoice_payment(
             return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
         }
     };
+    // The corrected receipt stays on the account the original one was booked
+    // on (QA T5-02: a cash receipt is not moved to the default bank account)
+    // while that account can still take it; otherwise the default account.
+    let corrected_account_id = match sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT account.id
+           FROM company_financial_accounts account
+           WHERE account.id IN (
+                     SELECT entry.financial_account_id FROM accounting_entries entry
+                     WHERE entry.source_invoice_payment_transaction_id = $1
+                 )
+             AND account.is_active
+             AND account.opening_balance_on <= $2
+             AND UPPER(account.currency) = UPPER($3)"#,
+    )
+    .bind(payment_id)
+    .bind(received_on)
+    .bind(&context.currency)
+    .fetch_all(&mut *transaction)
+    .await
+    {
+        Ok(accounts) if accounts.len() == 1 => Some(accounts[0]),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "load the account of the corrected payment");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+        }
+    };
     // Insert the corrected payment BEFORE the reversal of the original payment:
     // `validate_invoice_payment_transaction` checks that `current_cash_paid -
     // original.amount_gross >= current_cash_refunded` on the reversal, so
@@ -14902,16 +15067,16 @@ async fn correct_invoice_payment(
         tracing::error!(error = %e, invoice_id = %invoice_id, payment_id = %payment_id, "insert correction reversal accounting entries");
         return err(StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     }
-    if let Err(e) = insert_invoice_payment_accounting_entries(
+    if let Err(e) = insert_invoice_receipt_accounting_entries(
         &mut transaction,
         &context,
         corrected_id,
-        "payment",
         amount_gross,
         payment_method,
         payment_reference.as_deref(),
         received_on,
         auth.user_id,
+        corrected_account_id,
     )
     .await
     {
@@ -14972,6 +15137,7 @@ async fn correct_invoice_payment(
                 "category_split": category_split
                     .as_ref()
                     .map(|(rows, _)| advance_rows::rows_to_json(rows)),
+                "financial_account_id": corrected_account_id,
             },
             "patient_id": patient_id,
         }),

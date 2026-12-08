@@ -398,3 +398,295 @@ async fn company_accounts_track_real_cash_and_keep_adjustments_auditable() {
         "account adjustments must be immutable"
     );
 }
+
+/// QA 2026-12-08 T5-02: a receipt of an outgoing invoice is booked on the
+/// GMED account billing names (a cash receipt on the cash box), not always
+/// on the default bank account; a correction keeps that account.
+#[tokio::test]
+async fn invoice_receipt_is_booked_on_the_chosen_account() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let billing_id = seed_user(&ctx.pool, &tag, "billing").await;
+    let billing = auth_header_for(billing_id, "billing");
+    let today = gmed_server::app_time::today();
+    let list_path = "/api/v1/company-financial-accounts?currency=EUR&include_inactive=true";
+
+    let patient_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patients (
+               patient_id, first_name, last_name, birth_date, gender, created_by
+           ) VALUES ($1, 'Kasse', 'Patient', '1990-01-01', 'diverse', $2)
+           RETURNING id"#,
+    )
+    .bind(format!("FR-{tag}"))
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (
+               order_number, patient_id, phase, status, currency, created_by
+           ) VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("FR-{tag}"))
+    .bind(patient_id)
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let invoice_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO invoices (
+               order_id, patient_id, invoice_number, invoice_type, status,
+               total_net, total_vat, total_gross, line_items, created_by
+           ) VALUES ($1, $2, $3, 'final', 'sent', 50, 0, 50, '[]', $4)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(format!("FR-{tag}"))
+    .bind(ctx.admin_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+
+    let create_account =
+        |name: String, account_type: &'static str, currency: &'static str, opened_on: String| {
+            let app = ctx.app.clone();
+            let billing = billing.clone();
+            async move {
+                let (status, created) = request_json(
+                    &app,
+                    Method::POST,
+                    "/api/v1/company-financial-accounts",
+                    &billing,
+                    Some(json!({
+                        "name": name,
+                        "account_type": account_type,
+                        "currency": currency,
+                        "opening_balance": "0",
+                        "opening_balance_on": opened_on,
+                        "is_default": false
+                    })),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "create account: {created:?}");
+                Uuid::parse_str(created["id"].as_str().unwrap()).unwrap()
+            }
+        };
+    let cash_id = create_account(format!("Kasse {tag}"), "cash", "EUR", "2020-01-01".into()).await;
+    let usd_id = create_account(format!("USD {tag}"), "bank", "USD", "2020-01-01".into()).await;
+    let new_bank_id =
+        create_account(format!("Neue Bank {tag}"), "bank", "EUR", today.to_string()).await;
+    let closed_id = create_account(format!("Alt {tag}"), "bank", "EUR", "2020-01-01".into()).await;
+    let (close_status, closed) = request_json(
+        &ctx.app,
+        Method::POST,
+        &format!("/api/v1/company-financial-accounts/{closed_id}"),
+        &billing,
+        Some(json!({ "is_active": false })),
+    )
+    .await;
+    assert_eq!(close_status, StatusCode::OK, "deactivate: {closed:?}");
+    let (_, accounts) = request_json(&ctx.app, Method::GET, list_path, &billing, None).await;
+    let default_id = Uuid::parse_str(
+        accounts["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|account| account["is_default"] == true)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+
+    let payments_path = format!("/api/v1/invoices/{invoice_id}/payments");
+    let receipt = |request_id: Uuid, amount: &str, received_on: String, account: Option<Uuid>| {
+        let mut body = json!({
+            "request_id": request_id,
+            "amount_gross": amount,
+            "payment_method": "cash",
+            "received_on": received_on,
+        });
+        if let Some(account) = account {
+            body["financial_account_id"] = json!(account);
+        }
+        body
+    };
+    let entry_accounts = |transaction_id: Uuid| {
+        let pool = ctx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<Uuid>>(
+                r#"SELECT financial_account_id FROM accounting_entries
+                   WHERE source_invoice_payment_transaction_id = $1"#,
+            )
+            .bind(transaction_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let cash_balance = || {
+        let app = ctx.app.clone();
+        let billing = billing.clone();
+        async move {
+            let (_, accounts) = request_json(&app, Method::GET, list_path, &billing, None).await;
+            accounts["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|account| account["id"] == cash_id.to_string())
+                .unwrap()["current_balance"]
+                .clone()
+        }
+    };
+
+    // A cash receipt on the cash box.
+    let cash_request = Uuid::new_v4();
+    let cash_body = receipt(cash_request, "20.00", today.to_string(), Some(cash_id));
+    let (paid_status, paid) = request_json(
+        &ctx.app,
+        Method::POST,
+        &payments_path,
+        &billing,
+        Some(cash_body.clone()),
+    )
+    .await;
+    assert_eq!(paid_status, StatusCode::CREATED, "cash receipt: {paid:?}");
+    let cash_payment_id =
+        Uuid::parse_str(paid["payment_transaction_id"].as_str().unwrap()).unwrap();
+    let booked = entry_accounts(cash_payment_id).await;
+    assert!(!booked.is_empty());
+    assert!(
+        booked.iter().all(|account| *account == Some(cash_id)),
+        "{booked:?}"
+    );
+    assert_eq!(cash_balance().await, "20");
+
+    // A repeated request is a replay only with the same account.
+    let (replay_status, replay) = request_json(
+        &ctx.app,
+        Method::POST,
+        &payments_path,
+        &billing,
+        Some(cash_body),
+    )
+    .await;
+    assert_eq!(replay_status, StatusCode::OK, "replay: {replay:?}");
+    assert_eq!(replay["idempotent_replay"], true);
+    let (moved_status, _) = request_json(
+        &ctx.app,
+        Method::POST,
+        &payments_path,
+        &billing,
+        Some(receipt(
+            cash_request,
+            "20.00",
+            today.to_string(),
+            Some(default_id),
+        )),
+    )
+    .await;
+    assert_eq!(moved_status, StatusCode::CONFLICT);
+
+    // Accounts that cannot take the receipt are refused, nothing is booked.
+    let yesterday = (today - chrono::Duration::days(1)).to_string();
+    for (account, received_on, status, message) in [
+        (
+            usd_id,
+            today.to_string(),
+            StatusCode::CONFLICT,
+            "Payment account currency does not match the invoice",
+        ),
+        (
+            closed_id,
+            today.to_string(),
+            StatusCode::CONFLICT,
+            "Payment account is inactive",
+        ),
+        (
+            new_bank_id,
+            yesterday,
+            StatusCode::CONFLICT,
+            "Payment date precedes the opening balance of the payment account",
+        ),
+        (
+            Uuid::new_v4(),
+            today.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Payment account not found",
+        ),
+    ] {
+        let (refused_status, refused) = request_json(
+            &ctx.app,
+            Method::POST,
+            &payments_path,
+            &billing,
+            Some(receipt(Uuid::new_v4(), "5.00", received_on, Some(account))),
+        )
+        .await;
+        assert_eq!(refused_status, status, "{refused:?}");
+        assert_eq!(refused["error"], message);
+    }
+    let payment_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM invoice_payment_transactions WHERE invoice_id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(payment_count, 1);
+
+    // Without a choice the receipt goes to the default account, as before.
+    let (default_status, default_paid) = request_json(
+        &ctx.app,
+        Method::POST,
+        &payments_path,
+        &billing,
+        Some(receipt(Uuid::new_v4(), "5.00", today.to_string(), None)),
+    )
+    .await;
+    assert_eq!(default_status, StatusCode::CREATED, "{default_paid:?}");
+    let default_payment_id =
+        Uuid::parse_str(default_paid["payment_transaction_id"].as_str().unwrap()).unwrap();
+    let default_booked = entry_accounts(default_payment_id).await;
+    assert!(
+        !default_booked.is_empty()
+            && default_booked
+                .iter()
+                .all(|account| *account == Some(default_id)),
+        "{default_booked:?}"
+    );
+
+    // A corrected cash receipt stays in the cash box.
+    let (corrected_status, corrected) = request_json(
+        &ctx.app,
+        Method::POST,
+        &format!("/api/v1/invoices/{invoice_id}/payments/{cash_payment_id}/correction"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": "25.00",
+            "payment_method": "cash",
+            "received_on": today.to_string(),
+            "reason": "Betrag falsch erfasst"
+        })),
+    )
+    .await;
+    assert_eq!(
+        corrected_status,
+        StatusCode::OK,
+        "correction: {corrected:?}"
+    );
+    for key in ["payment_transaction_id", "reversal_transaction_id"] {
+        let transaction_id = Uuid::parse_str(corrected[key].as_str().unwrap()).unwrap();
+        let accounts = entry_accounts(transaction_id).await;
+        assert!(
+            !accounts.is_empty() && accounts.iter().all(|account| *account == Some(cash_id)),
+            "{key}: {accounts:?}"
+        );
+    }
+    assert_eq!(cash_balance().await, "25");
+}
