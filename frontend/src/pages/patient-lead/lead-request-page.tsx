@@ -68,7 +68,7 @@ import {
 } from "./lead-request-parts";
 import { draftFromRecipient, recipientPayerOpenKeys } from "./lead-request-recipient-model";
 import { insuranceDetailsMissing } from "./lead-request-model";
-import { findCabinetTarget, firstCabinetTarget, firstProblemIn, revealCabinetTarget, type CabinetTarget } from "./lead-request-field-target";
+import { findCabinetTarget, firstCabinetTarget, firstProblemIn, keyLockedForViewer, revealCabinetTarget, type CabinetTarget } from "./lead-request-field-target";
 import { SendStep } from "./lead-request-send-step";
 import {
   BillingStep,
@@ -864,7 +864,9 @@ function LeadRequestView({
   heldKeys.current = (current, id) => {
     if (!nextIsStrict({ staff: staffMode, submitted: Boolean(current.submitted_at) })) return [];
     const root = stepRef.current ?? document;
-    return nextHoldKeys(current, id, cabinetMissing(current)).filter((key) => findCabinetTarget({ field: key }, root) !== null);
+    return nextHoldKeys(current, id, cabinetMissing(current)).filter(
+      (key) => !keyLockedForViewer(current, key) && findCabinetTarget({ field: key }, root) !== null,
+    );
   };
   // The step the address named when the page last looked at it, or last wrote itself.
   const seenAddressStep = useRef(addressStep);
@@ -889,8 +891,12 @@ function LeadRequestView({
         // Staff filling in the client's form, a request already sent, and a key the step has no
         // field for keep the rule of 2026-10-09: the first press shows the list and stays, the
         // next goes on — unless something is missing that the list of that press did not name.
-        // A step of a sent request is read-only and shows no list: nothing holds it at all.
-        const keys = stepReadOnly(latestRequest.current, step) ? [] : stepMissingKeys(latestRequest.current, step, cabinetMissing(latestRequest.current));
+        // A step of a sent request is read-only and shows no list: nothing holds it at all. Nor
+        // does what this login cannot answer, the other parent's own answers (QA T9-01).
+        const keys = stepReadOnly(latestRequest.current, step)
+          ? []
+          : stepMissingKeys(latestRequest.current, step, cabinetMissing(latestRequest.current))
+            .filter((key) => !keyLockedForViewer(latestRequest.current, key));
         if (nextHeldByMissing(keys, warned.current?.step === step ? warned.current.keys : null)) {
           warned.current = { step, keys: new Set(keys) };
           showMissingOf(step);

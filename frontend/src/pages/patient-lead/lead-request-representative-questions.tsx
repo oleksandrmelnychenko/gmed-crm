@@ -11,7 +11,7 @@ import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-req
 import { combinedSaveState, SANCTIONS_LINK_KINDS, STAY_REASONS, type SaveState } from "./lead-request-model";
 import { CabinetHint, LabeledField, YesNoSelect, errorBody, runDraftSave, useAutosave, type RequestQueue } from "./lead-request-parts";
 import {
-  REPRESENTATIVE_QUESTIONS, representativeCountryDraft, representativeCountryPatch, updateRepresentativeCountryDraft, withKnownBirth,
+  REPRESENTATIVE_QUESTIONS, representativeAnswersLocked, representativeCountryDraft, representativeCountryPatch, updateRepresentativeCountryDraft, withKnownBirth,
   type RepresentativeCountryDraft, type RepresentativeCountryField,
 } from "./lead-request-representative-questions-model";
 import { followUpFieldLabel, type LeadRequestText } from "./lead-request-text";
@@ -77,7 +77,7 @@ function RepresentativeQuestionsForm({ request, person, text, lang, enqueue, onC
 }) {
   // Name and birth data GMED entered for this person (staff wizard) fill an empty answer (QA 2026-10-25, R-2).
   const known = request.representation?.representatives.find((value) => value.id === person.id);
-  const lockedOtherGuardian = request.access_kind === "guardian" && Boolean(known && !known.mine && known.email_locked_reason === "login");
+  const lockedOtherGuardian = representativeAnswersLocked(request, person.id);
   const [lockedNotice, setLockedNotice] = useState(false);
   const readOnly = lockedOtherGuardian || lockedNotice;
   const [draft, setDraft] = useState(() => (pepOnly || lockedOtherGuardian) ? representativeCountryDraft(person.fields) : withKnownBirth(representativeCountryDraft(person.fields), known));

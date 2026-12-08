@@ -1,7 +1,8 @@
 import type { LeadRequest } from "./lead-request-api";
 import { isBillingField } from "./lead-request-billing-model";
 import { draftFromRecipient, flowOf, isRecipientField, recipientFieldOf } from "./lead-request-recipient-model";
-import { representativeSubmitPart } from "./lead-request-representation-model";
+import { isRepresentativePepPart, representativeSubmitPart } from "./lead-request-representation-model";
+import { representativeAnswersLocked } from "./lead-request-representative-questions-model";
 import { SECTION_ANCHORS, type SectionAnchor } from "./lead-request-steps";
 
 // The way from a missing item ("still missing: …", the summary, "please add in
@@ -27,6 +28,26 @@ export function representativeQuestionId(key: string): { id: string; person: str
   const [, person, field, ...rest] = key.split(":");
   if (!person || !field || rest.length > 0 || !SAFE_KEY.test(person) || !SAFE_KEY.test(field)) return null;
   return { id: `representative-${person}-${field}`, person };
+}
+
+/**
+ * Whether the login on screen cannot answer a missing key: the other parent's own answers about
+ * public office and sanctions (`<slot>_pep_self`, block R's `representative:<id>:<field>`, also as
+ * a follow-up key `<block>:…`) are locked for this parent. Such a key stays in the step's list, its
+ * badge and the send step, but holds no "Next" (QA 2026-12-08, T9-01).
+ */
+export function keyLockedForViewer(
+  request: Pick<LeadRequest, "access_kind" | "representation">,
+  key: string,
+): boolean {
+  const colon = key.indexOf(":");
+  const bare = colon >= 0 && !key.startsWith("representative:") ? key.slice(colon + 1) : key;
+  const question = representativeQuestionId(bare);
+  if (question) return representativeAnswersLocked(request, question.person);
+  const part = representativeSubmitPart(bare);
+  if (!part || !isRepresentativePepPart(part.part)) return false;
+  const person = request.representation?.representatives.find((value) => value.slot === part.slot);
+  return person ? representativeAnswersLocked(request, person.id) : false;
 }
 
 /**

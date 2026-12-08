@@ -1,4 +1,18 @@
-import type { RepresentativeCountryAnswers, RepresentativeCountryPatch } from "./lead-request-api";
+import type { LeadRequest, RepresentativeCountryAnswers, RepresentativeCountryPatch } from "./lead-request-api";
+
+/**
+ * Whether a representative's own answers (birth, stay, public office, sanctions) are locked for the
+ * login on screen: in a parent's cabinet, the other parent who has a login of their own answers them
+ * there; only that person or GMED change them.
+ */
+export function representativeAnswersLocked(
+  request: Pick<LeadRequest, "access_kind" | "representation">,
+  representativeId: string,
+): boolean {
+  if (request.access_kind !== "guardian") return false;
+  const known = request.representation?.representatives.find((value) => value.id === representativeId);
+  return Boolean(known && !known.mine && known.email_locked_reason === "login");
+}
 
 export const REPRESENTATIVE_COUNTRY_FIELDS = [
   "birth_place", "birth_country",
