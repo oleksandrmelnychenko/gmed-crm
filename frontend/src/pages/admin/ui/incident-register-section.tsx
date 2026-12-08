@@ -179,7 +179,7 @@ export function IncidentRegisterSection({
       {error ? <Banner tone="error">{error}</Banner> : null}
       {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
 
-      <form className="grid gap-3 rounded-xl border border-border/70 bg-muted/20 p-3 md:grid-cols-2" onSubmit={submitReport} data-testid="incident-report-form">
+      <form className="grid grid-cols-1 gap-3 rounded-xl border border-border/70 bg-muted/20 p-3 md:grid-cols-2" onSubmit={submitReport} data-testid="incident-report-form">
         <Field label={l("incidents_field_title")} htmlFor="incident-title" required>
           <Input
             id="incident-title"
@@ -322,7 +322,7 @@ export function IncidentRegisterSection({
                       </p>
                     ) : null}
                     {canManage ? (<>
-                    <div className="grid gap-3 md:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                       <Field label={l("incidents_field_status")} htmlFor={`incident-status-${incident.id}`}>
                         <NativeComboboxSelect
                           id={`incident-status-${incident.id}`}
