@@ -238,27 +238,31 @@ describe("Concierge expense finance review model", () => {
   it("proposes the order of the Concierge service when the receipt names none (QA 2026-11-12 C-1)", () => {
     const linked = { ...context, mapped_order: context.eligible_orders[0] };
     expect(proposedExpenseOrderId(expense(), linked)).toBe("order-eur");
+    expect(proposedExpenseOrderId(expense(), context)).toBe("");
     // The order captured with the receipt wins; an order in another currency is not proposed.
     expect(proposedExpenseOrderId(expense({ order_id: "order-x" }), linked)).toBe("order-x");
     expect(proposedExpenseOrderId(expense(), { ...context, mapped_order: context.eligible_orders[1] })).toBe("");
   });
 
   it("proposes the patient's only active order for a standalone task receipt (QA 2026-12-08 T7-20)", () => {
-    // The task has no service and no order: the only active EUR order is proposed.
-    expect(proposedExpenseOrderId(expense(), context)).toBe("order-eur");
-    const secondActive = {
+    // The task has no service and no order: the patient's only active order is proposed.
+    const oneActive: CompanyConciergeExpenseContext = {
       ...context,
-      eligible_orders: [...context.eligible_orders, { ...context.eligible_orders[0], id: "order-eur-2", order_number: "O-101" }],
+      eligible_orders: [context.eligible_orders[0], { ...context.eligible_orders[1], status: "completed" }],
     };
-    expect(proposedExpenseOrderId(expense(), secondActive)).toBe("");
+    expect(proposedExpenseOrderId(expense(), oneActive)).toBe("order-eur");
+    // Two active orders (the base context has a USD one too) or none: nothing is guessed.
+    expect(proposedExpenseOrderId(expense(), context)).toBe("");
     const paused = {
-      ...context,
-      eligible_orders: context.eligible_orders.map((order) => ({ ...order, status: "paused" })),
+      ...oneActive,
+      eligible_orders: oneActive.eligible_orders.map((order) => ({ ...order, status: "paused" })),
     };
     expect(proposedExpenseOrderId(expense(), paused)).toBe("");
+    // The only active order in another currency cannot take the receipt.
+    expect(proposedExpenseOrderId(expense({ currency: "USD" }), oneActive)).toBe("");
     // A receipt of a service without an order is not guessed.
     const serviceContext: CompanyConciergeExpenseContext = {
-      ...context,
+      ...oneActive,
       service: { id: "service-1", title: "Transfer", currency: "EUR", provider_id: null },
       task: null,
     };
