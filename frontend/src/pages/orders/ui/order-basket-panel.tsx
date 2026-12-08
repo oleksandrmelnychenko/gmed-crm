@@ -21,7 +21,7 @@ import type { ColumnDef } from "@/components/data-table/types";
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FilePicker } from "@/components/ui/file-picker";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
@@ -727,6 +727,8 @@ export function BasketInvoiceColumns({
   // The order has no estimate an invoice is made from: Billing creates it here.
   const [estimateMissing, setEstimateMissing] = useState(false);
   const [pendingRelease, setPendingRelease] = useState<InvoiceItem | null>(null);
+  // Issuing asks first, as in «Счета пациенту» (QA T3-04).
+  const [confirmIssue, setConfirmIssue] = useState<{ withEstimate: boolean } | null>(null);
   const byId = useMemo(() => new Map(basket.items.map((item) => [item.id, item])), [basket.items]);
 
   // Items that left the basket (invoiced elsewhere, removed) leave the column.
@@ -1062,7 +1064,7 @@ export function BasketInvoiceColumns({
               type="button"
               className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
               disabled={busy || lines.length === 0 || !patientId || hasProblem}
-              onClick={() => void createInvoice(false, true)}
+              onClick={() => setConfirmIssue({ withEstimate: false })}
               data-testid="basket-create-and-issue-invoice"
             >
               {busy ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
@@ -1082,7 +1084,7 @@ export function BasketInvoiceColumns({
               type="button"
               className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
               disabled={busy || lines.length === 0 || !patientId || hasProblem}
-              onClick={() => void createInvoice(true, true)}
+              onClick={() => setConfirmIssue({ withEstimate: true })}
               data-testid="basket-create-estimate-and-issue"
             >
               <CheckCircle2 className="size-4" />
@@ -1098,7 +1100,61 @@ export function BasketInvoiceColumns({
         onClose={() => setPendingRelease(null)}
         onReleased={() => onChanged()}
       />
+      {confirmIssue ? (
+        <IssueBasketInvoiceDialog
+          gross={totals.gross}
+          tx={tx}
+          money={money}
+          onClose={() => setConfirmIssue(null)}
+          onConfirm={() => {
+            const { withEstimate } = confirmIssue;
+            setConfirmIssue(null);
+            void createInvoice(withEstimate, true);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** The confirmation «Счета пациенту» asks before an invoice is issued. */
+export function IssueBasketInvoiceDialog({ gross, tx, money, onClose, onConfirm }: {
+  gross: unknown;
+  tx: Tx;
+  money: (value: unknown) => string;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
+      <DialogContent className="sm:max-w-md" data-testid="basket-issue-invoice-dialog">
+        <DialogHeader>
+          <DialogTitle><SectionHeading icon={CheckCircle2}>{tx("Выставить счёт", "Rechnung ausstellen")}</SectionHeading></DialogTitle>
+          <DialogDescription>
+            {tx(
+              "Счёту будет присвоен официальный номер и зафиксирован PDF-документ. После выставления позиции счёта редактировать нельзя.",
+              "Die Rechnung erhält eine fortlaufende Nummer und wird festgeschrieben. Positionen können danach nicht mehr geändert werden.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">{tx("Брутто", "Brutto")}</span>
+          <span className={cn(NUMBER, "text-base font-semibold text-foreground")}>{money(gross)}</span>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>{tx("Назад", "Zurück")}</Button>
+          <Button
+            type="button"
+            className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            onClick={onConfirm}
+            data-testid="basket-issue-invoice-confirm"
+          >
+            <CheckCircle2 className="size-4" />
+            {tx("Выставить счёт", "Rechnung ausstellen")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

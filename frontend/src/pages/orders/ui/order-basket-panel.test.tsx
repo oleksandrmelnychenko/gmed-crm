@@ -7,6 +7,7 @@ import {
   BasketInvoiceColumns,
   BasketItemDialog,
   BasketTable,
+  IssueBasketInvoiceDialog,
   OUTLAY_RECEIPT_ACCEPT,
   RemoveBasketItemDialog,
 } from "./order-basket-panel";
@@ -275,6 +276,21 @@ describe("OrderBasketPanel removal actions", () => {
     const negative = render("-25.00");
     expect(negative).toContain('data-testid="money-input-error"');
     expect(saveButton(negative)).toContain("disabled");
+  });
+
+  it("asks before an invoice of the basket is issued, as «Счета пациенту» does (QA T3-04)", () => {
+    const onConfirm = vi.fn();
+    const html = renderToStaticMarkup(
+      <IssueBasketInvoiceDialog gross="428.40" tx={tx} money={money} onClose={() => undefined} onConfirm={onConfirm} />,
+    );
+
+    expect(html).toContain('data-testid="basket-issue-invoice-dialog"');
+    expect(html).toContain("Выставить счёт");
+    expect(html).toContain("Счёту будет присвоен официальный номер");
+    expect(html).toContain("428.40 €");
+    expect(onConfirm).not.toHaveBeenCalled();
+    state.buttons.get("basket-issue-invoice-confirm")?.();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it("outlay dialog accepts PDF, JPG, and PNG receipts and offers optional system provider picker", () => {
