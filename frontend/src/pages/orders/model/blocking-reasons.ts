@@ -269,6 +269,15 @@ export function resolveOrderBlockingReason(
       values: { count: Number(pendingOverage[1]) },
     };
   }
+  const conciergeUninvoiced = reason.match(
+    /^(\d+) billable concierge service\(s\) are not invoiced yet$/,
+  );
+  if (conciergeUninvoiced) {
+    return {
+      key: "orders_blocking_concierge_services_uninvoiced_count",
+      values: { count: Number(conciergeUninvoiced[1]) },
+    };
+  }
   const draftInvoices = reason.match(/^(\d+) draft patient invoice\(s\) are not issued yet$/);
   if (draftInvoices) {
     return {

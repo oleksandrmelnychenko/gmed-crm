@@ -3664,9 +3664,15 @@ async fn load_order_followup_readiness_scoped(
     // Operational follow-up / closure is decoupled from billing (late outlays
     // and consolidated invoices may arrive months after completion). Report
     // `billing_closed` as informational metadata without blocking follow-up.
-    let billing_closed = load_order_billing_closure_blockers(state, order_id)
-        .await?
-        .is_empty();
+    let billing_closure_reasons = load_order_billing_closure_blockers(state, order_id).await?;
+    let billing_closed = billing_closure_reasons.is_empty();
+    // Staff see what keeps billing open before they complete the order (a
+    // warning, never a block, QA T2-01); the patient's own view does not.
+    let billing_closure_reasons = if released_only {
+        serde_json::Value::Null
+    } else {
+        serde_json::json!(billing_closure_reasons)
+    };
 
     let followup_ready = blocking_reasons.is_empty();
 
@@ -3697,6 +3703,7 @@ async fn load_order_followup_readiness_scoped(
             "results_handoff_ready": results_handoff_ready,
             "followup_activity_ready": followup_activity_ready,
             "billing_closed": billing_closed,
+            "billing_closure_reasons": billing_closure_reasons,
             "closure_anchor_at": closure_anchor_at.map(|value| value.to_rfc3339()),
             "recommended_followup_1w_at": recommended_followup_1w_at.map(|value| value.to_rfc3339()),
             "recommended_followup_1m_at": recommended_followup_1m_at.map(|value| value.to_rfc3339()),
@@ -5175,6 +5182,16 @@ async fn get_order(
                 "reminder_anchor_appointment_id",
                 "results_portal_shares",
             ],
+        );
+    }
+    // The open invoices behind the billing reasons are for the roles that
+    // read the billing of the order's lines.
+    if !can_view_line_billing
+        && let Some(map) = followup_flow.as_object_mut()
+    {
+        map.insert(
+            "billing_closure_reasons".to_string(),
+            serde_json::Value::Null,
         );
     }
     let lifecycle = match load_order_lifecycle(

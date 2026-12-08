@@ -211,6 +211,13 @@ describe("orderBlockingReasonSection", () => {
       key: "orders_blocking_patient_invoice_unpaid",
       values: { number: "RE-2026-0007" },
     });
+    // Named in the completion warning (QA T2-01).
+    expect(
+      resolveOrderBlockingReason("3 billable concierge service(s) are not invoiced yet"),
+    ).toEqual({
+      key: "orders_blocking_concierge_services_uninvoiced_count",
+      values: { count: 3 },
+    });
   });
 
   it("sends an unbilled package overage to the invoices and names an undecided one", () => {

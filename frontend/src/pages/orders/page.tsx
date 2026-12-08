@@ -1691,6 +1691,19 @@ function useOrdersPageContent() {
     () => summarizeLeistungMetrics(estimateLeistungen),
     [estimateLeistungen],
   );
+  // Completing never waits for billing, but the dialog names what is still
+  // open: the server's billing reasons and delivered services not yet
+  // approved (QA T2-01).
+  const completeOrderBillingWarnings = [
+    ...(orderDetail?.followup_flow?.billing_closure_reasons ?? []).map(localizedBlockingReason),
+    ...(leistungMetrics.awaitingApproval > 0
+      ? [
+          lang === "de"
+            ? `Erbracht, aber noch nicht freigegeben: ${leistungMetrics.awaitingApproval}.`
+            : `Оказано, но ещё не утверждено: ${leistungMetrics.awaitingApproval}.`,
+        ]
+      : []),
+  ];
   const orderNeedSummary = useMemo(
     () => summarizeOrderNeeds(orderDetail?.needs_description),
     [orderDetail?.needs_description],
@@ -8348,6 +8361,21 @@ function useOrdersPageContent() {
                 {lang === "de"
                   ? `Diese Concierge-Buchungen sind noch offen und bleiben bestehen: ${completeOrderOpenServices.join(", ")}.`
                   : `Эти консьерж-бронирования ещё открыты и останутся без изменений: ${completeOrderOpenServices.join(", ")}.`}
+              </span>
+            ) : null}
+            {completeOrderBillingWarnings.length > 0 ? (
+              <span
+                className="mt-2 block font-medium text-amber-800 dark:text-amber-300"
+                data-testid="order-complete-billing-open"
+              >
+                <span className="block">
+                  {lang === "de" ? "Abrechnung noch offen:" : "Расчёты по заказу не закрыты:"}
+                </span>
+                {completeOrderBillingWarnings.map((warning) => (
+                  <span key={warning} className="block">
+                    {`• ${warning}`}
+                  </span>
+                ))}
               </span>
             ) : null}
           </>

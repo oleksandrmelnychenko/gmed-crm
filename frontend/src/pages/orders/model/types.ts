@@ -605,6 +605,10 @@ export type OrderFollowupFlow = {
   package_end_ready: boolean;
   results_handoff_ready: boolean;
   followup_activity_ready: boolean;
+  /** Billing of the order still open: never blocks completion (QA T2-01). */
+  billing_closed?: boolean;
+  /** What keeps billing open, as server reasons; null for roles without line billing. */
+  billing_closure_reasons?: string[] | null;
   closure_anchor_at: string | null;
   recommended_followup_1w_at: string | null;
   recommended_followup_1m_at: string | null;

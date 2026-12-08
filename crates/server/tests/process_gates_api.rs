@@ -1937,6 +1937,23 @@ async fn order_lifecycle_blocks_closure_and_followup_until_evidence_exists() {
         order_detail["followup_flow"]["billing_closed"], false,
         "{order_detail}"
     );
+    // The completion dialog names what keeps billing open (QA T2-01).
+    let billing_reasons: Vec<&str> = order_detail["followup_flow"]["billing_closure_reasons"]
+        .as_array()
+        .unwrap_or_else(|| panic!("billing reasons missing: {order_detail}"))
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert!(
+        billing_reasons
+            .iter()
+            .any(|reason| reason.ends_with("approved service item(s) are not invoiced yet")),
+        "{billing_reasons:?}"
+    );
+    assert!(
+        billing_reasons.contains(&"1 draft patient invoice(s) are not issued yet"),
+        "{billing_reasons:?}"
+    );
 
     let (status, body) = json_request(
         &app,
