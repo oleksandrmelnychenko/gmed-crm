@@ -316,10 +316,12 @@ function weeklyCashData(finance: ExecutiveFinanceSnapshot | null): CashDatum[] {
     const date = appDateKeyOf(movement.entry_date);
     const week = weeks.find((item) => date >= item.from && date <= item.to);
     if (!week) return;
-    const amount = Math.abs(safeNumber(movement.signed_amount));
-    if (movement.movement === "inflow") week.inflow += amount;
-    else week.outflow += amount;
-    week.net += safeNumber(movement.signed_amount);
+    // The sign of the money decides the side: a reversal keeps the
+    // `movement` of the operation it cancels (QA 2026-12-08, T5-01).
+    const signed = safeNumber(movement.signed_amount);
+    if (signed >= 0) week.inflow += signed;
+    else week.outflow += -signed;
+    week.net += signed;
   });
 
   const dayMonth = (key: string) => formatAppDate(key);
