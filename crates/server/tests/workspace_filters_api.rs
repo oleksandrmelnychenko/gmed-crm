@@ -17461,7 +17461,7 @@ async fn concierge_and_interpreter_team_lead_read_only_their_part_of_an_order() 
         "POST",
         &format!("/api/v1/orders/{order_id}/status"),
         &concierge,
-        Some(json!({ "status": "paused" })),
+        Some(json!({ "status": "paused", "note": "Synthetic pause" })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");

@@ -386,7 +386,7 @@ async fn an_order_wizard_draft_is_discarded_by_who_may_prepare_it() {
         "POST",
         &path,
         &ceo,
-        Some(json!({ "status": "paused" })),
+        Some(json!({ "status": "paused", "note": "Synthetic pause" })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");

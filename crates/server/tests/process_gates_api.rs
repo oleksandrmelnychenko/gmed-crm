@@ -3107,7 +3107,7 @@ async fn ceo_assistant_reads_the_orders_it_lists_but_cannot_change_them() {
         "POST",
         &format!("/api/v1/orders/{order_id}/status"),
         &assistant,
-        Some(json!({ "status": "paused" })),
+        Some(json!({ "status": "paused", "note": "Synthetic pause" })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -3137,7 +3137,7 @@ async fn ceo_assistant_reads_the_orders_it_lists_but_cannot_change_them() {
         "POST",
         &format!("/api/v1/orders/{order_id}/status"),
         &other_assistant,
-        Some(json!({ "status": "paused" })),
+        Some(json!({ "status": "paused", "note": "Synthetic pause" })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
