@@ -1646,6 +1646,14 @@ pub(crate) const ALLOWED_PATIENT_LANGUAGES: &[&str] = &[
     "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
 ];
 
+/// A birth date before 1900 is a typing error, not a patient (QA 2026-12-08,
+/// T6-16: 01.01.1800 was stored).
+const BIRTH_DATE_TOO_EARLY: &str = "birth_date cannot be before 1900-01-01";
+
+fn earliest_birth_date() -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(1900, 1, 1).expect("valid date")
+}
+
 fn validate_create(req: &CreatePatientRequest) -> Result<(), &'static str> {
     let first_name = req.first_name.trim();
     let last_name = req.last_name.trim();
@@ -1665,6 +1673,9 @@ fn validate_create(req: &CreatePatientRequest) -> Result<(), &'static str> {
     // A future birth date made a "minor" nobody can be (QA 2026-11-11 V-15).
     if parsed_birth_date > crate::app_time::today() {
         return Err("birth_date cannot be in the future");
+    }
+    if parsed_birth_date < earliest_birth_date() {
+        return Err(BIRTH_DATE_TOO_EARLY);
     }
     match req.gender.as_str() {
         "male" => {}
@@ -4050,6 +4061,9 @@ async fn update_patient(
                         StatusCode::UNPROCESSABLE_ENTITY,
                         "birth_date cannot be in the future",
                     );
+                }
+                Ok(value) if value < earliest_birth_date() => {
+                    return err(StatusCode::UNPROCESSABLE_ENTITY, BIRTH_DATE_TOO_EARLY);
                 }
                 Ok(value) => value,
                 Err(_) => {
@@ -10738,10 +10752,18 @@ async fn get_patient_label_pdf(
         })
         .collect();
     let slug = slug.trim_matches('-');
+    // The file names the printed size; the sheet's format id keeps its old
+    // "70x37" for stored choices (QA T6-11).
+    let size = format!(
+        "{}-{}x{}",
+        format.id.split('-').next().unwrap_or(format.id),
+        format.width_mm,
+        format.height_mm
+    );
     let filename = if slug.is_empty() {
-        format!("etikett-{}.pdf", format.id)
+        format!("etikett-{size}.pdf")
     } else {
-        format!("etikett-{slug}-{}.pdf", format.id)
+        format!("etikett-{slug}-{size}.pdf")
     };
 
     Ok((

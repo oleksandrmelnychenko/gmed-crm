@@ -73,6 +73,7 @@ function newPatientValidationMessages(
     zipInvalid: dictionary.patient_form_zip_invalid,
     minorNeedsGuardian: dictionary.patient_form_minor_needs_guardian,
     futureBirthDate: dictionary.patient_form_birth_date_future,
+    earlyBirthDate: dictionary.patient_form_birth_date_too_early,
     today: appDateKey(),
   };
 }

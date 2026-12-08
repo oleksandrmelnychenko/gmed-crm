@@ -22,6 +22,7 @@ const messages = {
   invalidEmail: "Введите корректный адрес электронной почты",
   invalidPhone: "Введите корректный номер телефона",
   futureBirthDate: "Дата рождения не может быть в будущем",
+  earlyBirthDate: "Дата рождения не может быть раньше 1900 года",
   today: "2026-11-11",
 };
 
@@ -164,6 +165,16 @@ describe("validateNewPatientForm", () => {
     );
     expect(errors).toEqual({ [newPatientFieldKey.birthDate]: messages.futureBirthDate });
     expect(validatePatientProfileForm({ ...person, birthDate: "2026-11-11" }, [], [], false, messages)).toEqual({});
+  });
+
+  it("refuses a birth date before 1900 (QA 2026-12-08 T6-16)", () => {
+    const errors = validateNewPatientForm(
+      { ...blankPatientForm(), ...person, birthDate: "1800-01-01" },
+      false,
+      newPatientMessages,
+    );
+    expect(errors).toEqual({ [newPatientFieldKey.birthDate]: messages.earlyBirthDate });
+    expect(validatePatientProfileForm({ ...person, birthDate: "1900-01-01" }, [], [], false, messages)).toEqual({});
   });
 
   it("does not accept the blank form: the sex has no default", () => {

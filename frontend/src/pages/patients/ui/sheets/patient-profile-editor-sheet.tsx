@@ -291,6 +291,7 @@ function patientProfileFieldErrors(
       invalidPhone: dictionary.patient_profile_editor_invalid_phone,
       noMailEmail: (email) => emailDomainWarningText(email, lang),
       futureBirthDate: dictionary.patient_form_birth_date_future,
+      earlyBirthDate: dictionary.patient_form_birth_date_too_early,
       today: appDateKey(),
     },
   );

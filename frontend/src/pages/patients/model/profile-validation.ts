@@ -16,6 +16,8 @@ export type PatientProfileValidationMessages = {
   noMailEmail?: (email: string) => string;
   /** A birth date after today (QA 2026-11-11 V-15); `today` is the Berlin date "YYYY-MM-DD". */
   futureBirthDate: string;
+  /** A birth date before 1900 (QA 2026-12-08 T6-16); the server refuses it too. */
+  earlyBirthDate: string;
   today: string;
 };
 
@@ -23,6 +25,12 @@ export type PatientProfileValidationMessages = {
 export function isFutureBirthDate(birthDate: string, today: string): boolean {
   const value = birthDate.trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && value > today;
+}
+
+/** Whether a birth date "YYYY-MM-DD" lies before 1900, a typing error. */
+export function isTooEarlyBirthDate(birthDate: string): boolean {
+  const value = birthDate.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && value < "1900-01-01";
 }
 
 function noMailError(email: string, messages: PatientProfileValidationMessages): string | undefined {
@@ -60,6 +68,7 @@ export function validatePatientProfileForm(
   if (!form.lastName.trim()) errors[patientProfileFieldKey.lastName] = messages.required;
   if (!form.birthDate.trim()) errors[patientProfileFieldKey.birthDate] = messages.required;
   else if (isFutureBirthDate(form.birthDate, messages.today)) errors[patientProfileFieldKey.birthDate] = messages.futureBirthDate;
+  else if (isTooEarlyBirthDate(form.birthDate)) errors[patientProfileFieldKey.birthDate] = messages.earlyBirthDate;
   if (!form.gender.trim()) errors[patientProfileFieldKey.gender] = messages.required;
 
   for (const contact of contacts) {
