@@ -1154,3 +1154,190 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
         "{pm_mixed}"
     );
 }
+
+/// QA 2026-12-08 T5-11: the cash of a counterparty invoice that names an
+/// order is booked on that order, so the accounting register shows it; a
+/// reversal keeps the order of the entries it reverses.
+#[tokio::test]
+async fn counterparty_invoice_cash_is_booked_on_its_order() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+
+    let tag = unique_tag("cp-cash-order");
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let billing_auth = bearer(billing_id, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let (patient_id, _patient_user_id) = seed_patient_with_portal_user(&pool, admin_id, &tag).await;
+    let order_number = format!("ORD-CPC-{tag}");
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(&order_number)
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (create_status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "related_order_id": order_id,
+            "line_items": [{
+                "description": "Fallkoordination",
+                "service_date": "2026-12-01",
+                "quantity": "1",
+                "unit": "Pauschale",
+                "unit_price_net": "100.00",
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{created}");
+    let invoice_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let (release_status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(release_status, StatusCode::OK, "{released}");
+
+    let pay = |amount: &'static str| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": amount,
+            "payment_method": "bank_transfer",
+            "received_on": gmed_server::app_time::today().to_string(),
+        })
+    };
+    let (pay_status, paid) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/payments"),
+        &billing_auth,
+        Some(pay("119.00")),
+    )
+    .await;
+    assert_eq!(pay_status, StatusCode::CREATED, "{paid}");
+    let payment_id = Uuid::parse_str(paid["payment_transaction_id"].as_str().unwrap()).unwrap();
+    let entry_orders = |transaction_id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+                r#"SELECT order_id, patient_id FROM accounting_entries
+                   WHERE source_invoice_payment_transaction_id = $1"#,
+            )
+            .bind(transaction_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let payment_entries = entry_orders(payment_id).await;
+    assert!(!payment_entries.is_empty());
+    assert!(
+        payment_entries
+            .iter()
+            .all(|(order, patient)| *order == Some(order_id) && patient.is_none()),
+        "{payment_entries:?}"
+    );
+
+    // The register names the order of the payment.
+    let (ledger_status, ledger) = json_request(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/invoices/accounting-ledger?year={}&currency=EUR",
+            chrono::Datelike::year(&gmed_server::app_time::today())
+        ),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(ledger_status, StatusCode::OK, "{ledger}");
+    let ledger_rows: Vec<&Value> = ledger["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["invoice_id"] == json!(invoice_id))
+        .collect();
+    assert!(!ledger_rows.is_empty(), "{ledger}");
+    assert!(
+        ledger_rows
+            .iter()
+            .all(|row| row["order_number"] == json!(order_number)),
+        "{ledger_rows:?}"
+    );
+
+    // The link is removed afterwards: the reversal of the old payment stays
+    // on the order it reverses, a new payment is booked without an order.
+    let (unlink_status, unlinked) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/invoices/{invoice_id}/related-order"),
+        &billing_auth,
+        Some(json!({ "related_order_id": null })),
+    )
+    .await;
+    assert_eq!(unlink_status, StatusCode::OK, "{unlinked}");
+    let (reverse_status, reversed) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/payments/{payment_id}/reversal"),
+        &billing_auth,
+        Some(json!({ "note": "Falsche Rechnung" })),
+    )
+    .await;
+    assert_eq!(reverse_status, StatusCode::OK, "{reversed}");
+    let reversal_id =
+        Uuid::parse_str(reversed["reversal_transaction_id"].as_str().unwrap()).unwrap();
+    let reversal_entries = entry_orders(reversal_id).await;
+    assert_eq!(reversal_entries.len(), payment_entries.len());
+    assert!(
+        reversal_entries
+            .iter()
+            .all(|(order, _)| *order == Some(order_id)),
+        "{reversal_entries:?}"
+    );
+    let order_balance: rust_decimal::Decimal = sqlx::query_scalar(
+        r#"SELECT COALESCE(SUM(amount_gross), 0) FROM accounting_entries
+           WHERE source_invoice_id = $1 AND order_id = $2"#,
+    )
+    .bind(invoice_id)
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(order_balance, rust_decimal::Decimal::ZERO);
+
+    let (repay_status, repaid) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/payments"),
+        &billing_auth,
+        Some(pay("119.00")),
+    )
+    .await;
+    assert_eq!(repay_status, StatusCode::CREATED, "{repaid}");
+    let repayment_id = Uuid::parse_str(repaid["payment_transaction_id"].as_str().unwrap()).unwrap();
+    let repayment_entries = entry_orders(repayment_id).await;
+    assert!(!repayment_entries.is_empty());
+    assert!(
+        repayment_entries.iter().all(|(order, _)| order.is_none()),
+        "{repayment_entries:?}"
+    );
+}

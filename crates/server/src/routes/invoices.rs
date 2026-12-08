@@ -1859,6 +1859,8 @@ struct InvoiceCashLine {
     amount_gross: Decimal,
     financial_account_id: Option<Uuid>,
     currency: String,
+    /// The order the reversed entries were booked on (reversal lines only).
+    order_id: Option<Uuid>,
 }
 
 async fn invoice_cash_lines(
@@ -1876,7 +1878,9 @@ async fn invoice_cash_lines(
             r#"SELECT entry.category, SUM(entry.amount_net) AS amount_net,
                       SUM(entry.amount_vat) AS amount_vat,
                       SUM(entry.amount_gross) AS amount_gross,
-                      entry.financial_account_id, entry.currency
+                      entry.financial_account_id, entry.currency,
+                      (ARRAY_AGG(entry.order_id) FILTER (WHERE entry.order_id IS NOT NULL))[1]
+                          AS order_id
                FROM accounting_entries entry
                WHERE entry.source_invoice_id = $1 AND entry.direction = 'income'
                  AND ((NOT $3 AND (
@@ -1913,6 +1917,7 @@ async fn invoice_cash_lines(
                     amount_gross: -row.try_get::<Decimal, _>("amount_gross")?,
                     financial_account_id: row.try_get("financial_account_id")?,
                     currency: row.try_get("currency")?,
+                    order_id: row.try_get("order_id")?,
                 })
             })
             .collect::<Result<_, sqlx::Error>>()?;
@@ -1980,6 +1985,7 @@ async fn invoice_cash_lines(
                 amount_net: amount_gross - amount_vat,
                 financial_account_id: None,
                 currency: context.currency.clone(),
+                order_id: None,
             }
         })
         .filter(|line| line.amount_gross != Decimal::ZERO || line.amount_vat != Decimal::ZERO)
@@ -2023,7 +2029,25 @@ async fn insert_invoice_cash_accounting_entries(
         signed_gross,
     )
     .await?;
+    // A counterparty invoice has no order of its own (`invoices.order_id` is
+    // empty); its cash is booked on the order it names internally, so the
+    // accounting register shows that order (QA T5-11). A reversal keeps the
+    // order of the entries it reverses, also when the link changed since.
+    let related_order_id = if context.order_id.is_none() && !is_reversal {
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT related_order_id FROM invoices WHERE id = $1")
+            .bind(context.invoice_id)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .flatten()
+    } else {
+        None
+    };
     for line in lines {
+        let order_id = context.order_id.or(if is_reversal {
+            line.order_id
+        } else {
+            related_order_id
+        });
         sqlx::query(
             r#"INSERT INTO accounting_entries (
                 entry_kind, direction, category, source_invoice_id,
@@ -2034,7 +2058,7 @@ async fn insert_invoice_cash_accounting_entries(
         )
         .bind(entry_kind).bind(&line.category).bind(context.invoice_id)
         .bind((!is_refund).then_some(transaction_id)).bind(is_refund.then_some(transaction_id))
-        .bind(context.order_id).bind(context.patient_id).bind(entry_date)
+        .bind(order_id).bind(context.patient_id).bind(entry_date)
         .bind(format!("{} {} {}", entry_kind, transaction_type, context.invoice_number))
         .bind(line.amount_net).bind(line.amount_vat).bind(line.amount_gross).bind(line.currency)
         .bind(json!({
