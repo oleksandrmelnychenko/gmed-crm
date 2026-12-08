@@ -1078,6 +1078,81 @@ async fn a_linked_concierge_service_counts_for_the_non_medical_gate() {
     );
 }
 
+/// QA T2-34 (owner 2026-12-08): a paused order takes no new concierge
+/// service, neither created with the order nor linked to it afterwards.
+#[tokio::test]
+async fn a_paused_order_takes_no_new_concierge_service() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("order-paused-concierge");
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let patient_id = create_patient(&app, &pm_bearer, &tag).await;
+    let order_id = create_order(&app, &pm_bearer, patient_id).await;
+    sqlx::query("UPDATE orders SET status = 'paused' WHERE id = $1")
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        "/api/v1/concierge-services",
+        &pm_bearer,
+        Some(json!({
+            "patient_id": patient_id,
+            "order_id": order_id,
+            "title": format!("Chauffeur while paused {tag}"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_paused");
+
+    let (status, service) = json_request(
+        &app,
+        "POST",
+        "/api/v1/concierge-services",
+        &pm_bearer,
+        Some(json!({
+            "patient_id": patient_id,
+            "title": format!("Chauffeur without order {tag}"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{service}");
+    let service_id = Uuid::parse_str(service["id"].as_str().unwrap()).unwrap();
+    let link_path = format!("/api/v1/concierge-services/{service_id}/order");
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &link_path,
+        &pm_bearer,
+        Some(json!({ "order_id": order_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_paused");
+
+    sqlx::query("UPDATE orders SET status = 'active' WHERE id = $1")
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, linked) = json_request(
+        &app,
+        "POST",
+        &link_path,
+        &pm_bearer,
+        Some(json!({ "order_id": order_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+}
+
 #[tokio::test]
 async fn existing_customer_recheck_reports_missing_data_without_a_debt_hold() {
     let Some((app, pool, admin_id)) = test_context().await else {

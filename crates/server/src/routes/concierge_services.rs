@@ -2198,7 +2198,8 @@ async fn link_concierge_service_order(
 }
 
 /// An order a concierge service may be linked to: one of the same patient
-/// that is still open.
+/// that is still open and not paused (a paused order takes no new services,
+/// QA T2-34).
 async fn validate_service_order(
     state: &AppState,
     patient_id: Uuid,
@@ -2216,7 +2217,8 @@ async fn validate_service_order(
         err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
     })?;
     match status.as_deref() {
-        Some("active") | Some("paused") => Ok(()),
+        Some("active") => Ok(()),
+        Some("paused") => Err(crate::routes::orders::order_paused_for_new_work()),
         Some(_) => Err(err_with_code(
             StatusCode::UNPROCESSABLE_ENTITY,
             "order_id must reference an open order of the patient",
