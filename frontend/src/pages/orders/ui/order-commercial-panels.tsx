@@ -16,6 +16,7 @@ import {
   ShoppingBasket,
   Trash2,
   Wallet,
+  XCircle,
 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -236,6 +237,31 @@ function quoteStatusMeta(status: string, de: boolean): { label: string; tone: St
   }
 }
 
+/** The refusals of DELETE /quotes/{id} in RU/DE (QA 2026-12-08, T1-03). */
+function quoteDeleteErrorMessage(message: string, de: boolean): string {
+  if (message.includes("replaced earlier quotes")) {
+    return de
+      ? "Dieser KV hat frühere KV ersetzt und kann nicht gelöscht werden. Lehnen Sie ihn stattdessen ab."
+      : "Эта смета заменила предыдущие и не может быть удалена. Вместо этого отклоните её.";
+  }
+  if (message.includes("linked invoices")) {
+    return de
+      ? "Der KV kann nicht gelöscht werden, weil bereits eine Rechnung damit verknüpft ist."
+      : "Смету нельзя удалить: с ней уже связан счёт.";
+  }
+  if (message.includes("was accepted")) {
+    return de
+      ? "Ein angenommener KV kann nicht gelöscht werden."
+      : "Принятую смету нельзя удалить.";
+  }
+  if (message.includes("draft, rejected, or expired")) {
+    return de
+      ? "Nur Entwürfe sowie abgelehnte oder abgelaufene KV können gelöscht werden."
+      : "Удалить можно только черновик, отклонённую или просроченную смету.";
+  }
+  return de ? "KV konnte nicht gelöscht werden." : "Не удалось удалить смету.";
+}
+
 function invoiceTypeLabel(type: string, de: boolean): string {
   switch (type) {
     case "advance":
@@ -364,13 +390,18 @@ export function OrderQuotesEmbeddedPanel({
 
   // A quote is accepted only by the client's signature on its estimate
   // (owner 2026-11-11), so the panel offers no «accept» (QA 2026-12-08, T1-02).
-  async function handleQuoteStatus(quoteId: string, nextStatus: "sent") {
+  async function handleQuoteStatus(quoteId: string, nextStatus: "sent" | "rejected") {
     if (busyQuoteId) return;
     setBusyQuoteId(quoteId);
     setError(null);
     try {
       await updateQuoteStatus(quoteId, { status: nextStatus });
-      toast.success(tx("Смета отмечена как отправленная.", "KV als gesendet markiert."), 4000);
+      toast.success(
+        nextStatus === "sent"
+          ? tx("Смета отмечена как отправленная.", "KV als gesendet markiert.")
+          : tx("Смета отклонена.", "KV abgelehnt."),
+        4000,
+      );
       setQuoteDetails((current) => {
         const next = { ...current };
         delete next[quoteId];
@@ -397,11 +428,7 @@ export function OrderQuotesEmbeddedPanel({
       toast.success(tx("Черновик сметы удалён.", "KV-Entwurf gelöscht."), 4000);
       notifyChanged();
     } catch (cause: unknown) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : tx("Не удалось удалить смету.", "KV konnte nicht gelöscht werden."),
-      );
+      setError(quoteDeleteErrorMessage(cause instanceof Error ? cause.message : "", de));
     } finally {
       setBusyQuoteId(null);
     }
@@ -492,8 +519,12 @@ export function OrderQuotesEmbeddedPanel({
               patientId ? `&patient=${encodeURIComponent(patientId)}` : ""
             }&tab=quotes&quote=${encodeURIComponent(quote.id)}`;
             const canSend = canCreateQuote && quote.status === "draft";
-            const canDelete = canCreateQuote && quote.status === "draft";
-            const showActions = canSend || canDelete;
+            // A draft that replaced earlier quotes is part of their history:
+            // the server refuses to delete it, it is rejected (QA T1-03).
+            const replacedEarlier = quotes.some((other) => other.superseded_by_quote_id === quote.id);
+            const canDelete = canCreateQuote && quote.status === "draft" && !replacedEarlier;
+            const canReject = canCreateQuote && quote.status === "draft" && replacedEarlier;
+            const showActions = canSend || canDelete || canReject;
 
             return (
               <div
@@ -586,6 +617,19 @@ export function OrderQuotesEmbeddedPanel({
                       >
                         <Trash2 className="size-3.5" />
                         {tx("Удалить", "Löschen")}
+                      </Button>
+                    ) : null}
+                    {canReject ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="ml-auto h-7 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={rowBusy}
+                        onClick={() => void handleQuoteStatus(quote.id, "rejected")}
+                      >
+                        <XCircle className="size-3.5" />
+                        {tx("Отклонить", "Ablehnen")}
                       </Button>
                     ) : null}
                   </div>
