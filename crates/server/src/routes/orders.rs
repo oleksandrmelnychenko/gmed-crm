@@ -2669,17 +2669,20 @@ async fn load_order_planning_readiness(
                 -- reschedules, edits, cancellations and concierge additions.
                 -- Showing the plan to the patient is no change of a visit: a
                 -- row whose last write was its release counts with the
-                -- change before it, logged by the release (QA T2-08).
+                -- change before it, logged by the release (QA T2-08). Without
+                -- such a log (older releases, a release inside an edit) the
+                -- write counts as a change.
                 GREATEST(
                     MAX(GREATEST(
                         created_at,
                         CASE
-                            WHEN updated_at IS NOT DISTINCT FROM portal_released_at THEN (
-                                SELECT MAX((log.context ->> 'previous_updated_at')::timestamptz)
-                                FROM audit_log log
-                                WHERE log.entity_type = 'appointment'
-                                  AND log.entity_id = appointments.id
-                                  AND log.action = 'release_appointment_to_portal'
+                            WHEN updated_at IS NOT DISTINCT FROM portal_released_at THEN COALESCE(
+                                (SELECT MAX((log.context ->> 'previous_updated_at')::timestamptz)
+                                 FROM audit_log log
+                                 WHERE log.entity_type = 'appointment'
+                                   AND log.entity_id = appointments.id
+                                   AND log.action = 'release_appointment_to_portal'),
+                                updated_at
                             )
                             ELSE updated_at
                         END

@@ -2018,12 +2018,13 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     seed_patient_assignment(&pool, patient_id, patient_manager_id, admin_id).await;
     let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
     let pm = auth_header_for(patient_manager_id, "patient_manager");
+    // Not shown to the patient yet, as the visits staff plan in an order.
     let visit: Uuid = sqlx::query_scalar(
         r#"INSERT INTO appointments (
                 patient_id, order_id, appointment_type, title, date, status, created_by,
-                created_at, updated_at
+                created_at, updated_at, portal_released_at
            ) VALUES ($1, $2, 'medical', 'Planned visit', CURRENT_DATE + 3, 'planned', $3,
-                     now() - interval '2 hours', now() - interval '1 hour')
+                     now() - interval '2 hours', now() - interval '1 hour', NULL)
            RETURNING id"#,
     )
     .bind(patient_id)
@@ -2036,7 +2037,9 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
         let value = detail["planning_preparation"]["appointments_last_added_at"]
             .as_str()
             .unwrap_or_else(|| panic!("newest appointment change missing: {detail}"));
-        chrono::DateTime::parse_from_rfc3339(value).unwrap()
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
     };
     let order_path = format!("/api/v1/orders/{order_id}");
     let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
@@ -2057,6 +2060,27 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
     assert_eq!(status, StatusCode::OK, "{detail:?}");
     assert_eq!(last_change(&detail), before, "{detail}");
 
+    // Released together with a change and no release logged: the write
+    // counts as a change.
+    let unlogged: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, created_by,
+                created_at, updated_at, portal_released_at
+           ) VALUES ($1, $2, 'medical', 'Visit shown with an edit', CURRENT_DATE + 4,
+                     'planned', $3, now() - interval '3 hours', now() - interval '30 minutes',
+                     now() - interval '30 minutes')
+           RETURNING updated_at"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(patient_manager_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    assert_eq!(last_change(&detail), unlogged, "{detail}");
+
     sqlx::query("UPDATE appointments SET title = 'Moved visit' WHERE id = $1")
         .bind(visit)
         .execute(&pool)
@@ -2064,5 +2088,5 @@ async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
         .unwrap();
     let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
     assert_eq!(status, StatusCode::OK, "{detail:?}");
-    assert!(last_change(&detail) > before, "{detail}");
+    assert!(last_change(&detail) > unlogged, "{detail}");
 }
