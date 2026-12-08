@@ -2248,6 +2248,106 @@ async fn assigned_team_lead_reads_only_the_interpreter_part_of_a_patient() {
     assert!(manager.contains(&format!("{tag}-consent")), "{manager}");
 }
 
+/// QA 2026-12-08, T6-08: an interpreter reads of the patient's relations only
+/// whom to call (name, relation type, phone) — not the payer's address,
+/// e-mail, notes, date of birth or citizenships. The patient manager keeps
+/// the whole row.
+#[tokio::test]
+async fn interpreter_reads_only_name_type_and_phone_of_a_relation() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("t6-08-relations");
+    let interpreter_id = seed_staff_user(&pool, &format!("{tag}-i"), "interpreter").await;
+    let teamlead_id = seed_staff_user(&pool, &format!("{tag}-t"), "teamlead_interpreter").await;
+    let manager_id = seed_staff_user(&pool, &format!("{tag}-m"), "patient_manager").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    for user_id in [interpreter_id, teamlead_id, manager_id] {
+        seed_patient_assignment(&pool, patient_id, user_id, admin_id).await;
+    }
+    let relation_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patient_relations (
+               patient_id, related_name, relation_type, is_emergency_contact, phone, notes,
+               email, address_supplement, address_street, address_zip, address_city,
+               address_country, is_default_payer, birth_date, citizenships
+           ) VALUES ($1, 'Hans Zahler', 'spouse', true, '+49 30 5550100', 'Zahlt nur per Ueberweisung',
+                     'hans.zahler@example.com', 'Hinterhaus, 2. OG', 'Zahlerweg 7', '10115',
+                     'Berlin', 'DE', true, DATE '1975-02-03', ARRAY['DE', 'AT'])
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/patients/{patient_id}/relations");
+
+    for (user_id, role) in [
+        (interpreter_id, "interpreter"),
+        (teamlead_id, "teamlead_interpreter"),
+    ] {
+        let (status, body) =
+            json_request(&app, "GET", &path, &auth_header_for(user_id, role), None).await;
+        assert_eq!(status, StatusCode::OK, "{role}: {body}");
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{role}: {body}");
+        let mut keys: Vec<&str> = rows[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "created_at",
+                "id",
+                "is_emergency_contact",
+                "patient_id",
+                "phone",
+                "related_display_name",
+                "related_name",
+                "relation_type",
+            ],
+            "{role}: {body}"
+        );
+        assert_eq!(rows[0]["id"], relation_id.to_string());
+        assert_eq!(rows[0]["related_name"], "Hans Zahler");
+        assert_eq!(rows[0]["relation_type"], "spouse");
+        assert_eq!(rows[0]["phone"], "+49 30 5550100");
+        assert_eq!(rows[0]["is_emergency_contact"], true);
+        let text = body.to_string();
+        for closed in [
+            "hans.zahler@example.com",
+            "Hinterhaus",
+            "Zahlerweg",
+            "Ueberweisung",
+            "1975-02-03",
+            "is_default_payer",
+            "citizenships",
+        ] {
+            assert!(!text.contains(closed), "{role}: {closed} in {body}");
+        }
+    }
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &path,
+        &auth_header_for(manager_id, "patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["email"], "hans.zahler@example.com", "{body}");
+    assert_eq!(body[0]["address_supplement"], "Hinterhaus, 2. OG", "{body}");
+    assert_eq!(body[0]["address_street"], "Zahlerweg 7", "{body}");
+    assert_eq!(body[0]["notes"], "Zahlt nur per Ueberweisung", "{body}");
+    assert_eq!(body[0]["is_default_payer"], true, "{body}");
+    assert_eq!(body[0]["birth_date"], "1975-02-03", "{body}");
+    assert_eq!(body[0]["citizenships"], json!(["DE", "AT"]), "{body}");
+}
+
 /// QA 2026-11-01 E4: consent and GwG papers and events do not reach the
 /// billing timeline; the identity scan Billing may open stays listed.
 #[tokio::test]

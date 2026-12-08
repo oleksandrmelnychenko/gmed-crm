@@ -11005,6 +11005,9 @@ async fn list_relations(
             .unwrap_or(baseline_allows)
     };
 
+    // An interpreter needs whom to call, not the relation's file (QA
+    // 2026-12-08, T6-08).
+    let contact_only = relation_reader_gets_contact_only(auth.role);
     let items = rows
         .into_iter()
         .map(|row| {
@@ -11015,6 +11018,9 @@ async fn list_relations(
                 .map(patient_visible)
                 .unwrap_or(true);
             let mut item = build_relation_json(row, linked_patient_visible);
+            if contact_only {
+                return relation_contact_only_json(&item);
+            }
             // Only a patient the user may see is named.
             if let Some(candidate) = relation_id
                 .and_then(|id| candidates.get(&id))
@@ -11031,6 +11037,37 @@ async fn list_relations(
         .collect::<Vec<_>>();
 
     Ok(Json(items))
+}
+
+/// The interpreter roles read of a patient's relations only whom to call:
+/// name, relation type and phone (QA 2026-12-08, T6-08). The other readers of
+/// `GET /patients/{id}/relations` get the whole row.
+fn relation_reader_gets_contact_only(role: Role) -> bool {
+    matches!(role, Role::Interpreter | Role::TeamleadInterpreter)
+}
+
+/// What [`relation_reader_gets_contact_only`] readers get of a relation row
+/// built by [`build_relation_json`]. An allow-list on purpose: a field added
+/// to the row stays closed until somebody lists it here. No e-mail, address,
+/// notes, payer flag, date of birth, citizenships or linked patient record.
+const RELATION_CONTACT_ONLY_FIELDS: [&str; 8] = [
+    "id",
+    "patient_id",
+    "related_name",
+    "related_display_name",
+    "relation_type",
+    "is_emergency_contact",
+    "phone",
+    "created_at",
+];
+
+fn relation_contact_only_json(item: &Value) -> Value {
+    Value::Object(
+        RELATION_CONTACT_ONLY_FIELDS
+            .iter()
+            .filter_map(|field| Some(((*field).to_string(), item.get(*field)?.clone())))
+            .collect(),
+    )
 }
 
 /// Trim free-text relation fields and treat an empty result as NULL.
