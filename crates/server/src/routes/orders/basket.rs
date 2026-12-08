@@ -239,7 +239,9 @@ fn require_basket_role(auth: &AuthUser) -> Result<(), axum::response::Response> 
 }
 
 /// A quantity or an amount as the forms send it: a JSON number or a string
-/// («1,5», «1.234,56»). `Ok(None)` when absent.
+/// («1,5», «1.234,56»). `Ok(None)` when absent. Never negative, whichever way
+/// it is sent: the dialog sends a number, and a negative unit price went
+/// through to an issued invoice (QA 2026-12-08, T3-01).
 fn decimal_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>, String> {
     let invalid = || format!("Invalid {subject}");
     match value {
@@ -251,8 +253,10 @@ fn decimal_input(value: Option<&Value>, subject: &str) -> Result<Option<Decimal>
         Some(Value::Number(number)) => number
             .to_string()
             .parse::<Decimal>()
+            .ok()
+            .filter(|amount| !amount.is_sign_negative())
             .map(Some)
-            .map_err(|_| invalid()),
+            .ok_or_else(invalid),
         Some(_) => Err(invalid()),
     }
 }
@@ -2400,6 +2404,13 @@ mod tests {
         );
         assert_eq!(decimal_input(Some(&json!("")), "quantity").unwrap(), None);
         assert!(decimal_input(Some(&json!("-3")), "quantity").is_err());
+        // A number is as little negative as a text (QA T3-01).
+        assert!(decimal_input(Some(&json!(-25)), "unit price").is_err());
+        assert!(decimal_input(Some(&json!(-0.01)), "unit price").is_err());
+        assert_eq!(
+            decimal_input(Some(&json!(0)), "unit price").unwrap(),
+            Some(Decimal::ZERO)
+        );
         // A quantity has no thousands groups (an amount has).
         assert_eq!(
             quantity_input(Some(&json!("1.255")), "quantity").unwrap(),

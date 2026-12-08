@@ -250,6 +250,33 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain("disabled");
   });
 
+  it("keeps the save button disabled while the unit price is negative (QA T3-01)", () => {
+    const render = (unitPrice: string) =>
+      renderToStaticMarkup(
+        <BasketItemDialog
+          mode="service"
+          item={makeItem({ unit_price: unitPrice, service_date: "2026-01-05" })}
+          basket={makeBasket([])}
+          orderId="order-1"
+          patientId="patient-1"
+          currentUserId="user-1"
+          tx={tx}
+          de={false}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />,
+      );
+    const saveButton = (html: string) =>
+      html.match(/<button[^>]*data-testid="basket-item-save"[^>]*>/)?.[0] ?? "";
+
+    expect(saveButton(render("95.00"))).toContain("basket-item-save");
+    expect(saveButton(render("95.00"))).not.toContain("disabled");
+    expect(saveButton(render("0.00"))).not.toContain("disabled");
+    const negative = render("-25.00");
+    expect(negative).toContain('data-testid="money-input-error"');
+    expect(saveButton(negative)).toContain("disabled");
+  });
+
   it("outlay dialog accepts PDF, JPG, and PNG receipts and offers optional system provider picker", () => {
     const emptyBasket: OrderBasket = {
       order_id: "order-1",

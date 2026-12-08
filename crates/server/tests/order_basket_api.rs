@@ -709,6 +709,127 @@ async fn billing_fills_the_basket_concierge_and_interpreter_do_not() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
 }
 
+/// A negative price, quantity or amount never enters the basket, whether the
+/// form sends it as a text or as a JSON number (QA 2026-12-08, T3-01: the
+/// dialog sent `unit_price: -25` as a number, it was stored and reached an
+/// issued invoice). Nothing is stored and an edit keeps the item as it was.
+#[tokio::test]
+async fn a_negative_price_or_amount_is_refused_and_nothing_is_stored() {
+    let Some(case) = case().await else {
+        return;
+    };
+    async fn counts(pool: &PgPool, order_id: Uuid) -> (i64, i64) {
+        sqlx::query_as(
+            r#"SELECT (SELECT COUNT(*) FROM order_leistungen WHERE order_id = $1),
+                      (SELECT COUNT(*) FROM external_invoices WHERE order_id = $1)"#,
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+    let before = counts(&case.ctx.pool, case.order_id).await;
+    for unit_price in [json!(-25), json!(-0.01), json!("-25"), json!("-25,00")] {
+        let (status, body) = case
+            .add(
+                &case.manager,
+                json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                        "quantity": 1, "unit_price": unit_price, "service_date": days_ago(1) }),
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{unit_price}: {body:?}"
+        );
+    }
+    let (status, body) = case
+        .add(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": -2, "service_date": days_ago(1) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    let (status, body) = case
+        .add(
+            &case.billing,
+            json!({ "kind": "kostenuebernahme", "description": "Apotheke am Markt",
+                    "amount_gross": -45.10, "outlay_kind": "patient_invoice" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    assert_eq!(counts(&case.ctx.pool, case.order_id).await, before);
+
+    // The edit and the split refuse them as well; the items stay as they were.
+    let service = case
+        .add_ok(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 2, "unit_price": 80, "service_date": days_ago(1) }),
+        )
+        .await;
+    let outlay = case
+        .add_ok(
+            &case.billing,
+            json!({ "kind": "kostenuebernahme", "description": "Taxi Rechnung 7",
+                    "amount_gross": "60,00", "outlay_kind": "patient_invoice" }),
+        )
+        .await;
+    for change in [
+        json!({ "unit_price": -10 }),
+        json!({ "unit_price": "-10" }),
+        json!({ "quantity": -1 }),
+        json!({ "discount_percent": -5 }),
+    ] {
+        let (status, body) = case.patch(&case.manager, service, change.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{change}: {body:?}"
+        );
+    }
+    let (status, body) = case
+        .patch(&case.billing, outlay, json!({ "amount_gross": -60 }))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    let (status, body) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/basket/{service}/split", case.order_id),
+        &case.billing,
+        Some(json!({ "quantity": -1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+
+    let stored: (Decimal, Decimal, Decimal) = sqlx::query_as(
+        "SELECT quantity, unit_price, discount_percent FROM order_leistungen WHERE id = $1",
+    )
+    .bind(service)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, (dec("2"), dec("80"), Decimal::ZERO));
+    let (line_amount, supplier_amount): (Decimal, Decimal) = sqlx::query_as(
+        r#"SELECT line.unit_price, external.amount_gross
+           FROM order_leistungen line
+           JOIN external_invoices external ON external.order_leistung_id = line.id
+           WHERE line.id = $1"#,
+    )
+    .bind(outlay)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!((line_amount, supplier_amount), (dec("60"), dec("60")));
+    let basket = case.basket(&case.billing).await;
+    assert_eq!(money(&basket["sums"]["services"]["gross"]), dec("190.40"));
+    assert_eq!(
+        money(&basket["sums"]["kostenuebernahme"]["gross"]),
+        dec("60")
+    );
+}
+
 #[tokio::test]
 async fn the_basket_is_billed_with_notes_and_periods_and_invoiced_items_stay() {
     let Some(case) = case().await else {

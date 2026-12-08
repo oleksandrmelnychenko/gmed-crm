@@ -32,7 +32,7 @@ import { Field } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
-import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
+import { formatMoneyAmount, moneyInputProblem, parseMoneyInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { approveProviderInvoice, createCompanyProviderPayment, fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
 import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
@@ -1327,6 +1327,9 @@ export function BasketItemDialog({
   const quantityValue = parseBasketAmount(quantity);
   const amountValue = parseMoneyInput(amount);
   const periodValid = !to || (Boolean(from) && to >= from);
+  // The price field names a negative or unreadable amount under itself: the
+  // item is not sent while it does (QA T3-01).
+  const unitPriceValid = !factsEditable || moneyInputProblem(unitPrice, { allowZero: true }) === null;
   const valid =
     !dateRefused &&
     (outlay || Boolean(from)) &&
@@ -1334,7 +1337,7 @@ export function BasketItemDialog({
     periodValid &&
     (outlay
       ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
-      : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0);
+      : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0 && unitPriceValid);
 
   async function submit() {
     if (!valid || busy) return;
