@@ -22,6 +22,7 @@ import {
 } from "@/pages/invoices/model/invoice-dunning";
 
 import type { DunningEvent } from "../../model/detail-tab-types";
+import { SIGNED_CONTRACT_SCAN_ACCEPT } from "../../model/signed-contract-scan";
 import { FormSection, PatientFormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 import { ReleaseDueDateField } from "@/pages/invoices/ui/release-due-date-field";
@@ -173,7 +174,7 @@ function SignedContractScanPicker({
         <input
           ref={inputRef}
           type="file"
-          accept="application/pdf,image/jpeg,image/png,image/webp"
+          accept={SIGNED_CONTRACT_SCAN_ACCEPT}
           className="hidden"
           data-testid={`${testId}-input`}
           onChange={(event: ChangeEvent<HTMLInputElement>) => {

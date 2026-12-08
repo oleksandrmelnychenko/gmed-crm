@@ -106,8 +106,11 @@ import { patientWorkspaceNavigation } from "./model/patient-navigation";
 import {
   canImportSignedContractScan,
   createSignedContractScanSaver,
+  isAcceptedSignedContractScan,
   isSignedAtInFuture,
   notLaterThanNow,
+  SignedContractScanUploadError,
+  signedContractScanRefusalText,
 } from "./model/signed-contract-scan";
 import { usePatientDetailCoreData } from "./data/use-patient-detail-core-data";
 import { ProcessingRestrictionBanner } from "./ui/shared/processing-restriction-banner";
@@ -1734,6 +1737,17 @@ function usePatientDetailPageContent() {
     }),
   );
   const mayImportSignedContractScan = canImportSignedContractScan(user?.role);
+  // A scan the server did not take is named as such, not as missing contract
+  // fields (QA T6-05).
+  function contractScanAwareErrorMessage(error: unknown, fallback: string) {
+    if (error instanceof SignedContractScanUploadError) {
+      return (
+        signedContractScanRefusalText(error.reason, l("patient_contract_scan_refused")) ??
+        contractActionErrorMessage(error.reason, contractValidationMessages, fallback)
+      );
+    }
+    return contractActionErrorMessage(error, contractValidationMessages, fallback);
+  }
   const invoiceStatusInFlightRef = useRef(false);
   const dunningCreateInFlightRef = useRef(false);
 
@@ -1865,6 +1879,10 @@ function usePatientDetailPageContent() {
       );
       return;
     }
+    if (contractSignedScanFile && !isAcceptedSignedContractScan(contractSignedScanFile)) {
+      setContractError(l("patient_contract_scan_type"));
+      return;
+    }
     const validationError = validateCreateContractForm(
       { ...contractCreateForm, patientId: id, conditionsText: "" },
       contractValidationMessages,
@@ -1924,13 +1942,7 @@ function usePatientDetailPageContent() {
       setContractCreateForm(blankContractForm());
       reload();
     } catch (error) {
-      setContractError(
-        contractActionErrorMessage(
-          error,
-          contractValidationMessages,
-          t.common_failed_create,
-        ),
-      );
+      setContractError(contractScanAwareErrorMessage(error, t.common_failed_create));
     } finally {
       contractCreateInFlightRef.current = false;
       setContractBusy(false);
@@ -1963,6 +1975,14 @@ function usePatientDetailPageContent() {
           ? "Die Datei darf höchstens 25 MB groß sein."
           : "Размер файла не должен превышать 25 МБ.",
       );
+      return;
+    }
+    if (
+      contractStatusForm.status === "signed" &&
+      contractStatusScanFile &&
+      !isAcceptedSignedContractScan(contractStatusScanFile)
+    ) {
+      setContractError(l("patient_contract_scan_type"));
       return;
     }
     const validationError = validateContractStatusForm(
@@ -1998,13 +2018,7 @@ function usePatientDetailPageContent() {
       setContractStatusForm(blankContractForm());
       reload();
     } catch (error) {
-      setContractError(
-        contractActionErrorMessage(
-          error,
-          contractValidationMessages,
-          t.common_failed_update,
-        ),
-      );
+      setContractError(contractScanAwareErrorMessage(error, t.common_failed_update));
     } finally {
       setContractBusy(false);
     }

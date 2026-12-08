@@ -4,6 +4,50 @@
  * to "signed" — separate requests, any of which may fail.
  */
 
+import { isLocalizedApiError } from "@/lib/api";
+
+/** The file types the scan field offers (`accept` of the picker). */
+export const SIGNED_CONTRACT_SCAN_ACCEPT = "application/pdf,image/jpeg,image/png,image/webp";
+const SIGNED_CONTRACT_SCAN_TYPES = SIGNED_CONTRACT_SCAN_ACCEPT.split(",");
+const SIGNED_CONTRACT_SCAN_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png", ".webp"];
+
+/**
+ * Whether a picked file is one the scan field offers (QA T6-05): checked
+ * before anything is created, so a refused file leaves no draft contract.
+ * A file the browser gives no type keeps the check by its extension.
+ */
+export function isAcceptedSignedContractScan(file: { name: string; type: string }): boolean {
+  const type = file.type.trim().toLowerCase();
+  if (type) return SIGNED_CONTRACT_SCAN_TYPES.includes(type);
+  const name = file.name.trim().toLowerCase();
+  return SIGNED_CONTRACT_SCAN_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+/** The upload of the scan failed; `reason` is the error of the request. */
+export class SignedContractScanUploadError extends Error {
+  readonly reason: unknown;
+
+  constructor(reason: unknown) {
+    super(reason instanceof Error ? reason.message : "Scan upload failed");
+    this.name = "SignedContractScanUploadError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * The text for a scan the server did not take: its translated reason, the
+ * scan's own text for a refused file (422/415, the server names it in
+ * English), or `null` for any other failure.
+ */
+export function signedContractScanRefusalText(reason: unknown, refusedFile: string): string | null {
+  if (isLocalizedApiError(reason) && reason.message.trim()) return reason.message.trim();
+  const status =
+    reason && typeof reason === "object" && "status" in reason
+      ? (reason as { status?: unknown }).status
+      : undefined;
+  return status === 422 || status === 415 ? refusedFile : null;
+}
+
 type SavedScan = { documentId: string; signed: boolean };
 
 export type SignedContractScanSteps = {
@@ -25,7 +69,12 @@ export function createSignedContractScanSaver(steps: SignedContractScanSteps) {
   ): Promise<string> {
     let scan = saved.get(file);
     if (!scan) {
-      const uploaded = await steps.upload(patientId, file);
+      let uploaded: { id: string };
+      try {
+        uploaded = await steps.upload(patientId, file);
+      } catch (error) {
+        throw new SignedContractScanUploadError(error);
+      }
       scan = { documentId: uploaded.id, signed: false };
       saved.set(file, scan);
     }

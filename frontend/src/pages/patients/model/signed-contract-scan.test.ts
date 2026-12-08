@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/lib/api";
+
 import {
   canImportSignedContractScan,
   createSignedContractScanSaver,
+  isAcceptedSignedContractScan,
   isSignedAtInFuture,
   notLaterThanNow,
+  SignedContractScanUploadError,
+  signedContractScanRefusalText,
 } from "./signed-contract-scan";
 
 function scan(name = "vertrag.pdf") {
@@ -65,7 +70,9 @@ describe("createSignedContractScanSaver", () => {
     const save = createSignedContractScanSaver({ upload, markSigned });
     const file = scan();
 
-    await expect(save("patient-1", file, null)).rejects.toThrow("network");
+    await expect(save("patient-1", file, null)).rejects.toBeInstanceOf(
+      SignedContractScanUploadError,
+    );
     await expect(save("patient-1", file, null)).resolves.toBe("document-1");
     expect(upload).toHaveBeenCalledTimes(2);
     expect(markSigned).toHaveBeenCalledTimes(1);
@@ -109,5 +116,41 @@ describe("isSignedAtInFuture", () => {
     expect(isSignedAtInFuture("2026-12-01T09:00:00Z", now)).toBe(false);
     expect(isSignedAtInFuture("2026-12-08T10:04:00Z", now)).toBe(false);
     expect(isSignedAtInFuture(null, now)).toBe(false);
+  });
+});
+
+describe("isAcceptedSignedContractScan", () => {
+  it("takes the types the scan field offers (QA T6-05)", () => {
+    expect(isAcceptedSignedContractScan({ name: "vertrag.pdf", type: "application/pdf" })).toBe(true);
+    expect(isAcceptedSignedContractScan({ name: "seite.JPG", type: "image/jpeg" })).toBe(true);
+    expect(isAcceptedSignedContractScan({ name: "seite.webp", type: "" })).toBe(true);
+  });
+
+  it("refuses any other file before anything is created", () => {
+    expect(
+      isAcceptedSignedContractScan({
+        name: "vertrag.docx",
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    ).toBe(false);
+    expect(isAcceptedSignedContractScan({ name: "notiz.txt", type: "text/plain" })).toBe(false);
+    expect(isAcceptedSignedContractScan({ name: "ohne-endung", type: "" })).toBe(false);
+  });
+});
+
+describe("signedContractScanRefusalText", () => {
+  it("names a refused file in the scan's own words, not as missing contract fields", () => {
+    const refused = new ApiRequestError(
+      "Uploaded file content does not match the declared MIME type or filename extension",
+      { status: 422, code: "Unprocessable Entity", body: { error: "Unprocessable Entity" } },
+    );
+    expect(signedContractScanRefusalText(refused, "scan refused")).toBe("scan refused");
+  });
+
+  it("leaves other failures to the caller", () => {
+    expect(signedContractScanRefusalText(new Error("network"), "scan refused")).toBeNull();
+    expect(
+      signedContractScanRefusalText(new ApiRequestError("boom", { status: 500 }), "scan refused"),
+    ).toBeNull();
   });
 });

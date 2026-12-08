@@ -170,6 +170,9 @@ export const patientRecordUiDe = {
   // A new patient with the name and birth date of one on file (QA T6-03).
   "patient_create_possible_duplicate": "Ein Patient mit diesem Namen und Geburtsdatum ist bereits erfasst: {patients}.",
   "patient_create_anyway": "Trotzdem anlegen",
+  // The scan of a signed framework contract (QA T6-05).
+  "patient_contract_scan_type": "Der Scan muss eine PDF-, JPG-, PNG- oder WEBP-Datei sein.",
+  "patient_contract_scan_refused": "Der Scan wurde nicht gespeichert: Das Dateiformat wird nicht angenommen oder der Inhalt passt nicht zur Dateiendung.",
 };
 
 export const patientRecordUiRu = {
@@ -323,4 +326,6 @@ export const patientRecordUiRu = {
   "sanctions_country_lift_subjects_label": "Блокировку вызывает",
   "patient_create_possible_duplicate": "Пациент с таким именем и датой рождения уже есть: {patients}.",
   "patient_create_anyway": "Всё равно создать",
+  "patient_contract_scan_type": "Скан должен быть файлом PDF, JPG, PNG или WEBP.",
+  "patient_contract_scan_refused": "Скан не сохранён: формат файла не принимается или содержимое не соответствует расширению.",
 } satisfies Record<keyof typeof patientRecordUiDe, string>;
