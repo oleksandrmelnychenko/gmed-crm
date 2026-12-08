@@ -1091,6 +1091,18 @@ async fn a_paused_order_takes_no_new_concierge_service() {
     let pm_bearer = auth_header_for(pm_id, "patient_manager");
     let patient_id = create_patient(&app, &pm_bearer, &tag).await;
     let order_id = create_order(&app, &pm_bearer, patient_id).await;
+    let visit_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, created_by
+           ) VALUES ($1, $2, 'non_medical', 'Hotel transfer', CURRENT_DATE + 5, 'planned', $3)
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(pm_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE orders SET status = 'paused' WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
@@ -1106,6 +1118,22 @@ async fn a_paused_order_takes_no_new_concierge_service() {
             "patient_id": patient_id,
             "order_id": order_id,
             "title": format!("Chauffeur while paused {tag}"),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_paused");
+
+    // A service for a visit of the paused order is refused as well.
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        "/api/v1/concierge-services",
+        &pm_bearer,
+        Some(json!({
+            "patient_id": patient_id,
+            "appointment_id": visit_id,
+            "title": format!("Second transfer while paused {tag}"),
         })),
     )
     .await;

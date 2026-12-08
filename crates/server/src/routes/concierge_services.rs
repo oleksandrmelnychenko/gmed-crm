@@ -4949,6 +4949,22 @@ async fn create_concierge_service(
         if let Err(resp) = validate_service_order(&state, body.patient_id, order_id).await {
             return resp;
         }
+    } else if let Some(appointment_order_id) = appointment_ctx.as_ref().and_then(|ctx| ctx.order_id)
+    {
+        // A service for a visit of a paused order is new work on that order
+        // too (QA T2-34).
+        match sqlx::query_scalar::<_, bool>("SELECT status = 'paused' FROM orders WHERE id = $1")
+            .bind(appointment_order_id)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(Some(true)) => return crate::routes::orders::order_paused_for_new_work(),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%error, order_id = %appointment_order_id, "check the appointment order pause for a concierge service");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
     }
 
     let provider_service_pricing = match body.provider_service_id {
