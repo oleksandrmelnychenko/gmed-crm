@@ -3165,14 +3165,25 @@ async fn release_order_appointments_to_portal(
         }
     };
 
+    // The release moves `updated_at` (trigger): the last real change of each
+    // visit goes into the audit row, so the plan's "changed since the PDF"
+    // check does not take the release for an edit (QA T2-08).
     let released = match sqlx::query(
-        r#"UPDATE appointments
+        r#"WITH before AS (
+                SELECT id, updated_at
+                FROM appointments
+                WHERE order_id = $1
+                  AND portal_released_at IS NULL
+                  AND status <> 'cancelled'
+                FOR UPDATE
+           )
+           UPDATE appointments a
            SET portal_released_at = now(),
                portal_released_by = $2
-           WHERE order_id = $1
-             AND portal_released_at IS NULL
-             AND status <> 'cancelled'
-           RETURNING id, patient_id, appointment_type, status, date, time_start"#,
+           FROM before
+           WHERE a.id = before.id
+           RETURNING a.id, a.patient_id, a.appointment_type, a.status, a.date, a.time_start,
+                     before.updated_at AS previous_updated_at"#,
     )
     .bind(order_id)
     .bind(auth.user_id)
@@ -3193,6 +3204,7 @@ async fn release_order_appointments_to_portal(
         status: String,
         date: chrono::NaiveDate,
         time_start: Option<chrono::NaiveTime>,
+        previous_updated_at: Option<chrono::DateTime<chrono::Utc>>,
     }
     let mut released: Vec<ReleasedAppointment> = released
         .iter()
@@ -3204,6 +3216,7 @@ async fn release_order_appointments_to_portal(
                 status: row.try_get("status").unwrap_or_default(),
                 date: row.try_get("date").ok()?,
                 time_start: row.try_get("time_start").unwrap_or_default(),
+                previous_updated_at: row.try_get("previous_updated_at").unwrap_or_default(),
             })
         })
         .collect();
@@ -3220,6 +3233,7 @@ async fn release_order_appointments_to_portal(
                 serde_json::json!({
                     "order_id": order_id,
                     "patient_id": item.patient_id,
+                    "previous_updated_at": item.previous_updated_at,
                 }),
             ),
         )

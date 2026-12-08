@@ -2667,8 +2667,23 @@ async fn load_order_planning_readiness(
                 -- Track the latest create, edit or cancellation of any visit
                 -- or linked concierge service so «План для пациента» detects
                 -- reschedules, edits, cancellations and concierge additions.
+                -- Showing the plan to the patient is no change of a visit: a
+                -- row whose last write was its release counts with the
+                -- change before it, logged by the release (QA T2-08).
                 GREATEST(
-                    MAX(GREATEST(created_at, updated_at)),
+                    MAX(GREATEST(
+                        created_at,
+                        CASE
+                            WHEN updated_at IS NOT DISTINCT FROM portal_released_at THEN (
+                                SELECT MAX((log.context ->> 'previous_updated_at')::timestamptz)
+                                FROM audit_log log
+                                WHERE log.entity_type = 'appointment'
+                                  AND log.entity_id = appointments.id
+                                  AND log.action = 'release_appointment_to_portal'
+                            )
+                            ELSE updated_at
+                        END
+                    )),
                     (SELECT MAX(GREATEST(created_at, updated_at))
                      FROM concierge_services
                      WHERE order_id = $1)

@@ -2002,3 +2002,67 @@ async fn plan_agreement_reports_status_actor_and_newest_appointment() {
     let set_at = chrono::DateTime::parse_from_rfc3339(&set_at).unwrap();
     assert!(added > set_at, "{added} vs {set_at}");
 }
+
+/// QA T2-08: showing the plan to the patient is no change of its visits, so
+/// the plan PDF made before it is not reported as out of date; a real edit
+/// after the release still is.
+#[tokio::test]
+async fn releasing_the_plan_does_not_count_as_a_changed_visit() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("plan-release-change");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let patient_manager_id = seed_user(&pool, &format!("{tag}-pm"), "patient_manager").await;
+    seed_patient_assignment(&pool, patient_id, patient_manager_id, admin_id).await;
+    let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    let pm = auth_header_for(patient_manager_id, "patient_manager");
+    let visit: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, created_by,
+                created_at, updated_at
+           ) VALUES ($1, $2, 'medical', 'Planned visit', CURRENT_DATE + 3, 'planned', $3,
+                     now() - interval '2 hours', now() - interval '1 hour')
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(patient_manager_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let last_change = |detail: &Value| {
+        let value = detail["planning_preparation"]["appointments_last_added_at"]
+            .as_str()
+            .unwrap_or_else(|| panic!("newest appointment change missing: {detail}"));
+        chrono::DateTime::parse_from_rfc3339(value).unwrap()
+    };
+    let order_path = format!("/api/v1/orders/{order_id}");
+    let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    let before = last_change(&detail);
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/appointments/release-to-portal"),
+        &pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body["released"], 1, "{body}");
+    let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    assert_eq!(last_change(&detail), before, "{detail}");
+
+    sqlx::query("UPDATE appointments SET title = 'Moved visit' WHERE id = $1")
+        .bind(visit)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, detail) = json_request(&app, "GET", &order_path, &pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail:?}");
+    assert!(last_change(&detail) > before, "{detail}");
+}
