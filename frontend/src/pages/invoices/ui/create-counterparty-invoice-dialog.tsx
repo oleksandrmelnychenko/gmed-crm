@@ -903,7 +903,7 @@ export function CreateCounterpartyInvoiceDialog({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-border pt-2.5">
-              <Button type="button" variant="outline" size="sm" onClick={addLine} data-testid="counterparty-add-line">
+              <Button type="button" size="sm" onClick={addLine} data-testid="counterparty-add-line">
                 <Plus aria-hidden="true" />
                 {de ? "Position hinzufügen" : "Добавить позицию"}
               </Button>

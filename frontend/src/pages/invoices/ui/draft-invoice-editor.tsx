@@ -467,7 +467,6 @@ export function DraftInvoiceEditorDialog({
                     <h3 className="text-sm font-medium text-foreground">{copy.freeFormLines}</h3>
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
                       onClick={() =>
                         setForm((current) =>
