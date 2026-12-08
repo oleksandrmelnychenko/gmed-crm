@@ -4919,6 +4919,69 @@ async fn end_interpreter_links_of_cancelled_in_tx(
     Ok(())
 }
 
+/// QA 2026-12-08 T7-05: the order plan enters a concierge service together
+/// with its own non-medical calendar slot (`skip_concierge_bootstrap`), and
+/// the slot stayed «Запланирован» when the service was cancelled. Once the
+/// service is cancelled, its slot is cancelled in the same transaction, with
+/// the side effects of a manual cancellation, when nothing else lives on it:
+/// no automatic (bootstrap) service and no other open service. Returns the
+/// cancelled slot and its order for [`publish_cancelled_service_slot`].
+pub(crate) async fn cancel_slot_of_cancelled_service_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    service_id: Uuid,
+    cancelled_by: Uuid,
+) -> Result<Option<(Uuid, Option<Uuid>)>, axum::response::Response> {
+    let slot = sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
+        r#"SELECT appointment.id, appointment.order_id
+           FROM concierge_services service
+           JOIN appointments appointment ON appointment.id = service.appointment_id
+           WHERE service.id = $1
+             AND service.status = 'cancelled'
+             AND service.request_source <> 'appointment_bootstrap'
+             AND appointment.appointment_type = 'non_medical'
+             AND appointment.status IN ('planned', 'confirmed')
+             AND NOT EXISTS (
+                 SELECT 1 FROM concierge_services other
+                 WHERE other.appointment_id = appointment.id
+                   AND other.id <> service.id
+                   AND (other.request_source = 'appointment_bootstrap'
+                        OR other.status <> 'cancelled')
+             )
+           FOR UPDATE OF appointment"#,
+    )
+    .bind(service_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, %service_id, "load the calendar slot of a cancelled concierge service");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    let Some((appointment_id, order_id)) = slot else {
+        return Ok(None);
+    };
+    let cancelled = cancel_open_appointments_in_tx(tx, &[appointment_id], cancelled_by).await?;
+    Ok((!cancelled.is_empty()).then_some((appointment_id, order_id)))
+}
+
+/// The audit and realtime events of a slot cancelled with its concierge
+/// service ([`cancel_slot_of_cancelled_service_in_tx`]), after commit.
+pub(crate) async fn publish_cancelled_service_slot(
+    state: &AppState,
+    actor_user_id: Uuid,
+    slot: Option<(Uuid, Option<Uuid>)>,
+) {
+    if let Some((appointment_id, order_id)) = slot {
+        publish_cancelled_appointments(
+            state,
+            actor_user_id,
+            order_id,
+            &[appointment_id],
+            "concierge_service_cancelled",
+        )
+        .await;
+    }
+}
+
 /// Realtime events for appointments the order cancelled: together with the
 /// order (`order_cancelled`) or with a follow-up milestone marked not required
 /// (`followup_not_required`), including the interpreter notifications written
@@ -4927,6 +4990,23 @@ pub(crate) async fn publish_cancelled_order_appointments(
     state: &AppState,
     actor_user_id: Uuid,
     order_id: Uuid,
+    appointment_ids: &[Uuid],
+    reason: &'static str,
+) {
+    publish_cancelled_appointments(
+        state,
+        actor_user_id,
+        Some(order_id),
+        appointment_ids,
+        reason,
+    )
+    .await;
+}
+
+async fn publish_cancelled_appointments(
+    state: &AppState,
+    actor_user_id: Uuid,
+    order_id: Option<Uuid>,
     appointment_ids: &[Uuid],
     reason: &'static str,
 ) {
@@ -4962,7 +5042,7 @@ pub(crate) async fn publish_cancelled_order_appointments(
                 publish_appointment_notifications(state, &notifications).await;
             }
             Err(error) => {
-                tracing::error!(error = %error, %order_id, "load interpreter notifications of a cancelled order");
+                tracing::error!(error = %error, ?order_id, "load interpreter notifications of cancelled appointments");
             }
         }
         // Also broadcast concierge booking-decision and task-cancellation

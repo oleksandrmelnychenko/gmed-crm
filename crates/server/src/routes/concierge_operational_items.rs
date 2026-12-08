@@ -2077,6 +2077,14 @@ async fn update_item(
         }
         _ => None,
     };
+    let cancelled_slot = if existing_status != body.status && body.status == "cancelled" {
+        match cancel_slot_of_task_service_in_tx(&mut tx, item_id, auth.user_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
     if let Err(error) = tx.commit().await {
         tracing::error!(error = %error, item_id = %item_id, "commit concierge task update");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -2085,6 +2093,12 @@ async fn update_item(
         &state,
         auth.user_id,
         &checklist_changes,
+    )
+    .await;
+    crate::routes::appointments::publish_cancelled_service_slot(
+        &state,
+        auth.user_id,
+        cancelled_slot,
     )
     .await;
     state.audit_sender.try_send(audit::domain_event(
@@ -2377,6 +2391,14 @@ pub(crate) async fn update_item_status(
         }
         _ => None,
     };
+    let cancelled_slot = if body.status == "cancelled" {
+        match cancel_slot_of_task_service_in_tx(&mut tx, item_id, auth.user_id).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
     if let Err(error) = tx.commit().await {
         tracing::error!(error = %error, item_id = %item_id, "commit concierge task status update");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -2386,6 +2408,12 @@ pub(crate) async fn update_item_status(
         &state,
         auth.user_id,
         &checklist_changes,
+    )
+    .await;
+    crate::routes::appointments::publish_cancelled_service_slot(
+        &state,
+        auth.user_id,
+        cancelled_slot,
     )
     .await;
     state.audit_sender.try_send(audit::domain_event(
@@ -2566,6 +2594,7 @@ async fn close_children(
     let mut checklist_changes = Vec::new();
     let mut notifications = Vec::new();
     let mut services_before = Vec::new();
+    let mut cancelled_slots = Vec::new();
     for child in &open_children {
         if let Err(response) = ensure_no_open_translation_request_in_tx(&mut tx, child.id).await {
             return response;
@@ -2680,6 +2709,12 @@ async fn close_children(
                 Err(response) => return response,
             }
         }
+        if body.status == "cancelled" {
+            match cancel_slot_of_task_service_in_tx(&mut tx, child.id, auth.user_id).await {
+                Ok(value) => cancelled_slots.push(value),
+                Err(response) => return response,
+            }
+        }
     }
     if let Err(error) = tx.commit().await {
         tracing::error!(error = %error, item_id = %item_id, "commit closing sub-tasks");
@@ -2692,6 +2727,10 @@ async fn close_children(
         &checklist_changes,
     )
     .await;
+    for slot in cancelled_slots {
+        crate::routes::appointments::publish_cancelled_service_slot(&state, auth.user_id, slot)
+            .await;
+    }
     for child in &open_children {
         state.audit_sender.try_send(audit::domain_event(
             "update_concierge_operational_item_status",
@@ -5707,6 +5746,37 @@ async fn notify_patient_after_service_task_move(
         Err(error) => {
             tracing::warn!(error = %error, task_id = %task_id, "load concierge service for the patient notice");
         }
+    }
+}
+
+/// QA 2026-12-08 T7-05: a task cancelled in the work center cancels its
+/// concierge service (the database derives it), and with it the calendar
+/// slot the order plan made for that service. Call after the task moved to
+/// `cancelled`; publish the result after commit.
+async fn cancel_slot_of_task_service_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: Uuid,
+    actor_id: Uuid,
+) -> Result<Option<(Uuid, Option<Uuid>)>, axum::response::Response> {
+    let service_id = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT concierge_service_id FROM tasks WHERE id = $1",
+    )
+    .bind(task_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, task_id = %task_id, "load the concierge service of a cancelled task");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?
+    .flatten();
+    match service_id {
+        Some(service_id) => {
+            crate::routes::appointments::cancel_slot_of_cancelled_service_in_tx(
+                tx, service_id, actor_id,
+            )
+            .await
+        }
+        None => Ok(None),
     }
 }
 

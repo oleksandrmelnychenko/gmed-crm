@@ -555,6 +555,131 @@ async fn appointment_cancellation_keeps_staff_services_and_partner_bookings() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 }
 
+async fn appointment_status(pool: &PgPool, appointment_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT status FROM appointments WHERE id = $1")
+        .bind(appointment_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// QA 2026-12-08 T7-05: the order plan enters a concierge service with its
+/// own calendar slot; cancelling the service cancels that slot (on the form,
+/// in the work center), audited like other appointment cancellations. A slot
+/// with an automatic service or another open service stays.
+#[tokio::test]
+async fn cancelling_an_order_plan_service_cancels_its_calendar_slot() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let fx = fixture(&ctx.pool, ctx.admin_id, &tag).await;
+    let doctor_id = seed_doctor(&ctx.pool, fx.provider_id, &tag).await;
+    let pm = auth_header_for(fx.pm_id, "patient_manager");
+    let slot = |day: &'static str, skip_bootstrap: bool| {
+        let app = ctx.app.clone();
+        let pm = pm.clone();
+        let patient_id = fx.patient_id;
+        let provider_id = fx.provider_id;
+        async move {
+            let (status, body) = json_request(
+                &app,
+                "POST",
+                "/api/v1/appointments",
+                &pm,
+                Some(json!({
+                    "patient_id": patient_id,
+                    "provider_id": provider_id,
+                    "doctor_id": doctor_id,
+                    "appointment_type": "non_medical",
+                    "title": format!("Transfer {day}"),
+                    "date": day,
+                    "time_start": "09:00",
+                    "time_end": "10:00",
+                    "skip_concierge_bootstrap": skip_bootstrap,
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            Uuid::parse_str(body["id"].as_str().unwrap()).unwrap()
+        }
+    };
+
+    // Cancelled on the service form.
+    let form_slot = slot("2027-04-10", true).await;
+    let form_service = create_staff_service(&ctx.app, &fx, Some(form_slot)).await;
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        form_service,
+        json!({ "status": "cancelled" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(appointment_status(&ctx.pool, form_slot).await, "cancelled");
+    let pool = ctx.pool.clone();
+    support::wait_until("the slot cancellation is audited", || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                r#"SELECT COUNT(*) FROM audit_log
+                   WHERE entity_type = 'appointment' AND entity_id = $1
+                     AND action = 'update_appointment_status'
+                     AND user_id = $2
+                     AND context->>'to' = 'cancelled'
+                     AND context->>'reason' = 'concierge_service_cancelled'"#,
+            )
+            .bind(form_slot)
+            .bind(fx.pm_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+                == 1
+        }
+    })
+    .await;
+
+    // Cancelled through its task in the work center.
+    let task_slot = slot("2027-04-11", true).await;
+    let task_service = create_staff_service(&ctx.app, &fx, Some(task_slot)).await;
+    let (status, body) = move_task(&ctx.app, &ctx.pool, &pm, task_service, "cancelled").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(service_state(&ctx.pool, task_service).await.0, "cancelled");
+    assert_eq!(appointment_status(&ctx.pool, task_slot).await, "cancelled");
+
+    // A calendar appointment with its automatic service stays.
+    let calendar_slot = slot("2027-04-12", false).await;
+    let extra_service = create_staff_service(&ctx.app, &fx, Some(calendar_slot)).await;
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        extra_service,
+        json!({ "status": "cancelled" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        appointment_status(&ctx.pool, calendar_slot).await,
+        "planned"
+    );
+
+    // A slot with two services goes with the last one.
+    let shared_slot = slot("2027-04-13", true).await;
+    let first = create_staff_service(&ctx.app, &fx, Some(shared_slot)).await;
+    let second = create_staff_service(&ctx.app, &fx, Some(shared_slot)).await;
+    let (status, body) =
+        update_service(&ctx.app, &pm, first, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(appointment_status(&ctx.pool, shared_slot).await, "planned");
+    let (status, body) =
+        update_service(&ctx.app, &pm, second, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        appointment_status(&ctx.pool, shared_slot).await,
+        "cancelled"
+    );
+}
+
 #[tokio::test]
 async fn portal_request_tasks_are_authored_by_the_coordinating_staff_member() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

@@ -1899,6 +1899,21 @@ async fn cancel_concierge_service_with_billing_reversal(
         return failed(error);
     }
 
+    // QA 2026-12-08 T7-05: the calendar slot the order plan made for it.
+    let cancelled_slot = match crate::routes::appointments::cancel_slot_of_cancelled_service_in_tx(
+        &mut tx,
+        service_id,
+        auth.user_id,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(response) => {
+            discard(reversal).await;
+            return response;
+        }
+    };
+
     let credit_notes = reversal
         .as_ref()
         .map(|value| value.credit_notes_json())
@@ -1936,6 +1951,12 @@ async fn cancel_concierge_service_with_billing_reversal(
         &state,
         auth.user_id,
         &checklist_changes,
+    )
+    .await;
+    crate::routes::appointments::publish_cancelled_service_slot(
+        &state,
+        auth.user_id,
+        cancelled_slot,
     )
     .await;
     crate::realtime::publish_concierge_service_event(
@@ -6205,6 +6226,21 @@ async fn update_concierge_service(
     {
         return failed(error);
     }
+    // QA 2026-12-08 T7-05: the calendar slot the order plan made for it.
+    let cancelled_slot = if requested_status.as_deref() == Some("cancelled") {
+        match crate::routes::appointments::cancel_slot_of_cancelled_service_in_tx(
+            &mut tx,
+            service_id,
+            auth.user_id,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
     if let Err(error) = tx.commit().await {
         return failed(error);
     }
@@ -6213,6 +6249,12 @@ async fn update_concierge_service(
         &state,
         auth.user_id,
         &checklist_changes,
+    )
+    .await;
+    crate::routes::appointments::publish_cancelled_service_slot(
+        &state,
+        auth.user_id,
+        cancelled_slot,
     )
     .await;
     let service = match load_service_row(&state, service_id).await {
