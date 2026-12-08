@@ -3747,6 +3747,23 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     assert_eq!(basket_item["provider_id"], json!(pharmacy_id));
     assert_eq!(basket_item["provider_name"], "Wittelsbacher-Apotheke");
 
+    // An archived provider takes no new outlay (QA 2026-12-08, T3-17).
+    let archived_provider_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (name, provider_type, archived_at) VALUES ('Alte Apotheke', 'non_medical', now()) RETURNING id",
+    )
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let (status, refused) = call(
+        &case.ctx.app,
+        "PATCH",
+        &format!("/api/v1/orders/{}/basket/{}", case.order_id, line_id),
+        &case.manager,
+        Some(json!({ "provider_id": archived_provider_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+
     // Switching the linked provider on an open outlay updates both records.
     let (status, updated) = call(
         &case.ctx.app,

@@ -1446,14 +1446,25 @@ async fn load_provider_name(
     state: &AppState,
     provider_id: Uuid,
 ) -> Result<String, axum::response::Response> {
-    match sqlx::query_scalar::<_, String>("SELECT name FROM providers WHERE id = $1")
+    let name = match sqlx::query_scalar::<_, String>("SELECT name FROM providers WHERE id = $1")
         .bind(provider_id)
         .fetch_optional(&state.db)
         .await
     {
-        Ok(Some(name)) => Ok(name),
-        Ok(None) => Err(unprocessable("Selected provider does not exist")),
-        Err(error) => Err(failed(error, "check provider for basket outlay")),
+        Ok(Some(name)) => name,
+        Ok(None) => return Err(unprocessable("Selected provider does not exist")),
+        Err(error) => return Err(failed(error, "check provider for basket outlay")),
+    };
+    // A newly chosen provider takes new records only while active (QA
+    // 2026-12-08, T3-17: the API accepted an archived one; the picker hides it).
+    match crate::services::assignment_eligibility::provider_accepts_new_work(&state.db, provider_id)
+        .await
+    {
+        Ok(Some(false)) => Err(unprocessable(
+            crate::services::assignment_eligibility::INACTIVE_PROVIDER_MESSAGE,
+        )),
+        Ok(_) => Ok(name),
+        Err(error) => Err(failed(error, "check provider status for basket outlay")),
     }
 }
 
