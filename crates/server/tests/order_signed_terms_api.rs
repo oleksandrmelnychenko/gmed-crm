@@ -360,7 +360,7 @@ async fn keeping_the_signature_for_an_added_service_names_the_phase_rule() {
     });
     let count_sql = "SELECT count(*) FROM order_leistungen WHERE order_id = $1";
 
-    sqlx::query("UPDATE orders SET phase = 'planning' WHERE id = $1")
+    sqlx::query("UPDATE orders SET phase = 'intake' WHERE id = $1")
         .bind(order_id)
         .execute(&pool)
         .await
