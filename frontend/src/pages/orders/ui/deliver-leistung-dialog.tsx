@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { Field } from "@/components/ui-shell";
+import { Banner, Field } from "@/components/ui-shell";
 import { ApiRequestError, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
@@ -82,6 +82,7 @@ export function DeliverLeistungDialog({
   orderId,
   leistung,
   lang,
+  unsignedOrder = false,
   onClose,
   onDelivered,
 }: {
@@ -89,6 +90,11 @@ export function DeliverLeistungDialog({
   /** The service line to mark; `null` closes the dialog. */
   leistung: DeliverLeistungTarget | null;
   lang: Lang;
+  /**
+   * The order is still being agreed and not signed by the client and GMED:
+   * marking a service delivered is warned about, not refused (QA T2-04).
+   */
+  unsignedOrder?: boolean;
   onClose: () => void;
   onDelivered: () => void;
 }) {
@@ -237,6 +243,16 @@ export function DeliverLeistungDialog({
 
         <div className="space-y-3">
           <p className="break-words text-sm font-medium text-foreground">{leistung?.name}</p>
+
+          {unsignedOrder && !correcting ? (
+            <div data-testid="deliver-leistung-unsigned-order">
+              <Banner tone="warning" withIcon>
+                {de
+                  ? "Der Auftrag ist noch nicht unterschrieben."
+                  : "Заказ ещё не подписан."}
+              </Banner>
+            </div>
+          ) : null}
 
           {!correcting && plannedQuantity !== null ? (
             <div

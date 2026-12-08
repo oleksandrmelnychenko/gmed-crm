@@ -62,12 +62,14 @@ function renderDialog(
   leistung: DeliverLeistungTarget | null,
   lang: "ru" | "de" = "ru",
   callbacks: { onClose?: () => void; onDelivered?: () => void } = {},
+  unsignedOrder = false,
 ) {
   return renderToStaticMarkup(
     <DeliverLeistungDialog
       orderId="order-1"
       leistung={leistung}
       lang={lang}
+      unsignedOrder={unsignedOrder}
       onClose={callbacks.onClose ?? (() => undefined)}
       onDelivered={callbacks.onDelivered ?? (() => undefined)}
     />,
@@ -81,6 +83,18 @@ describe("DeliverLeistungDialog", () => {
     state.clearCache.mockReset();
     state.notifyBudget.mockReset();
     state.buttons.clear();
+  });
+
+  it("warns when the order is not signed yet, never when only the date is corrected (QA T2-04)", () => {
+    const target: DeliverLeistungTarget = { id: "line-1", name: "Transfer" };
+    expect(renderDialog(target, "ru", {}, true)).toContain("Заказ ещё не подписан.");
+    expect(renderDialog(target, "de", {}, true)).toContain(
+      "Der Auftrag ist noch nicht unterschrieben.",
+    );
+    expect(renderDialog(target, "ru", {}, false)).not.toContain("deliver-leistung-unsigned-order");
+    expect(
+      renderDialog({ ...target, correctDate: "2026-12-01" }, "ru", {}, true),
+    ).not.toContain("deliver-leistung-unsigned-order");
   });
 
   it("renders planned summary, pre-filled full delivery row, and add-date button in RU and DE", () => {

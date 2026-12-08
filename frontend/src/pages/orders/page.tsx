@@ -6942,6 +6942,10 @@ function useOrdersPageContent() {
         orderId={selectedOrderId}
         leistung={deliverLeistungTarget}
         lang={lang}
+        unsignedOrder={
+          (orderDetail?.phase === "discovery" || orderDetail?.phase === "intake") &&
+          !(orderDetail.signed_patient && orderDetail.signed_agency)
+        }
         onClose={() => setDeliverLeistungTarget(null)}
         onDelivered={triggerReload}
       />
