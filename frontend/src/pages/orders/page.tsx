@@ -4034,8 +4034,8 @@ function useOrdersPageContent() {
           }
           toolbarClassName="items-end gap-2.5 bg-muted/[0.14] px-4 py-3 sm:flex-wrap sm:overflow-x-visible"
           toolbarStart={
-            <div className="flex min-w-0 flex-1 flex-wrap items-end gap-x-2 gap-y-2.5">
-              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
+            <div className="flex min-w-0 flex-1 flex-wrap items-end gap-x-2 gap-y-2.5 max-sm:basis-full">
+              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 max-sm:basis-full sm:w-auto sm:min-w-[200px] sm:max-w-xs">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -4062,7 +4062,7 @@ function useOrdersPageContent() {
                 </div>
               </ToolbarField>
 
-              <ToolbarField label={t.orders_patient} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] sm:max-w-[260px]">
+              <ToolbarField label={t.orders_patient} className="w-full min-w-0 flex-1 max-sm:basis-full sm:w-auto sm:min-w-[180px] sm:max-w-[260px]">
                 <NativeComboboxSelect
                   value={filters.patientId || "__all__"}
                   onChange={(event) => {
@@ -4081,7 +4081,7 @@ function useOrdersPageContent() {
                 </NativeComboboxSelect>
               </ToolbarField>
 
-              <ToolbarField label={t.orders_phase} className="w-full sm:w-[160px]">
+              <ToolbarField label={t.orders_phase} className="w-full max-sm:flex-1 max-sm:basis-[40%] sm:w-[160px]">
                 <NativeComboboxSelect
                   value={filters.phase || "__all__"}
                   onChange={(event) =>
@@ -4104,7 +4104,7 @@ function useOrdersPageContent() {
                 </NativeComboboxSelect>
               </ToolbarField>
 
-              <ToolbarField label={t.users_status} className="w-full sm:w-[140px]">
+              <ToolbarField label={t.users_status} className="w-full max-sm:flex-1 max-sm:basis-[40%] sm:w-[140px]">
                 <NativeComboboxSelect
                   value={filters.status || "__all__"}
                   onChange={(event) =>
