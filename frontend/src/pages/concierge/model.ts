@@ -533,6 +533,12 @@ export function conciergeTaskErrorMessage(
       ? "Сервис этой задачи уже выставлен в счёт. Отменить его можно только со сторнированием счёта."
       : "Der Service dieser Aufgabe ist bereits abgerechnet. Er kann nur mit einer Rechnungsstornierung storniert werden.";
   }
+  // Accounting approved a receipt of the task's service (QA 2026-12-08 T7-04).
+  if (code === "concierge_service_receipt_posted") {
+    return lang === "ru"
+      ? "Бухгалтерия уже подтвердила чек этого сервиса: менять его стоимость и отменять сервис нельзя. Обратитесь в бухгалтерию, чтобы она сторнировала чек."
+      : "Die Buchhaltung hat einen Beleg dieses Service bereits bestätigt: Die Kosten können nicht mehr geändert und der Service nicht storniert werden. Wenden Sie sich an die Buchhaltung, damit sie den Beleg storniert.";
+  }
   // The task of a service that starts on a later day is not completed yet (QA C-3).
   if (code === "concierge_service_completion_before_start") {
     return lang === "ru"

@@ -19,6 +19,8 @@ export const CARE_API_ERROR_KEYS: Record<string, string> = {
   concierge_service_details_invalid: "api_concierge_service_details_invalid",
   // A service is not completed before its start day, on the service form and through its task (QA C-3).
   concierge_service_completion_before_start: "api_concierge_service_completion_before_start",
+  // Accounting approved a receipt of the service: the concierge neither changes its costs nor cancels it (QA T7-04).
+  concierge_service_receipt_posted: "api_concierge_service_receipt_posted",
   // Patient's document upload (documents.rs `upload_my_document`)
   portal_upload_no_file: "api_portal_upload_no_file",
   portal_upload_type_not_allowed: "api_portal_upload_type_not_allowed",

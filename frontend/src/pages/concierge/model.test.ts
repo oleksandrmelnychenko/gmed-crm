@@ -247,6 +247,12 @@ describe("filterConciergeTaskAssignees", () => {
     expect(conciergeTaskErrorMessage(refused, "ru", "x")).toContain("уже выставлен в счёт");
   });
 
+  it("says that an approved receipt locks the cancellation of the task's service (QA T7-04)", () => {
+    const refused = Object.assign(new Error("Conflict"), { body: { code: "concierge_service_receipt_posted" } });
+    expect(conciergeTaskErrorMessage(refused, "ru", "x")).toContain("сторнировала чек");
+    expect(conciergeTaskErrorMessage(refused, "de", "x")).toContain("Beleg storniert");
+  });
+
   it("offers no reopen for a closed task of a cancelled or completed order's checklist (QA F05)", () => {
     for (const status of ["completed", "cancelled"] as const) {
       const closed = task({ status, assigned_by: "ceo", assigned_by_role: "ceo" });

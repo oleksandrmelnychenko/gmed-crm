@@ -3462,6 +3462,22 @@ async fn apply_partner_quote_as_cost_estimate(
             "Closed or billed service costs cannot be changed",
         );
     }
+    // An approved receipt locks the costs for the concierge (QA 2026-12-08 T7-04).
+    if service_tasks::posted_receipt_locks(auth.role) {
+        match service_tasks::has_posted_receipt(&mut transaction, Some(service_id), Some(task_id))
+            .await
+        {
+            Ok(true) => return service_tasks::receipt_posted_response(),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!(error = %e, service_id = %service_id, interaction_id = %interaction_id, "check posted receipts before a partner quote");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to apply partner quote",
+                );
+            }
+        }
+    }
 
     let applied_at = chrono::Utc::now();
     match sqlx::query(
@@ -4733,6 +4749,26 @@ async fn apply_task_partner_quote_as_cost_estimate(
             "Closed or billed task costs cannot be changed",
         );
     }
+    // An approved receipt locks the costs for the concierge (QA 2026-12-08 T7-04).
+    if service_tasks::posted_receipt_locks(auth.role) {
+        match service_tasks::has_posted_receipt(
+            &mut transaction,
+            task.concierge_service_id,
+            Some(task_id),
+        )
+        .await
+        {
+            Ok(true) => return service_tasks::receipt_posted_response(),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(error = %error, task_id = %task_id, interaction_id = %interaction_id, "check posted receipts before a task partner quote");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to apply partner quote",
+                );
+            }
+        }
+    }
     let applied_at = chrono::Utc::now();
     match sqlx::query(
         r#"INSERT INTO concierge_service_cost_estimate_decisions (
@@ -5776,6 +5812,7 @@ async fn update_concierge_service(
         _ => None,
     };
     let cost_estimate_changed = money_changed(cost_estimate, existing_cost_estimate);
+    let actual_cost_changed = money_changed(actual_cost, existing_actual_cost);
     let audit_status = requested_status.clone();
     let audit_billing_status = billing_status_update.clone();
     let audit_assigned_concierge_id = resolved_assigned_concierge_id;
@@ -5851,6 +5888,26 @@ async fn update_concierge_service(
             StatusCode::CONFLICT,
             "Concierge service changed; refresh before saving",
         );
+    }
+    // QA 2026-12-08 T7-04: once accounting approved a receipt of the service,
+    // the concierge neither changes its costs nor cancels it; accounting
+    // reverses the receipt first. The forms resend unchanged amounts.
+    if service_tasks::posted_receipt_locks(auth.role)
+        && (requested_status.as_deref() == Some("cancelled")
+            || cost_estimate_changed
+            || actual_cost_changed)
+    {
+        match service_tasks::has_posted_receipt(
+            &mut tx,
+            Some(service_id),
+            task_state.linked_task_id,
+        )
+        .await
+        {
+            Ok(true) => return service_tasks::receipt_posted_response(),
+            Ok(false) => {}
+            Err(error) => return failed(error),
+        }
     }
 
     let mut checklist_changes = Vec::new();
@@ -6653,7 +6710,25 @@ const SERVICE_ROW_SELECT: &str = r#"SELECT cs.id, cs.patient_id, cs.appointment_
                       service_task_author.author_id
                   ) AS task_assignee_id,
                   service_task_author.author_id AS task_author_id,
-                  task_author.role AS task_author_role
+                  task_author.role AS task_author_role,
+                  -- An approved receipt that is not reversed locks the costs
+                  -- and the cancellation for the concierge (QA 2026-12-08
+                  -- T7-04, `concierge_service_tasks::has_posted_receipt`).
+                  EXISTS (
+                      SELECT 1
+                      FROM concierge_expense_submissions receipt
+                      JOIN concierge_expense_review_events posting
+                        ON posting.expense_id = receipt.id
+                       AND posting.action = 'posted'
+                      WHERE (receipt.concierge_service_id = cs.id
+                             OR receipt.task_id IN (
+                                 SELECT receipt_task.id FROM tasks receipt_task
+                                 WHERE receipt_task.concierge_service_id = cs.id))
+                        AND NOT EXISTS (
+                            SELECT 1 FROM concierge_expense_review_events reversal
+                            WHERE reversal.reverses_event_id = posting.id
+                              AND reversal.action = 'reversed')
+                  ) AS has_posted_receipt
            FROM concierge_services cs
            JOIN patients p ON p.id = cs.patient_id
            LEFT JOIN providers pr ON pr.id = cs.provider_id
@@ -8320,7 +8395,8 @@ fn build_service_json_for_role(row: &sqlx::postgres::PgRow, role: Role) -> serde
 
 /// The service as this actor sees it, with what the actor may change now:
 /// the service statuses its task rules allow (Q1), the billing moves (Q3)
-/// and whether the amounts are locked because the service is billed.
+/// and whether the amounts are locked because the service is billed (for the
+/// concierge also because accounting approved one of its receipts).
 fn build_service_json_for_actor(row: &sqlx::postgres::PgRow, auth: &AuthUser) -> serde_json::Value {
     let mut value = build_service_json_for_role(row, auth.role);
     let state = service_tasks::ServiceTaskState::from_row(row);
@@ -8334,7 +8410,21 @@ fn build_service_json_for_actor(row: &sqlx::postgres::PgRow, auth: &AuthUser) ->
     if state.service_status != "completed" && completion_blocking_start(row).is_some() {
         allowed_statuses.retain(|status| status != "completed");
     }
+    // An approved receipt locks the costs and the cancellation for the
+    // concierge (QA 2026-12-08 T7-04): the form shows the amounts read-only
+    // and does not offer «cancelled».
+    let has_posted_receipt = row
+        .try_get::<bool, _>("has_posted_receipt")
+        .unwrap_or(false);
+    let receipt_locked = has_posted_receipt && service_tasks::posted_receipt_locks(auth.role);
+    if receipt_locked && state.service_status != "cancelled" {
+        allowed_statuses.retain(|status| status != "cancelled");
+    }
     if let Some(service) = value.as_object_mut() {
+        service.insert(
+            "has_posted_receipt".to_string(),
+            serde_json::json!(has_posted_receipt),
+        );
         service.insert(
             "linked_task_status".to_string(),
             serde_json::json!(
@@ -8356,7 +8446,9 @@ fn build_service_json_for_actor(row: &sqlx::postgres::PgRow, auth: &AuthUser) ->
         );
         service.insert(
             "financial_locked".to_string(),
-            serde_json::json!(service_tasks::is_financially_locked(&state.billing_status)),
+            serde_json::json!(
+                service_tasks::is_financially_locked(&state.billing_status) || receipt_locked
+            ),
         );
         service.insert(
             "booking_decision_required_at".to_string(),

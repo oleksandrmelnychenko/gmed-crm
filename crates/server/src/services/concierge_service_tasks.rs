@@ -31,6 +31,8 @@ pub(crate) const SERVICE_BILLED_MESSAGE: &str = "This service is already billed 
 pub(crate) const AMOUNTS_LOCKED_CODE: &str = "concierge_service_amounts_locked";
 pub(crate) const AMOUNTS_LOCKED_MESSAGE: &str =
     "The amounts of a billed service are locked; issue a credit note or reverse the invoice first";
+pub(crate) const RECEIPT_POSTED_CODE: &str = "concierge_service_receipt_posted";
+pub(crate) const RECEIPT_POSTED_MESSAGE: &str = "Accounting has already approved a receipt of this service; its costs cannot be changed and it cannot be cancelled until accounting reverses the receipt";
 
 /// Status of the task a service gets when it has none yet.
 pub(crate) fn task_status_for_service(service_status: &str) -> &'static str {
@@ -332,6 +334,64 @@ pub(crate) fn is_financially_locked(billing_status: &str) -> bool {
     matches!(billing_status, "billed" | "settled")
 }
 
+/// Whether a posted receipt locks the service for this role (QA 2026-12-08
+/// T7-04): the concierge, who works the service and sends its receipts. The
+/// patient manager and the CEO keep their paths, and accounting reopens the
+/// service by reversing the receipt.
+pub(crate) fn posted_receipt_locks(role: Role) -> bool {
+    role == Role::Concierge
+}
+
+/// Whether accounting has approved (posted) a receipt of the service, of one
+/// of its tasks or of the given task and has not reversed it. From then on
+/// the concierge neither changes the costs of the service nor cancels it
+/// (QA 2026-12-08 T7-04): the receipt is booked, possibly paid out and
+/// re-billed to the patient. The service row reports the same fact as
+/// `has_posted_receipt` (`SERVICE_ROW_SELECT` of the service routes).
+pub(crate) async fn has_posted_receipt(
+    conn: &mut PgConnection,
+    service_id: Option<Uuid>,
+    task_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM concierge_expense_submissions receipt
+               JOIN concierge_expense_review_events posting
+                 ON posting.expense_id = receipt.id
+                AND posting.action = 'posted'
+               WHERE (receipt.concierge_service_id = $1
+                      OR receipt.task_id = $2
+                      OR receipt.task_id IN (
+                          SELECT task.id FROM tasks task
+                          WHERE task.concierge_service_id = $1))
+                 AND NOT EXISTS (
+                     SELECT 1 FROM concierge_expense_review_events reversal
+                     WHERE reversal.reverses_event_id = posting.id
+                       AND reversal.action = 'reversed')
+           )"#,
+    )
+    .bind(service_id)
+    .bind(task_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The refusal of a concierge's cost change or cancellation of a service
+/// with an approved receipt. The code is also the `error`, so every screen
+/// shows the translated text.
+pub(crate) fn receipt_posted_response() -> axum::response::Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": RECEIPT_POSTED_CODE,
+            "code": RECEIPT_POSTED_CODE,
+            "message": RECEIPT_POSTED_MESSAGE,
+        })),
+    )
+        .into_response()
+}
+
 /// Billing moves a person may make (CEO, patient manager, billing):
 /// draft -> ready (only for a completed service; completing the task does it
 /// anyway), ready -> billed -> settled, waived only from draft or ready. Back
@@ -494,13 +554,15 @@ pub(crate) fn completion_before_start_response(
 
 /// Before a work-center status change: names the actor for the derived
 /// service audit, refuses to complete the task of a service that starts on a
-/// later Berlin day (concierge QA 2026-11-12 C-3, as on the service form) and
-/// refuses to cancel the task of a billed service.
+/// later Berlin day (concierge QA 2026-11-12 C-3, as on the service form),
+/// refuses to cancel the task of a billed service and refuses a concierge's
+/// cancellation of a service with an approved receipt (QA 2026-12-08 T7-04).
 pub(crate) async fn prepare_task_status_change(
     conn: &mut PgConnection,
     task_id: Uuid,
     next_status: &str,
     actor_id: Uuid,
+    actor_role: Role,
 ) -> Result<(), axum::response::Response> {
     let failed = |error: sqlx::Error| {
         tracing::error!(error = %error, task_id = %task_id, "prepare service task status change");
@@ -535,8 +597,8 @@ pub(crate) async fn prepare_task_status_change(
     if next_status != "cancelled" {
         return Ok(());
     }
-    let billing = sqlx::query_scalar::<_, String>(
-        r#"SELECT COALESCE(service.billing_status, task.billing_status)
+    let service = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        r#"SELECT COALESCE(service.billing_status, task.billing_status), service.id
            FROM tasks task
            LEFT JOIN concierge_services service ON service.id = task.concierge_service_id
            WHERE task.id = $1
@@ -547,8 +609,18 @@ pub(crate) async fn prepare_task_status_change(
     .fetch_optional(&mut *conn)
     .await
     .map_err(failed)?;
-    if billing.as_deref().is_some_and(is_financially_locked) {
+    let Some((billing, service_id)) = service else {
+        return Ok(());
+    };
+    if is_financially_locked(&billing) {
         return Err(conflict(SERVICE_BILLED_CODE, SERVICE_BILLED_MESSAGE));
+    }
+    if posted_receipt_locks(actor_role)
+        && has_posted_receipt(&mut *conn, service_id, Some(task_id))
+            .await
+            .map_err(failed)?
+    {
+        return Err(receipt_posted_response());
     }
     Ok(())
 }

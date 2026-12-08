@@ -628,6 +628,204 @@ async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
     assert_eq!(partner_invoices, 1);
 }
 
+/// QA 2026-12-08 (T7-04): the concierge changed the actual cost of a service
+/// and cancelled it after accounting had approved, paid and re-billed its
+/// receipt. An approved receipt locks the costs and the cancellation for the
+/// concierge (409 `concierge_service_receipt_posted`, on the service form and
+/// through the task); unchanged amounts still save, the CEO keeps the path,
+/// and a reversal by accounting opens the service again.
+#[tokio::test]
+async fn an_approved_receipt_locks_the_costs_and_the_cancellation_for_the_concierge() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("lock-own-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("lock-rev-{tag}")).await;
+    let (patient_id, _provider_id, service_id, _order_id, _order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    // The concierge authored the task: cancelling it is the concierge's step.
+    sqlx::query("UPDATE tasks SET assigned_by = $2 WHERE id = $1")
+        .bind(task_id)
+        .bind(concierge_id)
+        .execute(&context.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient_id)
+    .bind(concierge_id)
+    .bind(context.admin_id)
+    .execute(&context.pool)
+    .await
+    .unwrap();
+    let concierge = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let ceo = auth_header(context.admin_id, "ceo");
+    let service_path = format!("/api/v1/concierge-services/{service_id}");
+    let update_path = format!("/api/v1/concierge-services/{service_id}/update");
+
+    let (status, before) = json_request(&context.app, "GET", &service_path, &concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert_eq!(before["has_posted_receipt"], false, "{before}");
+    assert_eq!(before["financial_locked"], false, "{before}");
+
+    let mut fields = submission_fields(
+        Uuid::new_v4(),
+        "patient",
+        true,
+        gmed_server::app_time::today() - Duration::days(1),
+    );
+    fields.push(("document_missing".to_string(), "true".to_string()));
+    let (status, created) = multipart_fields_request(
+        &context.app,
+        &format!("/api/v1/tasks/{task_id}/expenses"),
+        &concierge,
+        &fields,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let expense_id = Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap();
+    // A pending receipt locks nothing yet.
+    let (status, pending) = json_request(
+        &context.app,
+        "POST",
+        &update_path,
+        &concierge,
+        Some(json!({ "actual_cost": 90 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
+        &billing,
+        Some(json!({ "request_id": Uuid::new_v4() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+
+    let (status, locked) = json_request(&context.app, "GET", &service_path, &concierge, None).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    assert_eq!(locked["has_posted_receipt"], true, "{locked}");
+    assert_eq!(locked["financial_locked"], true, "{locked}");
+    assert!(
+        !locked["allowed_statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "cancelled"),
+        "{locked}"
+    );
+    let (status, ceo_view) = json_request(&context.app, "GET", &service_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{ceo_view}");
+    assert_eq!(ceo_view["financial_locked"], false, "{ceo_view}");
+
+    for body in [
+        json!({ "actual_cost": 150 }),
+        json!({ "cost_estimate": 200 }),
+        json!({ "status": "cancelled" }),
+    ] {
+        let (status, refused) = json_request(
+            &context.app,
+            "POST",
+            &update_path,
+            &concierge,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}: {refused}");
+        assert_eq!(refused["code"], "concierge_service_receipt_posted");
+        assert_eq!(refused["error"], "concierge_service_receipt_posted");
+    }
+    let task_updated_at: String = sqlx::query_scalar(
+        r#"SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+           FROM tasks WHERE id = $1"#,
+    )
+    .bind(task_id)
+    .fetch_one(&context.pool)
+    .await
+    .unwrap();
+    let (status, refused) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/concierge-operational-items/{task_id}/status"),
+        &concierge,
+        Some(json!({ "status": "cancelled", "expected_updated_at": task_updated_at })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "concierge_service_receipt_posted");
+    let (service_status, actual_cost): (String, Option<Decimal>) =
+        sqlx::query_as("SELECT status, actual_cost FROM concierge_services WHERE id = $1")
+            .bind(service_id)
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(service_status, "planned");
+    assert_eq!(actual_cost, Some(Decimal::new(90, 0)));
+
+    // The form resends unchanged amounts with every save.
+    let (status, saved) = json_request(
+        &context.app,
+        "POST",
+        &update_path,
+        &concierge,
+        Some(json!({ "status": "planned", "actual_cost": 90, "booking_reference": "LOCK-1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    // The CEO is not locked out.
+    let (status, ceo_saved) = json_request(
+        &context.app,
+        "POST",
+        &update_path,
+        &ceo,
+        Some(json!({ "actual_cost": 119 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ceo_saved}");
+
+    // Accounting reverses the receipt: the concierge may change and cancel again.
+    let (status, reversed) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/reverse"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "reason": "Receipt booked on the wrong service",
+            "reversed_on": gmed_server::app_time::today(),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reversed}");
+    for body in [
+        json!({ "actual_cost": 120 }),
+        json!({ "status": "cancelled" }),
+    ] {
+        let (status, saved) = json_request(
+            &context.app,
+            "POST",
+            &update_path,
+            &concierge,
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}: {saved}");
+    }
+    let service_status: String =
+        sqlx::query_scalar("SELECT status FROM concierge_services WHERE id = $1")
+            .bind(service_id)
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(service_status, "cancelled");
+}
+
 #[tokio::test]
 async fn assigned_concierge_can_submit_expense_without_document_when_declared_missing() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {

@@ -1847,6 +1847,7 @@ async fn update_item(
             item_id,
             &body.status,
             auth.user_id,
+            auth.role,
         )
         .await
     {
@@ -2263,6 +2264,7 @@ pub(crate) async fn update_item_status(
         item_id,
         &body.status,
         auth.user_id,
+        auth.role,
     )
     .await
     {
@@ -2573,6 +2575,7 @@ async fn close_children(
             child.id,
             &body.status,
             auth.user_id,
+            auth.role,
         )
         .await
         {
