@@ -196,10 +196,29 @@ async fn allocated_from_advance(
     .await
 }
 
-/// The advance block of the invoice detail: which final invoice settles it
-/// and what rest a credit note would still close (0 once closed): `open_rest`
-/// everything not credited into a settlement invoice, `unpaid_rest` the part
-/// of it the patient never paid.
+/// What was credited from the advance into one settlement invoice.
+async fn allocated_into(
+    conn: &mut PgConnection,
+    advance_invoice_id: Uuid,
+    target_invoice_id: Uuid,
+) -> Result<Decimal, sqlx::Error> {
+    sqlx::query_scalar::<_, Decimal>(
+        r#"SELECT COALESCE(SUM(amount_gross), 0)
+           FROM invoice_prepayment_allocations
+           WHERE advance_invoice_id = $1 AND target_invoice_id = $2"#,
+    )
+    .bind(advance_invoice_id)
+    .bind(target_invoice_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The advance block of the invoice detail: which final invoice settles it,
+/// what it credited into that final (`applied_amount`) and into other
+/// invoices such as an interim one (`other_applied_amount`, QA 2026-12-08
+/// T4-05), and what rest a credit note would still close (0 once closed):
+/// `open_rest` everything not credited into a settlement invoice,
+/// `unpaid_rest` the part of it the patient never paid.
 pub(crate) async fn advance_settlement_json(
     conn: &mut PgConnection,
     advance_invoice_id: Uuid,
@@ -211,11 +230,13 @@ pub(crate) async fn advance_settlement_json(
         return Ok(Value::Null);
     };
     let allocated = allocated_from_advance(conn, advance_invoice_id).await?;
+    let into_final = allocated_into(conn, advance_invoice_id, settling.id).await?;
     Ok(json!({
         "final_invoice_id": settling.id,
         "final_invoice_number": settling.invoice_number,
         "final_balance_due": decimal_to_string(settling.balance_due),
-        "applied_amount": decimal_to_string(allocated),
+        "applied_amount": decimal_to_string(into_final),
+        "other_applied_amount": decimal_to_string(allocated - into_final),
         "open_rest": decimal_to_string(
             AdvanceRest::Unused.amount(total_gross, credited, paid, allocated)
         ),

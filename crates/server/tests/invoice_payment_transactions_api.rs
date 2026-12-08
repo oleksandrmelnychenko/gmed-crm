@@ -2045,6 +2045,89 @@ async fn the_rest_of_an_advance_with_an_old_line_snapshot_is_closed_by_amount() 
     assert_eq!(closed["invoice"]["credited_amount"], "400");
 }
 
+/// QA 2026-12-08, T4-05: the advance's sheet said the final invoice sets off
+/// 1.000,00 € of it, everything credited from it; 600,00 € of that went to an
+/// interim invoice before, the final took 400,00 €.
+#[tokio::test]
+async fn the_advance_settlement_names_what_the_final_itself_set_off() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("advance-final-share");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let billing = auth_header_for(seed_user(&pool, &tag, "billing").await, "billing");
+    let order_id = seed_order(&pool, patient_id, admin_id, &tag).await;
+    let advance = seed_invoice(
+        &pool,
+        order_id,
+        patient_id,
+        admin_id,
+        &format!("{tag}-adv"),
+        "advance",
+        1000,
+        false,
+    )
+    .await;
+    record_payment(&app, &billing, advance, Uuid::new_v4(), 1000, "ADV-SHARE").await;
+    let interim = seed_invoice(
+        &pool,
+        order_id,
+        patient_id,
+        admin_id,
+        &format!("{tag}-interim"),
+        "interim",
+        1000,
+        false,
+    )
+    .await;
+    let (status, applied) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{interim}/prepayment-allocations"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "advance_invoice_id": advance,
+            "amount_gross": "600",
+        })),
+    )
+    .await;
+    assert!(status.is_success(), "{applied:?}");
+    let final_invoice = seed_invoice_in_status(
+        &pool,
+        order_id,
+        patient_id,
+        admin_id,
+        &format!("{tag}-final"),
+        "final",
+        1000,
+        false,
+        "draft",
+    )
+    .await;
+    let (status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{final_invoice}/status"),
+        &billing,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    assert_eq!(released["prepayment_applied_amount"], "400", "{released}");
+
+    let detail = invoice_detail(&app, &billing, advance).await;
+    let settlement = &detail["advance_settlement"];
+    assert_eq!(
+        settlement["final_invoice_id"],
+        final_invoice.to_string(),
+        "{detail}"
+    );
+    assert_eq!(settlement["applied_amount"], "400", "{detail}");
+    assert_eq!(settlement["other_applied_amount"], "600", "{detail}");
+    assert_eq!(settlement["open_rest"], "0", "{detail}");
+}
+
 /// QA D2-11: an order without a required prepayment gets no "prepayment
 /// status" notice for its payments.
 #[tokio::test]

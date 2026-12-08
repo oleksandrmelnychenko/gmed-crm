@@ -188,7 +188,10 @@ export type InvoiceAdvanceSettlement = {
   final_invoice_id: string;
   final_invoice_number: string;
   final_balance_due: unknown;
+  /** Credited from the advance into this final invoice. */
   applied_amount: unknown;
+  /** Credited from the advance into other invoices (an interim one). */
+  other_applied_amount?: unknown;
   /** Not credited into a settlement invoice (unpaid or paid but unused). */
   open_rest: unknown;
   /** Part of `open_rest` the patient never paid. */
