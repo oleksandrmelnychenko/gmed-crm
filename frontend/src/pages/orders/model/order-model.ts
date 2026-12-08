@@ -738,15 +738,20 @@ export function sumLeistungGross(items: Leistung[]) {
 }
 
 /**
- * Gross total of the given order services delivered so far, cancelled ones
- * left out (QA T2-09). Pass the estimate services: the part of the order
- * total that is already rendered.
+ * The delivered part of the order total (QA T2-09): the lines the server's
+ * `order_service_total_gross` counts (not cancelled, billed to the patient;
+ * basket items only while the order has no such estimate line) that are
+ * delivered. Pass all order services.
  */
 export function sumDeliveredLeistungGross(items: readonly Leistung[] | undefined) {
+  const counted = (items ?? []).filter(
+    (item) => item.status !== "cancelled" && item.patient_billable !== false,
+  );
+  const hasEstimateLine = counted.some((item) => !item.basket_item);
   return roundCents(
-    (items ?? []).reduce(
+    counted.reduce(
       (sum, item) =>
-        item.status !== "cancelled" && leistungDelivered(item)
+        (!hasEstimateLine || !item.basket_item) && leistungDelivered(item)
           ? sum + leistungLineAmounts(item).gross
           : sum,
       0,

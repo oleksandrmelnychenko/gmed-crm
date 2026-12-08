@@ -4614,7 +4614,7 @@ function useOrdersPageContent() {
                           Boolean(orderDetail.signed_patient),
                           orderDetail.total_estimated,
                           orderDetail.currency,
-                          sumDeliveredLeistungGross(estimateLeistungen),
+                          sumDeliveredLeistungGross(orderDetail.leistungen),
                         );
                         // While an outdated Einzelauftrag is shown in the
                         // «Устарел» banner above, suppress the duplicate card;

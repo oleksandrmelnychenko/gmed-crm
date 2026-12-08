@@ -210,8 +210,21 @@ describe("summarizeLeistungMetrics", () => {
         // Invoiced in advance, never delivered.
         line("invoiced"),
         line("cancelled", { delivered_at: "2026-10-01T10:00:00Z" }),
+        // Basket actuals stay out while the order has estimate lines.
+        line("delivered", { delivered_at: "2026-10-01T10:00:00Z", basket_item: true }),
       ]),
     ).toBe(238);
+    // Without estimate lines the billed basket items are the order total.
+    expect(
+      sumDeliveredLeistungGross([
+        line("delivered", { delivered_at: "2026-10-01T10:00:00Z", basket_item: true }),
+        line("delivered", {
+          delivered_at: "2026-10-01T10:00:00Z",
+          basket_item: true,
+          patient_billable: false,
+        }),
+      ]),
+    ).toBe(119);
   });
 });
 

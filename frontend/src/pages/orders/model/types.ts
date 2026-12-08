@@ -180,6 +180,8 @@ export type Leistung = {
   /** True when added directly in the order basket as a delivered billing actual (not a planned estimate line). */
   basket_item?: boolean;
   basket_added_at?: string | null;
+  /** False for a line the patient is not billed for (e.g. a company expense). */
+  patient_billable?: boolean;
 };
 
 export type ExternalInvoice = {
