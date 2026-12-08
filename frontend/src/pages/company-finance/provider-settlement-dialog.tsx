@@ -33,6 +33,7 @@ import { canCorrectUnassignedInvoice } from "./unassigned-invoice-model";
 import {
   approveProviderInvoice,
   createCompanyProviderPayment,
+  fetchCompanyFinancialAccounts,
   fetchCompanyProviderSettlement,
   reverseCompanyProviderPayment,
 } from "./data";
@@ -211,20 +212,50 @@ export function ProviderSettlementDialog({
     note: "",
   });
 
+  // The balances in the account picker come from the dialog's own fetch, on
+  // open and after every payout or reversal; the page's list was loaded once
+  // and showed balances from before the payout (QA 2026-12-08 T5-09).
+  const [freshAccounts, setFreshAccounts] = useState<CompanyFinancialAccount[] | null>(null);
+  const [accountsToken, setAccountsToken] = useState(0);
+  const accountSource = freshAccounts ?? accounts;
   const activeAccounts = useMemo(
-    () => accounts.filter((account) => account.is_active && (!settlement || account.currency === settlement.currency)),
-    [accounts, settlement],
+    () => accountSource.filter((account) => account.is_active && (!settlement || account.currency === settlement.currency)),
+    [accountSource, settlement],
   );
   const activeAccountsRef = useRef(activeAccounts);
   useEffect(() => { activeAccountsRef.current = activeAccounts; }, [activeAccounts]);
   useEffect(() => {
     const defaultAccount = activeAccounts.find(account => account.is_default) ?? activeAccounts[0];
-    if (defaultAccount) setPaymentForm(current => current.accountId ? current : { ...current, accountId: defaultAccount.id });
+    if (defaultAccount) {
+      setPaymentForm(current => current.accountId && activeAccounts.some(account => account.id === current.accountId)
+        ? current
+        : { ...current, accountId: defaultAccount.id });
+    }
   }, [activeAccounts]);
   const initializedIdRef = useRef<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const liabilityId = liability?.id ?? null;
   useFinanceAutoRefresh(() => setReloadToken((current) => current + 1), loading || paymentBusy || reversalBusy, Boolean(liabilityId));
+  const settlementCurrency = settlement?.currency ?? null;
+  useEffect(() => {
+    if (!liabilityId || !settlementCurrency) {
+      setFreshAccounts(null);
+      return;
+    }
+    let active = true;
+    void fetchCompanyFinancialAccounts(settlementCurrency, true)
+      .then((payload) => { if (active) setFreshAccounts(payload.items); })
+      // Without a fresh list the dialog keeps the accounts the page passed.
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [accountsToken, liabilityId, reloadToken, settlementCurrency]);
+
+  function editPaymentForm(patch: Partial<typeof paymentForm>) {
+    setPaymentError(null);
+    setPaymentForm((current) => ({ ...current, ...patch }));
+  }
 
   async function reload(externalInvoiceId: string, forceFresh = false) {
     const result = await fetchCompanyProviderSettlement(externalInvoiceId, forceFresh);
@@ -273,8 +304,9 @@ export function ProviderSettlementDialog({
         initializedIdRef.current = liabilityId;
         setPaymentDirty(false);
         setReversalDirty(false);
-        const defaultAccount = activeAccountsRef.current.find((account) => account.is_default)
-          ?? activeAccountsRef.current[0];
+        const currencyAccounts = activeAccountsRef.current.filter((account) => account.currency === result.currency);
+        const defaultAccount = currencyAccounts.find((account) => account.is_default)
+          ?? currencyAccounts[0];
         setPaymentForm({
           requestId: crypto.randomUUID(),
           accountId: defaultAccount?.id ?? "",
@@ -324,6 +356,7 @@ export function ProviderSettlementDialog({
         note: paymentForm.note.trim() || null,
       });
       const updated = await reload(liability.id, true);
+      setAccountsToken((current) => current + 1);
       setPaymentDirty(false);
       setPaymentForm((current) => ({
         ...current,
@@ -371,6 +404,7 @@ export function ProviderSettlementDialog({
         note: reversalForm.note.trim() || null,
       });
       const updated = await reload(liability.id, true);
+      setAccountsToken((current) => current + 1);
       setPaymentForm((current) => ({
         ...current,
         amount: amountInputText(updated.remaining_provider_liability_gross),
@@ -391,6 +425,8 @@ export function ProviderSettlementDialog({
   const paymentAmount = amountInputValue(paymentForm.amount);
   const paymentAmountInvalid = paymentForm.amount.trim() !== "" && !(paymentAmount > 0);
   const paymentExceedsRemaining = Number.isFinite(paymentAmount) && paymentAmount > remaining;
+  const paymentAccount = activeAccounts.find((account) => account.id === paymentForm.accountId);
+  const accountLabel = (account: CompanyFinancialAccount) => `${account.name} · ${formatMoney(account.current_balance, account.currency, locale)}`;
   // Read-only roles (CEO assistant) see the settlement, not the payment,
   // approval or reversal controls.
   const canPay = !readOnly
@@ -441,13 +477,13 @@ export function ProviderSettlementDialog({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className={paymentFieldClassName}>
                     <span>{text.account}</span>
-                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} onChange={(event) => setPaymentForm((current) => ({ ...current, accountId: event.target.value }))}>
-                      {activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {formatMoney(account.current_balance, account.currency, locale)}</option>)}
+                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} selectedLabel={paymentAccount ? accountLabel(paymentAccount) : undefined} onChange={(event) => editPaymentForm({ accountId: event.target.value })}>
+                      {activeAccounts.map((account) => <option key={account.id} value={account.id}>{accountLabel(account)}</option>)}
                     </NativeComboboxSelect>
                   </label>
                   <label className={paymentFieldClassName}>
                     <span>{text.amount}</span>
-                    <Input className={paymentInputClassName} required inputMode="decimal" aria-invalid={paymentExceedsRemaining || paymentAmountInvalid || undefined} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} />
+                    <Input className={paymentInputClassName} required inputMode="decimal" aria-invalid={paymentExceedsRemaining || paymentAmountInvalid || undefined} value={paymentForm.amount} onChange={(event) => editPaymentForm({ amount: event.target.value })} />
                     {paymentAmountInvalid ? (
                       <span role="alert" className="font-normal text-rose-700 dark:text-rose-400">
                         {/* "1400,009999999,99" is not a number at all, not a zero (QA C-10). */}
@@ -459,10 +495,10 @@ export function ProviderSettlementDialog({
                       </span>
                     ) : null}
                   </label>
-                  <label className={paymentFieldClassName}><span>{text.date}</span><GuardedDateInput className={paymentInputClassName} required max={todayIso()} value={paymentForm.paidOn} onRefusedChange={setPaymentDateRefused} onChange={(event) => setPaymentForm((current) => ({ ...current, paidOn: event.target.value }))} /></label>
+                  <label className={paymentFieldClassName}><span>{text.date}</span><GuardedDateInput className={paymentInputClassName} required max={todayIso()} value={paymentForm.paidOn} onRefusedChange={setPaymentDateRefused} onChange={(event) => editPaymentForm({ paidOn: event.target.value })} /></label>
                   <label className={paymentFieldClassName}>
                     <span>{text.method}</span>
-                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} value={paymentForm.method} onChange={(event) => setPaymentForm((current) => ({ ...current, method: event.target.value }))}>
+                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} value={paymentForm.method} onChange={(event) => editPaymentForm({ method: event.target.value })}>
                       <option value="bank_transfer">{text.bankTransfer}</option>
                       <option value="cash">{text.cash}</option>
                       <option value="card">{text.card}</option>
@@ -470,8 +506,8 @@ export function ProviderSettlementDialog({
                     </NativeComboboxSelect>
                   </label>
                 </div>
-                <label className={paymentFieldClassName}><span>{text.reference}</span><Input className={paymentInputClassName} maxLength={200} value={paymentForm.reference} onChange={(event) => setPaymentForm((current) => ({ ...current, reference: event.target.value }))} /></label>
-                <label className={paymentFieldClassName}><span>{text.note}</span><Input className={paymentInputClassName} maxLength={1000} value={paymentForm.note} onChange={(event) => setPaymentForm((current) => ({ ...current, note: event.target.value }))} /></label>
+                <label className={paymentFieldClassName}><span>{text.reference}</span><Input className={paymentInputClassName} maxLength={200} value={paymentForm.reference} onChange={(event) => editPaymentForm({ reference: event.target.value })} /></label>
+                <label className={paymentFieldClassName}><span>{text.note}</span><Input className={paymentInputClassName} maxLength={1000} value={paymentForm.note} onChange={(event) => editPaymentForm({ note: event.target.value })} /></label>
                 </div>
                 <div className="flex justify-stretch border-t border-border/60 bg-muted/20 px-3.5 py-3 sm:justify-end">
                   <Button type="submit" size="sm" className="h-9 w-full rounded-md sm:h-8 sm:w-auto" disabled={loading || paymentBusy || paymentDateRefused || Boolean(loadError) || !activeAccounts.some((account) => account.id === paymentForm.accountId) || !(paymentAmount > 0) || paymentAmount > remaining}>
@@ -552,7 +588,7 @@ export function ProviderSettlementDialog({
 
             {reversal ? (
               <SettlementSection icon={Undo2} title={text.reverse} action={<Badge variant="outline" className="text-rose-700 dark:text-rose-400">{formatMoney(reversal.amount_gross, reversal.currency, locale)}</Badge>}>
-              <form onSubmit={handleReversal} onChangeCapture={() => setReversalDirty(true)}>
+              <form onSubmit={handleReversal} onChangeCapture={() => { setReversalDirty(true); setReversalError(null); }}>
                 <div className="space-y-2.5 p-3">
                 {reversalError ? <ShellBanner tone="error">{reversalError}</ShellBanner> : null}
                 <div className="grid gap-3 sm:grid-cols-2">
