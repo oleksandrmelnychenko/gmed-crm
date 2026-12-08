@@ -37,6 +37,23 @@ use crate::audit;
 /// Error code of a refused change of signed terms.
 pub(crate) const SIGNED_TERMS_CHANGE: &str = "order_signed_terms_change";
 
+/// Error code of a refused `keep_signature` before execution (QA 2026-12-08,
+/// T1-06): only a service added in execution or closure keeps the signature.
+pub(crate) const KEEP_SIGNATURE_PHASE: &str = "order_keep_signature_phase";
+
+/// The refusal of `keep_signature` outside execution and closure
+/// ([`TermsBefore::allows_keep_signature_on_add`]).
+pub(crate) fn keep_signature_phase_refusal() -> axum::response::Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": KEEP_SIGNATURE_PHASE,
+            "message": "A service keeps the client's signature only when it is added in execution or closure; reset the signature or cancel",
+        })),
+    )
+        .into_response()
+}
+
 /// The order before a staff edit, read under its row lock.
 pub(crate) struct TermsBefore {
     terms: Value,

@@ -208,6 +208,7 @@ import { orderDraftTarget, orderLoadErrorKey, type OrderDraftTarget } from "./mo
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import {
   clientSignatureNote,
+  keepsSignatureOnServiceAdd,
   signedTermsBudgetBufferNote,
   signedTermsChangeConfirmText,
   withSignedTermsChoice,
@@ -1271,12 +1272,14 @@ function useOrdersPageContent() {
         resolve: (choice) => resolve(choice === "reset_signature"),
       });
     });
+  // «Добавить без сброса подписи» only where the server allows it (QA T1-06).
   const askSignedTermsServiceChoice = (refusal: ApiRequestError) =>
     new Promise<SignedTermsChoice>((resolve) => {
+      const allowKeepSignature = keepsSignatureOnServiceAdd(orderDetail?.phase);
       setSignedTermsAsk({
         text: signedTermsChangeConfirmText(refusal, null),
-        bufferNote: signedTermsBudgetBufferNote(refusal, lang),
-        allowKeepSignature: true,
+        bufferNote: allowKeepSignature ? signedTermsBudgetBufferNote(refusal, lang) : null,
+        allowKeepSignature,
         resolve,
       });
     });

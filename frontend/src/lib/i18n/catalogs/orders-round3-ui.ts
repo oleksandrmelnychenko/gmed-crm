@@ -9,6 +9,8 @@ export const ordersRound3UiDe = {
   // Equal totals: the confirmation says what changes (QA 2026-11-01, R3-4)
   "api_orders_signed_terms_change_same_total": "Der Kunde hat den Auftrag über {signed_total_label} unterschrieben; die Auftragssumme bleibt gleich. Geändert wird: {changes}. Die Unterschrift des Kunden und die Bestätigung durch GMED werden zurückgesetzt: Der Kunde muss eine neue Fassung des Einzelauftrags unterschreiben (QES oder Scan). Änderung speichern?",
   "orders_signed_terms_changes_line": "Geändert wird: {changes}.",
+  // A kept signature is refused before execution (QA 2026-12-08, T1-06)
+  "api_orders_keep_signature_phase": "Ohne Zurücksetzen der Unterschrift kann eine Leistung erst in der Phase Durchführung oder Abschluss hinzugefügt werden. Setzen Sie die Unterschrift zurück oder brechen Sie ab.",
   "orders_signed_terms_changed_prepayment": "Vorauszahlung {from} → {to}",
   "orders_signed_terms_changed_services": "Leistungen",
   "orders_signed_terms_changed_period": "Programmzeitraum",
@@ -35,6 +37,7 @@ export const ordersRound3UiRu = {
   "api_orders_signed_terms_change": "Клиент подписал заказ на {signed_total_label}. С этим изменением сумма заказа — {new_total_label}. Подпись клиента и подтверждение GMED будут сброшены: клиенту нужно подписать новую версию документа заказа (QES или скан). Сохранить изменение?",
   "api_orders_signed_terms_change_same_total": "Клиент подписал заказ на {signed_total_label}; сумма заказа не меняется. Изменится: {changes}. Подпись клиента и подтверждение GMED будут сброшены: клиенту нужно подписать новую версию документа заказа (QES или скан). Сохранить изменение?",
   "orders_signed_terms_changes_line": "Изменится: {changes}.",
+  "api_orders_keep_signature_phase": "Без сброса подписи услугу можно добавить только на этапе «Исполнение» или «Закрытие». Сбросьте подпись или отмените.",
   "orders_signed_terms_changed_prepayment": "предоплата {from} → {to}",
   "orders_signed_terms_changed_services": "услуги",
   "orders_signed_terms_changed_period": "период программы",

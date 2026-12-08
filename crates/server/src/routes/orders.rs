@@ -12737,6 +12737,16 @@ async fn add_leistung(
                 .await
                 {
                     Ok(change) => change,
+                    // Kept signatures are refused before execution: the
+                    // refusal names that rule instead of asking for the reset
+                    // again (QA 2026-12-08, T1-06).
+                    Err(client_terms::TermsError::Refused(_))
+                        if body.keep_signature
+                            && !body.confirm_signature_reset
+                            && !terms_before.allows_keep_signature_on_add() =>
+                    {
+                        return client_terms::keep_signature_phase_refusal();
+                    }
                     Err(client_terms::TermsError::Refused(response)) => return response,
                     Err(client_terms::TermsError::Database(error)) => {
                         tracing::error!(%error, %order_id, "check signed order terms for a service");

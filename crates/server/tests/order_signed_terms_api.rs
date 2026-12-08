@@ -336,6 +336,62 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(order["client_signature"]["changes_await_signature"], false);
 }
 
+/// A service added to a signed order keeps the signature only in execution
+/// or closure; earlier the request says so with its own code instead of the
+/// reset question (QA 2026-12-08, T1-06).
+#[tokio::test]
+async fn keeping_the_signature_for_an_added_service_names_the_phase_rule() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
+    let document = seed_order_document(&pool, patient_id, order_id, admin_id).await;
+    let (status, signed) = sign_on_paper(&app, document, &ceo).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    let path = format!("/api/v1/orders/{order_id}/leistungen");
+    let body = json!({
+        "description": "Flughafentransfer",
+        "quantity": 1.0,
+        "unit_price": 120.0,
+        "vat_rate": 19.0,
+        "keep_signature": true,
+    });
+    let count_sql = "SELECT count(*) FROM order_leistungen WHERE order_id = $1";
+
+    sqlx::query("UPDATE orders SET phase = 'planning' WHERE id = $1")
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, refused) = json_request(&app, "POST", &path, &ceo, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_keep_signature_phase", "{refused}");
+    let services: i64 = sqlx::query_scalar(count_sql)
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(services, 1);
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+
+    sqlx::query("UPDATE orders SET phase = 'execution' WHERE id = $1")
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, added) = json_request(&app, "POST", &path, &ceo, Some(body)).await;
+    assert!(status.is_success(), "{status} {added}");
+    let services: i64 = sqlx::query_scalar(count_sql)
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(services, 2);
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+}
+
 /// Owner decision 2026-11-12 (QA L11): the KÜE says GMED confirms the
 /// Einzelauftrag only once the signed Kostenübernahmeerklärung is there. The
 /// paper scan of the Einzelauftrag records the client's signature; GMED's

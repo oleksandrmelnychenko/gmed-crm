@@ -29,6 +29,8 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   agency_service_no_active_price: "api_orders_agency_service_no_active_price",
   // The client signed other terms: confirm the reset (QA C3-01, catalogs/orders-round3-ui.ts).
   order_signed_terms_change: "api_orders_signed_terms_change",
+  // Keeping the signature for an added service before execution (QA 2026-12-08, T1-06).
+  order_keep_signature_phase: "api_orders_keep_signature_phase",
   // An order document older than the last change of the order (paper signature).
   order_document_outdated: "api_orders_document_outdated",
   // An estimate PDF older than the last change of the amounts or the prepayment terms.

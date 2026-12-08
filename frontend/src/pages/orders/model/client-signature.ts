@@ -31,6 +31,15 @@ export class SignedTermsChangeCancelled extends Error {
 export type SignedTermsChoice = "cancel" | "keep_signature" | "reset_signature";
 
 /**
+ * Whether a service added to a signed order may keep the client's signature:
+ * only in execution or closure, as the server allows it
+ * (`TermsBefore::allows_keep_signature_on_add`; QA 2026-12-08, T1-06).
+ */
+export function keepsSignatureOnServiceAdd(phase: string | null | undefined): boolean {
+  return phase === "execution" || phase === "closure";
+}
+
+/**
  * Runs `attempt("initial")`; when the server refuses a change of signed terms,
  * lets the user choose between keeping the signature (for an operational
  * service added in progress), resetting the signature, or cancelling.
