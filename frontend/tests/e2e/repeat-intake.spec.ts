@@ -19,7 +19,11 @@ for (const asLead of [false, true]) for (const width of [1440, 390]) test(`wizar
   for (let index = 0; index < 4; index += 1) {
     await tabs.last().click();
     await expect(wizard.getByRole("button", { name: asLead ? "Создать пациента" : "Завершить обращение", exact: true })).toBeVisible();
-    await wizard.getByRole("tabpanel").evaluate(panel => { panel.scrollTop = panel.scrollHeight; });
+    // On a phone the whole wizard dialog scrolls, not the step panel (QA T8-20).
+    await wizard.getByRole("tabpanel").evaluate(panel => {
+      const scroller = getComputedStyle(panel).overflowY === "visible" ? panel.closest<HTMLElement>(".lead-wizard-dialog") ?? panel : panel;
+      scroller.scrollTop = scroller.scrollHeight;
+    });
     await tabs.nth(index).click();
     await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
     await expect(wizard.getByRole("tabpanel")).not.toBeEmpty();
@@ -32,7 +36,8 @@ for (const asLead of [false, true]) for (const width of [1440, 390]) test(`wizar
     await wizard.getByTestId("completion-blockers").getByRole("button", { name: reason, exact: true }).click();
     await expect(tabs.last()).toHaveAttribute("aria-selected", "false");
     await expect(wizard.getByRole("tabpanel").locator(":scope > fieldset > section").first()).toBeInViewport();
-    await expect(wizard.getByRole("heading", { name: "Anna Beispiel", exact: true })).toBeInViewport();
+    // On a phone the header scrolls away with the step when the jump goes further down (QA T8-20).
+    if (width >= 640) await expect(wizard.getByRole("heading", { name: "Anna Beispiel", exact: true })).toBeInViewport();
     await expect(wizard.getByRole("button", { name: "Назад", exact: true })).toBeInViewport();
     if (reason === "Подтвердите документ, удостоверяющий личность") {
       await expect(wizard.getByRole("heading", { name: "Документ, удостоверяющий личность", exact: true })).toBeInViewport();
