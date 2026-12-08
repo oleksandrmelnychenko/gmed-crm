@@ -229,7 +229,7 @@ export function ProviderSelectWithTaxonomyFilter<TProvider extends ProviderTaxon
   return (
     <div
       className={cn(
-        "grid min-w-0 gap-2",
+        "grid min-w-0 grid-cols-1 gap-2",
         insuranceFilterActive
           ? "sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
           : "sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
