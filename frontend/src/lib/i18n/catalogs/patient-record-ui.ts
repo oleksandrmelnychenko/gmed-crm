@@ -167,6 +167,9 @@ export const patientRecordUiDe = {
   "sanctions_country_lift_patient_label": "Patient",
   "sanctions_country_lift_lead_label": "Lead",
   "sanctions_country_lift_subjects_label": "Die Sperre geht aus von",
+  // A new patient with the name and birth date of one on file (QA T6-03).
+  "patient_create_possible_duplicate": "Ein Patient mit diesem Namen und Geburtsdatum ist bereits erfasst: {patients}.",
+  "patient_create_anyway": "Trotzdem anlegen",
 };
 
 export const patientRecordUiRu = {
@@ -318,4 +321,6 @@ export const patientRecordUiRu = {
   "sanctions_country_lift_patient_label": "Пациент",
   "sanctions_country_lift_lead_label": "Лид",
   "sanctions_country_lift_subjects_label": "Блокировку вызывает",
+  "patient_create_possible_duplicate": "Пациент с таким именем и датой рождения уже есть: {patients}.",
+  "patient_create_anyway": "Всё равно создать",
 } satisfies Record<keyof typeof patientRecordUiDe, string>;

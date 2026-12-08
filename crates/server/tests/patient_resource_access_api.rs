@@ -2544,3 +2544,83 @@ async fn ceo_assistant_opens_appointment_detail_and_order_pipeline() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
+
+/// QA T6-03: a new patient with the name and birth date of one on file is
+/// warned about first, naming the existing patient; staff may create anyway.
+/// Of a patient outside the manager's pool only the number and the name leave
+/// the server.
+#[tokio::test]
+async fn creating_a_patient_twice_warns_with_the_number_of_the_existing_one() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("duplicate-patient");
+    let existing = seed_patient(&pool, admin_id, &tag).await;
+    let manager_id = seed_staff_user(&pool, &tag, "patient_manager").await;
+    let manager = auth_header_for(manager_id, "patient_manager");
+    let ceo = auth_header_for(admin_id, "ceo");
+    let payload = |birth_date: &str, check_duplicates: bool| {
+        json!({
+            "first_name": format!("  first {tag} "),
+            "last_name": format!("LAST {tag}"),
+            "birth_date": birth_date,
+            "gender": "female",
+            "check_duplicates": check_duplicates,
+        })
+    };
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/patients",
+        &manager,
+        Some(payload("1990-01-01", true)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "patient_possible_duplicate", "{body}");
+    let duplicates = body["duplicates"].as_array().expect("duplicates");
+    assert_eq!(duplicates.len(), 1, "{body}");
+    assert_eq!(duplicates[0]["patient_id"], format!("PT-{tag}"));
+    assert_eq!(duplicates[0]["name"], format!("First {tag} Last {tag}"));
+    let mut keys: Vec<&str> = duplicates[0]
+        .as_object()
+        .expect("duplicate")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["name", "patient_id"], "{body}");
+
+    // Whoever may open the existing patient gets its id for a link.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/patients",
+        &ceo,
+        Some(payload("1990-01-01", true)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["duplicates"][0]["id"], existing.to_string(), "{body}");
+
+    // Another birth date is another person; confirmed, the patient is created.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/patients",
+        &manager,
+        Some(payload("1991-02-03", true)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/patients",
+        &manager,
+        Some(payload("1990-01-01", false)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}

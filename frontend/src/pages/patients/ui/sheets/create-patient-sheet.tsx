@@ -12,7 +12,7 @@ import { Banner } from "@/components/ui-shell";
 import { normalizeCitizenships } from "@/components/ui/citizenship-multi-select";
 import { emailDomainWarningText } from "@/components/email-domain-warning";
 import { appDateKey } from "@/lib/app-time-zone";
-import { useLang } from "@/lib/i18n";
+import { uiText, useLang } from "@/lib/i18n";
 
 import { createPatient } from "../../data/patient-mutations";
 import {
@@ -31,6 +31,11 @@ import {
   withMinorGuardianRelations,
   type NewPatientValidationMessages,
 } from "../../model/profile-validation";
+import {
+  possibleDuplicatePatients,
+  possibleDuplicatesLabel,
+  type PossibleDuplicatePatient,
+} from "../../model/possible-duplicates";
 import { parseFunctionalLabels } from "../shared/patient-form-primitives";
 import { PatientFormFields } from "../shared/patient-form-fields";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
@@ -48,6 +53,11 @@ type CreatePatientSheetState = {
   error: string;
   /** Field errors show after the first create attempt and then follow the input. */
   validationAttempted: boolean;
+  /**
+   * Patients on file with the same name and birth date (QA T6-03): the next
+   * create confirms the new patient; any change of the form asks again.
+   */
+  duplicates: PossibleDuplicatePatient[];
 };
 
 function newPatientValidationMessages(
@@ -107,9 +117,10 @@ function CreatePatientSheet({
       busy: false,
       error: "",
       validationAttempted: false,
+      duplicates: [],
     }),
   );
-  const { form, busy, error, validationAttempted } = sheetState;
+  const { form, busy, error, validationAttempted, duplicates } = sheetState;
   const fieldErrors = validationAttempted ? newPatientFieldErrors(form, dictionary, lang) : undefined;
   const setForm = (nextValue: SetStateAction<PatientFormState>) => {
     dispatchSheetState((current) => ({
@@ -117,6 +128,7 @@ function CreatePatientSheet({
         typeof nextValue === "function"
           ? nextValue(current.form)
           : nextValue,
+      duplicates: [],
     }));
   };
 
@@ -127,6 +139,7 @@ function CreatePatientSheet({
         busy: false,
         error: "",
         validationAttempted: false,
+        duplicates: [],
       });
     }
   }, [open]);
@@ -200,10 +213,16 @@ function CreatePatientSheet({
         emergency_contact_relation: toOptional(primaryTrustedContact?.relation ?? ""),
         patient_relations: patientRelations,
         notes: toOptional(form.notes),
+        check_duplicates: duplicates.length === 0,
       });
       onOpenChange(false);
       onCreated(created.id);
     } catch (submitError) {
+      const named = possibleDuplicatePatients(submitError);
+      if (named?.length) {
+        dispatchSheetState({ duplicates: named, error: "" });
+        return;
+      }
       dispatchSheetState({
         error:
           submitError instanceof Error
@@ -240,12 +259,23 @@ function CreatePatientSheet({
             disabled={busy}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
-            {busy ? dictionary.patients_creating : dictionary.common_create}
+            {busy
+              ? dictionary.patients_creating
+              : duplicates.length > 0
+                ? uiText("patient_create_anyway", lang)
+                : dictionary.common_create}
           </Button>
         </>
       }
     >
       {error ? <Banner tone="error">{error}</Banner> : null}
+      {duplicates.length > 0 ? (
+        <Banner tone="warning">
+          {uiText("patient_create_possible_duplicate", lang, {
+            patients: possibleDuplicatesLabel(duplicates),
+          })}
+        </Banner>
+      ) : null}
       <PatientFormFields
         form={form}
         onChange={(field, value) =>

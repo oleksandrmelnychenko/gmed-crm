@@ -387,6 +387,9 @@ struct CreatePatientRequest {
     /// ISO 3166-1 alpha-2 codes (client decision 2026-11-02: several may be
     /// entered); the first one is written into `nationality` as well.
     citizenships: Option<Vec<String>>,
+    /// The create sheet asks first whether the person is already on file
+    /// (QA T6-03); sent `false` (or left out) once staff confirmed.
+    check_duplicates: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3428,6 +3431,59 @@ async fn replace_patient_contacts_tx(
     Ok(())
 }
 
+/// Patients on file with the same first and last name (trimmed, case ignored)
+/// and the same birth date (QA T6-03). Of a patient the caller cannot open
+/// only the number and the name are named; its id is left out.
+async fn possible_duplicate_patients(
+    state: &AppState,
+    auth: &AuthUser,
+    first_name: &str,
+    last_name: &str,
+    birth_date: chrono::NaiveDate,
+) -> Result<Vec<Value>, axum::response::Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(%error, "Failed to check patient duplicates");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create patient",
+        )
+    };
+    let rows = sqlx::query(
+        r#"SELECT id, patient_id, first_name, last_name
+           FROM patients
+           WHERE lower(btrim(first_name)) = lower($1)
+             AND lower(btrim(last_name)) = lower($2)
+             AND birth_date = $3
+             AND lifecycle_status <> 'deleted'
+           ORDER BY created_at, id
+           LIMIT 5"#,
+    )
+    .bind(first_name)
+    .bind(last_name)
+    .bind(birth_date)
+    .fetch_all(&state.db)
+    .await
+    .map_err(failed)?;
+    let mut duplicates = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: Uuid = row.try_get("id").map_err(failed)?;
+        let name = format!(
+            "{} {}",
+            row.try_get::<String, _>("first_name").unwrap_or_default(),
+            row.try_get::<String, _>("last_name").unwrap_or_default()
+        );
+        let mut duplicate = json!({
+            "patient_id": row.try_get::<String, _>("patient_id").unwrap_or_default(),
+            "name": name.trim(),
+        });
+        if has_patient_access(state, auth, id).await? {
+            duplicate["id"] = json!(id);
+        }
+        duplicates.push(duplicate);
+    }
+    Ok(duplicates)
+}
+
 async fn create_patient(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -3467,6 +3523,7 @@ async fn create_patient(
         patient_relations,
         notes,
         citizenships,
+        check_duplicates,
     } = body;
 
     let first_name = first_name.trim().to_string();
@@ -3478,6 +3535,23 @@ async fn create_patient(
                 "Invalid birth_date format (YYYY-MM-DD)",
             )
         })?;
+    // The same name and birth date as a patient on file: staff are warned and
+    // may create the patient anyway (QA T6-03).
+    if check_duplicates.unwrap_or(false) {
+        let duplicates =
+            possible_duplicate_patients(&state, &auth, &first_name, &last_name, birth_date).await?;
+        if !duplicates.is_empty() {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "patient_possible_duplicate",
+                    "message": "A patient with the same name and birth date already exists",
+                    "duplicates": duplicates,
+                })),
+            )
+                .into_response());
+        }
+    }
 
     let seq: i64 = sqlx::query_scalar!("SELECT nextval('patient_id_seq') AS \"val!\"")
         .fetch_one(&state.db)
