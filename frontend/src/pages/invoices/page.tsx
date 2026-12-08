@@ -906,8 +906,11 @@ function useStaffInvoicesPageContent() {
     formatEnumLabelFromKeys(category, ACCOUNTING_CATEGORY_LABEL_KEYS, t);
   const redactionReasonLabel = (reason: string | null | undefined) =>
     formatEnumLabelFromKeys(reason, REDACTION_REASON_LABEL_KEYS, t);
+  // A line billed from the estimate takes its VAT from there (QA T7-07).
   const vatSourceLabel = (source: string | null | undefined) =>
-    formatEnumLabelFromKeys(source, VAT_SOURCE_LABEL_KEYS, t);
+    source === "quote"
+      ? lang === "de" ? "Angebot" : "Предложение"
+      : formatEnumLabelFromKeys(source, VAT_SOURCE_LABEL_KEYS, t);
   const taxProfileLabel = (
     name: string | null | undefined,
     key: string | null | undefined,
@@ -921,6 +924,9 @@ function useStaffInvoicesPageContent() {
         ?? seedTaxProfileNameByText(trimmedName, lang)
         ?? trimmedName;
     }
+    // A pass-through line bills 0 % of its own; a profile key without a
+    // name says nothing more (QA T7-07).
+    if (source === "pass_through") return vatSourceLabel(source);
     if (key?.trim()) return formatUnknownValue(key, t);
     if (source === "quote") return lang === "de" ? "Angebot" : "Предложение";
     if (source?.trim()) return vatSourceLabel(source);
@@ -5272,9 +5278,10 @@ function useStaffInvoicesPageContent() {
                     </section>
                   </div>
 
-                <StornoDocumentCard key={detail.id} invoice={detail} />
+                {/* Sibling keys differ: one key on both left stale Storno blocks behind (QA T5-23). */}
+                <StornoDocumentCard key={`storno-${detail.id}`} invoice={detail} />
                 <DunningBlockPanel
-                  key={detail.id}
+                  key={`dunning-${detail.id}`}
                   invoice={detail}
                   canManage={access.canManage}
                   onChanged={() => setReloadToken((current) => current + 1)}
