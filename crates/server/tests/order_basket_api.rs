@@ -2147,6 +2147,155 @@ async fn the_supplier_invoice_of_a_basket_outlay_is_not_cancelled_apart_from_it(
     assert_eq!(line_status, "invoiced");
 }
 
+/// QA 2026-12-08, T7-19 / T7-21: the order's posted Concierge receipts and a
+/// ready concierge service without a sale price are shown in the basket,
+/// read-only, outside its sums and its billing queue. The concierge still
+/// reads no basket.
+#[tokio::test]
+async fn concierge_receipts_and_unpriced_services_show_outside_the_basket_sums() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let before = case.basket(&case.billing).await;
+    assert_eq!(before["concierge_receipts"], json!([]), "{before:?}");
+    assert_eq!(before["concierge_awaiting_price"], json!([]), "{before:?}");
+
+    let unpriced: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO concierge_services (
+               patient_id, order_id, service_kind, title, status, billing_status,
+               currency, quantity, unit_price, starts_at, completed_at, created_by
+           ) VALUES (
+               $1, $2, 'transfer', 'Transfer Hotel', 'completed', 'ready',
+               'EUR', 1, NULL, now() - interval '1 day', now(), $3
+           )
+           RETURNING id"#,
+    )
+    .bind(case.patient_id)
+    .bind(case.order_id)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let task: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO tasks (title, assigned_to, assigned_by, patient_id, currency)
+           VALUES ('Apothekengang', $1, $1, $2, 'EUR')
+           RETURNING id"#,
+    )
+    .bind(case.ctx.admin_id)
+    .bind(case.patient_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let expense: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO concierge_expense_submissions (
+               task_id, request_id, patient_id, order_id, vendor_name, expense_date,
+               amount_net, amount_vat, amount_gross, currency, paid_by, service_delivered,
+               payload_hash, submitted_by
+           ) VALUES (
+               $1, $2, $3, $4, 'Apotheke am Markt', CURRENT_DATE,
+               42.02, 7.98, 50.00, 'EUR', 'unpaid', true,
+               repeat('a', 64), $5
+           )
+           RETURNING id"#,
+    )
+    .bind(task)
+    .bind(Uuid::new_v4())
+    .bind(case.patient_id)
+    .bind(case.order_id)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    let receipt: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, external_invoice_number, invoice_date,
+               amount_net, amount_vat, amount_gross, currency, status, paid_by,
+               service_delivered, source_concierge_expense_id, supplier_name, created_by
+           ) VALUES (
+               $1, $2, $3, CURRENT_DATE,
+               42.02, 7.98, 50.00, 'EUR', 'approved', 'unpaid',
+               true, $4, 'Lieferant laut Beleg', $5
+           )
+           RETURNING id"#,
+    )
+    .bind(case.order_id)
+    .bind(case.patient_id)
+    .bind(format!("CON-{}", expense.simple()))
+    .bind(expense)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+
+    let basket = case.basket(&case.billing).await;
+    let receipts = basket["concierge_receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 1, "{basket:?}");
+    let row = &receipts[0];
+    assert_eq!(row["id"], receipt.to_string(), "{row:?}");
+    assert!(row["date"].is_string(), "{row:?}");
+    assert_eq!(row["description"], "Apothekengang", "{row:?}");
+    assert_eq!(row["vendor_name"], "Apotheke am Markt", "{row:?}");
+    assert_eq!(money(&row["amount_gross"]), dec("50.00"), "{row:?}");
+    assert_eq!(row["currency"], "EUR", "{row:?}");
+    assert_eq!(row["state"], "awaiting_rebilling", "{row:?}");
+    assert!(row["invoice_number"].is_null(), "{row:?}");
+    let waiting = basket["concierge_awaiting_price"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1, "{basket:?}");
+    assert_eq!(waiting[0]["id"], unpriced.to_string(), "{waiting:?}");
+    assert_eq!(waiting[0]["description"], "Transfer Hotel", "{waiting:?}");
+    assert_eq!(waiting[0]["state"], "awaiting_price", "{waiting:?}");
+    // Neither joins the billing queue nor the sums.
+    assert!(!has_item(&basket, receipt), "{basket:?}");
+    assert!(!has_item(&basket, unpriced), "{basket:?}");
+    assert_eq!(basket["sums"], before["sums"], "{basket:?}");
+
+    // On a patient invoice, the row names it.
+    let number = format!("RE-T719-{}", &receipt.simple().to_string()[..8]);
+    let patient_invoice: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO invoices (
+               order_id, patient_id, invoice_number, invoice_type, status,
+               total_net, total_vat, total_gross, line_items, created_by
+           ) VALUES ($1, $2, $3, 'interim', 'sent', 42.02, 7.98, 50.00, '[]'::jsonb, $4)
+           RETURNING id"#,
+    )
+    .bind(case.order_id)
+    .bind(case.patient_id)
+    .bind(&number)
+    .bind(case.ctx.admin_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO external_invoice_patient_invoice_allocations (
+               external_invoice_id, patient_invoice_id, amount_gross, created_by
+           ) VALUES ($1, $2, 50.00, $3)"#,
+    )
+    .bind(receipt)
+    .bind(patient_invoice)
+    .bind(case.ctx.admin_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    let basket = case.basket(&case.billing).await;
+    let row = &basket["concierge_receipts"][0];
+    assert_eq!(row["state"], "on_patient_invoice", "{row:?}");
+    assert_eq!(row["invoice_id"], patient_invoice.to_string(), "{row:?}");
+    assert_eq!(row["invoice_number"], number, "{row:?}");
+    assert_eq!(row["invoice_status"], "sent", "{row:?}");
+    assert_eq!(basket["sums"], before["sums"], "{basket:?}");
+
+    // The concierge reads no basket.
+    let (status, _) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}/basket", case.order_id),
+        &case.concierge,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 /// A new estimate version lists what the patient is billed for. Work recorded
 /// as «Erfasst, nicht berechnen» was listed too, while the order total leaves
 /// it out: that estimate could never be accepted.

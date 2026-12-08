@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BasketItem, OrderBasket } from "../model/order-basket";
 import {
+  BasketConciergeRows,
   BasketInvoiceColumns,
   BasketItemDialog,
   BasketTable,
@@ -65,6 +66,10 @@ vi.mock("@/components/ui/input", () => ({
     }
     return <input onChange={onChange} {...props} />;
   },
+}));
+
+vi.mock("@/components/staff-link", () => ({
+  StaffLink: ({ children, to }: { children?: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
 vi.mock("@/components/data-table/data-table-surface", () => ({
@@ -276,6 +281,48 @@ describe("OrderBasketPanel removal actions", () => {
     const negative = render("-25.00");
     expect(negative).toContain('data-testid="money-input-error"');
     expect(saveButton(negative)).toContain("disabled");
+  });
+
+  it("shows Concierge receipts and unpriced concierge services read-only (QA T7-19, T7-21)", () => {
+    const basket: OrderBasket = {
+      ...makeBasket([]),
+      concierge_receipts: [
+        {
+          id: "receipt-1",
+          external_invoice_number: "CON-1",
+          date: "2026-12-01",
+          description: "Apothekengang",
+          vendor_name: "Apotheke am Markt",
+          amount_gross: "50.00",
+          currency: "EUR",
+          concierge_service_id: null,
+          state: "on_patient_invoice",
+          invoice_id: "invoice-1",
+          invoice_number: "RE-2026-0042",
+          invoice_status: "sent",
+        },
+      ],
+      concierge_awaiting_price: [
+        {
+          id: "service-1",
+          description: "Transfer Hotel",
+          service_date: "2026-12-02",
+          quantity: "1",
+          currency: "EUR",
+          performed_by_name: null,
+          state: "awaiting_price",
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(<BasketConciergeRows basket={basket} tx={tx} de={false} />);
+
+    expect(html).toContain("Apothekengang");
+    expect(html).toContain("Apotheke am Markt");
+    expect(html).toContain("В счёте пациенту RE-2026-0042");
+    expect(html).toContain("Transfer Hotel");
+    expect(html).toContain("Ожидает цену от менеджера");
+    expect(html).toContain('href="/services?service=service-1"');
+    expect(renderToStaticMarkup(<BasketConciergeRows basket={makeBasket([])} tx={tx} de={false} />)).toBe("");
   });
 
   it("asks before an invoice of the basket is issued, as «Счета пациенту» does (QA T3-04)", () => {

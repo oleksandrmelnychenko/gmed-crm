@@ -60,10 +60,44 @@ export type BasketSums = { net: string; vat: string; gross: string };
 
 export type BasketStaff = { id: string; name: string; role: string };
 
+/** A posted Concierge receipt of the order: read-only, outside the sums (QA T7-19). */
+export type BasketConciergeReceipt = {
+  id: string;
+  external_invoice_number: string;
+  date: string | null;
+  description: string | null;
+  vendor_name: string | null;
+  amount_gross: string;
+  currency: string;
+  concierge_service_id: string | null;
+  state:
+    | "on_patient_invoice"
+    | "billed_as_service"
+    | "paid_by_patient"
+    | "not_rebilled"
+    | "awaiting_rebilling";
+  invoice_id: string | null;
+  invoice_number: string | null;
+  invoice_status: string | null;
+};
+
+/** A ready concierge service without a sale price (QA T7-21). */
+export type BasketConciergeAwaitingPrice = {
+  id: string;
+  description: string;
+  service_date: string | null;
+  quantity: string;
+  currency: string;
+  performed_by_name: string | null;
+  state: "awaiting_price";
+};
+
 export type OrderBasket = {
   order_id: string;
   currency: string;
   items: BasketItem[];
+  concierge_receipts?: BasketConciergeReceipt[];
+  concierge_awaiting_price?: BasketConciergeAwaitingPrice[];
   staff: BasketStaff[];
   sums: {
     services: BasketSums;
@@ -136,6 +170,29 @@ export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {
   if (kind === "patient_invoice") return de ? "Rechnung des Patienten, von uns bezahlt" : "Счёт пациента, оплачен нами";
   if (kind === "subcontractor") return de ? "Subunternehmer" : "Субподрядчик";
   return "";
+}
+
+/** Where a Concierge receipt of the order stands with the patient's billing. */
+export function conciergeReceiptStateLabel(
+  receipt: Pick<BasketConciergeReceipt, "state" | "invoice_number" | "invoice_status">,
+  de: boolean,
+): string {
+  const number = receipt.invoice_number?.trim();
+  const draft = receipt.invoice_status === "draft";
+  switch (receipt.state) {
+    case "on_patient_invoice":
+    case "billed_as_service":
+      if (draft) return de ? "Im Rechnungsentwurf" : "В черновике счёта";
+      if (number) return de ? `In Patientenrechnung ${number}` : `В счёте пациенту ${number}`;
+      if (receipt.state === "billed_as_service") return de ? "Über eine Auftragsleistung" : "Через услугу заказа";
+      return de ? "In Patientenrechnung" : "В счёте пациенту";
+    case "paid_by_patient":
+      return de ? "Vom Patienten bezahlt" : "Оплачено пациентом";
+    case "not_rebilled":
+      return de ? "Nicht weiterberechnet" : "Не перевыставляется";
+    default:
+      return de ? "Wartet auf Weiterberechnung" : "Ожидает перевыставления";
+  }
 }
 
 /** The amount as typed («1.234,56», «12,5», «80») → number, `null` when unreadable. */

@@ -19,6 +19,7 @@ import {
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
+import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,7 +27,7 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { StatusChip } from "@/components/ui/status-chip";
+import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
 import { Field } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
@@ -40,6 +41,7 @@ import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
 import { updateInvoiceStatus } from "@/pages/invoices/data/invoice-api";
+import { conciergeServiceHref } from "@/pages/invoices/concierge-billing/model";
 import { invoiceConfirmationField, localizeInvoiceError } from "@/pages/invoices/model/invoice-errors";
 import type { InvoiceItem } from "@/pages/invoices/model/types";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
@@ -62,6 +64,7 @@ import {
   basketItemPartlyBilled,
   basketItemRemovable,
   basketOpenQuantity,
+  conciergeReceiptStateLabel,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -70,6 +73,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  type BasketConciergeReceipt,
   type BasketItem,
   type InvoiceDraftLine,
   type OrderBasket,
@@ -304,6 +308,7 @@ export function OrderBasketPanel({
       ) : null}
 
       {basket ? <BasketSumsFooter basket={basket} tx={tx} money={money} /> : null}
+      {basket ? <BasketConciergeRows basket={basket} tx={tx} de={de} /> : null}
 
       {basket && dialog ? (
         <BasketItemDialog
@@ -687,6 +692,58 @@ function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; 
         </div>
         <SumRow label={tx("Внутренние", "Intern")} net={sums.internal.net} vat={sums.internal.vat} gross={sums.internal.gross} money={money} muted />
       </dl>
+    </div>
+  );
+}
+
+const RECEIPT_STATE_TONE: Record<BasketConciergeReceipt["state"], StatusChipTone> = {
+  awaiting_rebilling: "warning",
+  on_patient_invoice: "success",
+  billed_as_service: "success",
+  paid_by_patient: "neutral",
+  not_rebilled: "neutral",
+};
+
+/**
+ * The order's Concierge receipts and its ready concierge services without a
+ * sale price: shown read-only, outside the sums and the billing queue
+ * (QA 2026-12-08, T7-19 / T7-21).
+ */
+export function BasketConciergeRows({ basket, tx, de }: { basket: OrderBasket; tx: Tx; de: boolean }) {
+  const receipts = basket.concierge_receipts ?? [];
+  const waiting = basket.concierge_awaiting_price ?? [];
+  if (receipts.length === 0 && waiting.length === 0) return null;
+  return (
+    <div className="space-y-1 rounded-xl border border-border/70 bg-card p-3" data-testid="basket-concierge-rows">
+      <h4 className="flex items-center gap-1.5 text-xs font-semibold">
+        <ReceiptText className="size-3.5" />
+        {tx("Консьерж", "Concierge")} <span className={cn(NUMBER, "text-muted-foreground")}>{receipts.length + waiting.length}</span>
+      </h4>
+      <ul className="divide-y divide-border/60">
+        {waiting.map((service) => (
+          <li key={service.id} data-testid={`basket-concierge-awaiting-${service.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs">
+            <span className={cn(NUMBER, "text-muted-foreground")}>{basketDateLabel({ service_date: service.service_date, service_date_to: null })}</span>
+            <StaffLink to={conciergeServiceHref(service.id)} className="min-w-0 flex-1 break-words font-medium text-sky-700 hover:underline dark:text-sky-400">
+              {service.description}
+            </StaffLink>
+            {service.performed_by_name ? <span className="text-muted-foreground">{service.performed_by_name}</span> : null}
+            <StatusChip tone="warning" className="text-[10px] leading-4">{tx("Ожидает цену от менеджера", "Preis durch PM erforderlich")}</StatusChip>
+          </li>
+        ))}
+        {receipts.map((receipt) => (
+          <li key={receipt.id} data-testid={`basket-concierge-receipt-${receipt.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs">
+            <span className={cn(NUMBER, "text-muted-foreground")}>{basketDateLabel({ service_date: receipt.date, service_date_to: null })}</span>
+            <span className="min-w-0 flex-1 break-words">
+              <span className="font-medium">{receipt.description || receipt.external_invoice_number}</span>
+              {receipt.vendor_name ? <span className="text-muted-foreground"> · {receipt.vendor_name}</span> : null}
+            </span>
+            <span className={cn(NUMBER, "shrink-0 font-semibold")}>{formatMoneyAmount(receipt.amount_gross, receipt.currency)}</span>
+            <StatusChip tone={RECEIPT_STATE_TONE[receipt.state] ?? "neutral"} className="text-[10px] leading-4">
+              {conciergeReceiptStateLabel(receipt, de)}
+            </StatusChip>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

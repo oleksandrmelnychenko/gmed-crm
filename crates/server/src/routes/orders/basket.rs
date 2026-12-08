@@ -618,8 +618,6 @@ pub(super) async fn list_basket(
            WHERE COALESCE(cs.order_id, a.order_id) = $1
              AND cs.billing_status = 'ready'
              AND cs.status <> 'cancelled'
-             AND cs.unit_price IS NOT NULL
-             AND cs.unit_price > 0
              AND NOT EXISTS (
                  SELECT 1
                  FROM concierge_receipt_services crs
@@ -640,15 +638,43 @@ pub(super) async fn list_basket(
         Ok(rows) => rows,
         Err(error) => return failed(error, "list basket concierge services"),
     };
+    // A ready service with no sale price waits for its manager: it is shown,
+    // read-only, outside the sums and the billing queue (QA 2026-12-08, T7-21).
+    let mut concierge_awaiting_price = Vec::new();
     for row in concierge_rows {
         let quantity = row
             .try_get::<Decimal, _>("quantity")
             .unwrap_or(Decimal::ONE);
-        let unit_price = row.try_get::<Decimal, _>("unit_price").unwrap_or_default();
         let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
         let item_currency = row
             .try_get::<String, _>("currency")
             .unwrap_or_else(|_| order_currency.clone());
+        let service_date = row
+            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("starts_at")
+            .unwrap_or_default()
+            .or_else(|| {
+                row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at")
+                    .unwrap_or_default()
+            })
+            .map(crate::app_time::date_of);
+        let Some(unit_price) = row
+            .try_get::<Option<Decimal>, _>("unit_price")
+            .unwrap_or_default()
+            .filter(|price| *price > Decimal::ZERO)
+        else {
+            if !on_invoice {
+                concierge_awaiting_price.push(json!({
+                    "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                    "description": row.try_get::<String, _>("title").unwrap_or_default(),
+                    "service_date": service_date.map(|d| d.format("%Y-%m-%d").to_string()),
+                    "quantity": quantity.normalize().to_string(),
+                    "currency": item_currency,
+                    "performed_by_name": row.try_get::<Option<String>, _>("assigned_concierge_name").unwrap_or_default(),
+                    "state": "awaiting_price",
+                }));
+            }
+            continue;
+        };
         let currency_mismatch = item_currency != order_currency;
         let amounts = line_amounts(
             quantity,
@@ -660,14 +686,6 @@ pub(super) async fn list_basket(
         if !on_invoice && !currency_mismatch {
             services.add(amounts);
         }
-        let service_date = row
-            .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("starts_at")
-            .unwrap_or_default()
-            .or_else(|| {
-                row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at")
-                    .unwrap_or_default()
-            })
-            .map(crate::app_time::date_of);
         let title = row.try_get::<String, _>("title").unwrap_or_default();
         items.push(json!({
             "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
@@ -712,6 +730,132 @@ pub(super) async fn list_basket(
         }));
     }
 
+    // Posted Concierge receipts of the order, read-only and outside the sums
+    // and the billing queue: Billing re-bills them from the receipt (owner
+    // 2026-12-08, QA T7-19).
+    let receipt_rows = match sqlx::query(
+        r#"SELECT external.id, external.external_invoice_number,
+                  COALESCE(external.invoice_date, receipt.expense_date) AS receipt_date,
+                  COALESCE(NULLIF(BTRIM(service.title), ''), NULLIF(BTRIM(task.title), ''))
+                      AS description,
+                  COALESCE(NULLIF(BTRIM(receipt.vendor_name), ''), NULLIF(BTRIM(provider.name), ''),
+                           external.supplier_name) AS vendor_name,
+                  external.amount_gross, UPPER(external.currency) AS currency, external.paid_by,
+                  service.id AS concierge_service_id,
+                  receivable.remaining_receivable_gross, receivable.waived_receivable_gross,
+                  receivable.order_service_billed, receivable.concierge_sale_billed,
+                  rebilling.invoice_id AS rebilling_invoice_id,
+                  rebilling.invoice_number AS rebilling_invoice_number,
+                  rebilling.invoice_status AS rebilling_invoice_status,
+                  sale.invoice_id AS sale_invoice_id,
+                  sale.invoice_number AS sale_invoice_number,
+                  sale.invoice_status AS sale_invoice_status
+           FROM external_invoices external
+           JOIN concierge_expense_submissions receipt
+             ON receipt.id = external.source_concierge_expense_id
+           LEFT JOIN tasks task ON task.id = receipt.task_id
+           LEFT JOIN concierge_services service
+             ON service.id = COALESCE(receipt.concierge_service_id, task.concierge_service_id)
+           LEFT JOIN providers provider ON provider.id = external.provider_id
+           JOIN external_invoice_receivable_balances receivable
+             ON receivable.external_invoice_id = external.id
+           LEFT JOIN LATERAL (
+               SELECT invoice.id AS invoice_id, invoice.invoice_number,
+                      invoice.status AS invoice_status
+               FROM external_invoice_patient_invoice_allocations allocation
+               JOIN invoices invoice ON invoice.id = allocation.patient_invoice_id
+               WHERE allocation.external_invoice_id = external.id
+                 AND allocation.reversed_at IS NULL
+                 AND invoice.status <> 'cancelled'
+               ORDER BY allocation.created_at DESC
+               LIMIT 1
+           ) rebilling ON true
+           LEFT JOIN LATERAL (
+               SELECT invoice.id AS invoice_id, invoice.invoice_number,
+                      invoice.status AS invoice_status
+               FROM invoice_concierge_service_lines link
+               JOIN invoices invoice ON invoice.id = link.invoice_id
+               WHERE link.concierge_service_id = service.id
+                 AND invoice.status <> 'cancelled'
+                 AND NOT (invoice.total_gross > 0 AND COALESCE(invoice.credited_amount, 0) >= invoice.total_gross)
+               ORDER BY link.created_at DESC
+               LIMIT 1
+           ) sale ON true
+           WHERE external.order_id = $1
+             AND external.source_concierge_expense_id IS NOT NULL
+             AND external.status <> 'cancelled'
+           ORDER BY COALESCE(external.invoice_date, receipt.expense_date), external.created_at, external.id"#,
+    )
+    .bind(order_id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return failed(error, "list basket concierge receipts"),
+    };
+    let concierge_receipts = receipt_rows
+        .iter()
+        .map(|row| {
+            let rebilling_invoice = row
+                .try_get::<Option<Uuid>, _>("rebilling_invoice_id")
+                .unwrap_or_default();
+            let sale_billed = row
+                .try_get::<bool, _>("concierge_sale_billed")
+                .unwrap_or(false);
+            let remaining = row
+                .try_get::<Decimal, _>("remaining_receivable_gross")
+                .unwrap_or_default();
+            let waived = row
+                .try_get::<Decimal, _>("waived_receivable_gross")
+                .unwrap_or_default();
+            let (receipt_state, prefix) = if rebilling_invoice.is_some() {
+                ("on_patient_invoice", "rebilling")
+            } else if sale_billed {
+                ("billed_as_service", "sale")
+            } else if row
+                .try_get::<bool, _>("order_service_billed")
+                .unwrap_or(false)
+            {
+                ("billed_as_service", "")
+            } else if row.try_get::<String, _>("paid_by").unwrap_or_default() == "patient" {
+                ("paid_by_patient", "")
+            } else if remaining <= Decimal::ZERO && waived > Decimal::ZERO {
+                ("not_rebilled", "")
+            } else {
+                ("awaiting_rebilling", "")
+            };
+            // The patient invoice that re-bills the receipt, or bills its
+            // service at the sale price.
+            let invoice_field = |name: &str| -> Option<String> {
+                if prefix.is_empty() {
+                    return None;
+                }
+                row.try_get::<Option<String>, _>(format!("{prefix}_invoice_{name}").as_str())
+                    .unwrap_or_default()
+            };
+            let invoice_id = if prefix.is_empty() {
+                None
+            } else {
+                row.try_get::<Option<Uuid>, _>(format!("{prefix}_invoice_id").as_str())
+                    .unwrap_or_default()
+            };
+            json!({
+                "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                "external_invoice_number": row.try_get::<String, _>("external_invoice_number").unwrap_or_default(),
+                "date": row.try_get::<Option<NaiveDate>, _>("receipt_date").unwrap_or_default().map(|day| day.to_string()),
+                "description": row.try_get::<Option<String>, _>("description").unwrap_or_default(),
+                "vendor_name": row.try_get::<Option<String>, _>("vendor_name").unwrap_or_default(),
+                "amount_gross": money::money_string(row.try_get::<Decimal, _>("amount_gross").unwrap_or_default()),
+                "currency": row.try_get::<String, _>("currency").unwrap_or_default(),
+                "concierge_service_id": row.try_get::<Option<Uuid>, _>("concierge_service_id").unwrap_or_default(),
+                "state": receipt_state,
+                "invoice_id": invoice_id,
+                "invoice_number": invoice_field("number"),
+                "invoice_status": invoice_field("status"),
+            })
+        })
+        .collect::<Vec<_>>();
+
     let total_gross = (services.gross + outlays.gross).round_cents();
     // The staff the «Ausgeführt von» picker offers, for those who fill the
     // basket.
@@ -743,6 +887,8 @@ pub(super) async fn list_basket(
         "order_id": order_id,
         "currency": currency,
         "items": items,
+        "concierge_receipts": concierge_receipts,
+        "concierge_awaiting_price": concierge_awaiting_price,
         "staff": staff,
         "sums": {
             "services": services.json(),

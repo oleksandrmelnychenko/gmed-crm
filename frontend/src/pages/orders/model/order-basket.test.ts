@@ -6,6 +6,7 @@ import {
   basketItemPartlyBilled,
   basketItemRemovable,
   basketOpenQuantity,
+  conciergeReceiptStateLabel,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -14,6 +15,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  type BasketConciergeReceipt,
   type BasketItem,
 } from "./order-basket";
 
@@ -69,6 +71,17 @@ describe("order basket", () => {
     expect(outlayKindLabel("patient_invoice", true)).toBe("Rechnung des Patienten, von uns bezahlt");
     expect(outlayKindLabel("subcontractor", false)).toBe("Субподрядчик");
     expect(outlayKindLabel(null, true)).toBe("");
+  });
+
+  it("names where a Concierge receipt stands with the patient's billing (QA T7-19)", () => {
+    const receipt = (state: BasketConciergeReceipt["state"], invoice_number: string | null = null, invoice_status: string | null = null) =>
+      ({ state, invoice_number, invoice_status });
+    expect(conciergeReceiptStateLabel(receipt("awaiting_rebilling"), false)).toBe("Ожидает перевыставления");
+    expect(conciergeReceiptStateLabel(receipt("on_patient_invoice", "RE-2026-0042", "sent"), false)).toBe("В счёте пациенту RE-2026-0042");
+    expect(conciergeReceiptStateLabel(receipt("on_patient_invoice", "RE-2026-0042", "sent"), true)).toBe("In Patientenrechnung RE-2026-0042");
+    expect(conciergeReceiptStateLabel(receipt("on_patient_invoice", "ENTWURF-1", "draft"), false)).toBe("В черновике счёта");
+    expect(conciergeReceiptStateLabel(receipt("billed_as_service"), false)).toBe("Через услугу заказа");
+    expect(conciergeReceiptStateLabel(receipt("paid_by_patient"), true)).toBe("Vom Patienten bezahlt");
   });
 
   it("reads typed amounts", () => {
