@@ -120,6 +120,7 @@ describe("the client's signature covers the signed terms (QA C3-01)", () => {
       false,
       "1002.20",
       "EUR",
+      0,
     );
     expect(note?.tone).toBe("warning");
     expect(note?.text).toContain("889,15");
@@ -127,11 +128,18 @@ describe("the client's signature covers the signed terms (QA C3-01)", () => {
   });
 
   it("shows the signed total next to billing actuals and nothing when they match", () => {
-    const actuals = clientSignatureNote(signature(), true, "1147.98", "EUR");
+    const actuals = clientSignatureNote(signature(), true, "1147.98", "EUR", 735.49);
     expect(actuals?.tone).toBe("info");
     expect(actuals?.text).toContain("889,15");
     expect(actuals?.text).toMatch(/1\.147,98/);
-    expect(clientSignatureNote(signature(), true, "889.15", "EUR")).toBeNull();
-    expect(clientSignatureNote(null, true, "889.15", "EUR")).toBeNull();
+    expect(clientSignatureNote(signature(), true, "889.15", "EUR", 0)).toBeNull();
+    expect(clientSignatureNote(null, true, "889.15", "EUR", 0)).toBeNull();
+  });
+
+  it("names the delivered part apart from the order total with planned lines (QA T2-09)", () => {
+    const note = clientSignatureNote(signature(), true, "1786.99", "EUR", 1374.49);
+    expect(note?.text).toMatch(/1\.786,99/);
+    expect(note?.text).toMatch(/1\.374,49/);
+    expect(note?.text.indexOf("1.374,49")).toBeGreaterThan(note?.text.indexOf("1.786,99") ?? -1);
   });
 });

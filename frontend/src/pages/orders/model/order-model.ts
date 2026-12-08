@@ -738,6 +738,23 @@ export function sumLeistungGross(items: Leistung[]) {
 }
 
 /**
+ * Gross total of the given order services delivered so far, cancelled ones
+ * left out (QA T2-09). Pass the estimate services: the part of the order
+ * total that is already rendered.
+ */
+export function sumDeliveredLeistungGross(items: readonly Leistung[] | undefined) {
+  return roundCents(
+    (items ?? []).reduce(
+      (sum, item) =>
+        item.status !== "cancelled" && leistungDelivered(item)
+          ? sum + leistungLineAmounts(item).gross
+          : sum,
+      0,
+    ),
+  );
+}
+
+/**
  * The helpers of this module that read the UI language themselves.
  * Components and hooks take them from `useOrderLabels()`, which binds them to
  * the current language, so their text follows a live language switch.

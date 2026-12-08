@@ -313,6 +313,7 @@ import {
   leistungLineAmounts,
   leistungVatLabel,
   summarizeLeistungMetrics,
+  sumDeliveredLeistungGross,
   supplierInvoiceServiceOptions,
   supplierInvoiceServiceRequired,
   supplierInvoiceServiceRequiredText,
@@ -4613,6 +4614,7 @@ function useOrdersPageContent() {
                           Boolean(orderDetail.signed_patient),
                           orderDetail.total_estimated,
                           orderDetail.currency,
+                          sumDeliveredLeistungGross(estimateLeistungen),
                         );
                         // While an outdated Einzelauftrag is shown in the
                         // «Устарел» banner above, suppress the duplicate card;

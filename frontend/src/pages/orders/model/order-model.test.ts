@@ -17,6 +17,7 @@ import {
   leistungVatLabel,
   orderProcessGatesToForm,
   orderServiceTariff,
+  sumDeliveredLeistungGross,
   sumLeistungGross,
   summarizeLeistungMetrics,
   supplierInvoiceServiceOptions,
@@ -198,6 +199,19 @@ describe("summarizeLeistungMetrics", () => {
     expect(metrics.awaitingApproval).toBe(0);
     expect(metrics.net).toBe(800);
     expect(metrics.gross).toBe(952);
+  });
+
+  it("sums the delivered part of the order only (QA T2-09)", () => {
+    expect(
+      sumDeliveredLeistungGross([
+        line("planned"),
+        line("delivered", { delivered_at: "2026-10-01T10:00:00Z" }),
+        line("approved", { delivered_at: "2026-10-01T10:00:00Z", approved_at: "2026-10-02T10:00:00Z" }),
+        // Invoiced in advance, never delivered.
+        line("invoiced"),
+        line("cancelled", { delivered_at: "2026-10-01T10:00:00Z" }),
+      ]),
+    ).toBe(238);
   });
 });
 

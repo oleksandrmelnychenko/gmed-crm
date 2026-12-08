@@ -23,7 +23,7 @@ export const ordersRound3UiDe = {
   "api_orders_framework_outdated": "Der Rahmenvertrag nennt einen anderen Auftraggeber: Der Auftraggeber wurde nach dem Erstellen geändert. Erstellen Sie eine neue Fassung und lassen Sie diese unterschreiben.",
   "orders_signed_terms_change_cancelled": "Änderung nicht gespeichert: Die Unterschrift des Kunden bleibt bestehen.",
   "orders_client_signature_changes_await": "Änderungen warten auf die Unterschrift des Kunden: Unterschrieben ist die Fassung über {signed_total} vom {signed_at}. Erstellen Sie eine neue Fassung des Einzelauftrags und lassen Sie sie unterschreiben (QES oder Scan).",
-  "orders_client_signature_signed_total_actuals": "Vom Kunden unterschrieben: {signed_total} · aktuell nach erbrachten Leistungen: {current_total}",
+  "orders_client_signature_signed_total_actuals": "Vom Kunden unterschrieben: {signed_total} · Auftrag aktuell: {current_total} · davon erbracht: {delivered_total}",
   // Appointment → Koordination → package follow-up counter (QA C3-08)
   "appointments_package_items_count_one": "{count} Paketelement",
   "appointments_package_items_count_few": "{count} Paketelemente",
@@ -49,7 +49,7 @@ export const ordersRound3UiRu = {
   "api_orders_framework_outdated": "Рамочный договор называет другого заказчика: заказчик изменился после его создания. Создайте новую версию и подпишите её.",
   "orders_signed_terms_change_cancelled": "Изменение не сохранено: подпись клиента сохранена.",
   "orders_client_signature_changes_await": "Изменения ждут подписи клиента: подписана версия на {signed_total} от {signed_at}. Создайте новую версию документа заказа и получите подпись (QES или скан).",
-  "orders_client_signature_signed_total_actuals": "Подписано клиентом: {signed_total} · сейчас по оказанным услугам: {current_total}",
+  "orders_client_signature_signed_total_actuals": "Подписано клиентом: {signed_total} · сейчас по заказу: {current_total} · из них оказано: {delivered_total}",
   "appointments_package_items_count_one": "{count} пункт пакета",
   "appointments_package_items_count_few": "{count} пункта пакета",
   "appointments_package_items_count_many": "{count} пунктов пакета",

@@ -182,14 +182,16 @@ function sameAmount(left: unknown, right: unknown): boolean {
  * The line an order shows about the client's signed version: "changes wait
  * for the client's signature" after a reset, or the signed total next to a
  * current total that billing actuals (approved interpreter hours, completed
- * visits, approved amendments) have moved. `null` when there is nothing to
- * say.
+ * visits, approved amendments) have moved, with the part of it delivered so
+ * far (QA T2-09: the current total also holds planned services). `null` when
+ * there is nothing to say.
  */
 export function clientSignatureNote(
   signature: OrderClientSignature | null | undefined,
   signedPatient: boolean,
   currentTotal: unknown,
-  currency?: string | null,
+  currency: string | null | undefined,
+  deliveredTotal: unknown,
 ): { tone: "warning" | "info"; text: string } | null {
   if (!signature?.signed_total) return null;
   const signedTotal = formatMoneyLabel(signature.signed_total, currency);
@@ -209,6 +211,7 @@ export function clientSignatureNote(
       text: uiText("orders_client_signature_signed_total_actuals", undefined, {
         signed_total: signedTotal,
         current_total: formatMoneyLabel(currentTotal, currency),
+        delivered_total: formatMoneyLabel(deliveredTotal ?? 0, currency),
       }),
     };
   }
