@@ -845,6 +845,21 @@ describe("display status of an invoice covered by an advance", () => {
     expect(invoiceDisplayStatus({ ...interim, prepayment_applied_amount: "548", advance_credit_available: "0" })).toBe("paid");
     expect(invoiceDisplayStatus({ ...interim, amount_to_pay: "10" })).toBe("sent");
   });
+
+  // QA 2026-12-08, T4-01: 600 of the advance set off on a 1.000 interim, the
+  // other 400 still open and only covered by the advance not set off yet.
+  it("does not read paid while part of it waits for advance money", () => {
+    const interim = {
+      status: "partially_paid",
+      display_status: "partially_paid",
+      paid_amount: "0",
+      prepayment_applied_amount: "600",
+      advance_credit_available: "400",
+      amount_to_pay: "0",
+    };
+    expect(invoiceDisplayStatus(interim)).toBe("advance_covered");
+    expect(invoiceDisplayStatus({ ...interim, advance_credit_available: "0" })).toBe("paid");
+  });
 });
 
 describe("status form changes", () => {

@@ -85,14 +85,16 @@ export function invoiceDisplayStatus(
   // A settlement invoice the order's advances cover in full reads paid, not
   // part paid (money QA 2026-11-15, D-03), once the advance is set off on it.
   // Covered only by advance money not yet set off, it is not paid yet (QA
-  // 2026-11-19, S2-3: an interim read «Оплачен» with 0,00 paid).
+  // 2026-11-19, S2-3: an interim read «Оплачен» with 0,00 paid). Part set
+  // off with the rest still waiting for advance money is not paid either (QA
+  // 2026-12-08, T4-01: «Оплачен» next to «К оплате 400,00 €»).
   if (
     ["partially_paid", "sent", "overdue"].includes(status)
     && invoice.amount_to_pay !== undefined && invoice.amount_to_pay !== null
     && toCents(Number(invoice.amount_to_pay)) <= 0
   ) {
-    if (toCents(Number(invoice.prepayment_applied_amount ?? 0)) > 0) return "paid";
     if (toCents(Number(invoice.advance_credit_available ?? 0)) > 0) return "advance_covered";
+    if (toCents(Number(invoice.prepayment_applied_amount ?? 0)) > 0) return "paid";
   }
   return status;
 }
