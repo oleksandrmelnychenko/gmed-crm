@@ -628,7 +628,7 @@ async fn invoice_receipt_is_booked_on_the_chosen_account() {
         )
         .await;
         assert_eq!(refused_status, status, "{refused:?}");
-        assert_eq!(refused["error"], message);
+        assert_eq!(refused["message"], message);
     }
     let payment_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM invoice_payment_transactions WHERE invoice_id = $1",
