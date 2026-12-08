@@ -388,6 +388,11 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     assert_eq!(money(&settlements[0]["paid_gross"]), paid);
     assert_eq!(money(&settlements[0]["balance_gross"]), accrued - paid);
     assert_eq!(money(&settlements[0]["uninvoiced_gross"]), accrued);
+    // The issued advance is named beside «invoiced» (QA T2-02).
+    assert_eq!(
+        money(&settlements[0]["advance_invoiced_gross"]),
+        cents(20000)
+    );
     assert_eq!(settlements[0]["cancelled_services"], 1);
     assert_eq!(settlements[0]["flat_fees_due"], 1);
 
@@ -440,6 +445,10 @@ async fn contract_termination_stops_open_orders_and_settles_what_accrued() {
     assert_eq!(
         money(&settlement["current"]["balance_gross"]),
         accrued - paid
+    );
+    assert_eq!(
+        money(&settlement["current"]["advance_invoiced_gross"]),
+        cents(20000)
     );
     assert_eq!(settlement["can_settle"], false);
     assert!(settlement["final_invoice"].is_null());

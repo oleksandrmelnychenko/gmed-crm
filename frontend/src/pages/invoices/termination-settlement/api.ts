@@ -29,6 +29,11 @@ export type TerminationFigures = {
   accrued_net: DecimalString;
   accrued_gross: DecimalString;
   invoiced_gross: DecimalString;
+  /**
+   * Issued advance invoices minus credit notes, outside `invoiced_gross`
+   * (they pay for the invoices). Live figures only (QA T2-02).
+   */
+  advance_invoiced_gross?: DecimalString;
   paid_gross: DecimalString;
   balance_gross: DecimalString;
   uninvoiced_gross: DecimalString;
@@ -66,6 +71,7 @@ export type TerminationResultSettlement = {
   settlement_status: "open" | "settled" | null;
   accrued_gross: DecimalString;
   invoiced_gross: DecimalString;
+  advance_invoiced_gross?: DecimalString;
   paid_gross: DecimalString;
   balance_gross: DecimalString;
   uninvoiced_gross: DecimalString;

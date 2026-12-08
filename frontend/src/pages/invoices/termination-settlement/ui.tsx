@@ -76,6 +76,7 @@ export function SettlementFigures({
     TerminationFigures,
     | "accrued_gross"
     | "invoiced_gross"
+    | "advance_invoiced_gross"
     | "paid_gross"
     | "balance_gross"
     | "uninvoiced_gross"
@@ -99,11 +100,20 @@ export function SettlementFigures({
       ? text.finance_settlement_billable_now.replace("{amount}", money(figures.billable_gross))
       : null,
   ].filter((note): note is string => Boolean(note));
+  // An issued advance bills no service of its own: shown beside «Уже
+  // выставлено» so it does not read as nothing invoiced (QA T2-02).
+  const advanceShown = isPositiveAmount(figures.advance_invoiced_gross);
   return (
     <div className={cn("grid gap-3", className)}>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className={cn("grid grid-cols-2 gap-3", advanceShown ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
         <Figure label={tx("Набежало", "Angefallen")} value={money(figures.accrued_gross)} />
         <Figure label={tx("Уже выставлено", "Bereits berechnet")} value={money(figures.invoiced_gross)} />
+        {advanceShown ? (
+          <Figure
+            label={tx("Выставлено авансом", "Als Vorauszahlung berechnet")}
+            value={money(figures.advance_invoiced_gross)}
+          />
+        ) : null}
         <Figure label={tx("Оплачено", "Bezahlt")} value={money(figures.paid_gross)} />
         <Figure label={tx("Не выставлено", "Nicht berechnet")} value={money(figures.uninvoiced_gross)} />
       </div>
