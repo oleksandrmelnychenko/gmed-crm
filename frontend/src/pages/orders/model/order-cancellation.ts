@@ -36,7 +36,7 @@ export type OrderCancellationSummary = {
   cancelled_appointment_ids: string[];
   /** The past-dated unfinished ones among them. */
   cancelled_past_appointment_ids: string[];
-  /** Past-dated unfinished appointments left open: an interpreter is booked or reported. */
+  /** Past-dated unfinished appointments left open: in progress, or an interpreter is booked or reported. */
   kept_past_appointment_ids: string[];
   /** Open concierge services cancelled with the order. */
   cancelled_concierge_service_ids: string[];

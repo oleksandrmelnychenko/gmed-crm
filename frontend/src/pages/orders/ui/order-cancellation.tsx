@@ -297,8 +297,8 @@ export function OrderCancellationDialog({
                     {preview.kept_past_appointment_ids.length > 0 ? (
                       <li data-testid="order-cancel-past-appointments-kept">
                         {tx(
-                          "Прошедшие приёмы с переводчиком остаются открытыми",
-                          "Vergangene Termine mit Dolmetscher bleiben offen",
+                          "Прошедшие приёмы остаются открытыми",
+                          "Vergangene Termine bleiben offen",
                         )}
                         : {preview.kept_past_appointment_ids.length}
                       </li>

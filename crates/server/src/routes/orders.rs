@@ -7884,7 +7884,8 @@ struct OrderCancellation {
     cancelled_appointment_ids: Vec<Uuid>,
     /// The past-dated unfinished ones among them (QA T2-06).
     cancelled_past_appointment_ids: Vec<Uuid>,
-    /// Past-dated unfinished appointments left open for the interpreter.
+    /// Past-dated unfinished appointments left open (in progress, or an
+    /// interpreter is booked or reported).
     kept_past_appointment_ids: Vec<Uuid>,
     /// Open concierge services cancelled with the order.
     cancelled_concierge_service_ids: Vec<Uuid>,

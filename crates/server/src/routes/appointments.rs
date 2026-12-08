@@ -4820,8 +4820,9 @@ pub(crate) struct OrderAppointmentCancellation {
     pub cancelled: Vec<Uuid>,
     /// The past-dated ones among them.
     pub cancelled_past: Vec<Uuid>,
-    /// Past-dated unfinished appointments left open: an interpreter is booked
-    /// on them or reported them, so they may have taken place.
+    /// Past-dated unfinished appointments left open: in progress, or an
+    /// interpreter is booked on them or reported them, so they may have taken
+    /// place.
     pub kept_past: Vec<Uuid>,
 }
 
