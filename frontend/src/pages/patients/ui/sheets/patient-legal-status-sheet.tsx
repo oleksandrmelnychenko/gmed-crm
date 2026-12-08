@@ -169,6 +169,7 @@ function PatientLegalStatusSheetContent({
           <NativeComboboxSelect
             id="patient-legal-contract-status"
             value={form.contractStatus}
+            disabled={form.contractStatusFromContracts === true}
             onChange={(event) =>
               setForm((current) => ({
                 ...current,

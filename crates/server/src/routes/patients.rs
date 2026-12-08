@@ -3291,6 +3291,30 @@ async fn get_patient(
                     ),
                 );
             }
+            // Once the patient has a framework contract, the contract gives the
+            // shown contract status; the stored copy goes stale when a contract
+            // is signed elsewhere or a profile save resends an old value (QA T6-23).
+            if patient_json.get("legal_status").is_some() {
+                let derived = crate::routes::contracts::effective_patient_contract_status(
+                    &state.db, patient_id,
+                )
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "Failed to load patient contract status");
+                    err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to get patient")
+                })?;
+                if let Some(status) = derived
+                    && let Some(legal_status) = patient_json.get_mut("legal_status")
+                {
+                    if !legal_status.is_object() {
+                        *legal_status = json!({});
+                    }
+                    if let Some(fields) = legal_status.as_object_mut() {
+                        fields.insert("contract_status".to_string(), json!(status));
+                        fields.insert("contract_status_from_contracts".to_string(), json!(true));
+                    }
+                }
+            }
             // Whoever sees the legal status sees which signed documents carry
             // DSGVO consent and the confidentiality release (owner decision
             // 2026-10-12).
@@ -4386,7 +4410,7 @@ async fn update_patient(
     // DSGVO consent and the confidentiality release follow signed documents
     // only (owner decision 2026-10-12): a changed value is refused for every
     // role, and the stored one is kept.
-    let legal_status = match body.legal_status {
+    let mut legal_status = match body.legal_status {
         Some(value) => {
             let refused = manual_document_bound_changes(&stored_legal_status, &value);
             match normalize_legal_status(value) {
@@ -4399,6 +4423,27 @@ async fn update_patient(
         }
         None => None,
     };
+    // Once the patient has a framework contract, the contracts give the
+    // contract status: the value the form resends is replaced (QA T6-23).
+    if let Some(next) = legal_status.as_mut() {
+        match crate::routes::contracts::effective_patient_contract_status(&state.db, patient_uuid)
+            .await
+        {
+            Ok(Some(status)) => {
+                if let Some(fields) = next.0.as_object_mut() {
+                    fields.insert("contract_status".to_string(), json!(status));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to load patient contract status");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to update patient",
+                );
+            }
+        }
+    }
     // "Compliance completed" rests on DSGVO consent and the confidentiality
     // release: while one of them is revoked and not signed again it cannot be
     // ticked (QA 2026-10-12 B2-13). Re-sending it unticked is accepted.

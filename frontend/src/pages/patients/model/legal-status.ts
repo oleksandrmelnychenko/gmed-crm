@@ -16,6 +16,8 @@ export type PatientLegalStatus = {
   documentPackComplete: boolean;
   complianceCompleted: boolean;
   contractStatus: string;
+  /** The server took the status from the patient's framework contracts. */
+  contractStatusFromContracts?: boolean;
   notes: string;
 };
 
@@ -124,6 +126,9 @@ export function normalizePatientLegalStatus(value: unknown): PatientLegalStatus 
       )
         ? contractStatus
         : DEFAULT_PATIENT_LEGAL_STATUS.contractStatus,
+    ...(readBool(record, "contract_status_from_contracts")
+      ? { contractStatusFromContracts: true }
+      : {}),
     notes: readString(record, "notes"),
   };
 }

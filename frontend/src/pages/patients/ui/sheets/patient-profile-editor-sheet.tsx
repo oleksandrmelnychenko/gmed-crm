@@ -1242,6 +1242,7 @@ function PatientProfileLegalStatusSection({
       <FormField label={dictionary.patient_profile_editor_contract_status}>
         <NativeComboboxSelect
           value={form.legalStatus.contractStatus}
+          disabled={form.legalStatus.contractStatusFromContracts === true}
           onChange={(event) =>
             updateLegalStatusField("contractStatus", event.target.value ?? "")
           }

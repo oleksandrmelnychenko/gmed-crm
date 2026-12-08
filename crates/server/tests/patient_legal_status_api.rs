@@ -1087,3 +1087,64 @@ async fn patient_profile_update_persists_full_identity_document_fields() {
     .await;
     assert_eq!(status, StatusCode::OK, "{other}");
 }
+
+/// A contract signed outside the patient form (a lead conversion moves the
+/// contracts, older data) left a stale stored status: the card shows the
+/// status of the framework contracts and a profile save that resends the old
+/// value does not overwrite it (QA T6-23).
+#[tokio::test]
+async fn the_card_shows_the_contract_status_of_the_framework_contracts() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id =
+        seed_patient(&pool, admin_id, json!({ "contract_status": "not_started" })).await;
+
+    // Without a framework contract the stored value is shown as before.
+    let body = detail(&app, patient_id, &ceo).await;
+    assert_eq!(
+        body["legal_status"]["contract_status"], "not_started",
+        "{body}"
+    );
+    assert!(
+        body["legal_status"]
+            .get("contract_status_from_contracts")
+            .is_none(),
+        "{body}"
+    );
+
+    sqlx::query(
+        r#"INSERT INTO framework_contracts (patient_id, contract_number, status, created_by)
+           VALUES ($1, $2, 'signed', $3)"#,
+    )
+    .bind(patient_id)
+    .bind(format!("FC-T623-{}", Uuid::new_v4().simple()))
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let body = detail(&app, patient_id, &ceo).await;
+    assert_eq!(body["legal_status"]["contract_status"], "signed", "{body}");
+    assert_eq!(
+        body["legal_status"]["contract_status_from_contracts"], true,
+        "{body}"
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/update"),
+        &ceo,
+        Some(json!({ "legal_status": {
+            "identity_verified": true,
+            "contract_status": "not_started",
+            "notes": null
+        } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = stored_legal_status(&pool, patient_id).await;
+    assert_eq!(stored["contract_status"], "signed", "{stored}");
+    assert_eq!(stored["identity_verified"], true, "{stored}");
+}

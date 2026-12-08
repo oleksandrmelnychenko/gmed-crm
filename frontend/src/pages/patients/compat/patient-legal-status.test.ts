@@ -46,6 +46,15 @@ describe("normalizePatientLegalStatus", () => {
     });
   });
 
+  it("marks a contract status the server took from the framework contracts", () => {
+    expect(
+      normalizePatientLegalStatus({ contract_status: "signed", contract_status_from_contracts: true })
+    ).toMatchObject({ contractStatus: "signed", contractStatusFromContracts: true });
+    expect(
+      normalizePatientLegalStatus({ contract_status: "sent" }).contractStatusFromContracts
+    ).toBeUndefined();
+  });
+
   it("maps legacy string values into compliance notes", () => {
     expect(normalizePatientLegalStatus("DSGVO pending")).toMatchObject({
       notes: "DSGVO pending",

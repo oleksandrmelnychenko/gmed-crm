@@ -412,10 +412,15 @@ fn patient_contract_status(framework_status: &str) -> &str {
     }
 }
 
-pub(crate) async fn sync_patient_contract_status_tx(
-    tx: &mut Transaction<'_, Postgres>,
+/// The patient's contract status as its framework contracts give it, or `None`
+/// while the patient has no framework contract.
+pub(crate) async fn effective_patient_contract_status<'e, E>(
+    executor: E,
     patient_id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<Option<String>, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
     // A framework contract is concluded for an unlimited term and ends only by
     // termination, so a signed contract is the effective patient status even
     // if another contract is edited afterwards. In the absence of one, prefer
@@ -438,13 +443,19 @@ pub(crate) async fn sync_patient_contract_status_tx(
            LIMIT 1"#,
     )
     .bind(patient_id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(executor)
     .await?;
 
-    let Some(framework_status) = framework_status else {
+    Ok(framework_status.map(|status| patient_contract_status(&status).to_string()))
+}
+
+pub(crate) async fn sync_patient_contract_status_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    patient_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(status) = effective_patient_contract_status(&mut **tx, patient_id).await? else {
         return Ok(None);
     };
-    let status = patient_contract_status(&framework_status).to_string();
 
     sqlx::query(
         r#"UPDATE patients
