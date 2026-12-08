@@ -169,7 +169,8 @@ async fn seed_financial_fixture(
            ) VALUES ($1, 'non_medical', 'Berlin', 'Germany', true)
            RETURNING id"#,
     )
-    .bind(format!("Concierge Partner {tag}"))
+    // The partner is the vendor the fixture receipts name (`submission_fields`).
+    .bind("Berlin Driver GmbH")
     .fetch_one(pool)
     .await
     .unwrap();
@@ -541,6 +542,90 @@ async fn finance_can_post_and_reverse_a_task_native_expense() {
     .await;
     assert_eq!(status, StatusCode::OK, "{reversed}");
     assert_eq!(reversed["item"]["status"], "reversed");
+}
+
+/// QA 2026-12-08 (T7-03): a receipt of another vendor, typed by the concierge
+/// on the task of a service that has a partner, was booked as the partner's
+/// supplier invoice (hotel owed 473,80 instead of 450,00). The supplier
+/// invoice belongs to the vendor the receipt names; only a receipt naming the
+/// partner is the partner's, and an unpaid one of an unregistered vendor is
+/// refused as on a task without a partner.
+#[tokio::test]
+async fn a_receipt_of_another_vendor_is_not_booked_on_the_service_partner() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(&context.pool, "concierge", &format!("vendor-own-{tag}")).await;
+    let billing_id = seed_user(&context.pool, "billing", &format!("vendor-rev-{tag}")).await;
+    let (_patient_id, partner_id, service_id, _order_id, _order_leistung_id) =
+        seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    let task_id = linked_task_id(&context.pool, service_id).await;
+    let assignee = auth_header(concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let expense_date = gmed_server::app_time::today() - Duration::days(1);
+
+    let mut supplier = Vec::new();
+    for (vendor, paid_by, expected) in [
+        ("Taxi Mustermann GmbH", "patient", StatusCode::OK),
+        ("  berlin driver gmbh ", "patient", StatusCode::OK),
+        (
+            "Taxi Mustermann GmbH",
+            "unpaid",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let mut fields = submission_fields(Uuid::new_v4(), paid_by, true, expense_date);
+        for field in fields.iter_mut().filter(|field| field.0 == "vendor") {
+            field.1 = vendor.to_string();
+        }
+        fields.push(("document_missing".to_string(), "true".to_string()));
+        let (status, created) = multipart_fields_request(
+            &context.app,
+            &format!("/api/v1/tasks/{task_id}/expenses"),
+            &assignee,
+            &fields,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let expense_id = Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap();
+        let (status, posted) = json_request(
+            &context.app,
+            "POST",
+            &format!("/api/v1/tasks/{task_id}/expenses/{expense_id}/post"),
+            &billing,
+            Some(json!({ "request_id": Uuid::new_v4() })),
+        )
+        .await;
+        assert_eq!(status, expected, "{vendor} / {paid_by}: {posted}");
+        let booked: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
+            "SELECT provider_id, supplier_name FROM external_invoices
+             WHERE source_concierge_expense_id = $1",
+        )
+        .bind(expense_id)
+        .fetch_optional(&context.pool)
+        .await
+        .unwrap();
+        supplier.push(booked);
+    }
+    assert_eq!(
+        supplier[0],
+        Some((None, Some("Taxi Mustermann GmbH".to_string()))),
+        "another vendor's receipt is that vendor's invoice"
+    );
+    assert_eq!(
+        supplier[1],
+        Some((Some(partner_id), None)),
+        "a receipt naming the partner is the partner's invoice"
+    );
+    assert_eq!(supplier[2], None, "nothing is booked on a refusal");
+    let partner_invoices: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM external_invoices WHERE provider_id = $1")
+            .bind(partner_id)
+            .fetch_one(&context.pool)
+            .await
+            .unwrap();
+    assert_eq!(partner_invoices, 1);
 }
 
 #[tokio::test]

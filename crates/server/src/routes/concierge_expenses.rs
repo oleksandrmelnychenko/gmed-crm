@@ -2825,10 +2825,46 @@ async fn post_expense_for_scope(
             "Concierge partner and order service provider must match",
         );
     }
-    let provider_id = line_provider_id.or(context.provider_id);
+    // The receipt names its vendor. When that is not the partner of the
+    // service or task (the concierge typed another one: a taxi beside the
+    // hotel booking), the supplier invoice belongs to that vendor and the
+    // partner's balance stays what the partner charged (QA 2026-12-08,
+    // T7-03: the hotel owed 473,80 instead of 450,00). The provider of a
+    // chosen order service still decides.
+    let context_provider_id = match context.provider_id {
+        Some(partner_id) if line_provider_id.is_none() => {
+            match sqlx::query_scalar::<_, bool>(
+                r#"SELECT btrim($2) = ''
+                          OR EXISTS(
+                              SELECT 1 FROM providers
+                              WHERE id = $1 AND lower(btrim(name)) = lower(btrim($2))
+                          )"#,
+            )
+            .bind(partner_id)
+            .bind(&expense.vendor_name)
+            .fetch_one(&mut *transaction)
+            .await
+            {
+                Ok(true) => Some(partner_id),
+                Ok(false) => None,
+                Err(error) => {
+                    tracing::error!(error = %error, provider_id = %partner_id, "compare Concierge expense vendor with the partner");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
+                }
+            }
+        }
+        other => other,
+    };
+    let provider_id = line_provider_id.or(context_provider_id);
     // An unpaid expense stays owed to a partner, so it needs one. A receipt
     // GMED already paid (a restaurant or florist that is no registered
     // partner) is posted against the vendor named on the receipt.
+    if provider_id.is_none() && expense.paid_by == "unpaid" && context.provider_id.is_some() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The unpaid receipt names another vendor than the partner of this service: register that vendor as a partner first",
+        );
+    }
     if provider_id.is_none()
         && (expense.paid_by == "unpaid"
             || (expense.paid_by == "agency" && expense.vendor_name.trim().is_empty()))

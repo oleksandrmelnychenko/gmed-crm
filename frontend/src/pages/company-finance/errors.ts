@@ -405,6 +405,10 @@ const MESSAGES: Record<string, Pair> = {
     "Vor dem Verbuchen einen nicht-medizinischen Partner oder Leistungserbringer wählen.",
     "Перед проводкой укажите немедицинского партнёра или поставщика услуги.",
   ],
+  "the unpaid receipt names another vendor than the partner of this service: register that vendor as a partner first": [
+    "Der unbezahlte Beleg nennt einen anderen Anbieter als den Partner dieser Leistung. Legen Sie diesen Anbieter zuerst als Partner an oder lehnen Sie die Auslage ab.",
+    "Неоплаченный чек выписан не партнёром этого сервиса. Сначала заведите этого исполнителя как партнёра или отклоните расход.",
+  ],
   "concierge partner and order service provider must match": [
     "Der Concierge-Partner und der Anbieter der Auftragsleistung müssen übereinstimmen.",
     "Партнёр консьержа и поставщик услуги заказа должны совпадать.",
