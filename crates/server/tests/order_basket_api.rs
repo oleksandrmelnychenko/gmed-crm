@@ -3749,7 +3749,7 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
 
     // An archived provider takes no new outlay (QA 2026-12-08, T3-17).
     let archived_provider_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (name, provider_type, archived_at) VALUES ('Alte Apotheke', 'non_medical', now()) RETURNING id",
+        "INSERT INTO providers (name, provider_type, is_active, archived_at) VALUES ('Alte Apotheke', 'non_medical', false, now()) RETURNING id",
     )
     .fetch_one(&case.ctx.pool)
     .await
