@@ -5186,9 +5186,7 @@ async fn get_order(
     }
     // The open invoices behind the billing reasons are for the roles that
     // read the billing of the order's lines.
-    if !can_view_line_billing
-        && let Some(map) = followup_flow.as_object_mut()
-    {
+    if !can_view_line_billing && let Some(map) = followup_flow.as_object_mut() {
         map.insert(
             "billing_closure_reasons".to_string(),
             serde_json::Value::Null,
