@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { estimateOutdatedMessage } from "./estimate-outdated";
+import { estimateOutdatedMessage, openEstimateOutdatedQuestion } from "./estimate-outdated";
 
 const money = (value: string) => `${Number(value).toFixed(2)} €`;
 
@@ -37,5 +37,18 @@ describe("estimateOutdatedMessage (QA 2026-11-11, B-17)", () => {
     expect(
       estimateOutdatedMessage({ quote_number: "QU-4", quote_total_gross: "1", order_total_gross: null }, "ru", money),
     ).toContain("она не совпадает с заказом");
+  });
+});
+
+describe("openEstimateOutdatedQuestion (QA 2026-12-08, T1-05)", () => {
+  it("asks before an outdated draft is marked sent, in RU and DE", () => {
+    const gate = { quote_number: "KV-7", quote_total_gross: "339.15", order_total_gross: "481.95", reasons: ["lines" as const] };
+    const ru = openEstimateOutdatedQuestion(gate, "ru", money);
+    expect(ru).toContain("Смета KV-7 (339.15 €) не совпадает с заказом");
+    expect(ru).toContain("сумма заказа сейчас 481.95 €");
+    expect(ru).toContain("Всё равно отметить как отправленную?");
+    const de = openEstimateOutdatedQuestion(gate, "de", money);
+    expect(de).toContain("Positionen, Mengen oder Preise");
+    expect(de).toContain("Trotzdem als gesendet markieren?");
   });
 });

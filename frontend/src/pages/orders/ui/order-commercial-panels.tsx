@@ -64,8 +64,10 @@ import type {
 } from "@/pages/invoices/model/types";
 import { CreateInvoiceDialog } from "@/pages/invoices/ui/create-invoice-dialog";
 import { DraftInvoiceEditorDialog } from "@/pages/invoices/ui/draft-invoice-editor";
+import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 
 import { splitOrderBasketItem } from "../data/order-basket-api";
+import { type EstimateOutdatedGate, openEstimateOutdatedQuestion } from "../model/estimate-outdated";
 import { orderInvoiceCreateForm } from "../model/order-invoice-create";
 import type { OrderCommercialSubTab } from "../sections";
 import {
@@ -305,6 +307,7 @@ export function OrderQuotesEmbeddedPanel({
   lang,
   reloadNonce,
   canCreateQuote,
+  openEstimateOutdated = null,
   onChanged,
 }: {
   orderId: string;
@@ -313,6 +316,8 @@ export function OrderQuotesEmbeddedPanel({
   lang: Lang;
   reloadNonce: number;
   canCreateQuote: boolean;
+  /** The order's draft or sent quote it outgrew (`process_gates.open_estimate_outdated`). */
+  openEstimateOutdated?: (EstimateOutdatedGate & { quote_id: string }) | null;
   onChanged?: () => void;
 }) {
   const de = lang === "de";
@@ -326,6 +331,8 @@ export function OrderQuotesEmbeddedPanel({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [quoteDetails, setQuoteDetails] = useState<Record<string, QuoteItem>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
+  // Marking an outdated draft sent asks first (QA 2026-12-08, T1-05).
+  const [sendConfirm, setSendConfirm] = useState<{ quoteId: string; text: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -418,6 +425,19 @@ export function OrderQuotesEmbeddedPanel({
     } finally {
       setBusyQuoteId(null);
     }
+  }
+
+  function requestSendQuote(quoteId: string) {
+    if (openEstimateOutdated?.quote_id === quoteId) {
+      setSendConfirm({
+        quoteId,
+        text: openEstimateOutdatedQuestion(openEstimateOutdated, de ? "de" : "ru", (value) =>
+          formatMoneyAmount(value, currency),
+        ),
+      });
+      return;
+    }
+    void handleQuoteStatus(quoteId, "sent");
   }
 
   async function handleDeleteQuote(quoteId: string) {
@@ -601,7 +621,7 @@ export function OrderQuotesEmbeddedPanel({
                         size="sm"
                         className={PRIMARY_ACTION_CLASS}
                         disabled={rowBusy}
-                        onClick={() => void handleQuoteStatus(quote.id, "sent")}
+                        onClick={() => requestSendQuote(quote.id)}
                       >
                         {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
                         {tx("Отправить", "Senden")}
@@ -702,6 +722,20 @@ export function OrderQuotesEmbeddedPanel({
           })}
         </div>
       )}
+      <LeadConfirmDialog
+        open={sendConfirm !== null}
+        title={tx("Смета устарела", "KV veraltet")}
+        description={sendConfirm?.text}
+        confirmLabel={tx("Отметить как отправленную", "Als gesendet markieren")}
+        cancelLabel={tx("Отмена", "Abbrechen")}
+        testId="order-quote-send-outdated-confirm"
+        onConfirm={() => {
+          const quoteId = sendConfirm?.quoteId;
+          setSendConfirm(null);
+          if (quoteId) void handleQuoteStatus(quoteId, "sent");
+        }}
+        onCancel={() => setSendConfirm(null)}
+      />
     </section>
   );
 }

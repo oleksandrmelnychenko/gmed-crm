@@ -1951,7 +1951,10 @@ async fn load_order_transition_gate(
             }
             // Execution starts on the estimate the client signed for the
             // order as it stands (owner 2026-11-11).
-            if load_estimate_outdated(state, order_id).await?.is_some() {
+            if load_estimate_outdated(state, order_id, false)
+                .await?
+                .is_some()
+            {
                 reasons.push(ESTIMATE_OUTDATED_REASON.to_string());
             }
             let planning = load_order_planning_readiness(state, order_id).await?;
@@ -2111,9 +2114,15 @@ const ESTIMATE_OUTDATED_CODE: &str = "estimate_outdated";
 /// `contracting_party_changed_at`). `reasons` names what changed: `lines`
 /// (a line, a quantity or a price), `vat` (only a VAT rate), `prepayment`,
 /// `contracting_party`. `None` while the estimate is current.
+///
+/// `open_quote`: the same money rule for a current quote still in `draft` or
+/// `sent`, so marking an outdated draft as sent can be confirmed first (QA
+/// 2026-12-08, T1-05); the prepayment and party terms are compared with an
+/// estimate document only a signed quote has, so they stay out of it.
 async fn load_estimate_outdated(
     state: &AppState,
     order_id: Uuid,
+    open_quote: bool,
 ) -> Result<Option<serde_json::Value>, axum::response::Response> {
     sqlx::query_scalar::<_, serde_json::Value>(
         r#"WITH current_quote AS (
@@ -2219,16 +2228,20 @@ async fn load_estimate_outdated(
                       'reasons', to_jsonb(array_remove(ARRAY[
                           CASE WHEN c.lines_changed THEN 'lines'
                                WHEN c.money_changed THEN 'vat' END,
-                          CASE WHEN c.prepayment_changed THEN 'prepayment' END,
-                          CASE WHEN c.party_changed THEN 'contracting_party' END
+                          CASE WHEN c.prepayment_changed AND NOT $2 THEN 'prepayment' END,
+                          CASE WHEN c.party_changed AND NOT $2 THEN 'contracting_party' END
                       ]::text[], NULL)))
            FROM current_quote q
            JOIN orders o ON o.id = $1
            CROSS JOIN checks c
-           WHERE q.status = 'accepted'
-             AND (c.money_changed OR c.prepayment_changed OR c.party_changed)"#,
+           WHERE CASE WHEN $2
+                      THEN q.status IN ('draft', 'sent') AND c.money_changed
+                      ELSE q.status = 'accepted'
+                           AND (c.money_changed OR c.prepayment_changed OR c.party_changed)
+                 END"#,
     )
     .bind(order_id)
+    .bind(open_quote)
     .fetch_optional(&state.db)
     .await
     .map_err(|error| {
@@ -2445,7 +2458,12 @@ async fn load_order_process_readiness(
     })?.unwrap_or(serde_json::Value::Null);
     // The stale-estimate rule on the order (QA 2026-11-11, F3): shown in the
     // workspace; it blocks the start of execution (`load_order_transition_gate`).
-    let estimate_outdated = load_estimate_outdated(state, order_id)
+    let estimate_outdated = load_estimate_outdated(state, order_id, false)
+        .await?
+        .unwrap_or(serde_json::Value::Null);
+    // A draft or sent quote the order outgrew: marking it sent asks first
+    // (QA 2026-12-08, T1-05).
+    let open_estimate_outdated = load_estimate_outdated(state, order_id, true)
         .await?
         .unwrap_or(serde_json::Value::Null);
     let execution_ready = blocking_reasons.is_empty();
@@ -2473,6 +2491,7 @@ async fn load_order_process_readiness(
             "paid_advance_invoice_count": paid_advance_invoice_count,
             "blocking_reasons": blocking_reasons,
             "estimate_outdated": estimate_outdated,
+            "open_estimate_outdated": open_estimate_outdated,
         }),
     })
 }

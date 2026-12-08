@@ -46,18 +46,45 @@ function sameAmount(left: string, right: string | null): boolean {
  * prepayment or the contracting party changed. The order sum is shown only
  * when it differs from the estimate.
  */
+function outdatedParts(
+  gate: EstimateOutdatedGate,
+  lang: "de" | "ru",
+  formatMoney: (value: string) => string,
+) {
+  const reasons = (gate.reasons ?? []).filter((reason) => reason in REASON_TEXT);
+  return {
+    what: reasons.map((reason) => REASON_TEXT[reason][lang]).join("; "),
+    orderTotal:
+      gate.order_total_gross && !sameAmount(gate.quote_total_gross, gate.order_total_gross)
+        ? formatMoney(gate.order_total_gross)
+        : null,
+    quote: `${gate.quote_number} (${formatMoney(gate.quote_total_gross)})`,
+  };
+}
+
+/**
+ * The question before a draft quote the order outgrew is marked sent (server
+ * `open_estimate_outdated`; QA 2026-12-08, T1-05): it warns, sending stays
+ * possible.
+ */
+export function openEstimateOutdatedQuestion(
+  gate: EstimateOutdatedGate,
+  lang: "de" | "ru",
+  formatMoney: (value: string) => string,
+): string {
+  const { what, orderTotal, quote } = outdatedParts(gate, lang, formatMoney);
+  if (lang === "de") {
+    return `Der Kostenvoranschlag ${quote} entspricht nicht mehr dem Auftrag${what ? `: ${what}` : ""}${orderTotal ? ` (Auftragssumme jetzt ${orderTotal})` : ""}. Trotzdem als gesendet markieren?`;
+  }
+  return `Смета ${quote} не совпадает с заказом: ${what || "заказ изменился после её создания"}${orderTotal ? ` (сумма заказа сейчас ${orderTotal})` : ""}. Всё равно отметить как отправленную?`;
+}
+
 export function estimateOutdatedMessage(
   gate: EstimateOutdatedGate,
   lang: "de" | "ru",
   formatMoney: (value: string) => string,
 ): string {
-  const reasons = (gate.reasons ?? []).filter((reason) => reason in REASON_TEXT);
-  const what = reasons.map((reason) => REASON_TEXT[reason][lang]).join("; ");
-  const orderTotal =
-    gate.order_total_gross && !sameAmount(gate.quote_total_gross, gate.order_total_gross)
-      ? formatMoney(gate.order_total_gross)
-      : null;
-  const quote = `${gate.quote_number} (${formatMoney(gate.quote_total_gross)})`;
+  const { what, orderTotal, quote } = outdatedParts(gate, lang, formatMoney);
   if (lang === "de") {
     return `Der angenommene Kostenvoranschlag ${quote} entspricht nicht mehr dem Auftrag${what ? `: ${what}` : ""}${orderTotal ? ` (Auftragssumme jetzt ${orderTotal})` : ""}. Bitte ein neues Angebot erstellen und den neuen Kostenvoranschlag unterschreiben lassen.`;
   }

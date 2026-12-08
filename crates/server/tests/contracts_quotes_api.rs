@@ -1713,6 +1713,98 @@ async fn an_outdated_signed_estimate_blocks_execution_until_a_new_one_is_signed(
     assert_ne!(body["code"], "estimate_outdated", "{body}");
 }
 
+/// QA 2026-12-08, T1-05: a draft quote the order outgrew is reported apart
+/// from the signed-estimate blocker, so marking it sent can ask first.
+#[tokio::test]
+async fn an_outdated_draft_estimate_is_reported_before_it_is_sent() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("open-estimate-outdated");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/orders",
+        &pm_bearer,
+        Some(json!({ "patient_id": patient_id, "needs_description": "Draft estimate" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let order_id = body["id"].as_str().unwrap().to_string();
+    let services_path = format!("/api/v1/orders/{order_id}/leistungen");
+    let service = |description: &str, price: f64| {
+        json!({
+            "description": description,
+            "quantity": 1.0,
+            "unit_price": price,
+            "provider_id": provider_id,
+            "doctor_id": doctor_id
+        })
+    };
+    let order_path = format!("/api/v1/orders/{order_id}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &services_path,
+        &pm_bearer,
+        Some(service("Draft service", 100.0)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/quotes"),
+        &pm_bearer,
+        Some(json!({})),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    let draft = body["id"].as_str().unwrap().to_string();
+
+    let (status, order) = json_request(&app, "GET", &order_path, &pm_bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{order}");
+    assert!(
+        order["process_gates"]["open_estimate_outdated"].is_null(),
+        "{order}"
+    );
+
+    // A service added after the draft: the draft is outdated, the signed
+    // estimate blocker stays empty.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &services_path,
+        &pm_bearer,
+        Some(service("Later service", 50.0)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, order) = json_request(&app, "GET", &order_path, &pm_bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{order}");
+    let gates = &order["process_gates"];
+    assert_eq!(
+        gates["open_estimate_outdated"]["quote_id"],
+        json!(draft),
+        "{gates}"
+    );
+    assert_eq!(
+        gates["open_estimate_outdated"]["reasons"],
+        json!(["lines"]),
+        "{gates}"
+    );
+    assert!(gates["estimate_outdated"].is_null(), "{gates}");
+}
+
 #[tokio::test]
 async fn quote_commercial_invariants_use_persisted_order_lines() {
     let Some((app, pool, admin_id, _)) = test_context().await else {

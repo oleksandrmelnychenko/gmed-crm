@@ -462,6 +462,17 @@ export type OrderProcessGates = {
     /** What changed (QA 2026-11-11, B-17). */
     reasons?: EstimateOutdatedReason[] | null;
   } | null;
+  /**
+   * The same money rule for the current quote still in draft or sent: the
+   * order outgrew it, so marking it sent asks first (QA 2026-12-08, T1-05).
+   */
+  open_estimate_outdated?: {
+    quote_id: string;
+    quote_number: string;
+    quote_total_gross: string;
+    order_total_gross: string | null;
+    reasons?: EstimateOutdatedReason[] | null;
+  } | null;
 };
 
 type OrderDebtManagement = {

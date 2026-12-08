@@ -5710,6 +5710,9 @@ function useOrdersPageContent() {
                         (permissions.canManagePhase ||
                           hasCapability(user, "invoices.finance"))
                       }
+                      openEstimateOutdated={
+                        orderDetail.process_gates?.open_estimate_outdated ?? null
+                      }
                       onChanged={triggerReload}
                     />
 
