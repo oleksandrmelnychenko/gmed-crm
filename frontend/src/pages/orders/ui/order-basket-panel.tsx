@@ -864,7 +864,7 @@ export function BasketInvoiceColumns({
   }
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2" data-testid="basket-invoice-columns">
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2" data-testid="basket-invoice-columns">
       <div className="space-y-2 rounded-xl border border-border/70 bg-card p-3">
         <h4 className="text-xs font-semibold">{tx("Выполнено", "Erbracht")} <span className={cn(NUMBER, "text-muted-foreground")}>{open.length}</span></h4>
         {open.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
