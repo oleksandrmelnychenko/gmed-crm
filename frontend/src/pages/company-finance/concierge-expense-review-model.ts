@@ -215,9 +215,14 @@ export function proposedExpenseOrderId(
   context: CompanyConciergeExpenseContext,
 ) {
   if (expense.order_id) return expense.order_id;
+  const eligible = eligibleExpenseOrders(expense, context);
   const mapped = context.mapped_order?.id;
-  if (!mapped) return "";
-  return eligibleExpenseOrders(expense, context).some((order) => order.id === mapped) ? mapped : "";
+  if (mapped) return eligible.some((order) => order.id === mapped) ? mapped : "";
+  // QA 2026-12-08 T7-20: a receipt of a standalone task (no service, no
+  // order) takes the patient's only active order; Billing may change it.
+  if (context.service) return "";
+  const active = eligible.filter((order) => order.status === "active");
+  return active.length === 1 ? active[0].id : "";
 }
 
 /**

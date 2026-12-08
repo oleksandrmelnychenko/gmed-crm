@@ -238,10 +238,31 @@ describe("Concierge expense finance review model", () => {
   it("proposes the order of the Concierge service when the receipt names none (QA 2026-11-12 C-1)", () => {
     const linked = { ...context, mapped_order: context.eligible_orders[0] };
     expect(proposedExpenseOrderId(expense(), linked)).toBe("order-eur");
-    expect(proposedExpenseOrderId(expense(), context)).toBe("");
     // The order captured with the receipt wins; an order in another currency is not proposed.
     expect(proposedExpenseOrderId(expense({ order_id: "order-x" }), linked)).toBe("order-x");
     expect(proposedExpenseOrderId(expense(), { ...context, mapped_order: context.eligible_orders[1] })).toBe("");
+  });
+
+  it("proposes the patient's only active order for a standalone task receipt (QA 2026-12-08 T7-20)", () => {
+    // The task has no service and no order: the only active EUR order is proposed.
+    expect(proposedExpenseOrderId(expense(), context)).toBe("order-eur");
+    const secondActive = {
+      ...context,
+      eligible_orders: [...context.eligible_orders, { ...context.eligible_orders[0], id: "order-eur-2", order_number: "O-101" }],
+    };
+    expect(proposedExpenseOrderId(expense(), secondActive)).toBe("");
+    const paused = {
+      ...context,
+      eligible_orders: context.eligible_orders.map((order) => ({ ...order, status: "paused" })),
+    };
+    expect(proposedExpenseOrderId(expense(), paused)).toBe("");
+    // A receipt of a service without an order is not guessed.
+    const serviceContext: CompanyConciergeExpenseContext = {
+      ...context,
+      service: { id: "service-1", title: "Transfer", currency: "EUR", provider_id: null },
+      task: null,
+    };
+    expect(proposedExpenseOrderId(expense({ concierge_service_id: "service-1", task_id: null }), serviceContext)).toBe("");
   });
 
   it("warns about a transit line of the chosen order unless the receipt is mapped to it (C-2)", () => {
