@@ -356,8 +356,13 @@ function ComboboxSelect({
         )}
         {...ariaProps}
       >
-        <span className="min-w-0 flex-1 truncate text-left">
-          {selectedLabel ?? <ComboboxPrimitive.Value placeholder={placeholder} />}
+        {/* Below md the value sits in a minmax(0,1fr) grid: a long value no longer counts as the
+            trigger's smallest width, which grid and flex parents without min-w-0 took over and
+            widened the whole form past a phone screen (QA 2026-12-08, T8). From md: as before. */}
+        <span className="min-w-0 flex-1 truncate text-left max-md:grid max-md:grid-cols-[minmax(0,1fr)]">
+          <span className="truncate md:contents">
+            {selectedLabel ?? <ComboboxPrimitive.Value placeholder={placeholder} />}
+          </span>
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
       </ComboboxPrimitive.Trigger>
