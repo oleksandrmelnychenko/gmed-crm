@@ -285,8 +285,24 @@ export function OrderCancellationDialog({
                     ))}
                     <li>
                       {tx("Предстоящие приёмы", "Anstehende Termine")}:{" "}
-                      {preview.cancelled_appointment_ids.length}
+                      {preview.cancelled_appointment_ids.length -
+                        preview.cancelled_past_appointment_ids.length}
                     </li>
+                    {preview.cancelled_past_appointment_ids.length > 0 ? (
+                      <li data-testid="order-cancel-past-appointments">
+                        {tx("Прошедшие незавершённые приёмы", "Vergangene, nicht abgeschlossene Termine")}:{" "}
+                        {preview.cancelled_past_appointment_ids.length}
+                      </li>
+                    ) : null}
+                    {preview.kept_past_appointment_ids.length > 0 ? (
+                      <li data-testid="order-cancel-past-appointments-kept">
+                        {tx(
+                          "Прошедшие приёмы с переводчиком остаются открытыми",
+                          "Vergangene Termine mit Dolmetscher bleiben offen",
+                        )}
+                        : {preview.kept_past_appointment_ids.length}
+                      </li>
+                    ) : null}
                     {preview.cancelled_concierge_service_ids.length > 0 ? (
                       <li data-testid="order-cancel-concierge-services">
                         {tx("Консьерж-сервисы", "Concierge-Services")}:{" "}

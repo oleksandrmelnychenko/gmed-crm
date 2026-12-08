@@ -35,6 +35,8 @@ describe("normalizeOrderCancellationSummary", () => {
       reason: "Patient postponed",
       cancelled_services: [{ id: "l1", description: "Dolmetscher", quantity: "2", gross: "119" }],
       cancelled_appointment_ids: ["a1", "a2"],
+      cancelled_past_appointment_ids: ["a1"],
+      kept_past_appointment_ids: ["a0"],
       closed_quotes: [{ id: "q1", quote_number: "Q-1", previous_status: "sent" }],
       rejected_amendment_ids: ["m1"],
       settlement: {
@@ -57,6 +59,8 @@ describe("normalizeOrderCancellationSummary", () => {
       gross: 119,
     });
     expect(summary.cancelled_appointment_ids).toEqual(["a1", "a2"]);
+    expect(summary.cancelled_past_appointment_ids).toEqual(["a1"]);
+    expect(summary.kept_past_appointment_ids).toEqual(["a0"]);
     expect(summary.closed_quotes[0].quote_number).toBe("Q-1");
     expect(summary.settlement?.balance_gross).toBe(-300);
     expect(summary.settlement?.lines[0].gross).toBe(200);

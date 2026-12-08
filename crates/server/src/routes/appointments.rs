@@ -4800,6 +4800,83 @@ pub(crate) async fn upcoming_order_appointments_preview(
     .await
 }
 
+/// What an order's cancellation did with its appointments (QA T2-06).
+pub(crate) struct OrderAppointmentCancellation {
+    /// Every appointment cancelled, upcoming and past, in date order.
+    pub cancelled: Vec<Uuid>,
+    /// The past-dated ones among them.
+    pub cancelled_past: Vec<Uuid>,
+    /// Past-dated unfinished appointments left open: an interpreter is booked
+    /// on them or reported them, so they may have taken place.
+    pub kept_past: Vec<Uuid>,
+}
+
+/// Cancels an order's open appointments inside the order-cancellation
+/// transaction: the upcoming ones as [`cancel_upcoming_order_appointments_in_tx`]
+/// does, and past-dated ones still planned or confirmed that nothing shows to
+/// have taken place, i.e. without a booked interpreter and without a report
+/// that is not rejected (QA T2-06). Other past unfinished appointments stay
+/// open for the interpreter's report and are returned as `kept_past`.
+pub(crate) async fn cancel_open_order_appointments_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    order_id: Uuid,
+    cancelled_by: Uuid,
+) -> Result<OrderAppointmentCancellation, axum::response::Response> {
+    let rows = sqlx::query_as::<_, (Uuid, bool, bool)>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT a.id,
+                  COALESCE(a.end_date, a.date) < $2 AS past,
+                  COALESCE(a.end_date, a.date) >= $2
+                  OR (
+                      a.status IN ('planned', 'confirmed')
+                      AND (a.interpreter_id IS NULL
+                           OR a.interpreter_response IS NOT DISTINCT FROM 'declined')
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM interpreter_reports report
+                          WHERE report.appointment_id = a.id
+                            AND report.approval_status <> 'rejected'
+                      )
+                  ) AS cancel
+           FROM appointments a
+           WHERE a.order_id = $1
+             AND (
+                 (a.status IN ('planned', 'confirmed')
+                  AND COALESCE(a.end_date, a.date) >= $2
+                  AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL})
+                 OR (a.status IN ('planned', 'confirmed', 'in_progress')
+                     AND COALESCE(a.end_date, a.date) < $2)
+             )
+           ORDER BY a.date, a.id
+           FOR UPDATE OF a"#
+    )))
+    .bind(order_id)
+    .bind(berlin_today())
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, %order_id, "load open appointments of a cancelled order");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    let to_cancel: Vec<Uuid> = rows
+        .iter()
+        .filter(|(_, _, cancel)| *cancel)
+        .map(|(id, _, _)| *id)
+        .collect();
+    let cancelled = cancel_open_appointments_in_tx(tx, &to_cancel, cancelled_by).await?;
+    let past = |id: &Uuid| rows.iter().any(|(row_id, past, _)| row_id == id && *past);
+    let cancelled_past = cancelled.iter().copied().filter(past).collect();
+    let kept_past = rows
+        .iter()
+        .filter(|(id, past, _)| *past && !cancelled.contains(id))
+        .map(|(id, _, _)| *id)
+        .collect();
+    Ok(OrderAppointmentCancellation {
+        cancelled,
+        cancelled_past,
+        kept_past,
+    })
+}
+
 /// Cancels those of the given appointments that are still planned or
 /// confirmed, inside the caller's transaction, with the side effects of a
 /// manual cancellation (see [`cancel_upcoming_order_appointments_in_tx`]).

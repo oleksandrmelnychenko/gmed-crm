@@ -7862,7 +7862,12 @@ struct OrderCancellation {
     phase: String,
     cancelled_services: Vec<serde_json::Value>,
     cancelled_service_ids: Vec<Uuid>,
+    /// Every appointment cancelled with the order, upcoming and past.
     cancelled_appointment_ids: Vec<Uuid>,
+    /// The past-dated unfinished ones among them (QA T2-06).
+    cancelled_past_appointment_ids: Vec<Uuid>,
+    /// Past-dated unfinished appointments left open for the interpreter.
+    kept_past_appointment_ids: Vec<Uuid>,
     /// Open concierge services cancelled with the order.
     cancelled_concierge_service_ids: Vec<Uuid>,
     /// Partner bookings and billed services kept for the concierge's decision.
@@ -7888,6 +7893,8 @@ impl OrderCancellation {
             "phase": self.phase,
             "cancelled_services": self.cancelled_services,
             "cancelled_appointment_ids": self.cancelled_appointment_ids,
+            "cancelled_past_appointment_ids": self.cancelled_past_appointment_ids,
+            "kept_past_appointment_ids": self.kept_past_appointment_ids,
             "cancelled_concierge_service_ids": self.cancelled_concierge_service_ids,
             "kept_concierge_service_ids": self.kept_concierge_service_ids,
             "closed_quotes": self
@@ -7983,8 +7990,9 @@ async fn draft_invoices_of_planned_services(
 }
 
 /// Cancels an order inside `tx`. Planned services are cancelled (they keep
-/// who, when and why); upcoming appointments are cancelled with the side
-/// effects of a manual cancellation; open quotes are closed so nothing more
+/// who, when and why); upcoming appointments and past unfinished ones nothing
+/// shows to have taken place are cancelled with the side effects of a manual
+/// cancellation; open quotes are closed so nothing more
 /// is invoiced from them; pending amount amendments are rejected. Delivered,
 /// approved and invoiced services, issued invoices and payments stay: they
 /// are the basis for the final invoice or a refund, returned as `settlement`.
@@ -8078,11 +8086,9 @@ async fn cancel_order_in_tx(
         }));
     }
 
-    let cancelled_appointment_ids =
-        crate::routes::appointments::cancel_upcoming_order_appointments_in_tx(
-            tx, order_id, actor_id,
-        )
-        .await?;
+    let appointments =
+        crate::routes::appointments::cancel_open_order_appointments_in_tx(tx, order_id, actor_id)
+            .await?;
 
     // Open concierge services of the order are cancelled with it; a partner
     // booking is flagged for its concierge's decision (QA 2026-11-30 D-7).
@@ -8172,7 +8178,9 @@ async fn cancel_order_in_tx(
         phase,
         cancelled_services,
         cancelled_service_ids,
-        cancelled_appointment_ids,
+        cancelled_appointment_ids: appointments.cancelled,
+        cancelled_past_appointment_ids: appointments.cancelled_past,
+        kept_past_appointment_ids: appointments.kept_past,
         cancelled_concierge_service_ids,
         kept_concierge_service_ids,
         concierge_decision_notifications: closed_concierge.decision_notifications,

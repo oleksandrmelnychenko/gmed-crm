@@ -32,7 +32,12 @@ export type OrderCancellationSettlement = {
 export type OrderCancellationSummary = {
   reason: string | null;
   cancelled_services: Array<{ id: string; description: string; quantity: string; gross: number }>;
+  /** Every appointment cancelled with the order, upcoming and past. */
   cancelled_appointment_ids: string[];
+  /** The past-dated unfinished ones among them. */
+  cancelled_past_appointment_ids: string[];
+  /** Past-dated unfinished appointments left open: an interpreter is booked or reported. */
+  kept_past_appointment_ids: string[];
   /** Open concierge services cancelled with the order. */
   cancelled_concierge_service_ids: string[];
   /** Partner bookings and billed services kept for the concierge's decision. */
@@ -103,6 +108,10 @@ export function normalizeOrderCancellationSummary(value: unknown): OrderCancella
       };
     }),
     cancelled_appointment_ids: list(source.cancelled_appointment_ids).map((id) => text(id)),
+    cancelled_past_appointment_ids: list(source.cancelled_past_appointment_ids).map((id) =>
+      text(id),
+    ),
+    kept_past_appointment_ids: list(source.kept_past_appointment_ids).map((id) => text(id)),
     cancelled_concierge_service_ids: list(source.cancelled_concierge_service_ids).map((id) =>
       text(id),
     ),

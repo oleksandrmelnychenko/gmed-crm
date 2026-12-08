@@ -3569,13 +3569,33 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
            ) VALUES
                 ($1, $2, 'medical', 'Upcoming consultation', CURRENT_DATE + 5, 'planned', 'execution', $3),
                 ($1, $2, 'medical', 'Confirmed MRI', CURRENT_DATE + 9, 'confirmed', 'execution', $3),
-                ($1, $2, 'medical', 'Past consultation', CURRENT_DATE - 3, 'completed', 'execution', $3)
+                ($1, $2, 'medical', 'Past consultation', CURRENT_DATE - 3, 'completed', 'execution', $3),
+                -- QA T2-06: past and never finished, nothing shows it took place.
+                ($1, $2, 'non_medical', 'Past transfer', CURRENT_DATE - 4, 'planned', 'execution', $3)
            RETURNING id"#,
     )
     .bind(patient_id)
     .bind(order_id)
     .bind(pm_id)
     .fetch_all(&pool)
+    .await
+    .unwrap();
+    // Past and unfinished, but an interpreter is booked: it stays open for
+    // the interpreter's report.
+    let interpreter_id = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
+    let past_booked: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, checklist_phase,
+                created_by, interpreter_id, interpreter_response
+           ) VALUES ($1, $2, 'medical', 'Past booked visit', CURRENT_DATE - 2, 'confirmed',
+                     'execution', $3, $4, 'accepted')
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(pm_id)
+    .bind(interpreter_id)
+    .fetch_one(&pool)
     .await
     .unwrap();
     sqlx::query(
@@ -3646,7 +3666,15 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
+    );
+    assert_eq!(
+        preview["cancelled_past_appointment_ids"],
+        json!([appointment_ids[3].to_string()])
+    );
+    assert_eq!(
+        preview["kept_past_appointment_ids"],
+        json!([past_booked.to_string()])
     );
     assert_eq!(
         preview["closed_quotes"][0]["id"],
@@ -3722,6 +3750,8 @@ async fn cancelling_an_order_requires_a_reason_and_winds_down_open_work() {
     for (id, status) in &appointment_statuses {
         let expected = if *id == appointment_ids[2] {
             "completed"
+        } else if *id == past_booked {
+            "confirmed"
         } else {
             "cancelled"
         };
