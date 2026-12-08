@@ -123,6 +123,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { hasCapability } from "@/lib/permissions";
 import { OrderTerminationBanner } from "@/pages/invoices/termination-settlement/ui";
+import { localizeInvoiceError } from "@/pages/invoices/model/invoice-errors";
 import { transitLineRebilledWarning } from "@/pages/patients/ui/sections/patient-billing-double-billing";
 import { useOrderRebilledReceipts } from "@/pages/patients/ui/sections/use-order-rebilled-receipts";
 import { ReadOnlyScope } from "@/components/read-only-scope";
@@ -3618,6 +3619,19 @@ function useOrdersPageContent() {
       setExternalInvoiceError(l("orders_error_vat_amount_numeric"));
       return;
     }
+    // Due on or after the invoice date; the server refuses it too (QA T5-36).
+    if (
+      externalInvoiceForm.invoiceDate.trim() &&
+      externalInvoiceForm.dueDate.trim() &&
+      externalInvoiceForm.dueDate.trim() < externalInvoiceForm.invoiceDate.trim()
+    ) {
+      setExternalInvoiceError(
+        lang === "de"
+          ? "Das Fälligkeitsdatum darf nicht vor dem Rechnungsdatum liegen."
+          : "Срок оплаты не может быть раньше даты счёта.",
+      );
+      return;
+    }
     const normalizedNet = externalInvoiceForm.amountNet.trim() ? amountNet : 0;
     const normalizedVat = externalInvoiceForm.amountVat.trim() ? amountVat : 0;
     if (Math.abs(normalizedNet + normalizedVat - amountGross) > 0.005) {
@@ -3652,10 +3666,9 @@ function useOrdersPageContent() {
       resetExternalInvoiceDialog(false);
       triggerReload();
     } catch (error) {
+      // The server reason in RU/DE when it has a translation (QA T5-36).
       setExternalInvoiceError(
-        error instanceof Error
-          ? error.message
-          : l("orders_error_create_external_invoice"),
+        localizeInvoiceError(error, lang, l("orders_error_create_external_invoice")),
       );
     } finally {
       createExternalInvoiceInFlightRef.current = false;
