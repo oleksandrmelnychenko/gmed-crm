@@ -362,18 +362,15 @@ export function OrderQuotesEmbeddedPanel({
     }
   }
 
-  async function handleQuoteStatus(quoteId: string, nextStatus: "sent" | "accepted") {
+  // A quote is accepted only by the client's signature on its estimate
+  // (owner 2026-11-11), so the panel offers no «accept» (QA 2026-12-08, T1-02).
+  async function handleQuoteStatus(quoteId: string, nextStatus: "sent") {
     if (busyQuoteId) return;
     setBusyQuoteId(quoteId);
     setError(null);
     try {
       await updateQuoteStatus(quoteId, { status: nextStatus });
-      toast.success(
-        nextStatus === "sent"
-          ? tx("Смета отмечена как отправленная.", "KV als gesendet markiert.")
-          : tx("Смета принята.", "KV angenommen."),
-        4000,
-      );
+      toast.success(tx("Смета отмечена как отправленная.", "KV als gesendet markiert."), 4000);
       setQuoteDetails((current) => {
         const next = { ...current };
         delete next[quoteId];
@@ -495,9 +492,8 @@ export function OrderQuotesEmbeddedPanel({
               patientId ? `&patient=${encodeURIComponent(patientId)}` : ""
             }&tab=quotes&quote=${encodeURIComponent(quote.id)}`;
             const canSend = canCreateQuote && quote.status === "draft";
-            const canAccept = canCreateQuote && quote.status === "sent";
             const canDelete = canCreateQuote && quote.status === "draft";
-            const showActions = canSend || canAccept || canDelete;
+            const showActions = canSend || canDelete;
 
             return (
               <div
@@ -577,18 +573,6 @@ export function OrderQuotesEmbeddedPanel({
                       >
                         {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
                         {tx("Отправить", "Senden")}
-                      </Button>
-                    ) : null}
-                    {canAccept ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        className={PRIMARY_ACTION_CLASS}
-                        disabled={rowBusy}
-                        onClick={() => void handleQuoteStatus(quote.id, "accepted")}
-                      >
-                        {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                        {tx("Принять смету", "KV annehmen")}
                       </Button>
                     ) : null}
                     {canDelete ? (
