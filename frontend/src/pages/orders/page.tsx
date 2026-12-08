@@ -7825,7 +7825,7 @@ function useOrdersPageContent() {
             ) : null}
 
             <OrderSheetSection icon={FileText} title={l("orders_basis")}>
-              <div className="grid gap-3 md:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                 <Field htmlFor="order-service-agencyServiceId"
                   label={t.revenue_agency_service_catalog_items}
                   className="md:col-span-4"
@@ -8004,7 +8004,7 @@ function useOrdersPageContent() {
             </OrderSheetSection>
 
             <OrderSheetSection icon={Coins} title={l("orders_kosten")}>
-              <div className="grid gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <Field htmlFor="order-service-quantity" label={t.orders_service_quantity}>
                   <Input
                     id="order-service-quantity"
@@ -8120,7 +8120,7 @@ function useOrdersPageContent() {
             </OrderSheetSection>
 
             <OrderSheetSection icon={Stethoscope} title={t.orders_service_group_doctors}>
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <Field label={t.orders_service_provider}>
                   <ProviderSelectWithTaxonomyFilter
                     value={leistungForm.providerId}
