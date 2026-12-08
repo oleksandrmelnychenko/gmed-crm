@@ -44,6 +44,16 @@ export function notLaterThanNow(iso: string | null, now: Date = new Date()): str
 }
 
 /**
+ * Whether a typed signature instant lies ahead (QA T6-04). The server refuses
+ * it as well (`signed_at_in_future`) and grants a clock five minutes ahead.
+ */
+export function isSignedAtInFuture(iso: string | null, now: Date = new Date()): boolean {
+  if (!iso) return false;
+  const at = new Date(iso).getTime();
+  return Number.isFinite(at) && at > now.getTime() + 5 * 60 * 1000;
+}
+
+/**
  * Confirming the signature of an uploaded scan is the CEO's and the patient
  * manager's (the server's `mark-signed` rule): nobody else gets the scan field.
  */

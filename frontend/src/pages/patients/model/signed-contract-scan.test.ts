@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   canImportSignedContractScan,
   createSignedContractScanSaver,
+  isSignedAtInFuture,
   notLaterThanNow,
 } from "./signed-contract-scan";
 
@@ -93,5 +94,20 @@ describe("canImportSignedContractScan", () => {
     // Billing edits contracts but cannot confirm a signature.
     expect(canImportSignedContractScan("billing")).toBe(false);
     expect(canImportSignedContractScan(undefined)).toBe(false);
+  });
+});
+
+describe("isSignedAtInFuture", () => {
+  const now = new Date("2026-12-08T10:00:00Z");
+
+  it("refuses a signature dated ahead (QA T6-04)", () => {
+    expect(isSignedAtInFuture("2026-12-09T10:00:00Z", now)).toBe(true);
+  });
+
+  it("accepts now, the past, a clock a few minutes ahead and no date", () => {
+    expect(isSignedAtInFuture("2026-12-08T10:00:00Z", now)).toBe(false);
+    expect(isSignedAtInFuture("2026-12-01T09:00:00Z", now)).toBe(false);
+    expect(isSignedAtInFuture("2026-12-08T10:04:00Z", now)).toBe(false);
+    expect(isSignedAtInFuture(null, now)).toBe(false);
   });
 });

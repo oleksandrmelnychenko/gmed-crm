@@ -1758,6 +1758,20 @@ async fn framework_contract_has_signed_document(
     .await
 }
 
+/// A signature is never dated ahead; five minutes cover a client clock that
+/// runs ahead (QA T6-04).
+pub(crate) fn future_signed_at_refusal(
+    signed_at: DateTime<Utc>,
+) -> Option<axum::response::Response> {
+    (signed_at > Utc::now() + chrono::Duration::minutes(5)).then(|| {
+        coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "signed_at_in_future",
+            "The signature date cannot be in the future",
+        )
+    })
+}
+
 /// A refusal with a machine code the UI translates (no English server text
 /// in the RU/DE UI, QA 2026-10-11).
 pub(crate) fn coded_err(status: StatusCode, code: &str, message: &str) -> axum::response::Response {
@@ -3444,6 +3458,9 @@ async fn create_framework_contract(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
+    if let Some(refused) = signed_at.and_then(future_signed_at_refusal) {
+        return refused;
+    }
     // The contract has no validity period. valid_from only records when it
     // takes effect (printed in the PDF) and defaults to today; an end date is
     // never stored.
@@ -3950,6 +3967,9 @@ async fn update_framework_contract_status(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
+    if let Some(refused) = requested_signed_at.and_then(future_signed_at_refusal) {
+        return refused;
+    }
     let requested_valid_from = match parse_optional_date(body.valid_from.as_deref()) {
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),

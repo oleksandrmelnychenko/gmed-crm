@@ -52,6 +52,7 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   framework_contract_not_terminable: "api_contracts_not_terminable",
   framework_contract_signature_evidence_required: "api_contracts_signature_evidence_required",
   termination_reason_length: "api_contracts_termination_reason_length",
+  signed_at_in_future: "api_contracts_signed_at_in_future",
   agency_service_key_taken: "api_catalog_agency_service_key_taken",
   price_version_date_taken: "api_catalog_price_version_date_taken",
   price_version_last: "api_catalog_price_version_last",

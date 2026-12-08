@@ -4871,3 +4871,97 @@ async fn finance_catalog_removal_needs_the_catalog_edit_right() {
     .unwrap();
     assert_eq!(left, 2);
 }
+
+/// QA T6-04: nothing is signed in the future, neither the framework contract
+/// nor the scan of its signed copy; a client clock a few minutes ahead passes.
+#[tokio::test]
+async fn a_signature_dated_in_the_future_is_refused() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("future-signature");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let tomorrow = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/framework-contracts",
+        &ceo,
+        Some(json!({ "patient_id": patient_id, "status": "sent", "signed_at": tomorrow })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "signed_at_in_future", "{body}");
+
+    let (status, draft) = json_request(
+        &app,
+        "POST",
+        "/api/v1/framework-contracts",
+        &ceo,
+        Some(json!({ "patient_id": patient_id, "status": "draft" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let contract_id = draft["id"].as_str().unwrap().to_string();
+
+    let scan_id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+                id, patient_id, auto_name, original_filename, art, category, status,
+                visibility, is_medical, mime_type, file_size, version_root_document_id,
+                version_number, uploaded_by
+           ) VALUES (
+                $1, $2, 'Rahmenvertrag (Scan)', 'rahmenvertrag-scan.pdf', 'framework_contract',
+                'administrative', 'active', 'internal', false, 'application/pdf', 128, $1, 1, $3
+           )"#,
+    )
+    .bind(scan_id)
+    .bind(patient_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{scan_id}/mark-signed"),
+        &ceo,
+        Some(json!({ "compliance_kind": "framework_contract", "signed_at": tomorrow })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "signed_at_in_future", "{body}");
+    let scan_signed: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT signed_at FROM documents WHERE id = $1")
+            .bind(scan_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(scan_signed.is_none(), "the refused scan stays unsigned");
+
+    support::seed_signed_framework_contract_document(&pool, Some(patient_id), None, admin_id).await;
+    let status_path = format!("/api/v1/framework-contracts/{contract_id}/status");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &status_path,
+        &ceo,
+        Some(json!({ "status": "signed", "signed_at": tomorrow })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "signed_at_in_future", "{body}");
+
+    let a_minute_ahead = (chrono::Utc::now() + chrono::Duration::minutes(1)).to_rfc3339();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &status_path,
+        &ceo,
+        Some(json!({ "status": "signed", "signed_at": a_minute_ahead })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "signed", "{body}");
+}

@@ -2809,6 +2809,9 @@ async fn mark_document_signed(
         }
         _ => chrono::Utc::now(),
     };
+    if let Some(refused) = crate::routes::contracts::future_signed_at_refusal(signed_at) {
+        return refused;
+    }
 
     let document = match fetch_document_row(&state, document_id, auth.user_id).await {
         Ok(Some(row)) => row,

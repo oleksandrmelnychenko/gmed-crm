@@ -106,6 +106,7 @@ import { patientWorkspaceNavigation } from "./model/patient-navigation";
 import {
   canImportSignedContractScan,
   createSignedContractScanSaver,
+  isSignedAtInFuture,
   notLaterThanNow,
 } from "./model/signed-contract-scan";
 import { usePatientDetailCoreData } from "./data/use-patient-detail-core-data";
@@ -1872,6 +1873,10 @@ function usePatientDetailPageContent() {
       setContractError(validationError);
       return;
     }
+    if (isSignedAtInFuture(berlinLocalInputToIso(contractCreateForm.signedAt))) {
+      setContractError(l("api_contracts_signed_at_in_future"));
+      return;
+    }
     const clientReference = contractCreateClientRef.current ?? crypto.randomUUID();
     contractCreateClientRef.current = clientReference;
     contractCreateInFlightRef.current = true;
@@ -1966,6 +1971,10 @@ function usePatientDetailPageContent() {
     );
     if (validationError) {
       setContractError(validationError);
+      return;
+    }
+    if (isSignedAtInFuture(berlinLocalInputToIso(contractStatusForm.signedAt))) {
+      setContractError(l("api_contracts_signed_at_in_future"));
       return;
     }
     setContractBusy(true);
