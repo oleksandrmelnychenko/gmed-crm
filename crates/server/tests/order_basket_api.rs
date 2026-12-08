@@ -3473,11 +3473,40 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{unlinked:?}");
-    let ext_provider_unlinked: Option<Uuid> =
-        sqlx::query_scalar("SELECT provider_id FROM external_invoices WHERE id = $1")
+    // The supplier invoice no longer names the unlinked provider: it names
+    // the paid invoice as described, like an outlay added without a provider
+    // (QA 2026-12-08, T3-02: it kept «Sonnen-Apotheke»).
+    let (ext_provider_unlinked, ext_supplier_unlinked): (Option<Uuid>, Option<String>) =
+        sqlx::query_as("SELECT provider_id, supplier_name FROM external_invoices WHERE id = $1")
             .bind(external_invoice_id)
             .fetch_one(&case.ctx.pool)
             .await
             .unwrap();
     assert_eq!(ext_provider_unlinked, None);
+    assert_eq!(
+        ext_supplier_unlinked.as_deref(),
+        Some("Wittelsbacher-Apotheke, Rezept 123")
+    );
+    let (status, supplier_invoices) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}/external-invoices", case.order_id),
+        &case.manager,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{supplier_invoices:?}");
+    let listed = supplier_invoices
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|invoice| invoice["id"] == external_invoice_id.to_string())
+        .unwrap_or_else(|| panic!("supplier invoice listed: {supplier_invoices:?}"));
+    assert!(listed["provider_id"].is_null(), "{listed:?}");
+    assert_eq!(
+        listed["provider_name"], "Wittelsbacher-Apotheke, Rezept 123",
+        "{listed:?}"
+    );
+    let basket = case.basket(&case.manager).await;
+    assert!(item(&basket, line_id)["provider_id"].is_null());
 }

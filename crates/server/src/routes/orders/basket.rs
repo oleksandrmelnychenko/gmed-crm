@@ -1797,10 +1797,20 @@ pub(super) async fn update_basket_item(
         }
         Some(Some(user_id)) => Some(user_id),
     };
-    let (provider_id, provider_name_for_invoice) = match body.provider_id {
+    // The supplier named on the supplier invoice: the new provider, or after
+    // an unlink the description of the paid invoice, as when the outlay was
+    // added without a provider. Unlinked, it kept the old provider's name
+    // (QA 2026-12-08, T3-02).
+    let (provider_id, supplier_name_for_invoice) = match body.provider_id {
         None => (current.provider_id, None),
         Some(_) if !current.pass_through => {
             return unprocessable("Only a Kostenübernahme links to a provider");
+        }
+        Some(None) if current.provider_id.is_some() => {
+            let what = description
+                .strip_prefix(KOSTENUEBERNAHME_PREFIX)
+                .unwrap_or(&description);
+            (None, Some(what.chars().take(500).collect::<String>()))
         }
         Some(None) => (None, None),
         Some(Some(pid)) if Some(pid) != current.provider_id => {
@@ -1920,7 +1930,7 @@ pub(super) async fn update_basket_item(
             .bind(external_id)
             .bind(unit_price)
             .bind(provider_id)
-            .bind(provider_name_for_invoice.as_deref())
+            .bind(supplier_name_for_invoice.as_deref())
             .execute(&mut *tx)
             .await;
             match updated {
