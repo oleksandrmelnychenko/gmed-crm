@@ -66,6 +66,7 @@ import { CreateInvoiceDialog } from "@/pages/invoices/ui/create-invoice-dialog";
 import { DraftInvoiceEditorDialog } from "@/pages/invoices/ui/draft-invoice-editor";
 
 import { splitOrderBasketItem } from "../data/order-basket-api";
+import { orderInvoiceCreateForm } from "../model/order-invoice-create";
 import type { OrderCommercialSubTab } from "../sections";
 import {
   OrderInvoiceDeleteDraftDialog,
@@ -820,10 +821,7 @@ export function OrderPatientInvoicesPanel({
         if (preferredType) {
           const matchingQuote =
             merged.find((q) => isQuoteAvailableForInvoice(q, preferredType)) ?? merged[0] ?? null;
-          setCreateForm({
-            ...blankCreateForm(matchingQuote?.id ?? ""),
-            invoiceType: preferredType,
-          });
+          setCreateForm(orderInvoiceCreateForm(matchingQuote, preferredType));
         }
       } catch (cause: unknown) {
         setCreateOptionsError(
