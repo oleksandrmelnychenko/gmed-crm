@@ -1,4 +1,4 @@
-import type { CompanyBalanceSide, CompanyCashMovement, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
+import type { CompanyBalanceSide, CompanyCashMovement, CompanyCounterpartyBalance, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
 
 export type PatientSideFilter = "all" | CompanyBalanceSide | "reconciliation";
 export type ProviderSettlementFilter = "open" | "partial" | "settled" | "expected" | "all";
@@ -21,6 +21,11 @@ function matchesSearch(search: string, ...values: (string | null | undefined)[])
 export function filterPatientPositions(rows: readonly CompanyPatientPosition[], side: PatientSideFilter, search: string) {
   return rows.filter(row => matchesSearch(search, row.patient_name, row.patient_pid)
     && (side === "all" || (side === "reconciliation" ? row.reconciliation_required : row.balance_side === side)));
+}
+
+export function filterCounterpartyBalances(rows: readonly CompanyCounterpartyBalance[], side: CompanyBalanceSide | "all", search: string) {
+  return rows.filter(row => matchesSearch(search, row.recipient_name)
+    && (side === "all" || row.balance_side === side));
 }
 
 function matchesProviderStatus(row: CompanyProviderLiability, status: ProviderSettlementFilter) {

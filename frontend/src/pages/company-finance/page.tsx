@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   ArrowLeftRight,
+  BriefcaseBusiness,
   Building2,
   Eye,
   Landmark,
@@ -42,7 +43,7 @@ import { ConciergeExpenseReviewPanel } from "./concierge-expense-review-panel";
 import { ProviderSettlementDialog } from "./provider-settlement-dialog";
 import { ProviderStatementDialog } from "./provider-statement-dialog";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
-import { cashMovementIsInflow, describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey, type PatientSideFilter, type ProviderSettlementFilter } from "./table-model";
+import { cashMovementIsInflow, describeCashMovement, filterCounterpartyBalances, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey, type PatientSideFilter, type ProviderSettlementFilter } from "./table-model";
 import {
   assignAccountingEntryFinancialAccount,
   fetchCompanyConciergeExpenseQueue,
@@ -54,6 +55,7 @@ import type {
   CompanyFinancialFilters,
   CompanyFinancialPosition,
   CompanyCashMovement,
+  CompanyCounterpartyBalance,
   CompanyPatientPosition,
   CompanyProviderLiability,
   CompanyProviderPosition,
@@ -92,6 +94,9 @@ const textByLanguage = {
     patientReceivables: "Долг пациентов",
     payerReceivables: "Долг плательщиков",
     patientCredits: "Переплаты пациентов",
+    payerCredits: "Переплаты плательщиков",
+    counterpartyReceivables: "Долг контрагентов",
+    counterpartyCredits: "Переплаты контрагентов",
     providerPayables: "Долг поставщикам",
     expectedCosts: "Ожидаемые расходы",
     calculatedPosition: "Расчетная позиция",
@@ -104,6 +109,10 @@ const textByLanguage = {
     reconciliationMessage: (count: number, amount: string) =>
       `Нужно сверить ${count} ${pluralWord("ru", count, RECONCILIATION_BALANCE_WORDS)}. Нераспределенные расходы: ${amount}.`,
     patients: "Пациенты",
+    counterparties: "Контрагенты",
+    counterparty: "Контрагент",
+    overdueDue: "Просрочено",
+    counterpartyKinds: { provider: "Клиника / поставщик", provider_doctor: "Врач", payer_patient: "Пациент", relation: "Близкий пациента", contact: "Контакт" } as Record<string, string>,
     providers: "Поставщики",
     cash: "Движение денег",
     financialAccounts: "Счета GMED",
@@ -190,6 +199,9 @@ const textByLanguage = {
     patientReceivables: "Patientenforderungen",
     payerReceivables: "Forderungen an Zahler",
     patientCredits: "Patientenguthaben",
+    payerCredits: "Zahlerguthaben",
+    counterpartyReceivables: "Forderungen an Geschäftspartner",
+    counterpartyCredits: "Guthaben von Geschäftspartnern",
     providerPayables: "Verbindlichkeiten",
     expectedCosts: "Erwartete Kosten",
     calculatedPosition: "Berechnete Position",
@@ -202,6 +214,10 @@ const textByLanguage = {
     reconciliationMessage: (count: number, amount: string) =>
       `${count} ${pluralWord("de", count, RECONCILIATION_BALANCE_WORDS)}. Nicht zugeordnete Kosten: ${amount}.`,
     patients: "Patienten",
+    counterparties: "Geschäftspartner",
+    counterparty: "Geschäftspartner",
+    overdueDue: "Überfällig",
+    counterpartyKinds: { provider: "Klinik / Leistungserbringer", provider_doctor: "Arzt", payer_patient: "Patient", relation: "Angehöriger", contact: "Kontakt" } as Record<string, string>,
     providers: "Leistungserbringer",
     cash: "Geldbewegungen",
     financialAccounts: "GMED-Konten",
@@ -353,7 +369,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       const params = new URL(window.location.href).searchParams;
       if (params.has("provider_invoice") || params.has("provider")) return "providers";
       const requestedTab = params.get("tab");
-      return ["patients", "providers", "concierge-expenses", "accounts", "cash"].includes(
+      return ["patients", "counterparties", "providers", "concierge-expenses", "accounts", "cash"].includes(
         requestedTab ?? "",
       )
         ? requestedTab!
@@ -364,6 +380,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     () => new URL(window.location.href).searchParams.get("expense"),
   );
   const [patientSide, setPatientSide] = useState<PatientSideFilter>("all");
+  const [counterpartySide, setCounterpartySide] = useState<"all" | "debit" | "credit">("all");
   const [providerFilter, setProviderFilter] = useState<ProviderSettlementFilter>("open");
   const [providerView, setProviderView] = useState<ProviderView>("providers");
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
@@ -495,6 +512,8 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     return amount < 0 ? `− ${formatMoneyAmount(-amount, currency)}` : money(value);
   };
   const patientRows = useMemo(() => filterPatientPositions(position?.patient_positions ?? [], patientSide, filters.search), [patientSide, position?.patient_positions, filters.search]);
+  const counterpartyBalances = position?.counterparty_balances ?? [];
+  const counterpartyRows = useMemo(() => filterCounterpartyBalances(position?.counterparty_balances ?? [], counterpartySide, filters.search), [counterpartySide, position?.counterparty_balances, filters.search]);
   const providerRows = useMemo(() => filterProviderDocuments(position?.provider_liabilities ?? [], providerFilter, selectedProviderId, filters.search), [position?.provider_liabilities, providerFilter, selectedProviderId, filters.search]);
   const providerPositionRows = useMemo(() => filterProviderPositions(position?.provider_positions ?? [], position?.provider_liabilities ?? [], providerFilter, selectedProviderId, filters.search), [position?.provider_positions, position?.provider_liabilities, providerFilter, selectedProviderId, filters.search]);
   const selectedProviderName = selectedProviderId === null
@@ -586,6 +605,47 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </div>
       ),
     },
+  ], [money, signedMoney, text]);
+
+  // Invoices to clinics, doctors and other non-patients count in «Расчетная
+  // позиция» and now have their own list (QA 2026-12-08 T5-03).
+  const counterpartyColumns = useMemo<ColumnDef<CompanyCounterpartyBalance>[]>(() => [
+    {
+      id: "counterparty",
+      label: text.counterparty,
+      accessor: (row) => row.recipient_name ?? "",
+      filterType: "text",
+      searchable: true,
+      sortable: true,
+      required: true,
+      pinned: "left",
+      width: 260,
+      render: (row) => (
+        <div className="min-w-0">
+          <div className="truncate font-medium text-foreground">{row.recipient_name?.trim() || "—"}</div>
+          {row.recipient_kind && text.counterpartyKinds[row.recipient_kind] ? (
+            <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{text.counterpartyKinds[row.recipient_kind]}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    { id: "invoice_due", label: text.invoicesDue, accessor: (row) => parseAmount(row.invoice_due), filterType: "number", sortable: true, width: 145, render: (row) => money(row.invoice_due) },
+    { id: "overdue_due", label: text.overdueDue, accessor: (row) => parseAmount(row.overdue_due), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.overdue_due) > 0 ? <span className="text-rose-700 dark:text-rose-400">{money(row.overdue_due)}</span> : money("0") },
+    { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : money("0") },
+    {
+      id: "balance",
+      label: text.balance,
+      accessor: (row) => parseAmount(row.calculated_balance),
+      filterType: "number",
+      sortable: true,
+      width: 150,
+      render: (row) => (
+        <span className={cn("font-semibold", row.balance_side === "debit" && "text-rose-700 dark:text-rose-400", row.balance_side === "credit" && "text-sky-700 dark:text-sky-400")}>
+          {signedMoney(row.calculated_balance)}
+        </span>
+      ),
+    },
+    { id: "invoice_count", label: text.invoiceCount, accessor: (row) => row.released_invoice_count, filterType: "number", sortable: true, width: 100, render: (row) => row.released_invoice_count },
   ], [money, signedMoney, text]);
 
   const providerPositionColumns = useMemo<ColumnDef<CompanyProviderPosition>[]>(() => [
@@ -913,6 +973,10 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             <SummaryCard label={text.patientReceivables} value={money(summary.patient_receivables_calculated)} tone={parseAmount(summary.patient_receivables_calculated) > 0 ? "negative" : "default"} />
             {parseAmount(summary.payer_receivables_calculated ?? "0") > 0 ? <SummaryCard label={text.payerReceivables} value={money(summary.payer_receivables_calculated ?? "0")} tone="negative" /> : null}
             <SummaryCard label={text.patientCredits} value={money(summary.patient_credits)} tone={parseAmount(summary.patient_credits) > 0 ? "info" : "default"} />
+            {/* Every part of «Расчетная позиция» has a tile, so the tiles add up to it (QA 2026-12-08 T5-03). */}
+            {parseAmount(summary.payer_credits ?? "0") > 0 ? <SummaryCard label={text.payerCredits} value={money(summary.payer_credits ?? "0")} tone="info" /> : null}
+            {parseAmount(summary.counterparty_receivables_calculated ?? "0") > 0 ? <SummaryCard label={text.counterpartyReceivables} value={money(summary.counterparty_receivables_calculated ?? "0")} tone="negative" /> : null}
+            {parseAmount(summary.counterparty_credits ?? "0") > 0 ? <SummaryCard label={text.counterpartyCredits} value={money(summary.counterparty_credits ?? "0")} tone="info" /> : null}
             <SummaryCard label={text.providerPayables} value={money(summary.provider_payables)} tone={parseAmount(summary.provider_payables) > 0 ? "negative" : "default"} />
             <SummaryCard label={text.expectedCosts} value={money(summary.expected_provider_costs)} tone="warning" />
             <SummaryCard
@@ -972,11 +1036,12 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
               <TabsList className="h-auto w-max max-w-none flex-nowrap gap-1 rounded-none bg-transparent p-0">
                 {([
                   ["patients", UsersRound, text.patients, position.patient_positions.length],
+                  ["counterparties", BriefcaseBusiness, text.counterparties, counterpartyBalances.length],
                   ["providers", Building2, text.providers, position.provider_positions.length],
                   ["concierge-expenses", ReceiptText, text.conciergeExpenses, conciergeExpensePendingCount],
                   ["accounts", Landmark, text.financialAccounts, accounts.items.length],
                   ["cash", ArrowLeftRight, text.cash, position.cash_movement_count],
-                ] as const).map(([value, Icon, label, count]) => (
+                ] as const).filter(([value, , , count]) => value !== "counterparties" || count > 0 || activeTab === value).map(([value, Icon, label, count]) => (
                   <TabsTrigger
                     key={value}
                     className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0"
@@ -1013,6 +1078,31 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                     <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={patientSide === value} onClick={() => setPatientSide(value)}>{label}</Button>
                   ))}
                   <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(patientRows.length, position.patient_positions.length)}</span>
+                </div>
+              )}
+            />
+          </TabsContent>
+
+          <TabsContent value="counterparties">
+            <DataTableSurface
+              rows={counterpartyRows}
+              columns={counterpartyColumns}
+              rowId={(row) => row.recipient_identity}
+              storageKey="company-finance-counterparties"
+              defaultDensity="compact"
+              rowHeightOverrides={{ comfortable: 52, compact: 44, condensed: 40 }}
+              mobilePrimaryColumnId="counterparty"
+              mobileDetailColumnIds={["balance", "invoice_due", "overdue_due", "overpayment", "invoice_count"]}
+              toolbarClassName="sm:flex-wrap"
+              defaultSort={[{ field: "balance", dir: "desc" }]}
+              emptyState={text.noRows}
+              pagination={{ pageSize: 50, resetKey: counterpartySide }}
+              toolbarStart={(
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                  {([ ["all", text.all], ["debit", text.debit], ["credit", text.credit] ] as const).map(([value, label]) => (
+                    <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={counterpartySide === value} onClick={() => setCounterpartySide(value)}>{label}</Button>
+                  ))}
+                  <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(counterpartyRows.length, counterpartyBalances.length)}</span>
                 </div>
               )}
             />

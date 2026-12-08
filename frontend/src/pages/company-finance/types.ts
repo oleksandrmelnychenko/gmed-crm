@@ -12,6 +12,13 @@ export type CompanyFinancialSummary = {
   /** Open on invoices third-party payers pay; not in the patients' debt. */
   payer_receivables_calculated?: string;
   patient_credits: string;
+  /** Advances and overpayments of third-party payers; not in `patient_credits`. */
+  payer_credits?: string;
+  /** Open on released invoices to clinics, doctors and other counterparties. */
+  counterparty_receivables_calculated?: string;
+  /** Cash counterparties paid above their invoices. */
+  counterparty_credits?: string;
+  counterparty_overdue?: string;
   provider_payables: string;
   expected_provider_costs: string;
   unreconciled_external_receivables: string;
@@ -45,6 +52,23 @@ export type CompanyPatientPosition = {
   calculated_balance: string;
   balance_side: CompanyBalanceSide;
   reconciliation_required: boolean;
+};
+
+/** Balance of one invoice recipient that is not a patient (QA 2026-12-08 T5-03). */
+export type CompanyCounterpartyBalance = {
+  recipient_identity: string;
+  recipient_name: string | null;
+  recipient_kind: string | null;
+  entity_type: string | null;
+  entity_id: string | null;
+  provider_id: string | null;
+  provider_doctor_id: string | null;
+  invoice_due: string;
+  overdue_due: string;
+  invoice_cash_credit: string;
+  calculated_balance: string;
+  released_invoice_count: number;
+  balance_side: CompanyBalanceSide;
 };
 
 export type CompanyProviderLiability = {
@@ -260,6 +284,7 @@ export type CompanyFinancialPosition = {
   period: { from: string; to: string };
   summary: CompanyFinancialSummary;
   patient_positions: CompanyPatientPosition[];
+  counterparty_balances?: CompanyCounterpartyBalance[];
   provider_positions: CompanyProviderPosition[];
   provider_liabilities: CompanyProviderLiability[];
   cash_movements: CompanyCashMovement[];

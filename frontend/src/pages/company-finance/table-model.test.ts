@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cashMovementIsInflow, describeCashMovement, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey } from "./table-model";
-import type { CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
+import { cashMovementIsInflow, describeCashMovement, filterCounterpartyBalances, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey } from "./table-model";
+import type { CompanyCounterpartyBalance, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
 
 const supplier: CompanyProviderPosition = { provider_id: null, provider_name: "Telekom Deutschland GmbH", invoice_total_gross: "300", company_paid_gross: "150", payable_remaining_gross: "100", expected_remaining_gross: "50", invoice_count: 4, open_invoice_count: 2, partial_invoice_count: 1, settled_invoice_count: 1, latest_payment_on: null };
 const invoice = (id: string, patch: Partial<CompanyProviderLiability> = {}): CompanyProviderLiability => ({ id, provider_id: null, provider_name: supplier.provider_name, external_invoice_number: id, invoice_date: null, due_date: null, status: "approved", paid_by: "unpaid", liability_kind: "payable", amount_gross: "100", company_paid_gross: "0", remaining_gross: "100", settlement_status: "unpaid", latest_payment_on: null, payment_count: 0, order_id: null, order_number: null, patient_id: null, patient_pid: null, patient_name: "", ...patch });
@@ -76,5 +76,16 @@ describe("cashMovementIsInflow", () => {
   it("falls back to the side when the amount is unreadable", () => {
     expect(cashMovementIsInflow({ movement: "outflow", signed_amount: "" })).toBe(false);
     expect(cashMovementIsInflow({ movement: "inflow", signed_amount: "" })).toBe(true);
+  });
+});
+
+describe("filterCounterpartyBalances", () => {
+  const balance = (name: string, side: CompanyCounterpartyBalance["balance_side"], amount: string): CompanyCounterpartyBalance => ({ recipient_identity: `contact:${name}`, recipient_name: name, recipient_kind: "contact", entity_type: "custom", entity_id: null, provider_id: null, provider_doctor_id: null, invoice_due: side === "debit" ? amount : "0", overdue_due: "0", invoice_cash_credit: side === "credit" ? amount : "0", calculated_balance: side === "credit" ? `-${amount}` : amount, released_invoice_count: 1, balance_side: side });
+  const rows = [balance("Klinik Nord", "debit", "200"), balance("Praxis Süd", "credit", "51.90")];
+
+  it("filters by side and by the counterparty name", () => {
+    expect(filterCounterpartyBalances(rows, "all", "").map((row) => row.recipient_name)).toEqual(["Klinik Nord", "Praxis Süd"]);
+    expect(filterCounterpartyBalances(rows, "credit", "").map((row) => row.recipient_name)).toEqual(["Praxis Süd"]);
+    expect(filterCounterpartyBalances(rows, "all", "  klinik  nord ").map((row) => row.recipient_name)).toEqual(["Klinik Nord"]);
   });
 });
