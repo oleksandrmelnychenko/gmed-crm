@@ -10874,6 +10874,104 @@ async fn guardian_candidates_carry_the_gwg_details_of_a_patient_and_a_lead() {
         .bind(mother).execute(pool).await.unwrap();
 
     let path = format!("/api/v1/leads/guardian-candidates?search={tag}");
+    // QA 2026-12-08 (T6-01): a manager who may not open the patient gets the
+    // name and number only, like Sales, and does not find the patient by
+    // e-mail; the CEO reads and finds everything.
+    let by_mail = format!("/api/v1/leads/guardian-candidates?search=adolf-{tag}");
+    let (status, foreign) = json_request(
+        &app,
+        "GET",
+        &path,
+        &app.auth_header("patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{foreign}");
+    let hidden = foreign
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["patient_record_id"] == json!(patient))
+        .unwrap();
+    assert_eq!(hidden["contact_hidden"], true, "{hidden}");
+    for key in [
+        "birth_date",
+        "email",
+        "phone",
+        "address",
+        "street",
+        "citizenships",
+        "id_document_number",
+    ] {
+        assert!(
+            hidden[key].is_null() || hidden[key] == json!([]),
+            "{key}: {hidden}"
+        );
+    }
+    // The referring-patient picker follows the same rule.
+    let referrers = format!("/api/v1/leads/referrer-patients?search={tag}");
+    let referrer = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(patient))
+            .cloned()
+            .unwrap()
+    };
+    let (status, rows) = json_request(
+        &app,
+        "GET",
+        &referrers,
+        &app.auth_header("patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rows}");
+    let masked_referrer = referrer(&rows);
+    assert_eq!(masked_referrer["patient_id"], format!("P-{tag}"));
+    for key in ["birth_date", "email", "phone"] {
+        assert!(
+            masked_referrer.get(key).is_none(),
+            "{key}: {masked_referrer}"
+        );
+    }
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $2)",
+    )
+    .bind(patient)
+    .bind(app.patient_manager_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, rows) = json_request(
+        &app,
+        "GET",
+        &referrers,
+        &app.auth_header("patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rows}");
+    let open_referrer = referrer(&rows);
+    assert_eq!(open_referrer["birth_date"], "1980-01-01");
+    assert_eq!(
+        open_referrer["email"],
+        format!("adolf-{tag}@example.test"),
+        "{open_referrer}"
+    );
+    for (role, finds) in [("patient_manager", false), ("ceo", true)] {
+        let (status, hits) =
+            json_request(&app, "GET", &by_mail, &app.auth_header(role), None).await;
+        assert_eq!(status, StatusCode::OK, "{hits}");
+        assert_eq!(
+            hits.as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["patient_record_id"] == json!(patient)),
+            finds,
+            "{role}: {hits}"
+        );
+    }
     let (status, found) = json_request(
         &app,
         "GET",

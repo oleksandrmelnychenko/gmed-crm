@@ -1451,10 +1451,16 @@ async fn list_guardian_candidates(
             "Failed to load guardian candidates",
         )
     };
-    // A role without `patients.view` gets a patient's e-mail and phone
-    // blanked below, so its search must not match on them either: a hit
-    // would tell whose address or number it is.
-    let full_patient_contact = auth.can(Capability::PatientsView);
+    // A patient's contact and identity data are shown only where the caller
+    // may open that patient: a role without `patients.view` (Sales) never, a
+    // role bound to its own patients (patient manager) only for those (QA
+    // 2026-12-08, T6-01: the picker gave a manager the passport and address
+    // of every other manager's patients). The search matches a patient's
+    // e-mail and phone only for a caller who reads all patients: a hit would
+    // tell whose address or number it is.
+    let patients_view = auth.can(Capability::PatientsView);
+    let full_patient_contact =
+        patients_view && !crate::access::requires_patient_assignment(auth.role);
     let rows = sqlx::query(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(&search)
         .bind(crate::app_time::today())
@@ -1467,6 +1473,7 @@ async fn list_guardian_candidates(
     let contacts = guardian_contact_candidates(&mut conn, &search, query.exclude_lead_id)
         .await
         .map_err(failed)?;
+    drop(conn);
     let known: std::collections::HashSet<(String, Option<NaiveDate>)> = rows
         .iter()
         .map(|row| {
@@ -1485,31 +1492,30 @@ async fn list_guardian_candidates(
             candidate.birth_date,
         ))
     });
-    Ok(Json(Value::Array(
-        rows.into_iter()
-            .map(|row| {
-                guardian_candidate_value(
-                    GuardianCandidate {
-                        id: row.get("id"),
-                        source: row.get("source"),
-                        patient_record_id: row.get("patient_record_id"),
-                        display_id: row.get("display_id"),
-                        first_name: row.get("first_name"),
-                        last_name: row.get("last_name"),
-                        birth_date: row.get("birth_date"),
-                        email: row.get("email"),
-                        phone: row.get("phone"),
-                        address: row.get("address"),
-                        details: row
-                            .get::<Option<Value>, _>("details")
-                            .unwrap_or(Value::Null),
-                    },
-                    full_patient_contact,
-                )
-            })
-            .chain(contacts.map(|candidate| guardian_candidate_value(candidate, true)))
-            .collect(),
-    )))
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let candidate = GuardianCandidate {
+            id: row.get("id"),
+            source: row.get("source"),
+            patient_record_id: row.get("patient_record_id"),
+            display_id: row.get("display_id"),
+            first_name: row.get("first_name"),
+            last_name: row.get("last_name"),
+            birth_date: row.get("birth_date"),
+            email: row.get("email"),
+            phone: row.get("phone"),
+            address: row.get("address"),
+            details: row
+                .get::<Option<Value>, _>("details")
+                .unwrap_or(Value::Null),
+        };
+        let patient_open = candidate.source == "patient"
+            && patients_view
+            && crate::routes::patients::has_patient_access(&state, &auth, candidate.id).await?;
+        items.push(guardian_candidate_value(candidate, patient_open));
+    }
+    items.extend(contacts.map(|candidate| guardian_candidate_value(candidate, true)));
+    Ok(Json(Value::Array(items)))
 }
 
 /// The `LIKE` pattern "contains `search`": the term is taken literally, so
@@ -1635,8 +1641,9 @@ struct GuardianCandidate {
 
 /// Owner 2026-10-23: a role without `patients.view` (Sales) sees only a
 /// patient's name and number in the lead pickers, never the patient's birth
-/// date, contact data, address, citizenships or document. Lead rows stay
-/// complete: those roles see leads anyway.
+/// date, contact data, address, citizenships or document. The same holds for
+/// a patient the caller may not open (another manager's patient). Lead rows
+/// stay complete: those roles see leads anyway.
 ///
 /// The person-level keys ([`lead_guardian_identity::PERSON_DETAIL_KEYS`])
 /// are always present: ISO country codes, `null` for what is not known.
@@ -1699,7 +1706,8 @@ struct ReferrerPatient {
 }
 
 /// The referring-patient picker: name and number for every `leads.edit`
-/// role; birth date and contact data only with `patients.view`.
+/// role; birth date and contact data only of a patient the caller may open
+/// (`patients.view` and, for the assignment-bound roles, the patient pool).
 fn referrer_patient_value(patient: ReferrerPatient, full_patient_contact: bool) -> Value {
     if !full_patient_contact {
         return json!({
@@ -1870,32 +1878,38 @@ async fn list_lead_referrer_patients(
     .fetch_all(&state.db)
     .await
     {
-        Ok(rows) => Json(Value::Array(
-            rows.into_iter()
-                .map(|row| {
-                    referrer_patient_value(
-                        ReferrerPatient {
-                            id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
-                            patient_id: row.try_get::<String, _>("patient_id").unwrap_or_default(),
-                            title: row
-                                .try_get::<Option<String>, _>("title")
-                                .unwrap_or_default(),
-                            first_name: row.try_get::<String, _>("first_name").unwrap_or_default(),
-                            last_name: row.try_get::<String, _>("last_name").unwrap_or_default(),
-                            birth_date: row.try_get::<NaiveDate, _>("birth_date").ok(),
-                            email: row
-                                .try_get::<Option<String>, _>("email")
-                                .unwrap_or_default(),
-                            phone: row
-                                .try_get::<Option<String>, _>("phone_primary")
-                                .unwrap_or_default(),
-                        },
-                        full_patient_contact,
-                    )
-                })
-                .collect(),
-        ))
-        .into_response(),
+        Ok(rows) => {
+            // Birth date and contacts only of a patient the caller may open
+            // (QA 2026-12-08, T6-01), as in the guardian picker above.
+            let mut items = Vec::with_capacity(rows.len());
+            for row in rows {
+                let patient = ReferrerPatient {
+                    id: row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                    patient_id: row.try_get::<String, _>("patient_id").unwrap_or_default(),
+                    title: row
+                        .try_get::<Option<String>, _>("title")
+                        .unwrap_or_default(),
+                    first_name: row.try_get::<String, _>("first_name").unwrap_or_default(),
+                    last_name: row.try_get::<String, _>("last_name").unwrap_or_default(),
+                    birth_date: row.try_get::<NaiveDate, _>("birth_date").ok(),
+                    email: row
+                        .try_get::<Option<String>, _>("email")
+                        .unwrap_or_default(),
+                    phone: row
+                        .try_get::<Option<String>, _>("phone_primary")
+                        .unwrap_or_default(),
+                };
+                let patient_open = full_patient_contact
+                    && match crate::routes::patients::has_patient_access(&state, &auth, patient.id)
+                        .await
+                    {
+                        Ok(open) => open,
+                        Err(response) => return response,
+                    };
+                items.push(referrer_patient_value(patient, patient_open));
+            }
+            Json(Value::Array(items)).into_response()
+        }
         Err(error) => {
             tracing::error!(error = %error, "list lead referrer patients");
             err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
