@@ -9,6 +9,15 @@ import { formatMoneyAmount } from "@/lib/money";
 type Pair = [de: string, ru: string];
 
 const EXACT: Record<string, Pair> = {
+  // A supplier invoice saved from «Проверка входящего инвойса» (QA 2026-12-08, T5-05).
+  "invoice date cannot be in the future": [
+    "Das Rechnungsdatum darf nicht in der Zukunft liegen.",
+    "Дата инвойса не может быть в будущем.",
+  ],
+  "invalid date (yyyy-mm-dd)": [
+    "Bitte ein gültiges Datum angeben.",
+    "Укажите корректную дату.",
+  ],
   "linked order was not found": [
     "Der Auftrag wurde nicht gefunden.",
     "Заказ не найден.",
@@ -729,6 +738,16 @@ function errorMessage(error: unknown) {
     if (typeof message === "string") return message.trim();
   }
   return "";
+}
+
+/**
+ * A refused save in Russian or German: the server's reason when it has a
+ * translation, else `fallback`; an untranslated English message is not shown.
+ */
+export function translatedInvoiceRefusal(error: unknown, lang: string, fallback: string): string {
+  const message = errorMessage(error);
+  const text = localizeInvoiceError(error, lang, fallback);
+  return message && text === message ? fallback : text;
 }
 
 export function localizeInvoiceError(

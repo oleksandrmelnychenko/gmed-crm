@@ -13,7 +13,9 @@ import { useLang } from "@/lib/i18n";
 import { ApiRequestError } from "@/lib/api";
 import { formatRecognizedMoney } from "@/lib/money";
 import type { OrderOption, PatientOption } from "../model/types";
-import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importTotalsMatch, invoiceSourceCanSave, isInvoiceXml, normalizeInvoiceFile, type InvoiceImportFields, type InvoiceImportPreview, type InvoiceImportScope } from "../model/import-model";
+import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importInvoiceDateInFuture, importTotalsMatch, invoiceSourceCanSave, isInvoiceXml, normalizeInvoiceFile, type InvoiceImportFields, type InvoiceImportPreview, type InvoiceImportScope } from "../model/import-model";
+import { translatedInvoiceRefusal } from "../model/invoice-errors";
+import { appDateKey } from "@/lib/app-time-zone";
 import { confirmCompanyInvoiceImport, confirmInvoiceImport, discardInvoiceImportSource, parseInvoiceFile, uploadInvoiceSource } from "../data/invoice-import-api";
 import { matchInvoicePatient, matchInvoiceRecipient } from "../model/patient-match";
 import { XmlInvoiceOriginal } from "./xml-invoice-original";
@@ -123,8 +125,9 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     : Boolean(selectedPatient && (!orderId || (selectedOrder && orderServicesLoaded && (!orderServiceRequired || linkedOrderServiceId))));
   const supplierReady = (!systemSupplier || Boolean(supplierProvider)) && (!supplierRequired || Boolean(fields.supplier_name.trim()));
   const vatRateValid = vatCalculation.selection === "manual" || validInvoiceVatRate(invoiceVatRate(vatCalculation));
+  const invoiceDateInFuture = importInvoiceDateInFuture(fields);
   const ready = Boolean(invoiceSourceCanSave(file, preview) && contextReady && supplierReady && vatRateValid
-    && fields.external_invoice_number.trim() && fields.invoice_date
+    && fields.external_invoice_number.trim() && fields.invoice_date && !invoiceDateInFuture
     && /^[A-Z]{3}$/.test(fields.currency.trim().toUpperCase()) && totalsValid && confirmed);
 
   function setConfirmed(value: boolean) {
@@ -269,11 +272,16 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
         setOrderServicesReload((value) => value + 1);
         setError(tx("Выберите услугу заказа, которую оплачивает этот счёт.", "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."));
       } else if (mounted.current) {
+        const generic = scope === "company"
+          ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
+          : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen.");
+        // A refusal with a reason names it (QA 2026-12-08, T5-05: a future
+        // invoice date read as the generic text).
         setError(failure instanceof ApiRequestError && failure.status === 409
           ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
-          : scope === "company"
-            ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
-            : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen."));
+          : failure instanceof ApiRequestError && failure.status === 422
+            ? translatedInvoiceRefusal(failure, lang, generic)
+            : generic);
       }
     } finally {
       saveInProgress.current = false;
@@ -292,6 +300,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     .filter((key) => key !== "due_date"
       && !(key === "supplier_name" && !supplierRequired)
       && !fields[key].trim());
+  const invoiceDateFutureText = tx("Дата инвойса не может быть в будущем", "Das Rechnungsdatum darf nicht in der Zukunft liegen");
   const saveHint = !file
     ? tx("Выберите файл инвойса", "Rechnungsdatei auswählen")
     : parsing
@@ -304,6 +313,8 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
           ? tx("Укажите ставку НДС от 0 до 100 %", "Umsatzsteuersatz von 0 bis 100 % angeben")
         : missingFields.length > 0
           ? `${tx("Заполните поля", "Bitte ergänzen")}: ${missingFields.map((key) => labels[key]).join(", ")}`
+          : invoiceDateInFuture
+            ? invoiceDateFutureText
           : !totalsValid
             ? tx("Проверьте суммы: без НДС + НДС = итого", "Beträge prüfen: Netto + Umsatzsteuer = Brutto")
             : scope === "patient_order" && !selectedPatient
@@ -440,7 +451,10 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
                       onModeChange={value => { setSystemSupplier(value); setSupplierProvider(null); setConfirmed(false); }}
                       onProviderChange={provider => { setSupplierProvider(provider); updateField("supplier_name", provider?.name ?? ""); }}
                     /> : <Input aria-label={labels[key]} value={fields[key]} required={key !== "due_date"} type={key.endsWith("date") ? "date" : "text"}
+                      max={key === "invoice_date" ? appDateKey() : undefined}
+                      aria-invalid={key === "invoice_date" && invoiceDateInFuture ? true : undefined}
                       onChange={(event) => updateField(key, event.target.value)} />}
+                    {key === "invoice_date" && invoiceDateInFuture ? <p className="text-xs leading-4 text-destructive">{invoiceDateFutureText}.</p> : null}
                     {preview?.field_sources?.[key] && importFieldIsRecognized(key, fields[key], preview) ? <p className="text-xs leading-4 text-muted-foreground" title={preview.field_sources[key].text}>
                       {preview.field_sources[key].method === "document_without_vat"
                         ? tx("По фразе в счёте: «без НДС».", "Laut Rechnung: ohne Umsatzsteuer.")

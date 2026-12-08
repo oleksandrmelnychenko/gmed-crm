@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importMoneyCents, importTotalsMatch, invoiceSourceCanSave, normalizeInvoiceFile, type InvoiceImportPreview } from "./import-model";
+import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importInvoiceDateInFuture, importMoneyCents, importTotalsMatch, invoiceSourceCanSave, normalizeInvoiceFile, type InvoiceImportPreview } from "./import-model";
+
+// QA 2026-12-08, T5-05: a future invoice date read «готов к сохранению».
+describe("incoming invoice date", () => {
+  it("is never after today in Berlin", () => {
+    expect(importInvoiceDateInFuture({ invoice_date: "2026-12-31" }, "2026-12-08")).toBe(true);
+    expect(importInvoiceDateInFuture({ invoice_date: "2026-12-08" }, "2026-12-08")).toBe(false);
+    expect(importInvoiceDateInFuture({ invoice_date: "2026-11-30" }, "2026-12-08")).toBe(false);
+    expect(importInvoiceDateInFuture({ invoice_date: "" }, "2026-12-08")).toBe(false);
+  });
+});
 
 describe("reviewed invoice amounts", () => {
   it("requires successful supported XML preview while keeping PDF manual review", async () => {

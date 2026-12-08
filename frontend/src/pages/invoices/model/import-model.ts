@@ -1,3 +1,4 @@
+import { appDateKey } from "@/lib/app-time-zone";
 import { moneyInputText, normalizeMoneyInput } from "@/lib/money";
 
 const IMPORT_AMOUNT_KEYS = new Set(["amount_net", "amount_vat", "amount_gross"]);
@@ -107,6 +108,11 @@ export function importMoneyCents(value: string): number | null {
   const [whole, fraction = ""] = normalized.split(".");
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   return Number.isSafeInteger(cents) && cents <= 99_999_999_999_999 ? cents : null;
+}
+
+/** A supplier invoice is never dated after today in Berlin; the server refuses it (QA 2026-12-08, T5-05). */
+export function importInvoiceDateInFuture(fields: Pick<InvoiceImportFields, "invoice_date">, today = appDateKey()): boolean {
+  return Boolean(fields.invoice_date) && fields.invoice_date > today;
 }
 
 export function importTotalsMatch(fields: InvoiceImportFields): boolean {

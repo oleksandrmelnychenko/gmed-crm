@@ -4,7 +4,19 @@ import {
   invoiceConfirmationField,
   invoiceReleaseWarningText,
   localizeInvoiceError,
+  translatedInvoiceRefusal,
 } from "./invoice-errors";
+
+// QA 2026-12-08, T5-05: the 422 reason of a refused incoming invoice was hidden.
+describe("a refused save names its reason in RU/DE", () => {
+  it("translates a known reason and keeps the generic text for an unknown one", () => {
+    const future = new Error("Invoice date cannot be in the future");
+    expect(translatedInvoiceRefusal(future, "ru", "Ошибка")).toBe("Дата инвойса не может быть в будущем.");
+    expect(translatedInvoiceRefusal(future, "de", "Fehler")).toBe("Das Rechnungsdatum darf nicht in der Zukunft liegen.");
+    expect(translatedInvoiceRefusal(new Error("Some new server rule"), "ru", "Ошибка")).toBe("Ошибка");
+    expect(translatedInvoiceRefusal(undefined, "de", "Fehler")).toBe("Fehler");
+  });
+});
 
 describe("money-relevant confirmations and refusals name their facts", () => {
   it("names the advances of another recipient a final invoice settles (QA D2-03)", () => {
