@@ -8319,12 +8319,45 @@ async fn returning_patient_is_found_by_email_when_the_lead_has_another_spelling(
     let candidates = response["duplicate_candidates"]
         .as_array()
         .expect("duplicate candidates");
-    assert!(
-        candidates
-            .iter()
-            .any(|candidate| candidate["id"] == patient_id.to_string()),
-        "{response}"
-    );
+    let candidate = candidates
+        .iter()
+        .find(|candidate| candidate["id"] == patient_id.to_string())
+        .unwrap_or_else(|| panic!("{response}"));
+    assert_eq!(candidate["accessible"], true, "{response}");
+    assert_eq!(candidate["email"], email, "{response}");
+    assert_eq!(candidate["birth_date"], "1979-11-20", "{response}");
+
+    // Outside the manager's pool the match names number and name only
+    // (QA 2026-12-08, follow-up of T6-01).
+    sqlx::query("DELETE FROM patient_assignments WHERE patient_id = $1")
+        .bind(patient_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, response) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/leads/{lead_id}/prospect"),
+        &pm,
+        Some(json!({ "hauptanfragegrund": "Follow-up concern" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let candidate = response["duplicate_candidates"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|candidate| candidate["id"] == patient_id.to_string())
+        })
+        .unwrap_or_else(|| panic!("{response}"))
+        .clone();
+    assert_eq!(candidate["accessible"], false, "{candidate}");
+    assert_eq!(candidate["patient_id"], format!("P-EMAIL-{tag}"));
+    assert_eq!(candidate["last_name"], "Kovalenko");
+    assert!(candidate["email"].is_null(), "{candidate}");
+    assert_eq!(candidate["birth_date"], "", "{candidate}");
+    assert!(candidate["residence_country"].is_null(), "{candidate}");
 }
 
 #[tokio::test]

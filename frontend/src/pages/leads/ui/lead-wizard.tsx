@@ -14979,15 +14979,16 @@ ${serviceCommentLines.join("\n")}`
                     {candidate.first_name} {candidate.last_name}
                   </div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {candidate.patient_id} · {formatAppDate(candidate.birth_date) || candidate.birth_date}
+                    {candidate.patient_id}
+                    {candidate.birth_date ? ` · ${formatAppDate(candidate.birth_date) || candidate.birth_date}` : ""}
                     {candidate.email ? ` · ${candidate.email}` : ""}
                   </div>
                   <div className="text-xs text-muted-foreground" data-testid="lead-prospect-candidate-match">
                     {tx("Совпадает", "Übereinstimmung")}: {prospectMatchLabel(candidate.matched_on, tx)}
                   </div>
                 </div>
-                {/* Only the same name and birth date can be attached; the server refuses the rest. */}
-                {candidate.matched_on?.includes("name_birth_date") !== false ? <Button
+                {/* Only the same name and birth date of a patient in the caller's pool can be attached; the server refuses the rest. */}
+                {candidate.matched_on?.includes("name_birth_date") !== false && candidate.accessible !== false ? <Button
                   type="button"
                   size="sm"
                   disabled={prospectResolutionBusy}

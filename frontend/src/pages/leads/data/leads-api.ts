@@ -314,6 +314,8 @@ export type ProspectDuplicateCandidate = {
   residence_country: string | null;
   /** What matched the lead: `name_birth_date`, `email`, `phone`. */
   matched_on?: string[];
+  /** False for a patient outside the caller's pool: number and name only, no attach (QA 2026-12-08). */
+  accessible?: boolean;
 };
 
 export type ProspectResponse = {

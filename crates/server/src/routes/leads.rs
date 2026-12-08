@@ -9342,24 +9342,46 @@ async fn create_prospect_patient(
                 .filter(|(column, _)| row.try_get::<bool, _>(*column).unwrap_or(false))
                 .map(|(_, key)| key)
                 .collect();
-                payload.push(json!({
-                    "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+                let candidate_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+                // A patient outside the caller's pool is named by number and
+                // name only, as in the guardian lookup (QA 2026-12-08, T6-01
+                // follow-up): a shared phone or e-mail named the birth date,
+                // e-mail and country of anyone on file.
+                let accessible =
+                    match super::patients::has_patient_access(&state, &auth, candidate_id).await {
+                        Ok(open) => open,
+                        Err(response) => return response,
+                    };
+                let mut candidate = json!({
+                    "id": candidate_id,
+                    "accessible": accessible,
                     "matched_on": matched_on,
                     "patient_id": row.try_get::<String, _>("patient_id").unwrap_or_default(),
                     "first_name": row.try_get::<String, _>("first_name").unwrap_or_default(),
                     "last_name": row.try_get::<String, _>("last_name").unwrap_or_default(),
-                    "birth_date": row
-                        .try_get::<chrono::NaiveDate, _>("birth_date")
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
+                    "birth_date": "",
                     "lifecycle_status": row
                         .try_get::<String, _>("lifecycle_status")
                         .unwrap_or_default(),
-                    "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
-                    "residence_country": row
-                        .try_get::<Option<String>, _>("residence_country")
-                        .unwrap_or_default(),
-                }));
+                    "email": null,
+                    "residence_country": null,
+                });
+                if accessible {
+                    candidate["birth_date"] = json!(
+                        row.try_get::<chrono::NaiveDate, _>("birth_date")
+                            .map(|value| value.to_string())
+                            .unwrap_or_default()
+                    );
+                    candidate["email"] = json!(
+                        row.try_get::<Option<String>, _>("email")
+                            .unwrap_or_default()
+                    );
+                    candidate["residence_country"] = json!(
+                        row.try_get::<Option<String>, _>("residence_country")
+                            .unwrap_or_default()
+                    );
+                }
+                payload.push(candidate);
             }
             return Json(json!({ "duplicate_candidates": payload })).into_response();
         }
